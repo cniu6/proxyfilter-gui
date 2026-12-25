@@ -1,6 +1,6 @@
 {
   "add_node": "הוספת צומת",
-  "upstream_hint": "תמיכה ב-SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) ו-Shadowsocks AEAD. בדיקת TCP בודקת את הפורט בלבד.",
+  "upstream_hint": "תמיכה ב-SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) ו-Shadowsocks AEAD. בדיקת ההשהיה עוברת דרך הצומת.",
   "no_nodes": "אין עדיין צמתים. הוסיפו שרת upstream ובחרו בו בכלל עבור יישום או יעד.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
@@ -37,7 +37,7 @@
   "unavailable": "לא זמין",
   "add_group": "הוספת קבוצה",
   "probe_all": "בדיקת הכול",
-  "probe_all_started": "בדיקות נגישות נוספו לתור. צמתים: {count}",
+  "probe_all_started": "בודק {count} צמתים",
   "filter_all": "הכול",
   "filter_groups": "קבוצות פרוקסי",
   "filter_nodes": "צמתים בודדים",
@@ -131,5 +131,11 @@
   "tags_label": "תגיות (אופציונלי, מופרדות ב-; או ,)",
   "tags_placeholder": "לדוגמה: ביתי; השהיה נמוכה",
   "tags_error": "עד 16 תגיות, כל אחת עד 32 תווים וללא תווי בקרה.",
-  "ungrouped_nodes": "צמתים ללא קבוצה"
+  "ungrouped_nodes": "צמתים ללא קבוצה",
+  "latency_url": "כתובת בדיקה",
+  "latency_url_hint": "כל צומת ושרשרת נמדדים בבקשה לכתובת זו דרכם. השאירו ריק כדי לבדוק רק את הפורט של הצומת.",
+  "latency_url_save": "שמירה ובדיקה",
+  "latency_url_default": "שחזור ברירת מחדל",
+  "latency_url_saved": "כתובת הבדיקה נשמרה",
+  "tcp_only_node": "צמתי HTTP, ‏HTTPS ו-SOCKS4a מעבירים TCP בלבד ואינם תומכים ב-UDP."
 }

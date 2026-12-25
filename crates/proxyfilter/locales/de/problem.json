@@ -34,6 +34,7 @@
   "loopback_only": "Nur Loopback-Adressen und Ports von 1 bis 65535 sind erlaubt.",
   "incompatible_profile": "Diese Profilversion kann weder angewendet noch überschrieben werden.",
   "invalid_tun": "TUN-Namen und MTU prüfen. Die MTU muss mindestens 576 betragen.",
+  "invalid_latency_url": "Die Testadresse muss eine http://- oder https://-Adresse ohne Benutzername und Passwort sein",
   "loop_threshold": "Fenster der Schleifenerkennung auf 1–86400 Sekunden und das Limit größer als null setzen.",
   "datagram_timeout": "UDP-Sitzungs-Timeout auf 1–86400 Sekunden setzen.",
   "flow_limit": "Limit gleichzeitiger Verbindungen auf 256–65536 setzen.",

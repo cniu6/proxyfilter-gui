@@ -1,6 +1,6 @@
 {
   "add_node": "Додати вузол",
-  "upstream_hint": "Підтримуються SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) і Shadowsocks AEAD. Перевірка TCP перевіряє лише порт.",
+  "upstream_hint": "Підтримуються SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) і Shadowsocks AEAD. Перевірка затримки йде через вузол.",
   "no_nodes": "Вузлів ще немає. Додайте проксі та виберіть його в правилі для застосунку або адреси.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
@@ -37,7 +37,7 @@
   "unavailable": "Недоступний",
   "add_group": "Додати групу",
   "probe_all": "Перевірити всі",
-  "probe_all_started": "У черзі на перевірку доступності, вузлів: {count}.",
+  "probe_all_started": "Перевіряється вузлів: {count}",
   "filter_all": "Усі",
   "filter_groups": "Групи",
   "filter_nodes": "Окремі вузли",
@@ -131,5 +131,11 @@
   "tags_label": "Мітки (необов'язково, через ; або ,)",
   "tags_placeholder": "напр. домашній; швидкий",
   "tags_error": "До 16 міток, кожна не довша за 32 символи й без керівних символів.",
-  "ungrouped_nodes": "Вузли без групи"
+  "ungrouped_nodes": "Вузли без групи",
+  "latency_url": "Тестова адреса",
+  "latency_url_hint": "Усі вузли й ланцюжки вимірюються запитом до цієї адреси через них. Залиште порожнім, щоб перевіряти лише порт вузла.",
+  "latency_url_save": "Зберегти й перевірити",
+  "latency_url_default": "Типове значення",
+  "latency_url_saved": "Тестову адресу збережено",
+  "tcp_only_node": "Вузли HTTP, HTTPS і SOCKS4a передають лише TCP і не підтримують UDP."
 }

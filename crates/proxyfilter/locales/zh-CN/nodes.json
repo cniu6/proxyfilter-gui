@@ -1,6 +1,6 @@
 {
   "add_node": "添加节点",
-  "upstream_hint": "支持 SOCKS5、SOCKS4a、HTTP CONNECT、HTTPS（TLS）与 Shadowsocks AEAD。TCP 探测只检查节点端口。",
+  "upstream_hint": "支持 SOCKS5、SOCKS4a、HTTP CONNECT、HTTPS（TLS）与 Shadowsocks AEAD。测速会经节点访问测速地址。",
   "no_nodes": "尚未配置节点。先添加上游，再为应用或目标选择分流规则。",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
@@ -37,7 +37,7 @@
   "unavailable": "不可用",
   "add_group": "添加代理组",
   "probe_all": "全部测速",
-  "probe_all_started": "已请求探测 {count} 个节点的 TCP 可达性",
+  "probe_all_started": "已开始测速 {count} 个节点",
   "filter_all": "全部",
   "filter_groups": "代理组",
   "filter_nodes": "单节点",
@@ -131,5 +131,11 @@
   "tags_label": "标签（可选，; 或 , 分隔）",
   "tags_placeholder": "例如：专线; 低延迟",
   "tags_error": "最多 16 个标签，每个不超过 32 个字符，且不含控制字符。",
-  "ungrouped_nodes": "未分组节点"
+  "ungrouped_nodes": "未分组节点",
+  "latency_url": "测速地址",
+  "latency_url_hint": "所有节点和代理链都经自己访问这个地址测延迟。留空则只检查节点端口。",
+  "latency_url_save": "保存并测速",
+  "latency_url_default": "恢复默认",
+  "latency_url_saved": "测速地址已保存",
+  "tcp_only_node": "HTTP、HTTPS、SOCKS4a 节点只能走 TCP，不支持 UDP。"
 }

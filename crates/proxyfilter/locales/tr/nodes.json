@@ -1,6 +1,6 @@
 {
   "add_node": "Düğüm ekle",
-  "upstream_hint": "SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) ve Shadowsocks AEAD desteklenir. TCP testi yalnızca portu denetler.",
+  "upstream_hint": "SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) ve Shadowsocks AEAD desteklenir. Gecikme testi düğüm üzerinden yapılır.",
   "no_nodes": "Henüz düğüm yok. Bir üst sunucu ekleyin, ardından bir uygulama veya hedef kuralında seçin.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
@@ -37,7 +37,7 @@
   "unavailable": "Kullanılamıyor",
   "add_group": "Grup ekle",
   "probe_all": "Tümünü test et",
-  "probe_all_started": "{count} düğüm için erişilebilirlik testi kuyruğa alındı.",
+  "probe_all_started": "{count} düğüm test ediliyor",
   "filter_all": "Tümü",
   "filter_groups": "Proxy grupları",
   "filter_nodes": "Tek düğümler",
@@ -131,5 +131,11 @@
   "tags_label": "Etiketler (isteğe bağlı, ; veya , ile ayrılmış)",
   "tags_placeholder": "ör. ev; düşük gecikme",
   "tags_error": "En fazla 16 etiket; her biri en fazla 32 karakter olmalı ve denetim karakteri içermemelidir.",
-  "ungrouped_nodes": "Grupsuz düğümler"
+  "ungrouped_nodes": "Grupsuz düğümler",
+  "latency_url": "Test adresi",
+  "latency_url_hint": "Her düğüm ve zincir, üzerinden bu adrese istek yapılarak ölçülür. Yalnızca düğüm portunu denetlemek için boş bırakın.",
+  "latency_url_save": "Kaydet ve test et",
+  "latency_url_default": "Varsayılana dön",
+  "latency_url_saved": "Test adresi kaydedildi",
+  "tcp_only_node": "HTTP, HTTPS ve SOCKS4a düğümleri yalnızca TCP taşır; UDP desteklemez."
 }

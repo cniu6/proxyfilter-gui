@@ -1,6 +1,6 @@
 {
   "add_node": "노드 추가",
-  "upstream_hint": "SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS(TLS), Shadowsocks AEAD를 지원합니다. TCP 검사는 포트만 확인합니다.",
+  "upstream_hint": "SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS(TLS), Shadowsocks AEAD를 지원합니다. 지연 테스트는 노드를 거쳐 진행됩니다.",
   "no_nodes": "아직 노드가 없습니다. 업스트림을 추가한 다음 앱이나 대상의 규칙에서 선택하세요.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
@@ -37,7 +37,7 @@
   "unavailable": "사용 불가",
   "add_group": "그룹 추가",
   "probe_all": "모두 검사",
-  "probe_all_started": "노드 {count}개의 연결 검사를 대기열에 추가했습니다.",
+  "probe_all_started": "노드 {count}개를 테스트합니다",
   "filter_all": "전체",
   "filter_groups": "프록시 그룹",
   "filter_nodes": "단일 노드",
@@ -131,5 +131,11 @@
   "tags_label": "태그(선택 사항, ; 또는 ,로 구분)",
   "tags_placeholder": "예: 주거용; 저지연",
   "tags_error": "태그는 최대 16개이며, 각각 32자 이하이고 제어 문자가 없어야 합니다.",
-  "ungrouped_nodes": "그룹 없는 노드"
+  "ungrouped_nodes": "그룹 없는 노드",
+  "latency_url": "테스트 주소",
+  "latency_url_hint": "모든 노드와 체인을 거쳐 이 주소에 요청해 지연을 잽니다. 비우면 노드 포트만 확인합니다.",
+  "latency_url_save": "저장 후 테스트",
+  "latency_url_default": "기본값 복원",
+  "latency_url_saved": "테스트 주소를 저장했습니다",
+  "tcp_only_node": "HTTP, HTTPS, SOCKS4a 노드는 TCP만 전달하며 UDP를 지원하지 않습니다."
 }

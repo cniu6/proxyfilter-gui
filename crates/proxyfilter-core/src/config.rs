@@ -87,6 +87,11 @@ pub struct AppConfig {
     /// `None` places it at the bottom after all user rules; `Some(p)` interleaves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_rule_priority: Option<i32>,
+    /// Address nodes and chains are timed against. None means
+    /// [`crate::DEFAULT_LATENCY_TEST_URL`]; an empty string turns the request
+    /// off and only the node's TCP port is checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_test_url: Option<String>,
     pub proxies: Vec<ProxyNode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_groups: Vec<ProxyGroup>,
@@ -120,12 +125,24 @@ impl Default for AppConfig {
             default_action: RuleAction::Direct,
             default_rule_enabled: true,
             default_rule_priority: None,
+            latency_test_url: None,
             proxies: Vec::new(),
             proxy_groups: Vec::new(),
             proxy_chains: Vec::new(),
             rules: Vec::new(),
             active_profile: None,
         }
+    }
+}
+
+impl AppConfig {
+    /// The request used to time nodes, or None when only TCP ports are checked.
+    pub fn latency_target(&self) -> Option<crate::LatencyTarget> {
+        crate::LatencyTarget::parse(
+            self.latency_test_url
+                .as_deref()
+                .unwrap_or(crate::DEFAULT_LATENCY_TEST_URL),
+        )
     }
 }
 

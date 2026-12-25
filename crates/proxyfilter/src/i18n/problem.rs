@@ -37,6 +37,7 @@ crate::i18n::catalog! {
     loopback_only;
     incompatible_profile;
     invalid_tun;
+    invalid_latency_url;
     loop_threshold;
     datagram_timeout;
     flow_limit;

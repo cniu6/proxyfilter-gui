@@ -1,6 +1,6 @@
 {
   "add_node": "Добавить узел",
-  "upstream_hint": "Поддерживаются SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) и Shadowsocks AEAD. Проверка TCP проверяет только порт.",
+  "upstream_hint": "Поддерживаются SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) и Shadowsocks AEAD. Проверка задержки идёт через узел.",
   "no_nodes": "Узлов пока нет. Добавьте прокси и выберите его в правиле для приложения или адреса.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
@@ -37,7 +37,7 @@
   "unavailable": "Недоступен",
   "add_group": "Добавить группу",
   "probe_all": "Проверить все",
-  "probe_all_started": "В очереди на проверку доступности, узлов: {count}.",
+  "probe_all_started": "Проверяется узлов: {count}",
   "filter_all": "Все",
   "filter_groups": "Группы",
   "filter_nodes": "Одиночные узлы",
@@ -131,5 +131,11 @@
   "tags_label": "Метки (необязательно, через ; или ,)",
   "tags_placeholder": "напр. домашний; быстрый",
   "tags_error": "До 16 меток, каждая не длиннее 32 символов и без управляющих символов.",
-  "ungrouped_nodes": "Узлы без группы"
+  "ungrouped_nodes": "Узлы без группы",
+  "latency_url": "Тестовый адрес",
+  "latency_url_hint": "Все узлы и цепочки измеряются запросом к этому адресу через них. Оставьте пустым, чтобы проверять только порт узла.",
+  "latency_url_save": "Сохранить и проверить",
+  "latency_url_default": "Вернуть по умолчанию",
+  "latency_url_saved": "Тестовый адрес сохранён",
+  "tcp_only_node": "Узлы HTTP, HTTPS и SOCKS4a передают только TCP и не поддерживают UDP."
 }

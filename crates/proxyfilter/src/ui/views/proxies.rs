@@ -6,6 +6,7 @@ mod chain_editor;
 mod confirm;
 mod editor;
 pub(in crate::ui) mod group_editor;
+mod latency;
 mod rows;
 mod table;
 
@@ -60,6 +61,16 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                         Ok(n) => this.message(tr::probe_all_started(n)),
                         Err(err) => this.problem(&err),
                     }
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("latency-url")
+                .icon(AssetIcon::Globe)
+                .text_label(tr::latency_url())
+                .tooltip(tr::latency_url_hint())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    latency::toggle(this, window, cx);
                     cx.notify();
                 })),
         )
@@ -131,6 +142,9 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .min_h_0()
         .gap_2p5()
         .child(bar)
+        .when_some(app.latency_url.as_ref(), |page, field| {
+            page.child(latency::strip(field, cx))
+        })
         .child(enter(
             "proxy-list",
             app.proxy_filter as u64,

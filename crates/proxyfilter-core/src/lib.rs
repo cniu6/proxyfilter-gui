@@ -4,6 +4,7 @@ pub mod dns;
 pub mod exchange;
 pub mod ipc;
 pub mod issue;
+pub mod latency;
 pub mod mem_log;
 pub mod model;
 pub mod profiles;
@@ -31,6 +32,7 @@ pub use exchange::{
     summarize_rules_batch, BatchImportMode, ExportFormat, ImportNote, ProfileImport, ProxiesBatch,
     ProxiesBatchSummary, RulesBatch, RulesBatchSummary,
 };
+pub use latency::{LatencyTarget, DEFAULT_LATENCY_TEST_URL};
 pub use mem_log::{
     MemLogCategory, MemLogLevel, MemoryLogEntry, MemoryLogRing, MemoryLogSnapshot,
     MAX_MEM_LOG_BYTES,

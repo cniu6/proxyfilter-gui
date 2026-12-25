@@ -34,6 +34,7 @@
   "loopback_only": "Seuls les adresses de bouclage et les ports de 1 à 65535 sont autorisés.",
   "incompatible_profile": "Cette version de profil ne peut être ni appliquée ni écrasée.",
   "invalid_tun": "Vérifiez le nom et la MTU de TUN. La MTU doit être d’au moins 576.",
+  "invalid_latency_url": "L’adresse de test doit être une URL http:// ou https:// sans identifiant ni mot de passe",
   "loop_threshold": "Réglez la fenêtre de détection de boucle entre 1 et 86400 secondes et la limite au-dessus de zéro.",
   "datagram_timeout": "Réglez le délai de session UDP entre 1 et 86400 secondes.",
   "flow_limit": "Réglez la limite de connexions simultanées entre 256 et 65536.",

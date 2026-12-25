@@ -34,6 +34,7 @@
   "loopback_only": "루프백 주소와 1~65535 사이의 포트만 사용할 수 있습니다.",
   "incompatible_profile": "이 버전의 프로필은 적용하거나 덮어쓸 수 없습니다.",
   "invalid_tun": "TUN 이름과 MTU를 확인하세요. MTU는 576 이상이어야 합니다.",
+  "invalid_latency_url": "테스트 주소는 사용자 이름과 비밀번호가 없는 http:// 또는 https:// URL이어야 합니다",
   "loop_threshold": "루프 감지 시간 범위는 1~86400초로, 한도는 0보다 크게 설정하세요.",
   "datagram_timeout": "UDP 세션 시간 제한을 1~86400초로 설정하세요.",
   "flow_limit": "동시 연결 한도를 256~65536으로 설정하세요.",

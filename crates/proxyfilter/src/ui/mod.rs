@@ -289,6 +289,8 @@ pub struct ProxyFilterApp {
     proxy_scroll: UniformListScrollHandle,
     rule: Option<RuleDraft>,
     node: Option<NodeDraft>,
+    /// Set while the latency test address is being edited.
+    latency_url: Option<Field>,
     group: Option<GroupDraft>,
     chain: Option<ChainDraft>,
     tester: TestFlow,
@@ -600,6 +602,7 @@ impl ProxyFilterApp {
             proxy_scroll: UniformListScrollHandle::new(),
             rule: None,
             node: None,
+            latency_url: None,
             group: None,
             chain: None,
             tester: TestFlow::new(window, cx),

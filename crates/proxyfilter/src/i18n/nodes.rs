@@ -134,6 +134,12 @@ crate::i18n::catalog! {
     tags_placeholder;
     tags_error;
     ungrouped_nodes;
+    latency_url;
+    latency_url_hint;
+    latency_url_save;
+    latency_url_default;
+    latency_url_saved;
+    tcp_only_node;
 }
 
 /// A probe's round trip. Loopback and LAN nodes answer within a millisecond;

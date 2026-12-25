@@ -34,6 +34,7 @@
   "loopback_only": "Só são permitidos endereços de loopback e portas de 1 a 65535.",
   "incompatible_profile": "Esta versão do perfil não pode ser aplicada nem sobrescrita.",
   "invalid_tun": "Verifique o nome e o MTU do TUN. O MTU deve ser de pelo menos 576.",
+  "invalid_latency_url": "O endereço de teste precisa ser uma URL http:// ou https:// sem usuário nem senha",
   "loop_threshold": "Defina a janela de detecção de loops entre 1 e 86400 segundos e um limite maior que zero.",
   "datagram_timeout": "Defina o tempo limite da sessão UDP entre 1 e 86400 segundos.",
   "flow_limit": "Defina o limite de conexões simultâneas entre 256 e 65536.",
