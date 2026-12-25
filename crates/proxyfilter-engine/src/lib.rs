@@ -35,7 +35,7 @@ use anyhow::Result;
 use arc_swap::ArcSwap;
 use proxyfilter_core::{
     AdvancedProtectionConfig, DnsAndLeakConfig, EngineMode, ImplementationStage, PortAuth,
-    RuleEngine, TelemetryStore,
+    PortProtocol, RuleEngine, TelemetryStore,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -109,6 +109,8 @@ pub struct EngineContext {
 pub struct StackOptions {
     /// Password of the main Mixed listener; independent ports carry their own.
     pub mixed_auth: Option<Arc<PortAuth>>,
+    /// Client protocols of the main Mixed listener; likewise per independent port.
+    pub mixed_protocol: PortProtocol,
     /// Runs beside another engine, which owns DNS and the default action.
     pub companion: bool,
     /// Ports the main listener may take instead while another program holds

@@ -1,6 +1,6 @@
 //! Machine-local inbound policy. A non-loopback address requires both a specific
 //! interface and an explicit client allowlist. No wildcard bind or implicit LAN.
-use super::PortAuth;
+use super::{PortAuth, PortProtocol};
 use crate::{issue::Issue, AppConfig};
 use anyhow::{ensure, Context, Result};
 use ipnet::IpNet;
@@ -35,6 +35,9 @@ pub struct ProxyPort {
     /// Password clients of this port have to send; none by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<PortAuth>,
+    /// Client protocols this port accepts.
+    #[serde(default, skip_serializing_if = "PortProtocol::is_mixed")]
+    pub protocol: PortProtocol,
 }
 
 impl Default for ProxyPort {
@@ -50,6 +53,7 @@ impl Default for ProxyPort {
             proxy_id: None,
             outbound_nic_id: None,
             auth: None,
+            protocol: PortProtocol::Mixed,
         }
     }
 }

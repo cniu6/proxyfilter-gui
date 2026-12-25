@@ -5,7 +5,7 @@
   "switch_engine": "تبديل المحرّك",
   "manage_engines": "إدارة المستمعين…",
   "run_beside": "تشغيل معه",
-  "beside_port": "منفذ Mixed المحلي {address}",
+  "beside_port": "المنفذ المحلي {address}",
   "engine_not_implemented": "هذا المحرّك غير منفَّذ",
   "engine_reserved": "محجوز (غير متاح)",
   "manage_profiles": "إدارة ملفات التعريف والملفات…",

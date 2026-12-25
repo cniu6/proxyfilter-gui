@@ -19,7 +19,7 @@
   "cleanup": "Impossible de libérer l’écouteur en attente. Vérifiez le port avant de réessayer.",
   "start": "Impossible de démarrer l’écouteur. Vérifiez l’adresse et si le port est déjà utilisé.",
   "engine_start": "Le moteur n’a pas pu démarrer. Vérifiez ses prérequis sur la page « Moteurs proxy » ou choisissez-en un autre.",
-  "stack_port": "Le port Mixed local n’a pas démarré ; vérifiez qu’il est libre. Le moteur de routage continue de fonctionner.",
+  "stack_port": "Le port local n’a pas démarré ; vérifiez qu’il est libre. Le moteur de routage continue de fonctionner.",
   "stack_guard": "Les règles de pare-feu superposées à ce moteur n’ont pas démarré, le moteur a donc été arrêté.",
   "strict_needs_admin": "Le mode strict est activé et le réseau reste bloqué. Relancez ProxyFilterGUI en tant qu’administrateur pour router le trafic ou désactiver le mode strict.",
   "strict_failed": "Impossible de modifier le mode strict. Le trafic peut rester bloqué ; strict-recovery.cmd dans le dossier de données lève le blocage.",

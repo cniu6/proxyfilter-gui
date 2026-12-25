@@ -5,7 +5,7 @@
   "switch_engine": "Motoru değiştir",
   "manage_engines": "Dinleyicileri yönet…",
   "run_beside": "Birlikte çalıştır",
-  "beside_port": "Yerel Mixed portu {address}",
+  "beside_port": "Yerel port {address}",
   "engine_not_implemented": "Bu motor henüz uygulanmadı",
   "engine_reserved": "Ayrılmış (kullanılamaz)",
   "manage_profiles": "Profilleri ve dosyaları yönet…",

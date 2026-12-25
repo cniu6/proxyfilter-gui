@@ -1,11 +1,14 @@
 //! Window-local state: drafts, selections, confirmations and adapter snapshots.
 //! Committed values always come from `AppConfig` under the config lock.
+use super::account::PortDialog;
 use super::auth::AuthDraft;
 use super::validate::{self, Invalid};
 use crate::i18n::ports as tr;
 use crate::ui::fields::Field;
 use gpui_kit::*;
-use proxyfilter_core::{AppConfig, NetworkInterfaceInfo, ProxyPort, DEFAULT_PORT, PORT_RANGE};
+use proxyfilter_core::{
+    AppConfig, NetworkInterfaceInfo, PortProtocol, ProxyPort, DEFAULT_PORT, PORT_RANGE,
+};
 use std::collections::BTreeSet;
 
 /// Typed routing choice; avoids magic strings in menu items.
@@ -146,6 +149,7 @@ pub(in crate::ui) struct Draft {
     pub outbound_nic_id: Option<String>,
     pub enabled: bool,
     pub auth: Option<AuthDraft>,
+    pub protocol: PortProtocol,
     pub error: Option<Invalid>,
     pub revision: u64,
 }
@@ -180,6 +184,7 @@ impl Draft {
                 .auth
                 .as_ref()
                 .map(|auth| AuthDraft::new(Some(auth), window, cx)),
+            protocol: base.protocol,
             error: None,
             revision,
             original: base,
@@ -231,6 +236,7 @@ impl Draft {
             proxy_id: None,
             outbound_nic_id: self.outbound_nic_id.clone(),
             auth: self.auth.as_ref().map(|auth| auth.value(cx)),
+            protocol: self.protocol,
         };
         self.route.apply_to(&mut port);
         port
@@ -277,8 +283,8 @@ pub struct State {
     pub(in crate::ui) nics: Option<Vec<NetworkInterfaceInfo>>,
     pub(in crate::ui) refreshing: bool,
     pub(in crate::ui) nic_epoch: u64,
-    /// The main port's password while it is being typed.
-    pub(in crate::ui) main_auth: Option<AuthDraft>,
+    /// The account or main address dialog over the list.
+    pub(in crate::ui) dialog: Option<PortDialog>,
 }
 
 impl State {
@@ -286,8 +292,10 @@ impl State {
         if let Some(draft) = &self.draft {
             draft.refresh(window, cx);
         }
-        if let Some(auth) = &self.main_auth {
-            auth.refresh(window, cx);
+        if let Some(PortDialog::Account(account)) = &self.dialog {
+            if let Some(auth) = &account.auth {
+                auth.refresh(window, cx);
+            }
         }
     }
 
@@ -298,6 +306,7 @@ impl State {
     /// Leaving clears confirmations and selection, and invalidates pending NIC enumeration.
     pub(in crate::ui) fn leave(&mut self) {
         self.pending = None;
+        self.dialog = None;
         self.selected.clear();
         self.nic_epoch = self.nic_epoch.wrapping_add(1);
         self.refreshing = false;

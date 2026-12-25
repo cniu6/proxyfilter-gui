@@ -19,7 +19,7 @@
   "cleanup": "Cannot release the pending listener. Check the port before retrying.",
   "start": "Cannot start the listener. Check the address and whether the port is in use.",
   "engine_start": "The engine could not start. Check its requirements on the Proxy Engines page, or choose another engine.",
-  "stack_port": "The local Mixed port did not start; check that its port is free. The routing engine keeps running.",
+  "stack_port": "The local port did not start; check that its port is free. The routing engine keeps running.",
   "stack_guard": "The firewall rules stacked on this engine did not start, so the engine was stopped.",
   "strict_needs_admin": "Strict mode is on and the network stays blocked. Restart ProxyFilterGUI as administrator to route traffic or turn strict mode off.",
   "strict_failed": "Strict mode could not be changed. Traffic may stay blocked; strict-recovery.cmd in the data folder removes it.",

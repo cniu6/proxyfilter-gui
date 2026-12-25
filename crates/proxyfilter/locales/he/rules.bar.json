@@ -5,7 +5,7 @@
   "switch_engine": "החלפת מנוע",
   "manage_engines": "ניהול מאזינים…",
   "run_beside": "הפעלה במקביל",
-  "beside_port": "פורט Mixed מקומי {address}",
+  "beside_port": "פורט מקומי {address}",
   "engine_not_implemented": "מנוע זה אינו ממומש",
   "engine_reserved": "שמור (לא זמין)",
   "manage_profiles": "ניהול פרופילים וקבצים…",

@@ -57,6 +57,15 @@ impl UnifiedCore {
                 *state.system_port.write() = None;
                 return Ok(());
             }
+            // Applications send HTTP to a system proxy.
+            ensure!(
+                state
+                    .config
+                    .read()
+                    .listener_protocol(id.as_deref())
+                    .accepts_http(),
+                Problem::new(crate::i18n::engines::needs_http, "PF4015")
+            );
             let address = if let Some(ref id) = id {
                 state.ports.endpoint(id)
             } else {
@@ -326,6 +335,12 @@ impl Lifecycle {
             } else {
                 None
             };
+            let http = self
+                .config
+                .read()
+                .listener_protocol(selected.as_deref())
+                .accepts_http();
+            let next = next.filter(|_| http);
             let prior = selected
                 .as_ref()
                 .and_then(|id| {

@@ -139,6 +139,27 @@ pub(in crate::ui) fn render(
             .child(outbound_grid(draft, &nics, loaded, cx)),
     );
 
+    // Which client protocols the port accepts.
+    let trigger = control::picker("ports-editor-type")
+        .icon(super::kind::icon(draft.protocol))
+        .text_label(super::kind::label(draft.protocol));
+    form = form.child(
+        v_flex()
+            .gap_1()
+            .child(hint(tr::type_title(), cx))
+            .child(h_flex().child(super::kind::menu(
+                trigger,
+                draft.protocol,
+                cx,
+                |app, protocol, _, cx| {
+                    if let Some(draft) = &mut app.ports.draft {
+                        draft.protocol = protocol;
+                    }
+                    cx.notify();
+                },
+            ))),
+    );
+
     // Optional password; off by default.
     form = form.child(
         h_flex()
@@ -172,6 +193,21 @@ pub(in crate::ui) fn render(
     if let Some(auth) = &draft.auth {
         form = form.child(auth.render(cx));
     }
+    // Offered even while the switch is off: picking an account turns it on.
+    form = form.children(super::reuse::reuse_picker(
+        "ports-editor-reuse",
+        cfg,
+        Some(&draft.original.id),
+        cx,
+        |app, account, window, cx| {
+            if let Some(draft) = &mut app.ports.draft {
+                draft
+                    .auth
+                    .get_or_insert_with(|| AuthDraft::new(None, window, cx))
+                    .fill(&account, window, cx);
+            }
+        },
+    ));
 
     form = form.child(
         h_flex()

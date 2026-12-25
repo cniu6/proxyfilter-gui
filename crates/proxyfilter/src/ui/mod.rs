@@ -170,8 +170,13 @@ fn mode_label(mode: EngineMode) -> &'static str {
 
 /// The primary engine and what runs beside it, e.g. "TUN + Mixed".
 fn stack_label(cfg: &AppConfig) -> String {
+    // The stacked port is shown by its address, not as another name.
     std::iter::once(cfg.active_engine)
-        .chain(cfg.companions())
+        .chain(
+            cfg.companions()
+                .into_iter()
+                .filter(|mode| *mode != EngineMode::MixedInbound),
+        )
         .map(mode_label)
         .collect::<Vec<_>>()
         .join(" + ")

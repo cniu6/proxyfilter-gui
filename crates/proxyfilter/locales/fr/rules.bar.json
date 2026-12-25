@@ -5,7 +5,7 @@
   "switch_engine": "Changer de moteur",
   "manage_engines": "Gérer les écouteurs…",
   "run_beside": "Exécuter en plus",
-  "beside_port": "Port Mixed local {address}",
+  "beside_port": "Port local {address}",
   "engine_not_implemented": "Ce moteur n’est pas implémenté",
   "engine_reserved": "Réservé (indisponible)",
   "manage_profiles": "Gérer les profils et fichiers…",

@@ -19,7 +19,7 @@
   "cleanup": "Não foi possível liberar a escuta pendente. Verifique a porta antes de tentar de novo.",
   "start": "Não foi possível iniciar a escuta. Verifique o endereço e se a porta está em uso.",
   "engine_start": "Não foi possível iniciar o motor. Verifique os requisitos na página Motores ou escolha outro motor.",
-  "stack_port": "A porta Mixed local não iniciou; verifique se ela está livre. O mecanismo de roteamento continua rodando.",
+  "stack_port": "A porta local não iniciou; verifique se ela está livre. O mecanismo de roteamento continua rodando.",
   "stack_guard": "As regras de firewall sobrepostas a este mecanismo não iniciaram, então ele foi parado.",
   "strict_needs_admin": "O modo estrito está ativado e a rede continua bloqueada. Reabra o ProxyFilterGUI como administrador para rotear o tráfego ou desativar o modo estrito.",
   "strict_failed": "Não foi possível alterar o modo estrito. O tráfego pode continuar bloqueado; strict-recovery.cmd na pasta de dados libera.",
