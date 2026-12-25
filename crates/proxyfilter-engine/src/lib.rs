@@ -49,8 +49,9 @@ pub use nic::{
     try_list_system_interfaces,
 };
 pub use os_compat::{
-    assess_engine, driver_arch_dir, locate_runtime_binary, probe_host, EngineReadiness,
-    HostEnvironment, ReadinessLevel,
+    assess_engine, can_run_as_root, driver_arch_dir, install_script, locate_runtime_binary,
+    missing_dependencies, probe_host, run_install, terminal_command, Dependency, EngineReadiness,
+    HostEnvironment, InstallError, PackageManager, ReadinessLevel,
 };
 pub use platform::is_process_elevated;
 pub use process::{

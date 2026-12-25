@@ -140,5 +140,19 @@
   "tun_mtu_placeholder": "1500（576-65535）",
   "tun_invalid_name": "網路卡名稱不能為空或包含控制字元。",
   "tun_invalid_mtu": "MTU 必須為 576 至 65535 之間的整數。",
-  "tun_invalid_ipv6_mtu": "開啟 IPv6 接管時 MTU 不能小於 1280。"
+  "tun_invalid_ipv6_mtu": "開啟 IPv6 接管時 MTU 不能小於 1280。",
+  "deps_button": "安裝缺少的相依套件",
+  "deps_installing": "正在安裝相依套件，請稍候…",
+  "deps_title": "安裝缺少的相依套件",
+  "deps_run_root": "本軟體已經是 root 權限，確認後直接執行：\n{command}",
+  "deps_run_prompt": "確認後系統會彈出授權視窗，通過後執行：\n{command}",
+  "deps_run_manual": "這台系統沒有圖形授權工具。請複製下面的指令到終端機執行：\n{command}",
+  "deps_no_manager": "沒認出這台系統的套件管理器。請手動安裝：{names}，然後按「重新偵測」。",
+  "deps_authorize": "授權並安裝",
+  "deps_install": "安裝",
+  "deps_copy": "複製指令",
+  "deps_copied": "指令已複製",
+  "deps_ok": "相依套件已裝好，偵測結果已更新",
+  "deps_denied": "沒有通過系統授權，什麼都沒有安裝",
+  "deps_failed": "安裝失敗（結束代碼 {code}）。請複製指令到終端機執行，查看具體原因"
 }

@@ -140,5 +140,19 @@
   "tun_mtu_placeholder": "1500 (576-65535)",
   "tun_invalid_name": "Bağdaştırıcı adı boş olamaz ve denetim karakteri içeremez.",
   "tun_invalid_mtu": "MTU, 576 ile 65535 arasında bir tam sayı olmalıdır.",
-  "tun_invalid_ipv6_mtu": "IPv6 TUN için MTU en az 1280 olmalıdır."
+  "tun_invalid_ipv6_mtu": "IPv6 TUN için MTU en az 1280 olmalıdır.",
+  "deps_button": "Eksik araçları kur",
+  "deps_installing": "Kuruluyor, lütfen bekleyin…",
+  "deps_title": "Eksik araçları kur",
+  "deps_run_root": "ProxyFilter zaten root olarak çalışıyor ve şunu yürütecek:\n{command}",
+  "deps_run_prompt": "Onayladığınızda sistem yetki isteyecek, ardından şunu yürütecek:\n{command}",
+  "deps_run_manual": "Bu sistemde grafik yetkilendirme aracı yok. Komutu kopyalayıp terminalde çalıştırın:\n{command}",
+  "deps_no_manager": "Paket yöneticisi tanınamadı. Şunları kendiniz kurun: {names}. Sonra yeniden denetleyin.",
+  "deps_authorize": "Yetkilendir ve kur",
+  "deps_install": "Kur",
+  "deps_copy": "Komutu kopyala",
+  "deps_copied": "Komut kopyalandı",
+  "deps_ok": "Kuruldu. Denetimler yeniden çalıştırıldı",
+  "deps_denied": "Yetki verilmediği için hiçbir şey kurulmadı",
+  "deps_failed": "Kurulum başarısız oldu (çıkış kodu {code}). Nedenini görmek için komutu terminalde çalıştırın"
 }

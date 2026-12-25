@@ -742,6 +742,38 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
+    /// Install the Linux tools the engines are missing, then detect again.
+    pub(in crate::ui) fn install_dependencies(&mut self, script: String, cx: &mut Context<Self>) {
+        if self.deps_installing {
+            return;
+        }
+        self.deps_installing = true;
+        self.message(eng_tr::deps_installing());
+        let elevated = self.host_env.is_elevated;
+        let task = cx
+            .background_executor()
+            .spawn(async move { proxyfilter_engine::run_install(&script, elevated) });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update(cx, |app, cx| {
+                use proxyfilter_engine::InstallError;
+                app.deps_installing = false;
+                app.host_env = probe_host(Some(&app.core.data_dir));
+                app.elevated = app.host_env.is_elevated;
+                match result {
+                    Ok(()) => app.success(eng_tr::deps_ok()),
+                    Err(InstallError::Denied) => app.message(eng_tr::deps_denied()),
+                    Err(InstallError::Failed(code)) => app.error(eng_tr::deps_failed(
+                        code.map_or_else(|| "-".to_owned(), |code| code.to_string()),
+                    )),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Executed once on startup when launched via verified UAC elevation handoff.
     pub(in crate::ui) fn run_post_elevation_target(
         &mut self,

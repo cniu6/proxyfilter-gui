@@ -464,6 +464,54 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 cx,
             ))
         }
+        Some(Confirm::InstallDependencies(request)) => {
+            let (command, run) = (request.command(), request.script_to_run());
+            let mut actions = h_flex().justify_end().gap_2().flex_wrap().child(
+                Button::new("install-deps-cancel")
+                    .text_label(common::cancel())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm = None;
+                        cx.notify();
+                    })),
+            );
+            if let Some(command) = command {
+                actions = actions.child(
+                    Button::new("install-deps-copy")
+                        .icon(IconName::Copy)
+                        .text_label(eng_tr::deps_copy())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                            this.message(eng_tr::deps_copied());
+                            cx.notify();
+                        })),
+                );
+            }
+            if let Some(script) = run {
+                actions = actions.child(
+                    Button::new("install-deps-run")
+                        .primary()
+                        .text_label(if request.elevated {
+                            eng_tr::deps_install()
+                        } else {
+                            eng_tr::deps_authorize()
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.confirm = None;
+                            this.install_dependencies(script.clone(), cx);
+                        })),
+                );
+            }
+            Some(modal_frame(
+                app,
+                "confirm-install-deps-modal",
+                Tone::Warning,
+                eng_tr::deps_title(),
+                crate::ui::views::engines::dialog_text(request),
+                actions,
+                dismiss_backdrop(cx),
+                cx,
+            ))
+        }
         Some(Confirm::Elevate(modal)) => Some(elevation_modal(app, modal, cx)),
         None => None,
     }

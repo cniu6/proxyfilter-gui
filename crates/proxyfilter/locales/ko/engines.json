@@ -140,5 +140,19 @@
   "tun_mtu_placeholder": "1500 (576-65535)",
   "tun_invalid_name": "어댑터 이름은 비워 둘 수 없으며 제어 문자를 포함할 수 없습니다.",
   "tun_invalid_mtu": "MTU는 576~65535 사이의 정수여야 합니다.",
-  "tun_invalid_ipv6_mtu": "IPv6 TUN에는 1280 이상의 MTU가 필요합니다."
+  "tun_invalid_ipv6_mtu": "IPv6 TUN에는 1280 이상의 MTU가 필요합니다.",
+  "deps_button": "누락된 도구 설치",
+  "deps_installing": "설치 중입니다. 잠시만 기다려 주세요…",
+  "deps_title": "누락된 도구 설치",
+  "deps_run_root": "ProxyFilter가 이미 root로 실행 중이며 다음을 실행합니다:\n{command}",
+  "deps_run_prompt": "확인하면 시스템이 권한 승인을 요청한 뒤 다음을 실행합니다:\n{command}",
+  "deps_run_manual": "이 시스템에는 그래픽 권한 승인 도구가 없습니다. 명령을 복사해 터미널에서 실행하세요:\n{command}",
+  "deps_no_manager": "패키지 관리자를 인식하지 못했습니다. 직접 설치하세요: {names}. 그런 다음 다시 확인하세요.",
+  "deps_authorize": "승인 후 설치",
+  "deps_install": "설치",
+  "deps_copy": "명령 복사",
+  "deps_copied": "명령을 복사했습니다",
+  "deps_ok": "설치했습니다. 검사를 다시 실행했습니다",
+  "deps_denied": "권한이 승인되지 않아 아무것도 설치하지 않았습니다",
+  "deps_failed": "설치에 실패했습니다(종료 코드 {code}). 터미널에서 명령을 실행해 원인을 확인하세요"
 }

@@ -140,5 +140,19 @@
   "tun_mtu_placeholder": "1500 (576-65535)",
   "tun_invalid_name": "Adapter name cannot be empty or contain control characters.",
   "tun_invalid_mtu": "MTU must be an integer between 576 and 65535.",
-  "tun_invalid_ipv6_mtu": "IPv6 TUN requires an MTU of at least 1280."
+  "tun_invalid_ipv6_mtu": "IPv6 TUN requires an MTU of at least 1280.",
+  "deps_button": "Install missing tools",
+  "deps_installing": "Installing, please wait...",
+  "deps_title": "Install missing tools",
+  "deps_run_root": "ProxyFilter already runs as root and will run:\n{command}",
+  "deps_run_prompt": "Your system will ask you to authorize, then run:\n{command}",
+  "deps_run_manual": "This system has no graphical authorization tool. Copy this command and run it in a terminal:\n{command}",
+  "deps_no_manager": "The package manager was not recognized. Install these yourself: {names}. Then check again.",
+  "deps_authorize": "Authorize and install",
+  "deps_install": "Install",
+  "deps_copy": "Copy command",
+  "deps_copied": "Command copied",
+  "deps_ok": "Installed. The checks have been run again",
+  "deps_denied": "Authorization was not given, so nothing was installed",
+  "deps_failed": "Installation failed (exit code {code}). Copy the command and run it in a terminal to see why"
 }

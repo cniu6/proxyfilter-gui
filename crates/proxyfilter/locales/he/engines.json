@@ -140,5 +140,19 @@
   "tun_mtu_placeholder": "1500 (576-65535)",
   "tun_invalid_name": "שם המתאם אינו יכול להיות ריק או להכיל תווי בקרה.",
   "tun_invalid_mtu": "ה-MTU חייב להיות מספר שלם בין 576 ל-65535.",
-  "tun_invalid_ipv6_mtu": "TUN עם IPv6 דורש MTU של 1280 לפחות."
+  "tun_invalid_ipv6_mtu": "TUN עם IPv6 דורש MTU של 1280 לפחות.",
+  "deps_button": "התקנת הכלים החסרים",
+  "deps_installing": "מתקין, נא להמתין…",
+  "deps_title": "התקנת הכלים החסרים",
+  "deps_run_root": "ProxyFilter כבר פועל כ-root ויריץ:\n{command}",
+  "deps_run_prompt": "לאחר האישור המערכת תבקש הרשאה ואז תריץ:\n{command}",
+  "deps_run_manual": "במערכת זו אין כלי הרשאה גרפי. יש להעתיק את הפקודה ולהריץ אותה במסוף:\n{command}",
+  "deps_no_manager": "מנהל החבילות לא זוהה. יש להתקין ידנית: {names}. לאחר מכן לבדוק שוב.",
+  "deps_authorize": "אישור והתקנה",
+  "deps_install": "התקנה",
+  "deps_copy": "העתקת הפקודה",
+  "deps_copied": "הפקודה הועתקה",
+  "deps_ok": "ההתקנה הושלמה. הבדיקות הורצו מחדש",
+  "deps_denied": "ההרשאה לא ניתנה ולא הותקן דבר",
+  "deps_failed": "ההתקנה נכשלה (קוד יציאה {code}). יש להריץ את הפקודה במסוף כדי לראות את הסיבה"
 }

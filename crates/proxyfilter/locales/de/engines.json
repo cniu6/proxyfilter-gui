@@ -140,5 +140,19 @@
   "tun_mtu_placeholder": "1500 (576-65535)",
   "tun_invalid_name": "Der Adaptername darf nicht leer sein und keine Steuerzeichen enthalten.",
   "tun_invalid_mtu": "Die MTU muss eine ganze Zahl zwischen 576 und 65535 sein.",
-  "tun_invalid_ipv6_mtu": "IPv6 über TUN erfordert eine MTU von mindestens 1280."
+  "tun_invalid_ipv6_mtu": "IPv6 über TUN erfordert eine MTU von mindestens 1280.",
+  "deps_button": "Fehlende Werkzeuge installieren",
+  "deps_installing": "Installation läuft, bitte warten…",
+  "deps_title": "Fehlende Werkzeuge installieren",
+  "deps_run_root": "ProxyFilter läuft bereits als root und führt aus:\n{command}",
+  "deps_run_prompt": "Nach der Bestätigung bittet das System um Autorisierung und führt dann aus:\n{command}",
+  "deps_run_manual": "Dieses System hat kein grafisches Autorisierungswerkzeug. Kopieren Sie den Befehl und führen Sie ihn im Terminal aus:\n{command}",
+  "deps_no_manager": "Der Paketmanager wurde nicht erkannt. Installieren Sie selbst: {names}. Danach erneut prüfen.",
+  "deps_authorize": "Autorisieren und installieren",
+  "deps_install": "Installieren",
+  "deps_copy": "Befehl kopieren",
+  "deps_copied": "Befehl kopiert",
+  "deps_ok": "Installiert. Die Prüfungen wurden erneut ausgeführt",
+  "deps_denied": "Keine Autorisierung erteilt, es wurde nichts installiert",
+  "deps_failed": "Installation fehlgeschlagen (Exit-Code {code}). Führen Sie den Befehl im Terminal aus, um die Ursache zu sehen"
 }

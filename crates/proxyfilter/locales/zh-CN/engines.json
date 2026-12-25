@@ -140,5 +140,19 @@
   "tun_mtu_placeholder": "1500（576-65535）",
   "tun_invalid_name": "网卡名称不能为空或包含控制字符。",
   "tun_invalid_mtu": "MTU 必须为 576 至 65535 之间的整数。",
-  "tun_invalid_ipv6_mtu": "开启 IPv6 接管时 MTU 不能小于 1280。"
+  "tun_invalid_ipv6_mtu": "开启 IPv6 接管时 MTU 不能小于 1280。",
+  "deps_button": "安装缺少的依赖",
+  "deps_installing": "正在安装依赖，请稍候…",
+  "deps_title": "安装缺少的依赖",
+  "deps_run_root": "本软件已经是 root 权限，确认后直接运行：\n{command}",
+  "deps_run_prompt": "确认后系统会弹出授权框，通过后运行：\n{command}",
+  "deps_run_manual": "这台系统没有图形授权工具。请复制下面的命令到终端里运行：\n{command}",
+  "deps_no_manager": "没认出这台系统的包管理器。请手动安装：{names}，然后点“重新检测”。",
+  "deps_authorize": "授权并安装",
+  "deps_install": "安装",
+  "deps_copy": "复制命令",
+  "deps_copied": "命令已复制",
+  "deps_ok": "依赖已装好，检测结果已更新",
+  "deps_denied": "没有通过系统授权，什么都没有安装",
+  "deps_failed": "安装失败（退出码 {code}）。请复制命令到终端里运行，查看具体原因"
 }

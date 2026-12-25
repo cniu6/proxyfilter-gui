@@ -140,5 +140,19 @@
   "tun_mtu_placeholder": "1500 (576-65535)",
   "tun_invalid_name": "Le nom de la carte ne peut pas être vide ni contenir de caractères de contrôle.",
   "tun_invalid_mtu": "La MTU doit être un entier entre 576 et 65535.",
-  "tun_invalid_ipv6_mtu": "TUN en IPv6 exige une MTU d’au moins 1280."
+  "tun_invalid_ipv6_mtu": "TUN en IPv6 exige une MTU d’au moins 1280.",
+  "deps_button": "Installer les outils manquants",
+  "deps_installing": "Installation en cours, patientez…",
+  "deps_title": "Installer les outils manquants",
+  "deps_run_root": "ProxyFilter tourne déjà en root et va exécuter :\n{command}",
+  "deps_run_prompt": "Après confirmation, le système demandera une autorisation puis exécutera :\n{command}",
+  "deps_run_manual": "Ce système n’a pas d’outil d’autorisation graphique. Copiez la commande et exécutez-la dans un terminal :\n{command}",
+  "deps_no_manager": "Gestionnaire de paquets non reconnu. Installez vous-même : {names}. Puis relancez la vérification.",
+  "deps_authorize": "Autoriser et installer",
+  "deps_install": "Installer",
+  "deps_copy": "Copier la commande",
+  "deps_copied": "Commande copiée",
+  "deps_ok": "Installé. Les vérifications ont été relancées",
+  "deps_denied": "Autorisation non accordée : rien n’a été installé",
+  "deps_failed": "Échec de l’installation (code de sortie {code}). Exécutez la commande dans un terminal pour voir la cause"
 }
