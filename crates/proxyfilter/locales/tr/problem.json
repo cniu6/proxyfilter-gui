@@ -34,6 +34,7 @@
   "loopback_only": "Yalnızca geri döngü adreslerine ve 1 ile 65535 arasındaki portlara izin verilir.",
   "incompatible_profile": "Bu profil sürümü uygulanamaz veya üzerine yazılamaz.",
   "invalid_tun": "TUN adını ve MTU'yu denetleyin. MTU en az 576 olmalıdır.",
+  "invalid_latency_url": "Test adresi kullanıcı adı ve parola içermeyen bir http:// veya https:// adresi olmalıdır",
   "loop_threshold": "Döngü algılama penceresini 1-86400 saniye, sınırı sıfırdan büyük ayarlayın.",
   "datagram_timeout": "UDP oturum zaman aşımını 1-86400 saniye ayarlayın.",
   "flow_limit": "Eşzamanlı bağlantı sınırını 256-65536 ayarlayın.",

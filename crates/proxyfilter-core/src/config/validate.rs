@@ -79,6 +79,12 @@ impl AppConfig {
             self.schema_version >= 5 || (!self.tun_ipv6 && self.proxy_ports.is_empty()),
             Issue::IncompatibleProfile
         );
+        ensure!(
+            self.latency_test_url
+                .as_deref()
+                .is_none_or(|url| url.is_empty() || crate::LatencyTarget::parse(url).is_some()),
+            Issue::InvalidLatencyUrl
+        );
         let listener = self.listener()?;
         self.validate_ports(listener)?;
         if let Some(auth) = &self.mixed_auth {

@@ -1,6 +1,7 @@
-//! On-demand TCP reachability only. Never send credentials or payload. A node probe
-//! sends no proxy handshake; a chain probe (see `chain`) only asks its front hops to
-//! open tunnels up to the exit node's TCP port.
+//! Node and chain timing. With a test address (the default), a probe runs the
+//! proxy handshake with the node's own credentials and times a `HEAD` request to
+//! that address through it. With the address cleared, only TCP reachability is
+//! checked: no handshake, credentials or payload (see `chain` for chains).
 
 mod chain;
 
@@ -8,13 +9,17 @@ use super::{lifecycle::listener, notices, policy::LiveRules, CommandState, Sessi
 use crate::{i18n::runtime as tr, problem::Problem};
 use anyhow::{ensure, Context, Result};
 use parking_lot::{Mutex, RwLock};
-use proxyfilter_core::{AppConfig, ProxyProtocol, UpstreamRoute};
-use proxyfilter_engine::{nic::bind_tcp_interface, LoopGuard};
+use proxyfilter_core::{
+    AppConfig, LatencyTarget, ProxyNode, ProxyProtocol, ShadowsocksCipher, UpstreamRoute,
+};
+use proxyfilter_engine::chain::{check_route, tunnel};
+use proxyfilter_engine::upstream::UpstreamStream;
+use proxyfilter_engine::{latency::request_delay, nic::bind_tcp_interface, LoopGuard};
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::net::{lookup_host, TcpSocket, ToSocketAddrs};
+use tokio::net::{lookup_host, TcpSocket, TcpStream, ToSocketAddrs};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::timeout;
@@ -24,6 +29,9 @@ const MAX_PROBES: usize = 8;
 /// id list cannot grow the queue without limit. Eight are in flight at most.
 const MAX_QUEUED: usize = 1024;
 const TIMEOUT: Duration = Duration::from_secs(3);
+/// Proxy handshake, TLS and two requests to the test address, after the
+/// node's port has answered.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Identity of a probe observation. A result is only published if the node's
 /// endpoint and the listener it was checked against have not changed since the
@@ -36,6 +44,10 @@ struct Endpoint {
     protocol: ProxyProtocol,
     bind_nic_id: Option<String>,
     local: SocketAddr,
+    username: Option<String>,
+    password: Option<String>,
+    cipher: Option<ShadowsocksCipher>,
+    tls_skip_verify: bool,
 }
 
 /// What a scheduled probe measures. A chain's observation is keyed by its hop
@@ -43,11 +55,16 @@ struct Endpoint {
 /// scheduled, from the policy new connections use at that moment.
 #[derive(Clone)]
 enum Target {
-    Node(Endpoint),
+    Node {
+        endpoint: Endpoint,
+        node: Box<ProxyNode>,
+        url: Option<LatencyTarget>,
+    },
     Chain {
         signature: Vec<chain::HopSpec>,
         local: SocketAddr,
         route: Option<UpstreamRoute>,
+        url: Option<LatencyTarget>,
     },
 }
 
@@ -56,19 +73,32 @@ impl Target {
     /// is not compared: it follows group health, not the user's edits.
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Node(a), Self::Node(b)) => a == b,
+            (
+                Self::Node {
+                    endpoint: a,
+                    url: ua,
+                    ..
+                },
+                Self::Node {
+                    endpoint: b,
+                    url: ub,
+                    ..
+                },
+            ) => a == b && ua == ub,
             (
                 Self::Chain {
                     signature: a,
                     local: la,
+                    url: ua,
                     ..
                 },
                 Self::Chain {
                     signature: b,
                     local: lb,
+                    url: ub,
                     ..
                 },
-            ) => a == b && la == lb,
+            ) => a == b && la == lb && ua == ub,
             _ => false,
         }
     }
@@ -103,6 +133,9 @@ impl Default for Probes {
 pub(super) enum Observation {
     Reachable(u32, std::net::IpAddr),
     ChainReachable(u32),
+    /// Round trip to the test address through a node.
+    Delay(u32, std::net::IpAddr),
+    ChainDelay(u32),
     Failed(Problem),
 }
 
@@ -111,6 +144,7 @@ impl std::fmt::Display for Observation {
         match self {
             Self::Reachable(ms, _) => f.write_str(&tr::reachable(ms)),
             Self::ChainReachable(ms) => f.write_str(&tr::chain_reachable(ms)),
+            Self::Delay(ms, _) | Self::ChainDelay(ms) => f.write_str(&tr::delay(ms)),
             Self::Failed(problem) => std::fmt::Display::fmt(problem, f),
         }
     }
@@ -150,21 +184,29 @@ impl UnifiedCore {
     }
 }
 
-/// Resolve an id to the endpoint snapshot stored with a scheduled probe.
+/// Resolve a node id to the snapshot stored with a scheduled probe.
 /// Unknown ids and unavailable listeners are rejected before any task starts.
-fn endpoint_for(id: &str, cfg: &AppConfig) -> Result<Endpoint> {
+fn node_target(id: &str, cfg: &AppConfig) -> Result<Target> {
     let node = cfg
         .proxies
         .iter()
         .find(|p| p.id == id)
         .context(Problem::new(tr::no_node, "PF1201"))?;
-    let local = listener(cfg)?;
-    Ok(Endpoint {
+    let endpoint = Endpoint {
         host: node.host.clone(),
         port: node.port,
         protocol: node.protocol,
         bind_nic_id: node.bind_nic_id.clone(),
-        local,
+        local: listener(cfg)?,
+        username: node.username.clone(),
+        password: node.password.clone(),
+        cipher: node.cipher,
+        tls_skip_verify: node.tls_skip_verify,
+    };
+    Ok(Target::Node {
+        endpoint,
+        node: Box::new(node.clone()),
+        url: cfg.latency_target(),
     })
 }
 
@@ -175,8 +217,9 @@ fn target_for(id: &str, cfg: &AppConfig, policy: &LiveRules) -> Result<Target> {
             signature: chain::signature(&chain.hops, cfg),
             local: listener(cfg)?,
             route: policy.0.load().rules.snapshot().lookup_route(id),
+            url: cfg.latency_target(),
         }),
-        None => endpoint_for(id, cfg).map(Target::Node),
+        None => node_target(id, cfg),
     }
 }
 
@@ -187,8 +230,9 @@ fn still_current(id: &str, cfg: &AppConfig, target: &Target) -> bool {
             signature: chain::signature(&chain.hops, cfg),
             local,
             route: None,
+            url: cfg.latency_target(),
         }),
-        None => endpoint_for(id, cfg).map(Target::Node),
+        None => node_target(id, cfg),
     };
     current.is_ok_and(|current| current.same(target))
 }
@@ -267,21 +311,28 @@ async fn probe_task(
         }
     };
     let (healthy, elapsed, message) = match &target {
-        Target::Node(endpoint) => {
-            measure(
-                (
-                    proxyfilter_core::bare_ip_host(&endpoint.host),
-                    endpoint.port,
-                ),
-                endpoint.bind_nic_id.as_deref(),
-                endpoint.local,
-                &ctx.guard,
-            )
-            .await
-        }
-        Target::Chain { local, route, .. } => {
-            chain::measure_chain(route.clone(), *local, &ctx.guard).await
-        }
+        Target::Node {
+            endpoint,
+            node,
+            url,
+        } => match url {
+            Some(url) => measure_delay(node, endpoint.local, &ctx.guard, url).await,
+            None => {
+                measure(
+                    (
+                        proxyfilter_core::bare_ip_host(&endpoint.host),
+                        endpoint.port,
+                    ),
+                    endpoint.bind_nic_id.as_deref(),
+                    endpoint.local,
+                    &ctx.guard,
+                )
+                .await
+            }
+        },
+        Target::Chain {
+            local, route, url, ..
+        } => chain::measure_chain(route.clone(), *local, &ctx.guard, url.as_ref()).await,
     };
     let _permit = permit;
     let task_id = tokio::task::id();
@@ -304,9 +355,9 @@ async fn probe_task(
         // Release the map while compiling, with the session still serializing writers.
         drop(states);
         match target {
-            Target::Node(_) => {
+            Target::Node { .. } => {
                 if let Some(current) = cfg.proxies.iter_mut().find(|p| p.id == id) {
-                    if let Observation::Reachable(_, ip) = message {
+                    if let Observation::Reachable(_, ip) | Observation::Delay(_, ip) = message {
                         ctx.guard.record_server(current, ip);
                     }
                     current.healthy = healthy;
@@ -336,6 +387,9 @@ impl Probes {
     pub(super) fn restore_observations(old: &AppConfig, cfg: &mut AppConfig) -> HashSet<String> {
         let previous: HashMap<_, _> = old.proxies.iter().map(|p| (&p.id, p)).collect();
         let mut keep = HashSet::new();
+        // Numbers taken against another test address are not comparable.
+        let same_probe = old.mixed_listen_addr == cfg.mixed_listen_addr
+            && old.latency_target() == cfg.latency_target();
         for node in &mut cfg.proxies {
             // Never accept user-provided health or a result from an earlier endpoint.
             node.latency_ms = None;
@@ -345,7 +399,11 @@ impl Probes {
                     && prev.port == node.port
                     && prev.protocol == node.protocol
                     && prev.bind_nic_id == node.bind_nic_id
-                    && old.mixed_listen_addr == cfg.mixed_listen_addr
+                    && prev.username == node.username
+                    && prev.password == node.password
+                    && prev.cipher == node.cipher
+                    && prev.tls_skip_verify == node.tls_skip_verify
+                    && same_probe
                 {
                     node.latency_ms = prev.latency_ms;
                     node.healthy = prev.healthy;
@@ -501,11 +559,13 @@ impl UnifiedCore {
         self.loop_guard.server_ips(id)
     }
 
-    /// The server IP actually reached by the last successful TCP probe, never an exit IP.
+    /// The server IP actually reached by the last successful probe, never an exit IP.
     #[cfg(test)]
     pub fn node_server_ip(&self, id: &str) -> Option<std::net::IpAddr> {
         match self.lifecycle.probes.states.read().get(id)? {
-            Status::Finished(Observation::Reachable(_, ip)) => Some(*ip),
+            Status::Finished(Observation::Reachable(_, ip) | Observation::Delay(_, ip)) => {
+                Some(*ip)
+            }
             _ => None,
         }
     }
@@ -521,7 +581,7 @@ impl UnifiedCore {
             .any(|s| matches!(s, Status::Queued(_) | Status::Running(_)))
     }
 
-    /// A TCP connect result does not verify a proxy protocol or UDP capability.
+    /// Neither a timed request nor a TCP connect verifies UDP support.
     pub fn probe_status(&self, id: &str) -> Option<String> {
         Some(match self.lifecycle.probes.states.read().get(id)? {
             Status::Queued(_) | Status::Running(_) => tr::probing().to_owned(),
@@ -546,12 +606,91 @@ fn republish(policy: &LiveRules, cfg: parking_lot::RwLockWriteGuard<'_, AppConfi
         .hot_reload_with_chains(tables, default, default_policy);
 }
 
+fn millis(start: Instant) -> u32 {
+    start.elapsed().as_millis().min(u32::MAX as u128) as u32
+}
+
 pub(super) async fn measure(
     targets: impl ToSocketAddrs,
     bind_nic_id: Option<&str>,
     local: SocketAddr,
     guard: &LoopGuard,
 ) -> (bool, Option<u32>, Observation) {
+    let start = Instant::now();
+    let (attempted, result) = connect(targets, bind_nic_id, local, guard).await;
+    let elapsed = millis(start);
+    let (ok, message) = match result {
+        Ok((_, ip)) => (true, Observation::Reachable(elapsed, ip)),
+        Err(reason) => (false, Observation::Failed(reason)),
+    };
+    // An unavailable NIC or unresolved address cannot authorize a direct fallback.
+    (ok, attempted.then_some(elapsed), message)
+}
+
+/// Time the test address through one node.
+async fn measure_delay(
+    node: &ProxyNode,
+    local: SocketAddr,
+    guard: &LoopGuard,
+    url: &LatencyTarget,
+) -> (bool, Option<u32>, Observation) {
+    if check_route(&UpstreamRoute::direct(node.clone())).is_err() {
+        let problem = Problem::new(tr::node_incomplete, "PF1213");
+        return (false, None, Observation::Failed(problem));
+    }
+    let start = Instant::now();
+    let host = proxyfilter_core::bare_ip_host(&node.host);
+    let (attempted, connected) =
+        connect((host, node.port), node.bind_nic_id.as_deref(), local, guard).await;
+    let (stream, ip) = match connected {
+        Ok(connected) => connected,
+        Err(reason) => {
+            let elapsed = attempted.then_some(millis(start));
+            return (false, elapsed, Observation::Failed(reason));
+        }
+    };
+    let result = match UpstreamStream::new(stream) {
+        Ok(stream) => through(stream, node, url).await,
+        Err(_) => Err(Problem::new(tr::socket, "PF1206")),
+    };
+    match result {
+        Ok(ms) => (true, Some(ms), Observation::Delay(ms, ip)),
+        // The node's port answered; only the request through it failed. Leave
+        // it unmeasured, so a mistyped or unreachable test address can never
+        // make a group with direct fallback leave the proxy.
+        Err(reason) => (false, None, Observation::Failed(reason)),
+    }
+}
+
+/// Ask `exit`, already connected on `stream`, for a tunnel to the test address
+/// and time a request through it.
+async fn through(
+    stream: UpstreamStream,
+    exit: &ProxyNode,
+    url: &LatencyTarget,
+) -> Result<u32, Problem> {
+    let attempt = async {
+        let stream = tunnel(stream, exit, &url.host, url.port)
+            .await
+            .map_err(|_| Problem::new(tr::proxy_refused, "PF1214"))?;
+        let delay = request_delay(stream, url)
+            .await
+            .map_err(|_| Problem::new(tr::site_failed, "PF1215"))?;
+        Ok(delay.as_millis().min(u32::MAX as u128) as u32)
+    };
+    timeout(REQUEST_TIMEOUT, attempt)
+        .await
+        .map_err(|_| Problem::new(tr::delay_timeout, "PF1216"))?
+}
+
+/// Open a protected TCP connection to the first address that answers. The flag
+/// says whether a connect was actually attempted.
+async fn connect(
+    targets: impl ToSocketAddrs,
+    bind_nic_id: Option<&str>,
+    local: SocketAddr,
+    guard: &LoopGuard,
+) -> (bool, Result<(TcpStream, std::net::IpAddr), Problem>) {
     let start = Instant::now();
     let mut attempted = false;
     let result = timeout(TIMEOUT, async {
@@ -612,7 +751,7 @@ pub(super) async fn measure(
                 .min(remaining);
             attempted = true;
             match timeout(per_target, socket.connect(target)).await {
-                Ok(Ok(_)) => return Ok(target.ip()),
+                Ok(Ok(stream)) => return Ok((stream, target.ip())),
                 Ok(Err(_)) => last_err = Problem::new(tr::refused, "PF1208"),
                 Err(_) => last_err = Problem::new(tr::timeout, "PF1209"),
             }
@@ -620,15 +759,6 @@ pub(super) async fn measure(
         Err(last_err)
     })
     .await;
-    let elapsed = start.elapsed().as_millis().min(u32::MAX as u128) as u32;
-    let (ok, message) = match result {
-        Ok(Ok(ip)) => (true, Observation::Reachable(elapsed, ip)),
-        Ok(Err(reason)) => (false, Observation::Failed(reason)),
-        Err(_) => (
-            false,
-            Observation::Failed(Problem::new(tr::timeout, "PF1209")),
-        ),
-    };
-    // An unavailable NIC or unresolved address cannot authorize a direct fallback.
-    (ok, attempted.then_some(elapsed), message)
+    let result = result.unwrap_or_else(|_| Err(Problem::new(tr::timeout, "PF1209")));
+    (attempted, result)
 }

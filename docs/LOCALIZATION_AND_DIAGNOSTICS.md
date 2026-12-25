@@ -67,7 +67,7 @@
 
 - 规则试算保存[结构化的 `Preview`](../crates/proxyfilter/src/ui/views/rules/decision.rs)（协议、进程、目标、端口、规则来源、动作），每次绘制时按当前语言渲染。
 - 连接记录、日志、节点探测、诊断横幅、监听提示都保留枚举或事件码，在读取时转成文字。
-- 节点探测结果保存为 `Observation::{Reachable, Failed}`，失败是稳定事件码而不是英文/中文句子。
+- 节点探测结果保存为 `Observation::{Reachable, ChainReachable, Delay, ChainDelay, Failed}`，失败是稳定事件码而不是英文/中文句子。
 
 ## 错误如何到达用户
 
