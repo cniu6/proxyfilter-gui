@@ -1,11 +1,12 @@
 //! Shared target validation and client-side protocol negotiation.
 //!
 //! One port serves HTTP (plain and CONNECT), SOCKS4, SOCKS4a and SOCKS5, told
-//! apart by the first byte, which is what a "mixed" port serves elsewhere.
+//! apart by the first byte, which is what a "mixed" port serves elsewhere. A
+//! port can also be limited to one of the two families.
 
 use super::{http, socks};
-use anyhow::{ensure, Result};
-use proxyfilter_core::PortAuth;
+use anyhow::{bail, ensure, Result};
+use proxyfilter_core::{PortAuth, PortProtocol};
 use std::net::{IpAddr, SocketAddr};
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -70,12 +71,23 @@ pub(super) fn same_secret(given: &[u8], expected: &[u8]) -> bool {
 pub(super) async fn negotiate(
     stream: &mut BufReader<TcpStream>,
     auth: Option<&PortAuth>,
+    accepts: PortProtocol,
 ) -> Result<Request> {
     let mut first = [0];
     ensure!(
         stream.get_ref().peek(&mut first).await? == 1,
         "empty request"
     );
+    let socks = matches!(first[0], 4 | 5);
+    let allowed = if socks {
+        accepts.accepts_socks()
+    } else {
+        accepts.accepts_http()
+    };
+    if !allowed {
+        refuse(stream.get_mut(), first[0]).await?;
+        bail!("this port does not accept that protocol");
+    }
     match first[0] {
         5 => return socks::request(stream.get_mut(), auth).await,
         4 => return socks::request_v4(stream.get_mut(), auth).await,
@@ -93,6 +105,23 @@ pub(super) async fn negotiate(
         stream.write_all(answer).await?;
     }
     result
+}
+
+/// Say no in the client's own protocol, after taking in what it has sent so
+/// that closing does not reset the connection before the answer arrives.
+async fn refuse(stream: &mut TcpStream, first: u8) -> Result<()> {
+    let mut sent = [0; 512];
+    let _ = stream.try_read(&mut sent);
+    match first {
+        5 => stream.write_all(&[5, 0xff]).await?,
+        4 => socks::reply_v4(stream, false).await?,
+        _ => {
+            stream
+                .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                .await?
+        }
+    }
+    Ok(())
 }
 
 pub(super) enum Reply {

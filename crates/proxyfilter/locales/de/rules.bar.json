@@ -5,7 +5,7 @@
   "switch_engine": "Engine wechseln",
   "manage_engines": "Listener verwalten …",
   "run_beside": "Zusätzlich ausführen",
-  "beside_port": "Lokaler Mixed-Port {address}",
+  "beside_port": "Lokaler Port {address}",
   "engine_not_implemented": "Diese Engine ist nicht implementiert",
   "engine_reserved": "Reserviert (nicht verfügbar)",
   "manage_profiles": "Profile und Dateien verwalten …",

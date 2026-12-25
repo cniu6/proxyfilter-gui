@@ -5,7 +5,7 @@
   "switch_engine": "Змінити рушій",
   "manage_engines": "Керування рушіями…",
   "run_beside": "Запускати разом",
-  "beside_port": "Локальний порт Mixed {address}",
+  "beside_port": "Локальний порт {address}",
   "engine_not_implemented": "Цей рушій не реалізовано",
   "engine_reserved": "Резерв (недоступно)",
   "manage_profiles": "Профілі та файли…",

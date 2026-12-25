@@ -5,7 +5,7 @@
   "switch_engine": "エンジンを切り替え",
   "manage_engines": "リスナーを管理…",
   "run_beside": "同時に使う",
-  "beside_port": "ローカル Mixed ポート {address}",
+  "beside_port": "ローカルポート {address}",
   "engine_not_implemented": "このエンジンは未実装です",
   "engine_reserved": "予約済み（利用不可）",
   "manage_profiles": "プロファイル＆ファイル管理…",

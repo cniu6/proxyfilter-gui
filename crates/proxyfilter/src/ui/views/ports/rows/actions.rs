@@ -59,6 +59,20 @@ pub(super) fn actions(
                         open_editor(this, Some(&edit_id), window, cx)
                     })),
             )
+            .child(super::super::kind::row_button(
+                ("port-type", index),
+                Some(port.id.clone()),
+                port.protocol,
+                &a11y_name,
+                cx,
+            ))
+            .child(super::lock_button(
+                ("port-account", index),
+                Some(port.id.clone()),
+                port.auth.is_some(),
+                &a11y_name,
+                cx,
+            ))
             .child(
                 Button::new(("port-copy", index))
                     .disabled(total >= MAX_PROXY_PORTS)

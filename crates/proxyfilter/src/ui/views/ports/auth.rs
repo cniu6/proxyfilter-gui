@@ -1,5 +1,5 @@
-//! The optional user name and password of a Mixed port, used by the port
-//! editor and the main port card.
+//! The optional user name and password of a port, used by the port editor
+//! and the account dialog.
 use crate::i18n::ports as tr;
 use crate::ui::components::hint;
 use crate::ui::fields::Field;
@@ -20,6 +20,12 @@ impl AuthDraft {
             user: Field::new(saved.username, tr::auth_user, window, cx),
             password: Field::new_secret(saved.password, tr::auth_password, window, cx),
         }
+    }
+
+    /// Take over an account another port already uses.
+    pub(in crate::ui) fn fill(&self, account: &PortAuth, window: &mut Window, cx: &mut App) {
+        self.user.set_text(account.username.clone(), window, cx);
+        self.password.set_text(account.password.clone(), window, cx);
     }
 
     pub(in crate::ui) fn value(&self, cx: &App) -> PortAuth {

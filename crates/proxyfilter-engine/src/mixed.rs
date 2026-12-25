@@ -20,7 +20,8 @@ use arc_swap::ArcSwap;
 use protocol::{Command, Endpoint, Request};
 use proxyfilter_core::EngineMode;
 use proxyfilter_core::{
-    AdvancedProtectionConfig, CompiledRuleSnapshot, DnsAndLeakConfig, PortAuth, TelemetryStore,
+    AdvancedProtectionConfig, CompiledRuleSnapshot, DnsAndLeakConfig, PortAuth, PortProtocol,
+    TelemetryStore,
 };
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -106,6 +107,7 @@ struct Session {
     loop_guard: Arc<LoopGuard>,
     port: Option<Arc<PortBinding>>,
     auth: Option<Arc<PortAuth>>,
+    accepts: PortProtocol,
 }
 
 impl Session {
@@ -126,6 +128,10 @@ impl Session {
                 Some(port) => port.config.auth.clone().map(Arc::new),
                 None => ctx.stack.mixed_auth.clone(),
             },
+            accepts: match &ctx.port {
+                Some(port) => port.config.protocol,
+                None => ctx.stack.mixed_protocol,
+            },
         }
     }
 
@@ -134,7 +140,7 @@ impl Session {
         let mut client = BufReader::new(stream);
         let request = tokio::time::timeout_at(
             deadline,
-            protocol::negotiate(&mut client, self.auth.as_deref()),
+            protocol::negotiate(&mut client, self.auth.as_deref(), self.accepts),
         )
         .await
         .context("Mixed handshake timeout")??;
