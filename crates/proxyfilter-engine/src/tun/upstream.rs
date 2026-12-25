@@ -3,7 +3,9 @@
 use super::device::OutboundGuard;
 use super::stack::build_udp_packet;
 use crate::mixed::udp::wire;
-use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
+use crate::nic::{
+    bind_udp_interface_or_fallback, connect_tcp_interface, resolve_interface, MEMBER_TIMEOUT,
+};
 use crate::upstream::{shadowsocks, socks5, Credentials, UpstreamStream};
 use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
@@ -462,20 +464,29 @@ async fn dial_raw(
     guard: OutboundGuard,
 ) -> Result<TcpStream> {
     let target = canonical(target);
-    let sock = if target.is_ipv4() {
-        TcpSocket::new_v4()?
-    } else {
-        TcpSocket::new_v6()?
+    let prepare = |sock: &TcpSocket, bound_to_nic: bool| {
+        if should_apply_guard(guard, bound_to_nic) {
+            guard.protect(sock, target).context("TUN 出站防回环失败")?;
+        }
+        Ok(())
     };
-    let bound_to_nic = if let Some(id) = nic {
-        bind_tcp_interface_or_fallback(&sock, target, id, nic_missing_policy).await?
-    } else {
-        false
+    let connect = async {
+        match nic {
+            Some(id) => {
+                connect_tcp_interface(target, id, nic_missing_policy, MEMBER_TIMEOUT, prepare).await
+            }
+            None => {
+                let sock = if target.is_ipv4() {
+                    TcpSocket::new_v4()?
+                } else {
+                    TcpSocket::new_v6()?
+                };
+                prepare(&sock, false)?;
+                Ok(sock.connect(target).await)
+            }
+        }
     };
-    if should_apply_guard(guard, bound_to_nic) {
-        guard.protect(&sock, target).context("TUN 出站防回环失败")?;
-    }
-    let stream = tokio::time::timeout(CONNECT_TIMEOUT, sock.connect(target)).await??;
+    let stream = tokio::time::timeout(CONNECT_TIMEOUT, connect).await???;
     let _ = stream.set_nodelay(true);
     let tuple = OutboundFiveTuple {
         proto: TransportProtocol::Tcp,
@@ -588,6 +599,12 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
                 req.ctx.loop_guard.record_server(proxy, hop.ip());
                 (sock, UdpPeer::Shadowsocks(ss), hop)
             } else {
+                // The control connection and the relay socket must leave the same way.
+                let member = match nic {
+                    Some(id) => Some(resolve_interface(hop, id).await),
+                    None => None,
+                };
+                let nic = member.as_deref();
                 let mut ctl =
                     dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
                 let sock = bind_udp(

@@ -50,6 +50,7 @@
   "strat_auto": "Auto fastest",
   "strat_failover": "Failover",
   "strat_lb": "Load balance",
+  "strat_random": "Random",
   "members": "Members & priority order",
   "selected_members_empty": "Select one or more nodes or sub-groups below to add to this group.",
   "available_members": "Available nodes & groups",

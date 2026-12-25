@@ -1,5 +1,6 @@
 //! Two-step confirmations for bulk, start and client-source changes.
 use super::editor;
+use super::listens;
 use super::Pending;
 use crate::i18n::ports as tr;
 use crate::ui::widgets::control::ControlExt;
@@ -58,7 +59,7 @@ pub(in crate::ui) fn render_confirmation(
                         "{}\n{} · {}\n{}",
                         tr::confirm_nonloopback_msg(),
                         candidate.name,
-                        candidate.listen_addr,
+                        listens::addresses(candidate).join(", "),
                         sources
                     ),
                 )

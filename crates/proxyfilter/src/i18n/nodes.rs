@@ -52,6 +52,7 @@ crate::i18n::catalog! {
     strat_auto;
     strat_failover;
     strat_lb;
+    strat_random;
     members;
     selected_members_empty;
     available_members;

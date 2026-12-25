@@ -131,6 +131,7 @@ fn node_rows(app: &ProxyFilterApp, include_groups: bool) -> Vec<NodeRow> {
                 ProxyGroupStrategy::AutoFastest => n_tr::strat_auto(),
                 ProxyGroupStrategy::Failover => n_tr::strat_failover(),
                 ProxyGroupStrategy::LoadBalance => n_tr::strat_lb(),
+                ProxyGroupStrategy::Random => n_tr::strat_random(),
             };
             let udp_ok = preview_group_resolution_with_chains(
                 &group.id,

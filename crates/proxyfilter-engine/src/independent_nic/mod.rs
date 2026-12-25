@@ -506,6 +506,15 @@ pub fn compile_plan(
             ));
             continue;
         }
+        // A static policy names one interface; a set is chosen per connection.
+        if proxyfilter_core::nic_strategy(wanted).is_some() {
+            plan.statuses.push(status(
+                rule,
+                PathState::Unsupported,
+                "several adapters are chosen per connection; the relay path serves them",
+            ));
+            continue;
+        }
         let adapter = find_adapter(adapters, wanted);
         let nic = adapter.map(|a| a.name.clone());
         if let Some(name) = &nic {

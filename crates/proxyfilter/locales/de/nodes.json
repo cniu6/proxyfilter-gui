@@ -50,6 +50,7 @@
   "strat_auto": "Schnellster",
   "strat_failover": "Failover",
   "strat_lb": "Lastverteilung",
+  "strat_random": "Zufällig",
   "members": "Mitglieder und Reihenfolge",
   "selected_members_empty": "Unten einen oder mehrere Knoten oder Untergruppen auswählen, um sie hinzuzufügen.",
   "available_members": "Verfügbare Knoten und Gruppen",

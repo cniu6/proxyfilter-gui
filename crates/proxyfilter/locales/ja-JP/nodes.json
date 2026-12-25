@@ -50,6 +50,7 @@
   "strat_auto": "自動最速",
   "strat_failover": "フェイルオーバー",
   "strat_lb": "負荷分散",
+  "strat_random": "ランダム",
   "members": "メンバーと優先順",
   "selected_members_empty": "下のリストから 1 つ以上のノードまたはサブグループを追加してください。",
   "available_members": "利用可能なノード・グループ",

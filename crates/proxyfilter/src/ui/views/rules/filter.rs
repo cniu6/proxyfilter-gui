@@ -3,6 +3,7 @@
 #[cfg(test)]
 use super::rows::rows_at_with_groups;
 use super::rows::{default_row_view, row_of, RuleRow};
+use crate::ui::widgets::egress_picker::nic_set_name;
 use crate::ui::RuleFilter;
 #[cfg(test)]
 use proxyfilter_core::{evaluation_order, ProxyGroup, ProxyNode};
@@ -391,9 +392,9 @@ fn push_action_search_terms(
         RuleAction::Block => hay.push_str(" block"),
         RuleAction::DirectNic(id) => {
             hay.push_str(" direct_nic nic");
-            if let Some(name) = nics.get(id) {
+            if let Some(name) = nic_set_name(id, |id| nics.get(id).cloned()) {
                 hay.push(' ');
-                hay.push_str(name);
+                hay.push_str(&name);
             }
         }
         RuleAction::Proxy(id) => {
@@ -527,9 +528,9 @@ fn search_matches_rule_resolved(
     .into_iter()
     .flatten()
     {
-        if let Some(name) = nics.get(nic_id) {
+        if let Some(name) = nic_set_name(nic_id, |id| nics.get(id).cloned()) {
             hay.push(' ');
-            hay.push_str(name);
+            hay.push_str(&name);
         }
     }
     terms_match(&hay, query)

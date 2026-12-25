@@ -1,6 +1,7 @@
 //! Pure view model for one saved rule: evaluation order, action labels that
 //! never leak node or adapter identifiers, and host-condition chips.
 use crate::i18n::rules as tr;
+use crate::ui::widgets::egress_picker::nic_set_name;
 mod action;
 mod hosts;
 
@@ -192,8 +193,7 @@ pub(super) fn default_row_view(
     );
     let nic_label = match &cfg.default_action {
         RuleAction::DirectNic(id) => Some(
-            nics.get(id)
-                .cloned()
+            nic_set_name(id, |id| nics.get(id).cloned())
                 .unwrap_or_else(|| tr::select_adapter().to_owned()),
         ),
         _ => None,
@@ -275,8 +275,7 @@ fn action_of(
         _ => None,
     };
     let nic_name = |id: &String| {
-        nics.get(id)
-            .cloned()
+        nic_set_name(id, |id| nics.get(id).cloned())
             .unwrap_or_else(|| tr::select_adapter().to_owned())
     };
     let tcp_adapter = adapter(&rule.action, rule.via_nic.as_deref());

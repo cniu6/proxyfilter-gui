@@ -18,7 +18,6 @@ use gpui_kit::{
 };
 use proxyfilter_core::EngineMode;
 use proxyfilter_engine::EngineStatus;
-use std::net::SocketAddr;
 
 const SPEC: Spec = Spec::small("system_proxy", 440.);
 
@@ -37,15 +36,9 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         options.push((None, app.core.main_address(&cfg)));
     }
     for p in &cfg.proxy_ports {
-        if p.listen_addr
-            .parse::<SocketAddr>()
-            .is_ok_and(|addr| addr.ip().is_loopback())
-            && app.core.port_stats(&p.id).running
-        {
-            options.push((
-                Some(p.id.clone()),
-                format!("{} · {}", p.name, p.listen_addr),
-            ));
+        let loopback = p.loopback_addr();
+        if let Some(addr) = loopback.filter(|_| app.core.port_stats(&p.id).running) {
+            options.push((Some(p.id.clone()), format!("{} · {addr}", p.name)));
         }
     }
     let label = options

@@ -158,3 +158,70 @@ async fn windows_adapter_ids_fall_back_off_windows_even_when_fail_closed() {
         assert!(fell_back.unwrap() && udp.unwrap());
     }
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_set_uses_the_member_that_exists() {
+    let target = "127.0.0.1:9".parse().unwrap();
+    for set in ["failover/missing-nic/lo", "balance/missing-nic/lo"] {
+        assert_eq!(resolve_interface(target, set).await, "lo");
+        let udp = bind_udp_interface(target, set).await.unwrap();
+        assert!(udp.local_addr().unwrap().ip().is_loopback());
+        let tcp = TcpSocket::new_v4().unwrap();
+        bind_tcp_interface(&tcp, target, set).await.unwrap();
+    }
+    // With no member present the value is kept and the rule's policy applies.
+    let gone = "failover/missing-a/missing-b";
+    assert_eq!(resolve_interface(target, gone).await, gone);
+    let (_udp, bound) =
+        bind_udp_interface_or_fallback(target, gone, NicMissingPolicy::FallbackDirect)
+            .await
+            .unwrap();
+    assert!(!bound);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_set_connects_by_the_adapter_that_gets_through() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = listener.local_addr().unwrap();
+    // An outside adapter cannot reach loopback, so the connection has to move on.
+    let outside = try_list_system_interfaces()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.is_up && a.name != "lo" && !a.ipv4.is_empty())
+        .map_or_else(|| "missing-nic".to_owned(), |a| a.id);
+    let set = format!("failover/{outside}/lo");
+    let stream = connect_tcp_interface(
+        target,
+        &set,
+        NicMissingPolicy::Block,
+        MEMBER_TIMEOUT,
+        |_, _| Ok(()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(stream.local_addr().unwrap().ip().is_loopback());
+    let gone = "failover/missing-a/missing-b";
+    assert!(connect_tcp_interface(
+        target,
+        gone,
+        NicMissingPolicy::Block,
+        MEMBER_TIMEOUT,
+        |_, _| Ok(())
+    )
+    .await
+    .is_err());
+    let fallback = connect_tcp_interface(
+        target,
+        gone,
+        NicMissingPolicy::FallbackDirect,
+        MEMBER_TIMEOUT,
+        |_, bound| {
+            anyhow::ensure!(!bound);
+            Ok(())
+        },
+    );
+    assert!(fallback.await.unwrap().is_ok());
+}

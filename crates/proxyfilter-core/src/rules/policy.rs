@@ -4,8 +4,17 @@ use crate::issue::{Issue, Position};
 use crate::model::ProxyGroupStrategy;
 use crate::model::UdpEgress;
 use anyhow::{ensure, Context, Result};
+use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
+
+/// A number with no visible pattern for each turn, seeded once per process.
+fn scatter(turn: usize) -> usize {
+    static SEED: OnceLock<RandomState> = OnceLock::new();
+    SEED.get_or_init(RandomState::new).hash_one(turn) as usize
+}
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.trim() == id && !id.chars().any(char::is_control)
@@ -502,7 +511,7 @@ pub(super) fn resolve_target(
                 None
             }
         }
-        ProxyGroupStrategy::LoadBalance => {
+        ProxyGroupStrategy::LoadBalance | ProxyGroupStrategy::Random => {
             let healthy_pool: Vec<&ResolvedRoute> = candidates
                 .iter()
                 .filter_map(|(_, r)| r.healthy.then_some(r))
@@ -527,7 +536,12 @@ pub(super) fn resolve_target(
                     candidates.iter().map(|(_, r)| r).collect()
                 }
             };
-            let idx = rr.map(|c| c.fetch_add(1, Ordering::Relaxed)).unwrap_or(0) % pool.len();
+            // A preview passes no counter and shows the first member.
+            let turn = rr.map(|c| c.fetch_add(1, Ordering::Relaxed));
+            let idx = match group.strategy {
+                ProxyGroupStrategy::Random => turn.map_or(0, scatter),
+                _ => turn.unwrap_or(0),
+            } % pool.len();
             Some(pool[idx].clone())
         }
     };

@@ -434,3 +434,34 @@ fn group_validation_rejects_nesting_deeper_than_runtime_cap() {
     }
     assert!(validate_routing(&[], &proxies, &groups, &RuleAction::Direct).is_err());
 }
+
+#[test]
+fn a_random_group_uses_every_healthy_member_and_no_other() {
+    let mut down = node("n3", Some(10), true);
+    down.healthy = false;
+    let proxies = vec![node("n1", Some(10), true), node("n2", Some(20), true), down];
+    let groups = vec![group("g", ProxyGroupStrategy::Random, &["n1", "n2", "n3"])];
+    let rules = vec![RoutingRule {
+        id: "r".into(),
+        name: "r".into(),
+        action: RuleAction::Proxy("g".into()),
+        ..Default::default()
+    }];
+    let engine = RuleEngine::new_with_policy(
+        rules,
+        proxies,
+        groups,
+        RuleAction::Direct,
+        DefaultRulePolicy::default(),
+    );
+    let picked: std::collections::HashSet<String> = (0..200)
+        .map(|_| {
+            engine
+                .evaluate(&tcp_query("any.exe", Some("a.com"), 443))
+                .action
+                .summary()
+        })
+        .collect();
+    assert_eq!(picked.len(), 2);
+    assert!(picked.iter().all(|label| !label.contains("n3")));
+}

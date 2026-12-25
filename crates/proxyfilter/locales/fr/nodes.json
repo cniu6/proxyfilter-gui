@@ -50,6 +50,7 @@
   "strat_auto": "Plus rapide",
   "strat_failover": "Basculement",
   "strat_lb": "Répartition",
+  "strat_random": "Aléatoire",
   "members": "Membres et ordre de priorité",
   "selected_members_empty": "Sélectionnez ci-dessous un ou plusieurs nœuds ou sous-groupes à ajouter à ce groupe.",
   "available_members": "Nœuds et groupes disponibles",

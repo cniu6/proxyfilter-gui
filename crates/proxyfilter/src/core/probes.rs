@@ -10,14 +10,20 @@ use crate::{i18n::runtime as tr, problem::Problem};
 use anyhow::{ensure, Context, Result};
 use parking_lot::{Mutex, RwLock};
 use proxyfilter_core::{
-    AppConfig, LatencyTarget, ProxyNode, ProxyProtocol, ShadowsocksCipher, UpstreamRoute,
+    nic_members, AppConfig, LatencyTarget, NicMissingPolicy, ProxyNode, ProxyProtocol,
+    ShadowsocksCipher, UpstreamRoute,
 };
 use proxyfilter_engine::chain::{check_route, tunnel};
 use proxyfilter_engine::dns::resolve_node;
 use proxyfilter_engine::upstream::UpstreamStream;
-use proxyfilter_engine::{latency::request_delay, nic::bind_tcp_interface, LoopGuard};
+use proxyfilter_engine::{
+    latency::request_delay,
+    nic::{connect_tcp_interface, NicFamilyMismatch},
+    LoopGuard,
+};
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::{lookup_host, TcpSocket, TcpStream, ToSocketAddrs};
@@ -739,42 +745,41 @@ async fn connect(
                 last_err = Problem::new(tr::timeout, "PF1209");
                 break;
             }
-            let socket = if target.is_ipv4() {
-                TcpSocket::new_v4()
-            } else {
-                TcpSocket::new_v6()
-            }
-            .map_err(|_| Problem::new(tr::socket, "PF1206"))?;
-            if let Some(id) = bind_nic_id {
-                if let Err(err) = bind_tcp_interface(&socket, target, id).await {
-                    if err
-                        .downcast_ref::<proxyfilter_engine::nic::NicFamilyMismatch>()
-                        .is_some()
-                    {
-                        last_err = Problem::new(tr::bind, "PF1207");
-                        continue;
-                    }
-                    return Err(Problem::new(tr::bind, "PF1207"));
-                }
-            }
-            guard
-                .socket_guard(bind_nic_id.is_some())
-                .protect(&socket, target)
-                .map_err(|_| Problem::new(tr::bind, "PF1207"))?;
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                last_err = Problem::new(tr::timeout, "PF1209");
-                break;
-            }
             let left = (total - idx) as u32;
             let per_target = (remaining / left)
                 .max(Duration::from_millis(250))
                 .min(TIMEOUT)
                 .min(remaining);
-            attempted = true;
-            match timeout(per_target, socket.connect(target)).await {
-                Ok(Ok(stream)) => return Ok((stream, target.ip())),
-                Ok(Err(_)) => last_err = Problem::new(tr::refused, "PF1208"),
+            // Set just before a connect starts, not by a failed bind.
+            let started = AtomicBool::new(false);
+            let prepare = |socket: &TcpSocket, bound: bool| {
+                guard.socket_guard(bound).protect(socket, target)?;
+                started.store(true, Ordering::Relaxed);
+                Ok(())
+            };
+            let dial = async {
+                let Some(id) = bind_nic_id else {
+                    let socket = if target.is_ipv4() {
+                        TcpSocket::new_v4()?
+                    } else {
+                        TcpSocket::new_v6()?
+                    };
+                    prepare(&socket, false)?;
+                    return Ok(socket.connect(target).await);
+                };
+                // Each adapter of a set gets its share of this address's time.
+                let each = per_target / nic_members(id).len().max(1) as u32;
+                connect_tcp_interface(target, id, NicMissingPolicy::Block, each, prepare).await
+            };
+            let outcome: Result<anyhow::Result<_>, _> = timeout(per_target, dial).await;
+            attempted = started.load(Ordering::Relaxed);
+            match outcome {
+                Ok(Ok(Ok(stream))) => return Ok((stream, target.ip())),
+                Ok(Ok(Err(_))) => last_err = Problem::new(tr::refused, "PF1208"),
+                Ok(Err(err)) if err.is::<NicFamilyMismatch>() => {
+                    last_err = Problem::new(tr::bind, "PF1207");
+                }
+                Ok(Err(_)) => return Err(Problem::new(tr::bind, "PF1207")),
                 Err(_) => last_err = Problem::new(tr::timeout, "PF1209"),
             }
         }

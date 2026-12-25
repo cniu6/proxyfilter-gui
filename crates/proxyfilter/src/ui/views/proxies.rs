@@ -5,6 +5,7 @@ pub(super) mod batch;
 mod chain_editor;
 mod confirm;
 mod editor;
+mod egress;
 pub(in crate::ui) mod group_editor;
 mod latency;
 mod node_dns;

@@ -23,6 +23,7 @@ fn port(addr: &str) -> ProxyPort {
         enabled: false,
         listen_addr: addr.into(),
         listen_nic_id: None,
+        more_listen: Vec::new(),
         allowed_clients: vec![],
         follow_rules: true,
         proxy_id: None,
@@ -126,7 +127,7 @@ fn client_tokens_are_normalized_and_deduplicated() {
 }
 
 #[test]
-fn adapter_must_own_the_requested_address_and_ipv6_ports_keep_their_brackets() {
+fn adapter_must_own_the_requested_address() {
     let cfg = AppConfig::default();
     let mut p = port("192.168.1.20:7890");
     p.listen_nic_id = Some("nic-1".into());
@@ -135,7 +136,6 @@ fn adapter_must_own_the_requested_address_and_ipv6_ports_keep_their_brackets() {
         validate(&p, &cfg, &[nic()], None),
         Err(Invalid::NicNoAddress)
     );
-    assert_eq!(endpoint("2001:db8::9", 7890).unwrap(), "[2001:db8::9]:7890");
 }
 
 #[test]
@@ -152,4 +152,19 @@ fn wildcard_multicast_and_link_local_clients_are_rejected() {
             "token {token}"
         );
     }
+}
+
+#[test]
+fn several_addresses_are_checked_together() {
+    let mut p = port("127.0.0.1:8080");
+    p.more_listen = vec![proxyfilter_core::PortListen {
+        addr: "192.168.1.10".parse().unwrap(),
+        nic_id: Some("nic-1".into()),
+    }];
+    let check = |p: &ProxyPort| validate(p, &AppConfig::default(), &[nic()], None);
+    assert_eq!(check(&p), Err(Invalid::NonLoopbackClients));
+    p.allowed_clients = vec!["192.168.1.9".into()];
+    assert_eq!(check(&p), Ok(vec!["192.168.1.9".to_owned()]));
+    p.more_listen[0].nic_id = None;
+    assert_eq!(check(&p), Err(Invalid::NonLoopbackNic));
 }

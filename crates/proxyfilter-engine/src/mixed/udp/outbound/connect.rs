@@ -2,7 +2,10 @@
 //! SOCKS5 datagram, including when the target is a remote DNS name.
 use super::{Policy, Session, Target};
 use crate::mixed::{Blocked, Endpoint};
-use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
+use crate::nic::{
+    bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback, connect_tcp_interface,
+    resolve_interface, MEMBER_TIMEOUT,
+};
 use crate::upstream::{shadowsocks, socks5, Credentials, UpstreamStream};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::{NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction};
@@ -126,20 +129,27 @@ pub(super) async fn through_node(
         })
         .await?;
         check_proxy_target(session, target, upstream)?;
-        let tcp = if upstream.is_ipv4() {
-            TcpSocket::new_v4()?
-        } else {
-            TcpSocket::new_v6()?
-        };
-        let bound = match via_nic.or(node.bind_nic_id.as_deref()) {
-            Some(id) => {
-                bind_tcp_interface_or_fallback(&tcp, upstream, id, nic_missing_policy).await?
-            }
-            None => false,
-        };
         let guard = &session.published.ctx.loop_guard;
-        guard.socket_guard(bound).protect(&tcp, upstream)?;
-        let stream = UpstreamStream::new(tcp.connect(upstream).await?)?;
+        let connected = match via_nic.or(node.bind_nic_id.as_deref()) {
+            // A set of adapters fails over here as it does for the flow.
+            Some(id) => {
+                let prepare = |socket: &TcpSocket, bound: bool| {
+                    Ok(guard.socket_guard(bound).protect(socket, upstream)?)
+                };
+                connect_tcp_interface(upstream, id, nic_missing_policy, MEMBER_TIMEOUT, prepare)
+                    .await??
+            }
+            None => {
+                let tcp = if upstream.is_ipv4() {
+                    TcpSocket::new_v4()?
+                } else {
+                    TcpSocket::new_v6()?
+                };
+                guard.socket_guard(false).protect(&tcp, upstream)?;
+                tcp.connect(upstream).await?
+            }
+        };
+        let stream = UpstreamStream::new(connected)?;
         crate::chain::tunnel(stream, node, &host, port).await
     })
     .await
@@ -190,7 +200,12 @@ async fn via_socks(
     nic_missing_policy: NicMissingPolicy,
 ) -> Result<(UdpSocket, TcpStream)> {
     // A rule-level egress override wins over the node's own binding.
-    let nic = via_nic.or(node.bind_nic_id.as_deref());
+    let nic = match via_nic.or(node.bind_nic_id.as_deref()) {
+        // The control connection and the relay socket must leave the same way.
+        Some(id) => Some(resolve_interface(upstream, id).await),
+        None => None,
+    };
+    let nic = nic.as_deref();
     let tcp = if upstream.is_ipv4() {
         TcpSocket::new_v4()?
     } else {

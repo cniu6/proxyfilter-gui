@@ -16,7 +16,7 @@ pub use crypto::{
     MAX_ENCRYPTED_BYTES, MAX_PASSPHRASE_BYTES,
 };
 pub use listeners::PortProtocol;
-pub use ports::{ProxyPort, MAX_PROXY_PORTS};
+pub use ports::{PortListen, ProxyPort, MAX_PORT_LISTENS, MAX_PROXY_PORTS};
 pub use stack::{PortAuth, DEFAULT_PORT, PORT_RANGE};
 mod storage;
 #[cfg(test)]

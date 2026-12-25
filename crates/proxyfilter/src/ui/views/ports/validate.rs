@@ -65,10 +65,6 @@ pub(in crate::ui) fn parse_listen(raw: &str) -> Option<(IpAddr, u16)> {
     (addr.port() > 0 && !raw.contains('%')).then_some((addr.ip(), addr.port()))
 }
 
-pub(super) fn endpoint(ip: &str, port: u16) -> Option<String> {
-    Some(std::net::SocketAddr::new(ip.parse().ok()?, port).to_string())
-}
-
 pub(super) fn forbidden(ip: IpAddr) -> bool {
     if ip.to_canonical() != ip {
         return true;
@@ -139,6 +135,81 @@ fn parse_client(token: &str, listen: IpAddr) -> Result<String, Invalid> {
     Ok(normalized)
 }
 
+/// One listen address: loopback stands alone, any other belongs to an adapter
+/// that currently has it.
+fn check_listen(
+    ip: IpAddr,
+    nic_id: Option<&str>,
+    nics: &[NetworkInterfaceInfo],
+) -> Result<(), Invalid> {
+    if forbidden(ip) {
+        return Err(Invalid::Wildcard);
+    }
+    if is_loopback(ip) {
+        return match nic_id {
+            Some(_) => Err(Invalid::LoopbackNic),
+            None => Ok(()),
+        };
+    }
+    let Some(nic_id) = nic_id else {
+        return Err(Invalid::NonLoopbackNic);
+    };
+    let has_address = nics.iter().find(|n| n.id == nic_id).is_some_and(|nic| {
+        let list = if ip.is_ipv4() { &nic.ipv4 } else { &nic.ipv6 };
+        list.iter().any(|raw| {
+            raw.split('/')
+                .next()
+                .and_then(|s| s.parse::<IpAddr>().ok())
+                .is_some_and(|found| nic.is_up && found == ip)
+        })
+    });
+    if has_address {
+        Ok(())
+    } else {
+        Err(Invalid::NicNoAddress)
+    }
+}
+
+/// The client list serves the non-loopback addresses: each needs a client of
+/// its own family, and each client an address.
+fn check_clients(
+    clients: &[String],
+    listens: &[(IpAddr, Option<&str>)],
+) -> Result<Vec<String>, Invalid> {
+    let remote: Vec<IpAddr> = listens
+        .iter()
+        .map(|(ip, _)| *ip)
+        .filter(|ip| !is_loopback(*ip))
+        .collect();
+    if remote.is_empty() {
+        return match clients {
+            [] => Ok(Vec::new()),
+            _ => Err(Invalid::LoopbackClients),
+        };
+    }
+    if clients.is_empty() || clients.len() > 32 {
+        return Err(Invalid::NonLoopbackClients);
+    }
+    let mut normalized = Vec::with_capacity(clients.len());
+    let mut seen = HashSet::new();
+    let mut families = HashSet::new();
+    for token in clients {
+        let host = token.trim().split('/').next().unwrap_or_default();
+        let v6 = host.parse::<IpAddr>().is_ok_and(|ip| ip.is_ipv6());
+        // Parse against an address of the client's family when there is one.
+        let listen = remote.iter().find(|ip| ip.is_ipv6() == v6);
+        let value = parse_client(token, *listen.unwrap_or(&remote[0]))?;
+        families.insert(v6);
+        if seen.insert(value.clone()) {
+            normalized.push(value);
+        }
+    }
+    if remote.iter().any(|ip| !families.contains(&ip.is_ipv6())) {
+        return Err(Invalid::NonLoopbackClients);
+    }
+    Ok(normalized)
+}
+
 /// Validate a draft against the committed config. `skip_address` is the id
 /// being edited, so its own address does not collide with itself.
 pub(in crate::ui) fn validate(
@@ -160,52 +231,25 @@ pub(in crate::ui) fn validate(
     {
         return Err(Invalid::Auth);
     }
-    let Some((listen_ip, _)) = parse_listen(&port.listen_addr) else {
+    let Some((listen_ip, number)) = parse_listen(&port.listen_addr) else {
         return Err(Invalid::Addr);
     };
-    if forbidden(listen_ip) {
-        return Err(Invalid::Wildcard);
-    }
-    let loopback = is_loopback(listen_ip);
-    if loopback && port.listen_nic_id.is_some() {
-        return Err(Invalid::LoopbackNic);
-    }
-    if loopback && !port.allowed_clients.is_empty() {
-        return Err(Invalid::LoopbackClients);
-    }
-    if !loopback {
-        if port.listen_nic_id.is_none() {
-            return Err(Invalid::NonLoopbackNic);
-        }
-        if port.allowed_clients.is_empty() || port.allowed_clients.len() > 32 {
-            return Err(Invalid::NonLoopbackClients);
-        }
-        let nic_id = port.listen_nic_id.as_deref().unwrap_or_default();
-        let has_address = nics.iter().find(|n| n.id == nic_id).is_some_and(|nic| {
-            let list = if listen_ip.is_ipv4() {
-                &nic.ipv4
-            } else {
-                &nic.ipv6
-            };
-            list.iter().any(|raw| {
-                raw.split('/')
-                    .next()
-                    .and_then(|s| s.parse::<IpAddr>().ok())
-                    .is_some_and(|ip| nic.is_up && ip == listen_ip)
-            })
-        });
-        if !has_address {
-            return Err(Invalid::NicNoAddress);
+    let listens: Vec<(IpAddr, Option<&str>)> =
+        std::iter::once((listen_ip, port.listen_nic_id.as_deref()))
+            .chain(
+                port.more_listen
+                    .iter()
+                    .map(|m| (m.addr, m.nic_id.as_deref())),
+            )
+            .collect();
+    let mut own = HashSet::new();
+    for (ip, nic_id) in &listens {
+        check_listen(*ip, *nic_id, nics)?;
+        if !own.insert(*ip) {
+            return Err(Invalid::DupAddr);
         }
     }
-    let mut normalized = Vec::with_capacity(port.allowed_clients.len());
-    let mut seen = HashSet::new();
-    for token in &port.allowed_clients {
-        let value = parse_client(token, listen_ip)?;
-        if seen.insert(value.clone()) {
-            normalized.push(value);
-        }
-    }
+    let normalized = check_clients(&port.allowed_clients, &listens)?;
     if port.follow_rules && port.proxy_id.is_some() {
         return Err(Invalid::ProxyConflict);
     }
@@ -219,7 +263,9 @@ pub(in crate::ui) fn validate(
     }
     if cfg.proxy_ports.iter().any(|p| {
         p.id != skip_id.unwrap_or_default()
-            && parse_listen(&p.listen_addr) == parse_listen(&port.listen_addr)
+            && p.addresses()
+                .iter()
+                .any(|a| a.port() == number && own.contains(&a.ip()))
     }) {
         return Err(Invalid::DupAddr);
     }

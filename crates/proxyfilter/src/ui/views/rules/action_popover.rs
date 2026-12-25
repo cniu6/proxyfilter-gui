@@ -590,6 +590,7 @@ fn collect_targets(app: &ProxyFilterApp, is_udp: bool, query: &str) -> Vec<Targe
             ProxyGroupStrategy::AutoFastest => n_tr::strat_auto(),
             ProxyGroupStrategy::Failover => n_tr::strat_failover(),
             ProxyGroupStrategy::LoadBalance => n_tr::strat_lb(),
+            ProxyGroupStrategy::Random => n_tr::strat_random(),
         };
         let meta = e_tr::group_kind_tag(strat);
         if !matches_q(&g.name, &meta, &[]) {

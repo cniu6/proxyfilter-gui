@@ -2,6 +2,7 @@
 //! nodes, one row each. Built from a config snapshot so the table never holds a lock
 //! while it renders, and so the shaping is testable without a window.
 use crate::i18n::nodes as tr;
+use crate::ui::widgets::egress_picker::nic_set_name;
 use crate::ui::ProxyKindFilter;
 use proxyfilter_core::{
     preview_group_resolution_with_chains, ProxyChain, ProxyGroup, ProxyGroupStrategy, ProxyNode,
@@ -299,7 +300,7 @@ fn group_row(group: &ProxyGroup, ctx: &Context<'_>) -> ProxyRow {
         nic: group
             .bind_nic_id
             .as_ref()
-            .and_then(|id| ctx.nics.get(id).cloned()),
+            .and_then(|id| nic_set_name(id, |id| ctx.nics.get(id).cloned())),
         v4,
         v6,
         ip_running,
@@ -372,7 +373,7 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         nic: node
             .bind_nic_id
             .as_ref()
-            .and_then(|id| ctx.nics.get(id).cloned()),
+            .and_then(|id| nic_set_name(id, |id| ctx.nics.get(id).cloned())),
         v4,
         v6,
         ip_running,

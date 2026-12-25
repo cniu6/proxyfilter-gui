@@ -50,6 +50,7 @@
   "strat_auto": "Mais rápido",
   "strat_failover": "Failover",
   "strat_lb": "Balanceamento",
+  "strat_random": "Aleatório",
   "members": "Membros e ordem de prioridade",
   "selected_members_empty": "Selecione abaixo um ou mais nós ou subgrupos para adicionar a este grupo.",
   "available_members": "Nós e grupos disponíveis",
