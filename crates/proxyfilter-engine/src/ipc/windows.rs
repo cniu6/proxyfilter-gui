@@ -547,7 +547,7 @@ pub(super) fn spawn_server(
             let mut next = Some(first);
             while !stop.load(Ordering::Acquire) {
                 let Some(pipe) = next.take() else {
-                    match create_instance(&name, false) {
+                    match create_instance(&name, false, &sddl) {
                         Ok(pipe) => next = Some(pipe),
                         Err(_) => std::thread::sleep(Duration::from_millis(200)),
                     }
@@ -560,7 +560,7 @@ pub(super) fn spawn_server(
                 // Listen again before handling or dropping `pipe`, so a client
                 // that hangs up before `ConnectNamedPipe` finishes never leaves
                 // zero instances alive (ERROR_FILE_NOT_FOUND).
-                next = create_instance(&name, false).ok();
+                next = create_instance(&name, false, &sddl).ok();
                 if connected.is_err() {
                     continue;
                 }
