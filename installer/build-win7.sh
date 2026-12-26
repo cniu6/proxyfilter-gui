@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Command-line portable ZIP for Windows 7 SP1 / 8.1, 64-bit and 32-bit.
 #
-# The window needs Windows 10 1703 or later (see installer/ProxyFilterGUI.nsi), so
+# The window needs Windows 10 1803 or later (see installer/ProxyFilterGUI.nsi), so
 # these packages hold the windowless core only. Rust's *-win7-windows-gnu targets
 # are tier 3 and ship no standard library, so a pinned nightly builds std from
 # source. MinGW links against msvcrt.dll, which old systems already have.
@@ -21,9 +21,9 @@ drivers=
 skip_drivers=0
 while [ $# -gt 0 ]; do
     case $1 in
-        --arch) arch=$2; shift 2 ;;
-        --out) out=$2; shift 2 ;;
-        --drivers) drivers=$2; shift 2 ;;
+        --arch) [ $# -ge 2 ] || { echo "missing value for $1" >&2; exit 2; }; arch=$2; shift 2 ;;
+        --out) [ $# -ge 2 ] || { echo "missing value for $1" >&2; exit 2; }; out=$2; shift 2 ;;
+        --drivers) [ $# -ge 2 ] || { echo "missing value for $1" >&2; exit 2; }; drivers=$2; shift 2 ;;
         --skip-drivers) skip_drivers=1; shift ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
