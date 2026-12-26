@@ -38,5 +38,9 @@
   "lost": "백그라운드 인스턴스와의 연결이 끊어졌습니다({code}).",
   "done": "완료했습니다.",
   "failed_with": "명령에 실패했습니다({code}).",
-  "window_title": "ProxyFilterGUI 원격 제어"
+  "window_title": "ProxyFilterGUI 원격 제어",
+  "tray_exit_client": "트레이 종료(프록시는 계속 실행)",
+  "full_ui": "전체 화면 열기",
+  "full_ui_hint": "브라우저에서 열리며, 이 컴퓨터 전용 웹 콘솔이 켜집니다.",
+  "boot_removed": "백그라운드 서비스를 제거했습니다. 트레이를 종료하고 프로그램을 다시 열면 프록시가 프로그램에서 실행됩니다."
 }

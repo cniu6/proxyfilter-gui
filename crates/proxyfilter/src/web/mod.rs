@@ -27,6 +27,12 @@ pub(crate) use types::WebError;
 #[cfg(any(feature = "console", test))]
 pub(crate) use types::WebStatus;
 
+/// Whether this build carries the window's own page for browsers.
+#[cfg(feature = "desktop")]
+pub(crate) fn has_app() -> bool {
+    assets::has_app()
+}
+
 /// Set where the console is the program's only window, so it stays on.
 static KEEP_ON: AtomicBool = AtomicBool::new(false);
 

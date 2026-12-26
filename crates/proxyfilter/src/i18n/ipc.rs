@@ -42,4 +42,8 @@ crate::i18n::catalog! {
     done;
     failed_with(code);
     window_title;
+    tray_exit_client;
+    full_ui;
+    full_ui_hint;
+    boot_removed;
 }

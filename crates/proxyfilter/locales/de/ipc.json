@@ -38,5 +38,9 @@
   "lost": "Verbindung zur Hintergrundinstanz verloren ({code}).",
   "done": "Fertig.",
   "failed_with": "Der Befehl ist fehlgeschlagen ({code}).",
-  "window_title": "ProxyFilterGUI-Fernsteuerung"
+  "window_title": "ProxyFilterGUI-Fernsteuerung",
+  "tray_exit_client": "Tray beenden (Proxy läuft weiter)",
+  "full_ui": "Vollständige Oberfläche öffnen",
+  "full_ui_hint": "Öffnet im Browser und aktiviert die Webkonsole nur für diesen Computer.",
+  "boot_removed": "Der Hintergrunddienst wurde entfernt. Beenden Sie das Tray-Symbol und starten Sie das Programm neu, damit der Proxy dort läuft."
 }

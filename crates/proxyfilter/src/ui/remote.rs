@@ -2,17 +2,22 @@
 //! (`--headless` / `--service`) through its control channel while that
 //! instance keeps the data directory.
 
+use super::boot_start::{service_step, BootStart};
 use super::shell::frame::TitleDrag;
 use super::startup_error::StartupErrorView;
+use super::views::settings::ServiceOp;
 use super::widgets::control::ControlExt;
 use super::{palette, tokens, typography};
 use crate::i18n::ipc as tr;
+use crate::i18n::settings as settings_tr;
 use crate::ipc::{self, Failure, CONTROL_TIMEOUT, QUERY_TIMEOUT};
+use crate::service::ServiceState;
 use crate::ui::widgets::prose::prose;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     scroll::ScrollableElement,
+    switch::Switch,
     theme::ActiveTheme,
     v_flex, Disableable, StyledExt,
 };
@@ -37,6 +42,8 @@ struct Snapshot {
     logs: Vec<MemoryLogEntry>,
     hits: Vec<(String, u64)>,
     default_hits: u64,
+    sign_in: bool,
+    service: ServiceState,
 }
 
 fn fetch(data_dir: &std::path::Path) -> Snapshot {
@@ -48,6 +55,8 @@ fn fetch(data_dir: &std::path::Path) -> Snapshot {
         logs: Vec::new(),
         hits: Vec::new(),
         default_hits: 0,
+        sign_in: crate::system::autostart_enabled(),
+        service: crate::service::query_status(),
     };
     if snapshot.status.is_err() {
         return snapshot;
@@ -75,6 +84,51 @@ fn fetch(data_dir: &std::path::Path) -> Snapshot {
     snapshot
 }
 
+/// Run on a background thread. The error is a diagnostic code.
+fn open_console(data_dir: &std::path::Path) -> Result<(), &'static str> {
+    let (link, turned_on) = crate::web::cli::sign_in_link(data_dir).map_err(|_| "PF1110")?;
+    // The instance notices a newly opened console within a few seconds.
+    if turned_on {
+        std::thread::sleep(Duration::from_secs(4));
+    }
+    crate::system::open_local_url(&link).map_err(|_| "PF1107")
+}
+
+/// Run on a background thread. The error is a diagnostic code.
+fn change_boot_start(
+    data_dir: &std::path::Path,
+    on: bool,
+    step: Option<ServiceOp>,
+) -> Result<(), &'static str> {
+    let entry = || crate::system::set_autostart(on, data_dir).map_err(|_| "PF5301");
+    let Some(op) = step else {
+        return entry();
+    };
+    if crate::system::is_elevated() {
+        entry()?;
+        return match op {
+            ServiceOp::Uninstall => crate::service::uninstall(),
+            _ => crate::service::install_and_start(data_dir),
+        }
+        .map_err(|_| "PF5304");
+    }
+    // Windows asks for the rights; the entry follows only when that worked.
+    #[cfg(windows)]
+    {
+        let flag = match op {
+            ServiceOp::Uninstall => crate::service::UNINSTALL_FLAG,
+            _ => crate::service::INSTALL_FLAG,
+        };
+        if !crate::elevation::run_service_command(flag, data_dir) {
+            return Err("PF5304");
+        }
+        entry()
+    }
+    // Elsewhere the window shows the command to run for the service.
+    #[cfg(not(windows))]
+    entry()
+}
+
 fn format_uptime(secs: u64) -> String {
     format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
 }
@@ -94,6 +148,9 @@ pub(crate) struct RemoteView {
     message: Option<(bool, String)>,
     pending: bool,
     title_drag: bool,
+    /// The sign-in entry and the boot service, as last read.
+    sign_in: bool,
+    service: ServiceState,
 }
 
 impl TitleDrag for RemoteView {
@@ -136,10 +193,14 @@ impl RemoteView {
             message: None,
             pending: false,
             title_drag: false,
+            sign_in: crate::system::autostart_enabled(),
+            service: crate::service::query_status(),
         }
     }
 
     fn apply(&mut self, snapshot: Snapshot) {
+        self.sign_in = snapshot.sign_in;
+        self.service = snapshot.service;
         match snapshot.status {
             Ok(status) => {
                 self.status = status;
@@ -179,6 +240,139 @@ impl RemoteView {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Turn "start with the computer" on or off from the client: the entry is
+    /// this account's, the service needs administrator rights.
+    fn set_boot_start(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
+        }
+        let dir = self.data_dir.clone();
+        let encrypted = proxyfilter_core::PersistenceStore::new(&dir)
+            .is_encrypted()
+            .unwrap_or(false);
+        let step = service_step(on, self.service).filter(|_| !(on && encrypted));
+        self.pending = true;
+        self.message = None;
+        let task = cx
+            .background_executor()
+            .spawn(async move { change_boot_start(&dir, on, step) });
+        cx.spawn(async move |weak, cx| {
+            let done = task.await;
+            let _ = weak.update(cx, |this, cx| {
+                this.pending = false;
+                this.sign_in = crate::system::autostart_enabled();
+                this.service = crate::service::query_status();
+                this.message = Some(match done {
+                    Ok(()) if step == Some(ServiceOp::Uninstall) => {
+                        (true, tr::boot_removed().to_owned())
+                    }
+                    Ok(()) => (true, tr::done().to_owned()),
+                    Err(code) => (false, tr::failed_with(code.to_owned())),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The whole interface, in a browser, over the instance's web console.
+    fn open_full_interface(&mut self, cx: &mut Context<Self>) {
+        let dir = self.data_dir.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { open_console(&dir) });
+        cx.spawn(async move |weak, cx| {
+            if let Err(code) = task.await {
+                let _ = weak.update(cx, |this, cx| {
+                    this.message = Some((false, tr::failed_with(code.to_owned())));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The switch, what is in place, and the command left for a terminal.
+    fn boot_start_section(&self, cx: &mut Context<Self>) -> Div {
+        let state = BootStart::of(self.sign_in, self.service);
+        let muted = cx.theme().muted_foreground;
+        let level = match state {
+            BootStart::Off => tr::label_none(),
+            BootStart::SignInOnly => settings_tr::autostart_sign_in_only(),
+            BootStart::ServiceOnly => settings_tr::autostart_no_tray(),
+            BootStart::BeforeSignIn => settings_tr::autostart_before_login(),
+        };
+        let command = match state {
+            BootStart::SignInOnly => crate::service::manual_install_command(&self.data_dir)
+                .map(|command| (settings_tr::service_manual_hint(), command)),
+            BootStart::ServiceOnly => crate::service::manual_uninstall_command(&self.data_dir)
+                .map(|command| (settings_tr::autostart_remove_hint(), command)),
+            _ => None,
+        }
+        .filter(|_| !crate::system::is_elevated());
+        let line = |text: String| {
+            div()
+                .text_size(tokens::CAPTION)
+                .text_color(muted)
+                .child(prose(text))
+        };
+        v_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_size(tokens::BODY)
+                            .font_semibold()
+                            .child(settings_tr::autostart()),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_3()
+                            .child(line(level.to_owned()))
+                            .child(
+                                Switch::new("remote-autostart")
+                                    .accessibility_label(settings_tr::autostart())
+                                    .checked(state != BootStart::Off)
+                                    .disabled(self.pending)
+                                    .on_change(cx.listener(|this, next: &bool, _, cx| {
+                                        this.set_boot_start(*next, cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .child(line(settings_tr::autostart_summary().to_owned()))
+            .children(command.map(|(hint, command)| {
+                let copy = command.clone();
+                v_flex()
+                    .w_full()
+                    .gap_1()
+                    .child(line(hint.to_owned()))
+                    .child(line(command))
+                    .child(
+                        h_flex().child(
+                            Button::new("remote-copy-command")
+                                .text_label(settings_tr::service_copy_command())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                                    this.message = Some((
+                                        true,
+                                        settings_tr::service_command_copied().to_owned(),
+                                    ));
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+            }))
     }
 
     fn listener_label(state: ListenerState) -> &'static str {
@@ -436,6 +630,29 @@ impl Render for RemoteView {
             .children(notice_row)
             .child(overview)
             .child(controls)
+            .child(self.boot_start_section(cx))
+            .children(crate::web::has_app().then(|| {
+                v_flex()
+                    .w_full()
+                    .gap_1()
+                    .child(
+                        h_flex().child(
+                            Button::new("remote-full")
+                                .primary()
+                                .text_label(tr::full_ui())
+                                .disabled(self.lost.is_some())
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.open_full_interface(cx)),
+                                ),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .text_size(tokens::CAPTION)
+                            .text_color(theme.muted_foreground)
+                            .child(prose(tr::full_ui_hint())),
+                    )
+            }))
             .child(section(tr::section_engines()))
             .child(engine_row)
             .child(section(tr::section_profiles()))

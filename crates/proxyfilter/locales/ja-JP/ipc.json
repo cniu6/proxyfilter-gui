@@ -38,5 +38,9 @@
   "lost": "バックグラウンドインスタンスとの接続が切れました（{code}）。",
   "done": "完了しました。",
   "failed_with": "コマンドが失敗しました（{code}）。",
-  "window_title": "ProxyFilterGUI リモート制御"
+  "window_title": "ProxyFilterGUI リモート制御",
+  "tray_exit_client": "トレイを終了（プロキシは継続）",
+  "full_ui": "すべての画面を開く",
+  "full_ui_hint": "ブラウザーで開きます。このパソコン専用の Web コンソールが有効になります。",
+  "boot_removed": "バックグラウンドサービスを削除しました。トレイを終了してアプリを起動し直すと、プロキシはアプリ内で動きます。"
 }

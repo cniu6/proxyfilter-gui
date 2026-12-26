@@ -38,5 +38,9 @@
   "lost": "Arka plan örneğiyle bağlantı koptu ({code}).",
   "done": "Tamamlandı.",
   "failed_with": "Komut başarısız oldu ({code}).",
-  "window_title": "ProxyFilterGUI uzaktan denetim"
+  "window_title": "ProxyFilterGUI uzaktan denetim",
+  "tray_exit_client": "Tepsiden çık (proxy çalışmaya devam eder)",
+  "full_ui": "Tam arayüzü aç",
+  "full_ui_hint": "Tarayıcıda açılır ve yalnızca bu bilgisayar için web konsolunu açar.",
+  "boot_removed": "Arka plan hizmeti kaldırıldı. Proxy’nin programda çalışması için tepsiden çıkıp programı yeniden açın."
 }

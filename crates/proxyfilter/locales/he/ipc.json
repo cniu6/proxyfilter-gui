@@ -38,5 +38,9 @@
   "lost": "החיבור למופע שברקע אבד ({code}).",
   "done": "בוצע.",
   "failed_with": "הפקודה נכשלה ({code}).",
-  "window_title": "שליטה מרחוק ב-ProxyFilterGUI"
+  "window_title": "שליטה מרחוק ב-ProxyFilterGUI",
+  "tray_exit_client": "יציאה מהמגש (ה-proxy ממשיך לפעול)",
+  "full_ui": "פתיחת הממשק המלא",
+  "full_ui_hint": "נפתח בדפדפן ומפעיל מסוף אינטרנט למחשב הזה בלבד.",
+  "boot_removed": "שירות הרקע הוסר. צאו מהמגש והפעילו שוב את התוכנה כדי שה-proxy יפעל בתוכה."
 }

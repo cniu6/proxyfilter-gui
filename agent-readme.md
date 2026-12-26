@@ -68,6 +68,7 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 | | `web on [--port 8815,9000] [--listen "IP 或 IP:端口,…"] [--card <网卡ID>]…` | 开启网页控制台；不给地址和网卡时只有本机能访问。监听非本机地址时连接是未加密的 HTTP，仅在用户明确要求时使用。 |
 | | `web url` / `web token [--new]` / `web cards` | 输出本机登录链接、访问口令（**含口令，勿写入日志或外发**）、网卡 ID 列表。 |
 | `encryption` | `encryption status` | 返回 `{"ok":true,"encrypted":bool,"passphrase_file_configured":bool}`，绝不读取或打印口令文件内容。 |
+| `autostart` | `autostart [status]` / `autostart on` / `autostart off` | 与设置页“开机自动启动”同一个开关：当前账户的登录项加上登录前运行的开机服务。管理服务需要管理员/root；权限不足时只改登录项，返回 `needs_admin`，Linux/macOS 另给出要执行的 `admin_command`。以 `sudo` 运行时不写登录项。 |
 | `prompt` | `prompt [--lang <TAG>]` | 返回指定语言（或当前语言）的一键 Agent 提示词 JSON（与桌面端「设置 → CLI / Agent 模式」一致）。 |
 
 开机服务（或以管理员权限读用户数据目录的实例）提供的网页控制台不接受脚本、安装、更新、服务与开机自启、本机文件和 Wi-Fi 操作，返回 `PF1113`。

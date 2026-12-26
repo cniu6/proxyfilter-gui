@@ -71,8 +71,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
     if let Some(result) = crate::core::strict_mode::run_command(&args) {
         return result;
     }
-    #[cfg(unix)]
-    if let Some(result) = service::run_install_command(&args) {
+    if let Some(result) = service::run_admin_command(&args) {
         return result;
     }
     if let Some(done) = crate::core::exit_guard::run_hidden_command(&args) {
@@ -162,7 +161,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
                 if let Ok(report) =
                     ipc::status(&options.data_dir, std::time::Duration::from_millis(500))
                 {
-                    return desktop_remote(options.data_dir, report);
+                    return desktop_remote(options.data_dir, report, options.minimized);
                 }
                 return desktop_unlock(options.data_dir, options.minimized, options.auto_activate);
             }
@@ -185,7 +184,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
                     if let Ok(report) =
                         ipc::status(&data_dir, std::time::Duration::from_millis(500))
                     {
-                        return desktop_remote(data_dir, report);
+                        return desktop_remote(data_dir, report, options.minimized);
                     }
                     return desktop_unlock(data_dir, options.minimized, options.auto_activate);
                 }
@@ -220,6 +219,14 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
     #[cfg(feature = "desktop")]
     if !options.headless && crate::tray::wake_existing(&options.data_dir) {
         return Ok(());
+    }
+    // A sign-in start where the boot service is installed: give it time to
+    // answer, so a second listener is never opened beside it.
+    #[cfg(feature = "desktop")]
+    if options.minimized && !options.headless {
+        if let Some(report) = wait_for_boot_service(&options.data_dir) {
+            return desktop_remote(options.data_dir, report, true);
+        }
     }
     #[cfg(feature = "desktop")]
     let boot_data_dir = options.data_dir.clone();
@@ -262,7 +269,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
         && crate::core::passphrase::env_passphrase_file().is_none()
     {
         if let Ok(report) = ipc::status(&options.data_dir, std::time::Duration::from_millis(500)) {
-            return desktop_remote(options.data_dir, report);
+            return desktop_remote(options.data_dir, report, options.minimized);
         }
         return desktop_unlock(options.data_dir, options.minimized, options.auto_activate);
     }
@@ -305,7 +312,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
             .is_err_and(|error| Problem::from_error(error).code() == "PF1001")
         {
             if let Ok(report) = ipc::status(&boot_data_dir, ipc::QUERY_TIMEOUT) {
-                return desktop_remote(boot_data_dir, report);
+                return desktop_remote(boot_data_dir, report, options.minimized);
             }
             if crate::tray::wake_existing(&boot_data_dir) {
                 return Ok(());
@@ -336,7 +343,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
             // A boot service that started first may hold files this user
             // cannot open; attach to it rather than report them.
             if let Ok(report) = ipc::status(&boot_data_dir, ipc::QUERY_TIMEOUT) {
-                return desktop_remote(boot_data_dir, report);
+                return desktop_remote(boot_data_dir, report, options.minimized);
             }
             let detail = error
                 .chain()
@@ -418,12 +425,49 @@ fn single_window_wake(
     wake
 }
 
+/// How long a sign-in start waits for the boot service to answer.
+#[cfg(feature = "desktop")]
+const BOOT_SERVICE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The status of the boot service serving `data_dir`, waiting while it is
+/// still coming up. `None` when it is not there to wait for.
+#[cfg(feature = "desktop")]
+fn wait_for_boot_service(
+    data_dir: &std::path::Path,
+) -> Option<proxyfilter_core::ipc::StatusReport> {
+    use crate::service::ServiceState;
+    if !crate::service::is_boot_service_enabled() {
+        return None;
+    }
+    let deadline = std::time::Instant::now() + BOOT_SERVICE_WAIT;
+    loop {
+        if let Ok(report) = ipc::status(data_dir, ipc::QUERY_TIMEOUT) {
+            return Some(report);
+        }
+        let coming = matches!(
+            crate::service::query_status(),
+            ServiceState::Running | ServiceState::Pending
+        );
+        if !coming || std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+/// The client window of a background instance, when there is one.
+#[cfg(feature = "desktop")]
+type ClientWindow = std::rc::Rc<std::cell::RefCell<Option<gpui_kit::AnyWindowHandle>>>;
+
 /// Remote control mode: the data directory belongs to a background instance
-/// that exposes the control channel, so this window only forwards commands.
+/// that exposes the control channel, so this program only forwards commands.
+/// It lives in the tray, and a `minimized` start opens no window at all.
+/// Quitting it leaves the background instance running.
 #[cfg(feature = "desktop")]
 fn desktop_remote(
     data_dir: std::path::PathBuf,
     report: proxyfilter_core::ipc::StatusReport,
+    minimized: bool,
 ) -> Result<()> {
     use gpui_kit::*;
     use std::cell::RefCell;
@@ -440,6 +484,7 @@ fn desktop_remote(
     let application = gpui_kit::application()
         .with_assets(ui::assets::ProductAssets)
         .with_quit_mode(gpui_kit::QuitMode::Explicit);
+    application.on_reopen(|_| crate::tray::request_show());
     let run_result = ui::d3d_guard::run_with_graphics_guard(|| {
         application.run(move |cx| {
             gpui_kit::init(cx);
@@ -454,43 +499,151 @@ fn desktop_remote(
                     }
                 });
                 cx.set_menus([gpui_kit::Menu::new("ProxyFilterGUI").items([
-                    gpui_kit::MenuItem::action(crate::i18n::shell::tray_exit(), QuitApplication),
+                    gpui_kit::MenuItem::action(i18n::ipc::tray_exit_client(), QuitApplication),
                 ])]);
             }
             ui::appearance::install_surface(cx);
             gpui_kit::component::set_locale(crate::i18n::current().tag());
-            let prefs = ui::prefs::UiPrefs {
-                backdrop: ui::prefs::BackdropChoice::Solid,
-                ..Default::default()
+            let (events, received) = std::sync::mpsc::channel();
+            tray::register_show_signal(events.clone());
+            let labels = tray::TrayLabels {
+                tip: "ProxyFilterGUI",
+                open: i18n::shell::tray_open(),
+                hide: i18n::shell::tray_hide(),
+                exit: i18n::ipc::tray_exit_client(),
             };
-            ui::appearance::apply(prefs.theme, None, cx);
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+            let icon = Rc::new(RefCell::new(tray::TrayHandle::spawn(
+                labels,
+                tray::instance_tag(&data_dir),
+                events,
+            )));
+            let visible = {
+                let icon = Rc::clone(&icon);
+                move || icon.borrow().as_ref().is_some_and(tray::TrayHandle::visual)
+            };
+            let window = ClientWindow::default();
+            // Closing the window leaves the tray icon; without one, it ends
+            // the program.
+            let still_reachable = visible.clone();
+            cx.on_window_closed(move |cx, _| {
+                if cx.windows().is_empty() && !still_reachable() {
                     cx.quit();
                 }
             })
             .detach();
-            let mut options = main_window_options(&prefs, cx);
-            options.window_bounds = Some(WindowBounds::Windowed(startup_error_window_bounds(cx)));
-            small_title_row(&mut options);
-            let build = move |window: &mut Window, cx: &mut App| {
-                let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
-                ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
-                ui::appearance::frame(window, dark);
-                ui::appearance::apply_window_icon(window);
-                window.set_window_title(crate::i18n::ipc::window_title());
-                #[cfg(target_os = "linux")]
-                ui::claim_x11_frame(window, prefs.system_frame);
-                single_window_wake(&data_dir, window.window_handle(), cx);
-                cx.new(|cx| ui::remote::RemoteView::new(data_dir, report, cx))
-            };
-            ui::window_open::open_then(options, cx, build, move |opened, cx| {
-                if opened.is_err() {
-                    let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
-                    *failure.borrow_mut() = Some(anyhow::Error::new(problem));
-                    cx.quit();
+            let open = {
+                let window = Rc::clone(&window);
+                let data_dir = data_dir.clone();
+                move |minimize: bool, cx: &mut App| {
+                    let prefs = ui::prefs::UiPrefs {
+                        backdrop: ui::prefs::BackdropChoice::Solid,
+                        ..Default::default()
+                    };
+                    ui::appearance::apply(prefs.theme, None, cx);
+                    let mut options = main_window_options(&prefs, cx);
+                    options.window_bounds =
+                        Some(WindowBounds::Windowed(startup_error_window_bounds(cx)));
+                    small_title_row(&mut options);
+                    let slot = Rc::clone(&window);
+                    let data_dir = data_dir.clone();
+                    let report = report.clone();
+                    let failure = Rc::clone(&failure);
+                    let build = move |window: &mut Window, cx: &mut App| {
+                        let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
+                        ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
+                        ui::appearance::frame(window, dark);
+                        ui::appearance::apply_window_icon(window);
+                        window.set_window_title(crate::i18n::ipc::window_title());
+                        #[cfg(target_os = "linux")]
+                        ui::claim_x11_frame(window, prefs.system_frame);
+                        slot.replace(Some(window.window_handle()));
+                        if minimize {
+                            window.minimize_window();
+                        }
+                        cx.new(|cx| ui::remote::RemoteView::new(data_dir, report, cx))
+                    };
+                    ui::window_open::open_then(options, cx, build, move |opened, cx| {
+                        if opened.is_err() {
+                            let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
+                            *failure.borrow_mut() = Some(anyhow::Error::new(problem));
+                            cx.quit();
+                        }
+                    });
                 }
-            });
+            };
+            let tray_started = icon.borrow().is_some();
+            if !minimized || !tray_started {
+                open(minimized, cx);
+            }
+            // Removes the tray icon on the way out.
+            let quitting = Rc::clone(&icon);
+            cx.on_app_quit(move |_| {
+                quitting.borrow_mut().take();
+                std::future::ready(())
+            })
+            .detach();
+            let data_dir = data_dir.clone();
+            cx.spawn(async move |cx| {
+                let mut ticks = 0u32;
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(200))
+                        .await;
+                    // The icon shows what the background instance is doing.
+                    if ticks == 0 {
+                        let dir = data_dir.clone();
+                        let state = cx
+                            .background_executor()
+                            .spawn(async move { ipc::status(&dir, ipc::QUERY_TIMEOUT) })
+                            .await;
+                        if let Some(icon) = icon.borrow().as_ref() {
+                            icon.update_status(client_tray_status(state.ok().map(|s| s.listener)));
+                        }
+                    }
+                    ticks = (ticks + 1) % 25;
+                    let event = match received.try_recv() {
+                        Ok(event) => event,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => continue,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                    };
+                    let current = *window.borrow();
+                    match event {
+                        tray::TrayEvent::Show(token) => {
+                            let shown = current.is_some_and(|handle| {
+                                handle
+                                    .update(cx, |_, window, _| {
+                                        if let Some(hwnd) = system::hwnd_of(window) {
+                                            system::show_hwnd(hwnd);
+                                        }
+                                        system::activate_window(window, token.as_deref());
+                                    })
+                                    .is_ok()
+                            });
+                            if !shown {
+                                cx.update(|cx| {
+                                    open(false, cx);
+                                    #[cfg(target_os = "macos")]
+                                    system::activate_app();
+                                });
+                            }
+                        }
+                        tray::TrayEvent::Hide => {
+                            if let Some(handle) = current {
+                                let keep = visible();
+                                let _ = handle.update(cx, |_, window, _| {
+                                    if keep {
+                                        window.remove_window();
+                                    } else {
+                                        window.minimize_window();
+                                    }
+                                });
+                            }
+                        }
+                        tray::TrayEvent::Exit => cx.update(|cx| cx.quit()),
+                    }
+                }
+            })
+            .detach();
         });
     });
     run_result?;
@@ -499,6 +652,16 @@ fn desktop_remote(
         return Err(error);
     }
     Ok(())
+}
+
+#[cfg(feature = "desktop")]
+fn client_tray_status(listener: Option<proxyfilter_core::ipc::ListenerState>) -> tray::TrayStatus {
+    use proxyfilter_core::ipc::ListenerState;
+    match listener {
+        Some(ListenerState::Running) => tray::TrayStatus::Running,
+        Some(ListenerState::Degraded) => tray::TrayStatus::Degraded,
+        _ => tray::TrayStatus::Idle,
+    }
 }
 
 /// Opening frame for the desktop window: the saved frame when it still fits a

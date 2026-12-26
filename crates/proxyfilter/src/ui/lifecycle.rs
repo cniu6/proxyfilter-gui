@@ -467,6 +467,42 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
+    /// Turn "start with the computer" on or off: the sign-in entry of this
+    /// account and the service that runs before sign-in.
+    pub(in crate::ui) fn set_boot_start(
+        &mut self,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.service_pending {
+            return;
+        }
+        self.refresh_service_state();
+        let mut step = super::boot_start::service_step(on, self.service_state);
+        // Nothing can unlock an encrypted profile before sign-in.
+        let encrypted = on && step.is_some() && self.core.is_encrypted();
+        if encrypted {
+            step = None;
+        }
+        #[cfg(windows)]
+        if let Some(op) = step.filter(|_| !self.elevated) {
+            // Windows asks for the rights in another copy of the program; the
+            // entry belongs to this account, so this copy writes it.
+            self.service_action(op, window, cx);
+            self.sign_in_after_elevation = Some(on);
+            return;
+        }
+        self.set_autostart(on);
+        if let Some(op) = step {
+            self.service_action(op, window, cx);
+        }
+        if encrypted {
+            self.message(settings_tr::autostart_encrypted());
+        }
+        cx.notify();
+    }
+
     pub(in crate::ui) fn service_action(
         &mut self,
         op: ServiceOp,
@@ -518,6 +554,10 @@ impl ProxyFilterApp {
                 app.service_state = state;
                 app.elevated = crate::system::is_elevated();
                 match result {
+                    // This window holds the profile, so the service waits.
+                    Ok(()) if matches!(op, ServiceOp::InstallAndStart | ServiceOp::Start) => {
+                        app.success(settings_tr::autostart_takeover());
+                    }
                     Ok(()) => app.message(settings_tr::saved()),
                     Err(ServiceError::AccessDenied) => {
                         app.problem(
@@ -561,6 +601,7 @@ impl ProxyFilterApp {
     ) {
         self.elevation_epoch = self.elevation_epoch.wrapping_add(1);
         self.gate.invalidate();
+        self.sign_in_after_elevation = None;
         self.confirm = Some(Confirm::Elevate(ElevationModal::new(
             target,
             self.elevation_epoch,
@@ -705,6 +746,9 @@ impl ProxyFilterApp {
                         .timer(Duration::from_millis(450))
                         .await;
                     let _ = weak.update(cx, |app, cx| {
+                        if let Some(on) = app.sign_in_after_elevation.take() {
+                            app.set_autostart(on);
+                        }
                         app.confirm = None;
                         app.exiting = true;
                         cx.quit();

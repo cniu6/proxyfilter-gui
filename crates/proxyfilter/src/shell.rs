@@ -32,6 +32,10 @@ fn start(data_dir: &Path, minimized: bool) -> Result<()> {
         Ok(Some(core)) => core,
         // The passphrase prompt was closed.
         Ok(None) => return Ok(()),
+        // A sign-in start beside a running copy has nothing to show.
+        Err(error) if minimized && Problem::from_error(&error).code() == "PF1001" => {
+            return Ok(());
+        }
         Err(error) if Problem::from_error(&error).code() == "PF1001" => {
             // The running copy follows the saved settings within a few seconds.
             let (link, turned_on) = crate::web::cli::sign_in_link(data_dir)?;

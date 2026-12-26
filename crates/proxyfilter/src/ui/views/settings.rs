@@ -164,19 +164,6 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
         cx,
     );
 
-    let startup_row = setting_icon_switch_row(
-        "settings-autostart",
-        AssetIcon::Power,
-        tr::autostart(),
-        tr::autostart_summary(),
-        app.autostart,
-        cx.listener(|app, next: &bool, _, cx| {
-            app.set_autostart(*next);
-            cx.notify();
-        }),
-        cx,
-    );
-
     // Desktops without a tray say so instead of offering a dead switch: there
     // closing the window always quits.
     let tray_supported = crate::tray::tray_supported()
@@ -326,7 +313,15 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
     ));
 
     let mut start = vec![
-        Row::new(tr::autostart(), tr::autostart_summary(), startup_row).with_keywords("autostart"),
+        Row::new(
+            tr::autostart(),
+            tr::autostart_summary(),
+            service::row(app, cx),
+        )
+        .with_keywords("autostart boot service SCM")
+        .with_keywords(tr::service_tier_windows())
+        .with_keywords(tr::service_tier_linux())
+        .with_keywords(tr::service_tier_macos()),
         Row::new(tr::close_to_tray(), tr::close_to_tray_summary(), tray_row),
     ];
     // Hide background memory trimming only on targets without a heap trim API.
@@ -364,20 +359,6 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
                 web::actions_row(app, cx),
             ),
         ],
-    ));
-    all.push(Section::new(
-        AssetIcon::Server,
-        tr::service_section(),
-        vec![Row::new(
-            tr::service_title(),
-            tr::service_summary(),
-            service::row(app, cx),
-        )
-        .with_keywords("autostart")
-        .with_keywords("SCM")
-        .with_keywords(tr::service_tier_windows())
-        .with_keywords(tr::service_tier_linux())
-        .with_keywords(tr::service_tier_macos())],
     ));
     all.push(Section::new(
         AssetIcon::KeyRound,

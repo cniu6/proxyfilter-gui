@@ -299,6 +299,23 @@ impl ElevatedChild {
         // WAIT_OBJECT_0 == 0
         unsafe { WaitForSingleObject(self.handle as _, 0) == 0 }
     }
+
+    /// Wait for the child to end; `true` when it exits with status 0.
+    fn succeeded(&self) -> bool {
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, WaitForSingleObject, INFINITE,
+        };
+        if self.handle == 0 {
+            return false;
+        }
+        let mut code = 1u32;
+        // SAFETY: the handle is open and `code` is a valid out pointer.
+        unsafe {
+            WaitForSingleObject(self.handle as _, INFINITE) == 0
+                && GetExitCodeProcess(self.handle as _, &mut code) != 0
+                && code == 0
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -321,6 +338,29 @@ pub(crate) fn launch_elevated_uac(
     nonce: &str,
     target: ElevationTarget,
 ) -> UacLaunchOutcome {
+    let params = format!(
+        "--data-dir {} --elevated-verify {} --auto-activate {}",
+        crate::service::quote_windows_arg(&data_dir.to_string_lossy()),
+        nonce,
+        target.as_token()
+    );
+    run_as_administrator(&params)
+}
+
+/// Run one of the service commands of this program with administrator rights
+/// and wait for it. `true` when it reports success.
+#[cfg(windows)]
+pub(crate) fn run_service_command(flag: &str, data_dir: &Path) -> bool {
+    let params = format!(
+        "{flag} {}",
+        crate::service::quote_windows_arg(&data_dir.to_string_lossy())
+    );
+    matches!(run_as_administrator(&params), UacLaunchOutcome::Spawned(child) if child.succeeded())
+}
+
+/// Start this program through the Windows elevation prompt.
+#[cfg(windows)]
+fn run_as_administrator(params: &str) -> UacLaunchOutcome {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
     use windows_sys::Win32::UI::Shell::{
@@ -331,12 +371,6 @@ pub(crate) fn launch_elevated_uac(
     let Ok(exe) = std::env::current_exe() else {
         return UacLaunchOutcome::Failed("Unable to locate current executable".into());
     };
-    let params = format!(
-        "--data-dir {} --elevated-verify {} --auto-activate {}",
-        crate::service::quote_windows_arg(&data_dir.to_string_lossy()),
-        nonce,
-        target.as_token()
-    );
     let wide = |s: &str| -> Vec<u16> {
         std::ffi::OsStr::new(s)
             .encode_wide()
@@ -345,7 +379,7 @@ pub(crate) fn launch_elevated_uac(
     };
     let verb = wide("runas");
     let file = wide(&exe.to_string_lossy());
-    let parameters = wide(&params);
+    let parameters = wide(params);
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
     info.fMask = SEE_MASK_NOCLOSEPROCESS;

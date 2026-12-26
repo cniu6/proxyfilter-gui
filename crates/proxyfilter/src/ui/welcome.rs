@@ -75,7 +75,7 @@ impl ProxyFilterApp {
             "welcome-autostart",
             AssetIcon::Power,
             tr::autostart(),
-            tr::autostart_summary(),
+            tr::autostart_welcome_summary(),
             self.autostart,
             cx.listener(|app, next: &bool, _, cx| {
                 app.set_autostart(*next);
