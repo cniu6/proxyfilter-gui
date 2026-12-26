@@ -54,7 +54,9 @@ $DivertFiles  = @{
 }
 
 function Assert-Sha256([string]$Path, [string]$Expected) {
-    $actual = (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToUpperInvariant()
+    $hash = Get-FileHash -LiteralPath $Path -Algorithm SHA256
+    if (-not $hash) { throw "Cannot hash $Path" }
+    $actual = $hash.Hash.ToUpperInvariant()
     if ($actual -ne $Expected.ToUpperInvariant()) {
         throw "SHA-256 mismatch for $Path`n  expected: $Expected`n  actual:   $actual"
     }
@@ -67,19 +69,20 @@ function Copy-VerifiedMembers([string]$Archive, [string[]]$Urls, [string]$Expect
         try { Assert-Sha256 (Join-Path $archOut $_.Name) $_.Hash; return $false } catch { return $true }
     })
     if (-not $missing.Count) { return }
-    $cached = Join-Path $env:TEMP "proxyfilter-driver-cache\$Archive"
+    $tempRoot = [IO.Path]::GetTempPath()
+    $cached = Join-Path (Join-Path $tempRoot 'proxyfilter-driver-cache') $Archive
     $zip = $null
     if (-not $Force -and (Test-Path -LiteralPath $cached)) {
         try { Assert-Sha256 $cached $ExpectedSha; $zip = $cached } catch { $zip = $null }
     }
-    $stage = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("pf-drivers-" + [guid]::NewGuid()))
+    $stage = New-Item -ItemType Directory -Path (Join-Path $tempRoot ("pf-drivers-" + [guid]::NewGuid()))
     try {
         if (-not $zip) {
             foreach ($url in $Urls) {
                 $dest = Join-Path $stage.FullName $Archive
                 try {
                     if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-                        curl.exe -fsSL --connect-timeout 15 --max-time 60 $url -o $dest
+                        curl.exe -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 60 -o $dest -- $url
                         if ($LASTEXITCODE -ne 0) { throw 'download failed' }
                     } else {
                         Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $dest

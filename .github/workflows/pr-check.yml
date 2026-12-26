@@ -39,56 +39,97 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ "$EVENT" != "pull_request" ]; then
-            echo "rust=true" >> "$GITHUB_OUTPUT"
-            echo "meta=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "rust=true"
+              echo "meta=true"
+              echo "site=true"
+              echo "unix_check=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ -z "$BASE" ] || ! git fetch --no-tags --depth=1 origin "$BASE"; then
-            echo "rust=true" >> "$GITHUB_OUTPUT"
-            echo "meta=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "rust=true"
+              echo "meta=true"
+              echo "site=true"
+              echo "unix_check=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed=$(git diff --name-only "$BASE" HEAD || true)
           if [ -z "$changed" ]; then
-            echo "rust=true" >> "$GITHUB_OUTPUT"
-            echo "meta=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "rust=true"
+              echo "meta=true"
+              echo "site=true"
+              echo "unix_check=true"
+            } >> "$GITHUB_OUTPUT"
             echo "Could not determine changed files; running quick checks."
             exit 0
           fi
+          site_hit=$(printf '%s\n' "$changed" | grep -E '^(site/|docs/|.*\.md$|crates/proxyfilter/locales/|crates/proxyfilter/resources/icons/logo-128\.png$|\.github/workflows/(pages|pr-check)\.yml$)' || true)
+          site=$([ -n "$site_hit" ] && echo true || echo false)
+          unix_hit=$(printf '%s\n' "$changed" | grep -E '^(Cargo\.toml$|installer/|macos/NetworkExtension/|scripts/(check-macos-ne\.sh|check-unix-desktop\.sh|check-build-metadata\.py|render-icons\.py)$|\.github/workflows/pr-check\.yml$)' || true)
+          unix_check=$([ -n "$unix_hit" ] && echo true || echo false)
+
           # Keep allowlists conservative so unknown paths always run full quick checks.
-          # Running inside the job keeps the required status check green instead of hanging.
-          non_doc=$(printf '%s\n' "$changed" | grep -vE '^(docs/|.*\.md$|LICENSE$|.*\.(png|jpe?g|gif|svg|webp)$)' || true)
+          # Never ignore media inside crates/ (embedded icons/logo.svg must trigger Rust & metadata checks).
+          non_doc=$(printf '%s\n' "$changed" | grep -vE '^(docs/|README\.md$|CLAUDE\.md$|docs/.*\.(png|jpe?g|gif|svg|webp)$)' || true)
           if [ -z "$non_doc" ]; then
-            echo "rust=false" >> "$GITHUB_OUTPUT"
-            echo "meta=false" >> "$GITHUB_OUTPUT"
-            echo "Only documentation/media files changed; skipping build and tests."
+            {
+              echo "rust=false"
+              echo "meta=false"
+              echo "site=$site"
+              echo "unix_check=$unix_check"
+            } >> "$GITHUB_OUTPUT"
+            echo "Only documentation/media files changed; skipping Rust build and running fast doc/site checks."
             exit 0
           fi
-          # Workflow files read by crates/proxyfilter/tests/distribution.rs must still run tests.
-          dist_guard=$(printf '%s\n' "$non_doc" | grep -E '^(\.github/workflows/(ci|pr-full)\.yml$|\.github/actions/check-unix-desktop/)' || true)
+          # Files read via include_str!/include_bytes! by crates/ or crates/proxyfilter/tests/distribution.rs must run Rust tests.
+          dist_guard=$(printf '%s\n' "$non_doc" | grep -E '^(agent-readme\.md$|LICENSE$|installer/|\.github/workflows/(ci|pr-full)\.yml$|\.github/actions/check-unix-desktop/|scripts/(check-unix-desktop\.sh|netns/run-all\.sh)$)' || true)
           if [ -n "$dist_guard" ]; then
-            echo "rust=true" >> "$GITHUB_OUTPUT"
-            echo "meta=true" >> "$GITHUB_OUTPUT"
-            echo "Workflow files checked by distribution tests changed; running quick checks."
+            {
+              echo "rust=true"
+              echo "meta=true"
+              echo "site=$site"
+              echo "unix_check=$unix_check"
+            } >> "$GITHUB_OUTPUT"
+            echo "Files checked by distribution/system tests changed; running quick checks."
             exit 0
           fi
-          non_rust=$(printf '%s\n' "$non_doc" | grep -vE '^(\.github/|scripts/(netns/|check-accessibility\.ps1$|check-elf\.py$|check-macos-ne\.sh$|check-proxy-ports\.py$|check-unix-desktop\.sh$)|\.gitattributes$|\.gitignore$|\.coderabbit\.yaml$)' || true)
-          if [ -z "$non_rust" ]; then
-            echo "rust=false" >> "$GITHUB_OUTPUT"
-            echo "meta=false" >> "$GITHUB_OUTPUT"
-            echo "Only CI/scripts/repo config files changed; skipping Rust build and tests."
+          non_ci=$(printf '%s\n' "$non_doc" | grep -vE '^(site/|\.github/|scripts/(netns/|check-accessibility\.ps1$|check-elf\.py$|check-macos-ne\.sh$|check-proxy-ports\.py$|host-app-check\.ps1$)|\.gitattributes$|\.gitignore$|\.coderabbit\.yaml$)' || true)
+          if [ -z "$non_ci" ]; then
+            {
+              echo "rust=false"
+              echo "meta=false"
+              echo "site=$site"
+              echo "unix_check=$unix_check"
+            } >> "$GITHUB_OUTPUT"
+            echo "Only site/CI/scripts/repo config files changed; skipping Rust build."
             exit 0
           fi
-          rust_hit=$(printf '%s\n' "$non_rust" | grep -E '^(Cargo\.(toml|lock)$|crates/|.*\.rs$)' || true)
-          if [ -n "$rust_hit" ]; then
-            echo "rust=true" >> "$GITHUB_OUTPUT"
-            echo "meta=true" >> "$GITHUB_OUTPUT"
-            echo "Rust/Cargo files changed; running Rust and metadata checks."
+          meta_only=$(printf '%s\n' "$non_ci" | grep -vE '^(windows/|macos/|scripts/(check-build-metadata|render-icons)\.py$)' || true)
+          if [ -n "$meta_only" ]; then
+            rust=true
+            echo "Rust/Cargo or unknown paths changed; running Rust and metadata checks."
           else
-            echo "rust=false" >> "$GITHUB_OUTPUT"
-            echo "meta=true" >> "$GITHUB_OUTPUT"
-            echo "Only packaging/platform metadata files changed; running metadata check only."
+            rust=false
+            echo "Only platform metadata files changed; running metadata check."
           fi
+          {
+            echo "rust=$rust"
+            echo "meta=true"
+            echo "site=$site"
+            echo "unix_check=$unix_check"
+          } >> "$GITHUB_OUTPUT"
+      - if: steps.changes.outputs.site == 'true'
+        name: Check site, Markdown rendering and docs TOC
+        run: |
+          node --test site/test/*.test.js
+          bash site/build.sh "$RUNNER_TEMP/site"
+      - if: steps.changes.outputs.unix_check == 'true'
+        name: Check Unix packaging scripts and macOS metadata
+        run: bash installer/unix/check.sh
       - if: steps.changes.outputs.rust == 'true'
         uses: ./.github/actions/setup-rust-cached
         with:

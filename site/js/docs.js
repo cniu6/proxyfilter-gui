@@ -1,6 +1,45 @@
 // 文档页：读仓库里的 Markdown（发布时原样拷进 docs/），在页面里渲染。
 (function () {
   'use strict';
+  const decode = (s) => {
+    try {
+      return decodeURIComponent(s);
+    } catch (e) {
+      return s;
+    }
+  };
+  const SAFE_SHOT = /^(?:platforms\/)?[\w-]+\.png$/;
+  function resolve(base, href) {
+    const raw = String(href ?? '');
+    const u = new URL(raw, `https://repo.invalid/${base}`);
+    if (u.host !== 'repo.invalid') return { external: u.href, protocol: u.protocol };
+    if (raw.split(/[?#]/)[0].includes('\\') || /(?:%2f|%5c)/i.test(u.pathname)) throw new Error('unsafe path');
+    const decodedPath = decode(u.pathname);
+    if (decodedPath.includes('\\')) throw new Error('unsafe path');
+    const norm = new URL(decodedPath, 'https://repo.invalid/');
+    const repo = decode(norm.pathname.slice(1));
+    if (repo.split('/').some((seg) => seg === '..' || seg === '.')) throw new Error('dot segment');
+    return { repo, anchor: decode(u.hash.slice(1)) };
+  }
+  function mapImageSrc(base, rawSrc) {
+    let to = null;
+    try {
+      to = resolve(base, rawSrc || '');
+    } catch (e) {
+      return '';
+    }
+    const repo = to?.repo || '';
+    if (repo.startsWith('docs/screenshots/')) {
+      const sub = repo.slice('docs/screenshots/'.length);
+      return SAFE_SHOT.test(sub) ? `shots/${sub}` : '';
+    }
+    if (repo === 'crates/proxyfilter/resources/icons/logo-128.png') return 'assets/logo.png';
+    return '';
+  }
+  if (typeof document === 'undefined') {
+    if (typeof module !== 'undefined' && module.exports) module.exports = { resolve, mapImageSrc };
+    return;
+  }
   const $ = (s, scope) => (scope || document).querySelector(s);
   const $$ = (s, scope) => [...(scope || document).querySelectorAll(s)];
   const html = document.documentElement;
@@ -55,24 +94,12 @@
   }
   const known = (id) => ENTRIES.some((e) => e.id === id) || READMES.some((l) => id === `README.${l}`);
   const hashFor = (id, anchor) => `#${id}${anchor ? `/${anchor}` : ''}`;
-  const decode = (s) => {
-    try {
-      return decodeURIComponent(s);
-    } catch (e) {
-      return s;
-    }
-  };
 
   /* ───── 清理与改链接 ───── */
   const ALLOWED = new Set('h1 h2 h3 h4 h5 h6 p a img ul ol li table thead tbody tr th td pre code blockquote strong em b i br hr details summary sub sup kbd div span del'.split(' '));
   const DROPPED = new Set('script style iframe object embed form input button textarea select link meta base svg math template noscript'.split(' '));
   const ATTRS = new Set(['href', 'src', 'alt', 'title', 'width', 'height', 'align', 'id', 'class', 'open', 'colspan', 'rowspan', 'start']);
   const DARK_SHOTS = /^shots\/(overview|rules|connections|proxies|ports|engines|protection|settings)-(light|dark)\.png$/;
-
-  function resolve(base, href) {
-    const u = new URL(href, `https://repo.invalid/${base}`);
-    return u.host === 'repo.invalid' ? { repo: decode(u.pathname.slice(1)), anchor: decode(u.hash.slice(1)) } : { external: u.href, protocol: u.protocol };
-  }
 
   function clean(source, id) {
     const doc = new DOMParser().parseFromString(source, 'text/html');
@@ -130,16 +157,7 @@
   }
 
   function fixImage(img, base) {
-    let to = null;
-    try {
-      to = resolve(base, img.getAttribute('src') || '');
-    } catch (e) {
-      /* 写坏的地址按取不到处理 */
-    }
-    const repo = to?.repo || '';
-    let src = '';
-    if (repo.startsWith('docs/screenshots/')) src = `shots/${repo.slice('docs/screenshots/'.length)}`;
-    else if (repo === 'crates/proxyfilter/resources/icons/logo-128.png') src = 'assets/logo.png';
+    const src = mapImageSrc(base, img.getAttribute('src') || '');
     // 外站图片不加载（本页不引用任何外部资源）。
     if (!src) return img.replaceWith(img.getAttribute('alt') || '');
     img.setAttribute('src', src);

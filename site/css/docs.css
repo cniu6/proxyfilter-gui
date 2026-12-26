@@ -12,8 +12,9 @@
 .docs-side .docs-results span { display: block; color: var(--ink-3); font-size: 0.75rem; overflow-wrap: anywhere; }
 .docs-side .docs-results b { font-weight: 600; }
 .docs-side .note { margin: 0; padding: 8px 10px; }
-.docs-toc .l3 a { padding-left: 24px; font-size: 0.8125rem; }
+.docs-toc .l3 a { padding-inline-start: 24px; font-size: 0.8125rem; }
 .docs-toc a.on { color: var(--accent-text); box-shadow: inset 2px 0 0 var(--accent); }
+:root[dir='rtl'] .docs-toc a.on { box-shadow: inset -2px 0 0 var(--accent); }
 
 .docs-main { min-width: 0; }
 .doc-note { margin-bottom: 16px; padding: 10px 14px; border: 1px solid var(--stroke); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-2); font-size: 0.875rem; }

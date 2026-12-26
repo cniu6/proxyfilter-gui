@@ -20,21 +20,34 @@
   function inline(src) {
     const kept = [];
     const keep = (html) => `\u0000${kept.push(html) - 1}\u0000`;
+    const unwrap = (str) => {
+      let out = str;
+      while (/\u0000\d+\u0000/.test(out)) out = out.replace(/\u0000(\d+)\u0000/g, (m, i) => kept[+i]);
+      return out;
+    };
+    const unesc = (str) => str.replace(/&(?:quot|lt|gt|amp);/g, (e) => ({ '&quot;': '"', '&lt;': '<', '&gt;': '>', '&amp;': '&' })[e]);
+    const plainAttr = (str) => unesc(unwrap(str).replace(TAG, ''));
+    const unsafeScheme = (href) => /^\s*(?:javascript|vbscript|data):/i.test(href);
     let s = src.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (m, ticks, code) => keep(`<code>${esc(code.replace(/^ (.*) $/, '$1'))}</code>`));
     s = s.replace(/\\([\\`*_{}[\]()#+\-.!|<>~])/g, (m, c) => keep(esc(c)));
     s = s.replace(TAG, (m) => keep(m));
     s = s.replace(/<((?:https?|mailto):[^\s<>]+)>/g, (m, url) => keep(`<a href="${esc(url)}">${esc(url)}</a>`));
     s = esc(s).replace(/&amp;(#?\w+;)/g, '&$1');
     const url = '((?:[^\\s()]|\\([^\\s()]*\\))+)(?:\\s+&quot;[^&]*&quot;)?';
-    s = s.replace(new RegExp(`!\\[([^\\]]*)\\]\\(${url}\\)`, 'g'), (m, alt, href) => keep(`<img src="${href}" alt="${alt}">`));
-    s = s.replace(new RegExp(`\\[((?:[^\\[\\]]|\\[[^\\]]*\\])*)\\]\\(${url}\\)`, 'g'), (m, text, href) => keep(`<a href="${href}">`) + text + keep('</a>'));
+    s = s.replace(new RegExp(`!\\[([^\\]]*)\\]\\(${url}\\)`, 'g'), (m, alt, href) => {
+      const cleanHref = plainAttr(href);
+      return unsafeScheme(cleanHref) ? esc(plainAttr(alt)) : keep(`<img src="${esc(cleanHref)}" alt="${esc(plainAttr(alt))}">`);
+    });
+    s = s.replace(new RegExp(`\\[((?:[^\\[\\]]|\\[[^\\]]*\\])*)\\]\\(${url}\\)`, 'g'), (m, text, href) => {
+      const cleanHref = plainAttr(href);
+      return (unsafeScheme(cleanHref) ? keep('<a>') : keep(`<a href="${esc(cleanHref)}">`)) + text + keep('</a>');
+    });
     s = s.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/\*(?=[^\s*])([^*]*?[^\s*])\*/g, '<em>$1</em>');
     s = s.replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<del>$1</del>');
     s = s.replace(/(^|[\s（(：:])((?:https?:\/\/)[^\s<>（）]*[^\s<>（）.,;:!?。，；：！？)\]'"])/g, (m, pre, link) => `${pre}<a href="${link}">${link}</a>`);
     // 占位符可能套着占位符（链接文字里的代码），反复换回。
-    while (/\u0000\d+\u0000/.test(s)) s = s.replace(/\u0000(\d+)\u0000/g, (m, i) => kept[+i]);
-    return s;
+    return unwrap(s);
   }
 
   const cells = (line) =>
