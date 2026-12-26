@@ -57,7 +57,7 @@
 
 ## 暂停排序和认程序（2026-12-24）
 
-分支 `claude/argus-hover-sort`，基于 `main` 的 `7d9da87`。Ubuntu 24.04，4 核，rustc 1.97.0。改了什么见 [Argus 界面对照表](ARGUS_UI_REVIEW.md#第二轮暂停排序和认程序2026-12-24)。
+分支 `claude/argus-hover-sort`，基于 `main` 的 `7d9da87`。Ubuntu 24.04，4 核，rustc 1.97.0。改了什么见 [Argus 界面对照表](archive/ARGUS_UI_REVIEW.md#第二轮暂停排序和认程序2026-12-24)。
 
 | 检查 | 结果 |
 | --- | --- |
@@ -78,7 +78,7 @@
 
 ## 对照 Argus 改界面（2026-12-23）
 
-分支 `claude/argus-look`，已合入 `main` 的 `46e192f`。Ubuntu 24.04，4 核，rustc 1.97.0。改了什么、哪些没做见 [Argus 界面对照表](ARGUS_UI_REVIEW.md)。
+分支 `claude/argus-look`，已合入 `main` 的 `46e192f`。Ubuntu 24.04，4 核，rustc 1.97.0。改了什么、哪些没做见 [Argus 界面对照表](archive/ARGUS_UI_REVIEW.md)。
 
 | 检查 | 结果 |
 | --- | --- |
@@ -290,7 +290,7 @@ Linux 以 `CARGO_PROFILE_RELEASE_LTO=thin`、`CARGO_PROFILE_RELEASE_CODEGEN_UNIT
 | Windows 11 Pro 10.0.26300 x64，Rust / Cargo 1.99.0 MSVC | `cargo fmt --all -- --check`、`cargo check --locked --workspace --all-targets`、默认全目标和无窗口严格 Clippy、`git diff --check`、`actionlint` 通过。手动工作流保持 `workflow_dispatch`、`test` / `build` 和只读权限 |
 | Windows 测试 | `cargo test --locked --workspace` 522 通过，无窗口 `--no-default-features` 297 通过。引擎无默认特性和全目标全特性 `check` 通过，`cargo test --locked -p proxyfilter-engine --all-features` 135 通过。另用已校验驱动目录设置 `PROXYFILTER_EMBED_DRIVERS`，引擎库 103 通过，工作区全目标严格 Clippy 通过 |
 | Linux x64，WSL2 6.18.58.1、Kali rolling、Rust / Cargo 1.97.1 | 工作区桌面 533 通过，无窗口 304 通过，每组各有 2 项特权网络测试保持忽略。引擎全目标全特性 `check` 通过。临时目录提供本机运行库的链接名与 pkg-config 元数据。Linux 仍有既有未使用导入和平台代码警告，未做该平台严格 Clippy 验收 |
-| 发布检查与下载 | 实查公开仓库无正式版，回环代理验证 HTTPS CONNECT 和拒绝响应。合成数据覆盖正式版比较、错误架构、摘要缺失、来源不符、超长、截断、下载后篡改、取消与旧响应失效。可见界面和模拟下载见[实窗记录](R12_WINDOW_ACCEPTANCE.md#Windows-更新与读屏接口2026-12-17) |
+| 发布检查与下载 | 实查公开仓库无正式版，回环代理验证 HTTPS CONNECT 和拒绝响应。合成数据覆盖正式版比较、错误架构、摘要缺失、来源不符、超长、截断、下载后篡改、取消与旧响应失效。可见界面和模拟下载见[实窗记录](R12_WINDOW_ACCEPTANCE.md#windows-更新与读屏接口2026-12-17) |
 | Windows 发行 | 用 NSIS 3.13 构建向导。复核 ZIP 含主程序、Agent 指南及三份许可。主程序与原始更新文件逐字节相同，内含三个固定哈希对应的驱动文件。另查向导内容、进程等待与欢迎首屏。实际调用四语 `--help`、未知参数 PF1105、临时回环端口下 Mixed 默认阻断且 `--run-for 2` 正常退出 |
 | Unix 发行 | `bash installer/unix/smoke-test.sh` 9 项通过，覆盖四种系统与架构的合成输入、错误架构拒绝和真实 `dpkg-deb` 结构。Linux 优化构建用 `CARGO_PROFILE_RELEASE_LTO=thin`、`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8`。真实 x64 `.deb`、便携压缩包与更新文件内的二进制一致，解压实测帮助和两秒回环运行。该机器构建的包需要 glibc 2.43 或以上 |
 
