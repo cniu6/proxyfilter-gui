@@ -230,6 +230,32 @@ pub(crate) fn open_url(url: &str) -> io::Result<()> {
         .map(|_| ())
 }
 
+/// Open this program's own web console. Nothing but the local machine is
+/// accepted, so a link from elsewhere can never be opened this way.
+pub(crate) fn open_local_url(url: &str) -> io::Result<()> {
+    let rest = url
+        .strip_prefix("http://127.0.0.1:")
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let port_ends = rest.find('/').unwrap_or(rest.len());
+    if rest[..port_ends].parse::<u16>().is_err()
+        || url
+            .chars()
+            .any(|c| !(c.is_ascii_alphanumeric() || "/:.#=".contains(c)))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    #[cfg(windows)]
+    let opener = "explorer";
+    #[cfg(target_os = "macos")]
+    let opener = "/usr/bin/open";
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let opener = "xdg-open";
+    std::process::Command::new(opener)
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+}
+
 /// Privacy-safe runtime diagnostics snapshot for pasting into bug reports.
 /// Contains zero usernames, file paths, credentials, proxy hosts, or rule targets.
 pub(crate) struct DiagnosticReport<'a> {

@@ -256,6 +256,10 @@ macro_rules! embed_locale_sections {
                 "ipc",
                 include_str!(concat!("../../locales/", $dir, "/ipc.json")),
             ),
+            (
+                "web",
+                include_str!(concat!("../../locales/", $dir, "/web.json")),
+            ),
             #[cfg(any(feature = "desktop", test))]
             (
                 "batch_io",
@@ -616,6 +620,7 @@ pub(crate) mod encryption;
 pub(crate) mod ipc;
 pub(crate) mod problem;
 pub(crate) mod runtime;
+pub(crate) mod web;
 
 #[cfg(feature = "desktop")]
 pub(crate) mod batch_io;

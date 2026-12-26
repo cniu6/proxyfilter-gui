@@ -153,6 +153,7 @@ fn known(word: &str) -> bool {
             | "rules"
             | "tools"
             | "validate"
+            | "web"
             | "wifi"
             | "LaunchDaemon"
             | "LocalSystem"

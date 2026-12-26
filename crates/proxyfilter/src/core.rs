@@ -131,6 +131,8 @@ pub struct UnifiedCore {
     exit: tokio::sync::Notify,
     /// Undoes system changes if this process dies without stopping.
     exit_guard: Option<exit_guard::ExitGuard>,
+    /// The browser console; closed unless the user turned it on.
+    pub(crate) web: crate::web::WebControl,
     runtime: Option<Runtime>,
 }
 
@@ -355,11 +357,15 @@ impl UnifiedCore {
             sampler,
             exit_guard,
             exit: tokio::sync::Notify::new(),
+            web: Default::default(),
             runtime: Some(runtime),
         });
         core.lifecycle.boot_ports();
         if opts.process {
             health::spawn(&core);
+        }
+        if host {
+            crate::web::start(&core);
         }
         // With strict mode on, opening the app is how the network comes back,
         // so routing starts whatever the auto start setting says.

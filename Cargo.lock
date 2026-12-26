@@ -5539,6 +5539,7 @@ dependencies = [
  "anyhow",
  "arc-swap",
  "chrono",
+ "getrandom 0.2.17",
  "gpui-kit",
  "http-body-util",
  "hyper",

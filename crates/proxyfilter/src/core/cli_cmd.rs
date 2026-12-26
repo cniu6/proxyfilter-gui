@@ -44,6 +44,7 @@ pub(crate) const SUBCOMMANDS: &[&str] = &[
     "tools",
     "scripts",
     "config",
+    "web",
     "encryption",
     "prompt",
 ];
@@ -94,6 +95,7 @@ pub(crate) enum CliAction {
     Tools(ToolsAction),
     Scripts(ScriptsAction),
     Config(ConfigAction),
+    Web(crate::web::cli::WebAction),
     EncryptionStatus,
     Prompt { lang: Option<String> },
 }
@@ -537,6 +539,19 @@ pub(crate) fn parse_command(
             CliAction::Wifi(sub_act)
         }
         "tools" => CliAction::Tools(parse_tools(&mut iter, &mut data_dir)?),
+        "web" => {
+            let mut words = Vec::new();
+            while let Some(arg) = iter.next() {
+                let is_dir = match arg.to_str() {
+                    Some(text) => take_global_data_dir(text, &mut iter, &mut data_dir)?,
+                    None => false,
+                };
+                if !is_dir {
+                    words.push(arg);
+                }
+            }
+            CliAction::Web(crate::web::cli::parse(words).ok_or(UNKNOWN)?)
+        }
         "scripts" => CliAction::Scripts(parse_scripts(&mut iter, &mut data_dir)?),
         "config" => {
             let op = next_value_skip_dir(&mut iter, &mut data_dir)?;
@@ -1077,6 +1092,7 @@ pub(crate) fn execute(cmd: CliCommand) -> Result<()> {
         CliAction::Tools(a) => cmd_tools(a)?,
         CliAction::Scripts(a) => cmd_scripts(&cmd.data_dir, a)?,
         CliAction::Config(a) => cmd_config(&cmd.data_dir, a)?,
+        CliAction::Web(a) => crate::web::cli::execute(&cmd.data_dir, a)?,
         CliAction::EncryptionStatus => cmd_encryption_status(&cmd.data_dir)?,
         CliAction::Prompt { lang } => {
             let locale = lang

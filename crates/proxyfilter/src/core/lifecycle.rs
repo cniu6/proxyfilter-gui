@@ -113,6 +113,7 @@ impl UnifiedCore {
     pub fn shutdown(&self) -> Result<()> {
         // A queued command still needs the session lock to run to completion.
         self.commands.close();
+        self.web.stop();
         let state = &self.lifecycle;
         let mut session = state.session.lock();
         let Some(current) = session.as_mut() else {

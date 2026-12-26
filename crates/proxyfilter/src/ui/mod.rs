@@ -241,6 +241,7 @@ pub struct ProxyFilterApp {
     wide: bool,
     snapshot: TelemetrySnapshot,
     interfaces: Option<Vec<NetworkInterfaceInfo>>,
+    web_form: views::settings::WebForm,
     descriptors: Vec<EngineDescriptor>,
     host_env: HostEnvironment,
     proto_filter: ProtoFilter,
@@ -500,6 +501,7 @@ impl ProxyFilterApp {
                 cfg.dns_and_leak.exempt_process_names.join(", "),
             )
         };
+        let web_form = views::settings::WebForm::new(&core.web_settings(), window, cx);
         let fakeip_inputs =
             fakeip_inputs::FakeIpInputs::new(&core.config.read().dns_and_leak.server, window, cx);
         // Startup touches many one-off pages; settle, then release them.
@@ -635,6 +637,7 @@ impl ProxyFilterApp {
                 cx,
             ),
             fakeip_inputs,
+            web_form,
             confirm: None,
             encryption_modal: None,
             toasts: Vec::new(),
@@ -931,6 +934,7 @@ impl ProxyFilterApp {
         }
         self.exempt_procs_input.refresh(window, cx);
         self.fakeip_inputs.refresh(window, cx);
+        self.web_form.refresh(window, cx);
         self.ports.refresh(window, cx);
         self.wifi.refresh(window, cx);
         self.ip_info.refresh(window, cx);

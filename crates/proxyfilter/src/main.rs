@@ -18,6 +18,7 @@ mod system;
 mod tray;
 #[cfg(feature = "desktop")]
 mod ui;
+mod web;
 
 use crate::core::{cli, UnifiedCore};
 use crate::problem::Problem;
