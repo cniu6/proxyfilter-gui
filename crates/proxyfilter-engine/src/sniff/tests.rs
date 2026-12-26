@@ -170,3 +170,57 @@ async fn read_host_returns_every_byte_it_took() {
     assert_eq!(read_host(&mut rx, 9_999).await, (None, vec![]));
     assert!(begun.elapsed() < Duration::from_secs(2));
 }
+
+#[test]
+fn quic_varint_and_large_crypto_offset_never_overflow() {
+    let mut r1 = Reader(&[0x25]);
+    assert_eq!(quic::varint(&mut r1), Some(37));
+    let mut r2 = Reader(&[0x7b, 0xbd]);
+    assert_eq!(quic::varint(&mut r2), Some(15_293));
+    let mut r4 = Reader(&[0x9d, 0x7f, 0x3e, 0x7d]);
+    assert_eq!(quic::varint(&mut r4), Some(494_878_333));
+    let mut r8_small = Reader(&[0xc0, 0, 0, 0, 0, 0, 0, 42]);
+    assert_eq!(quic::varint(&mut r8_small), Some(42));
+    let mut r8_max = Reader(&[0xff; 8]);
+    let expected_max = usize::try_from((1u64 << 62) - 1).ok();
+    assert_eq!(quic::varint(&mut r8_max), expected_max);
+    let mut r8_trunc = Reader(&[0xc0, 0, 0]);
+    assert_eq!(quic::varint(&mut r8_trunc), None);
+
+    // A CRYPTO frame carrying a huge offset (which would overflow `at + len` on
+    // unchecked addition on 32-bit targets) must be safely ignored without panicking.
+    let hello = client_hello(Some("safe.example.org"), 0);
+    let id = hex("8394c8f03e515708");
+    let keys = quic::v1_keys(&id);
+    let mut plain = vec![6];
+    // 8-byte varint encoding u32::MAX (0xffff_ffff), followed by 1 byte of data.
+    plain.extend_from_slice(&[0xc0, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff]);
+    plain.push(1);
+    plain.push(b'x');
+    plain.push(6);
+    plain.push(0);
+    plain.extend_from_slice(&((hello.len() as u16) | 0x4000).to_be_bytes());
+    plain.extend_from_slice(&hello);
+    plain.resize(plain.len().max(1_150), 0);
+    let mut head = vec![0xc0, 0, 0, 0, 1, id.len() as u8];
+    head.extend_from_slice(&id);
+    head.extend([0, 0]);
+    head.extend_from_slice(&(((1 + plain.len() + 16) as u16) | 0x4000).to_be_bytes());
+    let pn_at = head.len();
+    head.push(0);
+    let key = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_128_GCM, &keys.key).unwrap());
+    key.seal_in_place_append_tag(
+        aead::Nonce::assume_unique_for_key(keys.iv),
+        aead::Aad::from(&head),
+        &mut plain,
+    )
+    .unwrap();
+    let mut packet = [head, plain].concat();
+    let mask = aead::quic::HeaderProtectionKey::new(&aead::quic::AES_128, &keys.hp)
+        .unwrap()
+        .new_mask(&packet[pn_at + 4..pn_at + 20])
+        .unwrap();
+    packet[0] ^= mask[0] & 0x0f;
+    packet[pn_at] ^= mask[1];
+    assert_eq!(quic_host(&[packet]), host("safe.example.org"));
+}

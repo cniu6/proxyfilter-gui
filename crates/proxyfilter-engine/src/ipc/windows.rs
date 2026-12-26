@@ -46,7 +46,12 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::System::IO::CancelIoEx;
 
 const ERROR_OPERATION_ABORTED: i32 = 995;
+const ERROR_NOT_FOUND: i32 = 1168;
+const ERROR_SEM_TIMEOUT: u32 = 121;
 const PIPE_BUFFER: u32 = 64 * 1024;
+const WATCHDOG_RETRY: Duration = Duration::from_millis(25);
+const MAX_BUSY_WORKERS: usize = 4;
+const MAX_BUSY_QUEUE: usize = 16;
 
 fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
     text.encode_wide().chain(std::iter::once(0)).collect()
@@ -56,6 +61,7 @@ struct TimerEntry {
     deadline: Instant,
     seq: u64,
     slot: Arc<Mutex<Option<isize>>>,
+    expired: Arc<AtomicBool>,
 }
 
 impl PartialEq for TimerEntry {
@@ -126,10 +132,33 @@ fn watchdog_loop(hub: &'static WatchdogHub) {
         if let Some(entry) = expired {
             // Hold the slot mutex across CancelIoEx so Watchdog::drop cannot
             // return (and allow CloseHandle / handle reuse) while cancellation runs.
-            let slot = entry.slot.lock();
-            if let Some(raw) = *slot {
-                // SAFETY: `raw` is live and exclusively guarded against close until `slot` unlocks.
-                unsafe { CancelIoEx(raw as HANDLE, null()) };
+            let rearm = {
+                let slot = entry.slot.lock();
+                if let Some(raw) = *slot {
+                    entry.expired.store(true, Ordering::Release);
+                    // SAFETY: `raw` is live and exclusively guarded against close until `slot` unlocks.
+                    let ok = unsafe { CancelIoEx(raw as HANDLE, null()) };
+                    // Re-issue CancelIoEx periodically until Watchdog::drop clears `slot`
+                    // so a worker that entered ReadFile/WriteFile just after the first
+                    // cancellation cannot hang forever.
+                    ok != 0 || io::Error::last_os_error().raw_os_error() == Some(ERROR_NOT_FOUND)
+                } else {
+                    false
+                }
+            };
+            if rearm {
+                let next_deadline = Instant::now() + WATCHDOG_RETRY;
+                let mut heap = hub.heap.lock();
+                let should_wake = heap.peek().is_none_or(|top| next_deadline < top.deadline);
+                heap.push(TimerEntry {
+                    deadline: next_deadline,
+                    seq: entry.seq,
+                    slot: entry.slot,
+                    expired: entry.expired,
+                });
+                if should_wake {
+                    hub.wake.notify_one();
+                }
             }
         }
     }
@@ -139,12 +168,15 @@ fn watchdog_loop(hub: &'static WatchdogHub) {
 /// handle can never be cancelled after it has been closed and reused.
 struct Watchdog {
     slot: Arc<Mutex<Option<isize>>>,
+    expired: Arc<AtomicBool>,
+    deadline: Instant,
 }
 
 impl Watchdog {
     fn start(handle: RawHandle, duration: Duration) -> Self {
         let hub = watchdog_hub();
         let slot = Arc::new(Mutex::new(Some(handle as isize)));
+        let expired = Arc::new(AtomicBool::new(false));
         let deadline = Instant::now() + duration;
         let seq = hub.next_seq.fetch_add(1, Ordering::Relaxed);
         let mut heap = hub.heap.lock();
@@ -153,12 +185,21 @@ impl Watchdog {
             deadline,
             seq,
             slot: Arc::clone(&slot),
+            expired: Arc::clone(&expired),
         });
         if should_wake {
             hub.wake.notify_one();
         }
         drop(heap);
-        Self { slot }
+        Self {
+            slot,
+            expired,
+            deadline,
+        }
+    }
+
+    fn is_expired(&self) -> bool {
+        self.expired.load(Ordering::Acquire) || Instant::now() >= self.deadline
     }
 }
 
@@ -193,6 +234,13 @@ impl Conn {
         self.watchdog = None;
     }
 
+    fn check_expired(&self) -> io::Result<()> {
+        if self.watchdog.as_ref().is_some_and(Watchdog::is_expired) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    }
+
     /// Waits for the client to read the response and hang up; disconnecting
     /// earlier would discard unread data.
     pub(super) fn finish(&mut self) {
@@ -207,7 +255,7 @@ impl Conn {
         let mut sink = [0u8; 256];
         let mut drained = 0usize;
         while drained < 64 * 1024 {
-            match self.pipe.read(&mut sink) {
+            match self.read(&mut sink) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => drained += n,
             }
@@ -228,12 +276,14 @@ fn map_error(error: io::Error) -> io::Error {
 
 impl Read for Conn {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.check_expired()?;
         self.pipe.read(buf).map_err(map_error)
     }
 }
 
 impl Write for Conn {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.check_expired()?;
         self.pipe.write(buf).map_err(map_error)
     }
 
@@ -534,9 +584,24 @@ pub(super) fn spawn_server(
                 live: usize,
                 closed: bool,
             }
+            struct BusyPool {
+                queue: VecDeque<Conn>,
+                idle: usize,
+                live: usize,
+                closed: bool,
+            }
             let workers = Arc::new(AtomicUsize::new(0));
             let pool = Arc::new((
                 Mutex::new(Pool {
+                    queue: VecDeque::new(),
+                    idle: 0,
+                    live: 0,
+                    closed: false,
+                }),
+                Condvar::new(),
+            ));
+            let busy_pool = Arc::new((
+                Mutex::new(BusyPool {
                     queue: VecDeque::new(),
                     idle: 0,
                     live: 0,
@@ -564,12 +629,78 @@ pub(super) fn spawn_server(
                 if connected.is_err() {
                     continue;
                 }
-                let mut conn = Conn::new(pipe, true);
+                let conn = Conn::new(pipe, true);
                 let Some(slot) = WorkerSlot::acquire(&workers, limits.max_workers) else {
-                    conn.arm(Duration::from_millis(500));
-                    let _ =
-                        proto::write_frame(&mut conn, &busy_response(), proto::MAX_RESPONSE_BYTES);
-                    conn.finish_with(Duration::from_millis(500));
+                    // Offload busy reply + drain onto a bounded helper pool so a
+                    // stalled rejected client can never block the accept loop.
+                    let mut need_busy_worker = false;
+                    {
+                        let (lock, cvar) = &*busy_pool;
+                        let mut st = lock.lock();
+                        if st.queue.len() < MAX_BUSY_QUEUE {
+                            st.queue.push_back(conn);
+                            if st.idle > 0 {
+                                cvar.notify_one();
+                            } else if st.live < MAX_BUSY_WORKERS {
+                                st.live += 1;
+                                need_busy_worker = true;
+                            }
+                        }
+                    }
+                    if need_busy_worker {
+                        let busy_ref = Arc::clone(&busy_pool);
+                        if std::thread::Builder::new()
+                            .name("proxyfilter-ipc-busy".into())
+                            .spawn(move || {
+                                let (lock, cvar) = &*busy_ref;
+                                loop {
+                                    let job = {
+                                        let mut st = lock.lock();
+                                        loop {
+                                            if st.closed {
+                                                st.live -= 1;
+                                                break None;
+                                            }
+                                            if let Some(c) = st.queue.pop_front() {
+                                                break Some(c);
+                                            }
+                                            st.idle += 1;
+                                            let timed_out = cvar
+                                                .wait_for(&mut st, Duration::from_secs(2))
+                                                .timed_out();
+                                            st.idle -= 1;
+                                            if timed_out && st.queue.is_empty() {
+                                                st.live -= 1;
+                                                break None;
+                                            }
+                                        }
+                                    };
+                                    match job {
+                                        Some(mut c) => {
+                                            c.arm(Duration::from_millis(500));
+                                            let _ = proto::write_frame(
+                                                &mut c,
+                                                &busy_response(),
+                                                proto::MAX_RESPONSE_BYTES,
+                                            );
+                                            c.finish_with(Duration::from_millis(500));
+                                        }
+                                        None => break,
+                                    }
+                                }
+                            })
+                            .is_err()
+                        {
+                            let (lock, cvar) = &*busy_pool;
+                            let mut st = lock.lock();
+                            st.live -= 1;
+                            if st.live == 0 {
+                                let _ = st.queue.pop_back();
+                            } else {
+                                cvar.notify_one();
+                            }
+                        }
+                    }
                     continue;
                 };
                 let mut need_worker = false;
@@ -639,7 +770,31 @@ pub(super) fn spawn_server(
             let (lock, cvar) = &*pool;
             lock.lock().closed = true;
             cvar.notify_all();
+            let (busy_lock, busy_cvar) = &*busy_pool;
+            {
+                let mut st = busy_lock.lock();
+                st.closed = true;
+                st.queue.clear();
+            }
+            busy_cvar.notify_all();
         })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaitPipeAction {
+    CheckDeadline,
+    Unreachable,
+    Rejected,
+    Backoff,
+}
+
+fn classify_wait_pipe_error(code: Option<u32>) -> WaitPipeAction {
+    match code {
+        Some(ERROR_SEM_TIMEOUT) => WaitPipeAction::CheckDeadline,
+        Some(ERROR_FILE_NOT_FOUND) => WaitPipeAction::Unreachable,
+        Some(ERROR_ACCESS_DENIED) => WaitPipeAction::Rejected,
+        _ => WaitPipeAction::Backoff,
+    }
 }
 
 /// Unblocks a server parked in `ConnectNamedPipe`.
@@ -652,6 +807,7 @@ pub(super) fn cleanup(_: &Endpoint) {}
 fn open_pipe(endpoint: &Endpoint, timeout: Duration) -> Result<File, ClientError> {
     let name = wide(endpoint.name());
     let deadline = Instant::now() + timeout;
+    let mut backoff = Duration::from_millis(5);
     loop {
         // SAFETY: `name` is NUL terminated. SQOS/IDENTIFICATION stops the
         // server from impersonating this process.
@@ -684,7 +840,29 @@ fn open_pipe(endpoint: &Endpoint, timeout: Duration) -> Result<File, ClientError
                 }
                 let millis = left.as_millis().clamp(1, 1000) as u32;
                 // SAFETY: `name` is NUL terminated.
-                unsafe { WaitNamedPipeW(name.as_ptr(), millis) };
+                let ok = unsafe { WaitNamedPipeW(name.as_ptr(), millis) };
+                if ok == 0 {
+                    let code = io::Error::last_os_error().raw_os_error().map(|c| c as u32);
+                    match classify_wait_pipe_error(code) {
+                        WaitPipeAction::CheckDeadline => {
+                            if Instant::now() >= deadline {
+                                return Err(ClientError::Protocol(ProtocolError::Timeout));
+                            }
+                        }
+                        WaitPipeAction::Unreachable => return Err(ClientError::Unreachable),
+                        WaitPipeAction::Rejected => return Err(ClientError::Rejected),
+                        WaitPipeAction::Backoff => {
+                            let pause = deadline
+                                .saturating_duration_since(Instant::now())
+                                .min(backoff);
+                            if pause.is_zero() {
+                                return Err(ClientError::Protocol(ProtocolError::Timeout));
+                            }
+                            std::thread::sleep(pause);
+                            backoff = (backoff * 2).min(Duration::from_millis(50));
+                        }
+                    }
+                }
             }
             _ => return Err(ClientError::Unreachable),
         }
@@ -900,5 +1078,101 @@ mod tests {
         for _ in 0..12 {
             assert!(is_reachable(&t.endpoint, WAIT));
         }
+    }
+
+    #[test]
+    fn watchdog_cancels_io_entered_after_initial_tick() {
+        let t = test_endpoint();
+        let name = wide(t.endpoint.name());
+        let server_pipe = create_instance(&name, true, &pipe_sddl(None).unwrap()).unwrap();
+        let client = open_pipe(&t.endpoint, WAIT).unwrap();
+        let mut conn = Conn::new(client, false);
+        // Arm with a short deadline and sleep past it BEFORE entering ReadFile:
+        // Conn::read must return TimedOut instead of hanging forever.
+        conn.arm(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(60));
+        let mut buf = [0u8; 8];
+        let err = conn.read(&mut buf).expect_err("expired read must time out");
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        // Even raw ReadFile entered after the initial watchdog tick is cancelled
+        // by periodic CancelIoEx retries until disarm/drop.
+        let started = Instant::now();
+        let raw_err = conn.pipe.read(&mut buf).map_err(map_error).unwrap_err();
+        assert_eq!(raw_err.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        conn.disarm();
+        drop(server_pipe);
+    }
+
+    #[test]
+    fn stalled_busy_client_never_blocks_accept_loop() {
+        let t = test_endpoint();
+        let started = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
+        let (s, r) = (Arc::clone(&started), Arc::clone(&release));
+        let blocking: Handler = Arc::new(move |_| {
+            s.store(true, Ordering::Release);
+            while !r.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Response::ok(Reply::Ack)
+        });
+        let _server = IpcServer::start_with(
+            t.endpoint.clone(),
+            blocking,
+            Limits {
+                read: Duration::from_secs(2),
+                write: Duration::from_secs(2),
+                max_workers: 1,
+            },
+        )
+        .unwrap();
+        let ep = t.endpoint.clone();
+        let occupant = std::thread::spawn(move || {
+            super::super::call(&ep, &proxyfilter_core::ipc::Request::Ping, WAIT)
+        });
+        while !started.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Connect and hold without reading so the busy responder must drain until timeout.
+        let _stalled_busy = connect(&t.endpoint, WAIT).unwrap();
+        let t0 = Instant::now();
+        let reply =
+            super::super::call(&t.endpoint, &proxyfilter_core::ipc::Request::Ping, WAIT).unwrap();
+        assert!(
+            t0.elapsed() < Duration::from_millis(350),
+            "accept loop stalled behind busy responder: {:?}",
+            t0.elapsed()
+        );
+        assert!(matches!(
+            reply.body,
+            proxyfilter_core::ipc::ResponseBody::Error {
+                kind: proxyfilter_core::ipc::ErrorKind::Busy,
+                ..
+            }
+        ));
+        release.store(true, Ordering::Release);
+        assert!(occupant.join().unwrap().is_ok());
+    }
+
+    #[test]
+    fn wait_pipe_error_classification_handles_transient_and_terminal_codes() {
+        assert_eq!(
+            classify_wait_pipe_error(Some(ERROR_SEM_TIMEOUT)),
+            WaitPipeAction::CheckDeadline
+        );
+        assert_eq!(
+            classify_wait_pipe_error(Some(ERROR_FILE_NOT_FOUND)),
+            WaitPipeAction::Unreachable
+        );
+        assert_eq!(
+            classify_wait_pipe_error(Some(ERROR_ACCESS_DENIED)),
+            WaitPipeAction::Rejected
+        );
+        assert_eq!(
+            classify_wait_pipe_error(Some(9999)),
+            WaitPipeAction::Backoff
+        );
+        assert_eq!(classify_wait_pipe_error(None), WaitPipeAction::Backoff);
     }
 }

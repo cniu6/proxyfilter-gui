@@ -1,10 +1,13 @@
 //! Unix domain socket transport (Linux, macOS, BSD).
 
 use super::{busy_response, serve_connection, ClientError, Endpoint, Handler, Limits, WorkerSlot};
+use parking_lot::{Condvar, Mutex};
 use proxyfilter_core::ipc::{self as proto, ProtocolError};
+use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -12,6 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+const MAX_BUSY_WORKERS: usize = 4;
+const MAX_BUSY_QUEUE: usize = 16;
 
 pub(super) struct Conn {
     stream: UnixStream,
@@ -163,17 +169,64 @@ fn client_allowed(peer: u32, own: u32, owner: Option<Owner>) -> bool {
     proto::peer_uid_allowed(peer, own) || owner == Some(peer)
 }
 
-/// The directory holding the socket must be ours and closed to other writers,
-/// or somebody else could swap the socket for their own.
+fn check_ancestor_meta(meta: &fs::Metadata, own: u32) -> io::Result<()> {
+    let uid = meta.uid();
+    if meta.file_type().is_symlink() {
+        // Allow OS compatibility symlinks (e.g. macOS /tmp -> private/tmp,
+        // /var -> private/var, Linux /var/run -> /run) owned by root or self.
+        if uid != 0 && uid != own {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "socket ancestor symlink belongs to another user",
+            ));
+        }
+        return Ok(());
+    }
+    if !meta.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "socket ancestor is not a directory",
+        ));
+    }
+    if uid != 0 && uid != own {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "socket ancestor directory belongs to another user",
+        ));
+    }
+    let mode = meta.mode();
+    let writable_by_others = mode & 0o022 != 0;
+    let sticky = mode & 0o1000 != 0;
+    // Sticky root-owned temp roots (/tmp, /var/tmp) prevent other users from
+    // renaming or unlinking our directory; non-sticky writable ancestors do not.
+    if writable_by_others && !(sticky && uid == 0) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "socket ancestor directory is writable by others",
+        ));
+    }
+    Ok(())
+}
+
+/// The directory holding the socket must be ours, not a symlink, and closed to
+/// other writers (including its ancestor chain), or somebody else could swap
+/// the socket or its parent for their own.
 fn check_parent(dir: &Path) -> io::Result<()> {
-    let meta = fs::metadata(dir)?;
+    let own = own_uid();
+    let meta = fs::symlink_metadata(dir)?;
+    if meta.file_type().is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "socket parent directory must not be a symlink",
+        ));
+    }
     if !meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "socket parent is not a directory",
         ));
     }
-    if meta.uid() != own_uid() {
+    if meta.uid() != own {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "socket parent directory belongs to another user",
@@ -184,6 +237,30 @@ fn check_parent(dir: &Path) -> io::Result<()> {
             io::ErrorKind::PermissionDenied,
             "socket parent directory is writable by others",
         ));
+    }
+    let abs_dir = if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(dir)
+    };
+    for ancestor in abs_dir.ancestors().skip(1) {
+        if ancestor.as_os_str().is_empty() {
+            continue;
+        }
+        let anc_meta = fs::symlink_metadata(ancestor)?;
+        check_ancestor_meta(&anc_meta, own)?;
+    }
+    // Also inspect the canonical parent chain so a root-owned symlink ancestor
+    // (such as macOS /tmp -> /private/tmp) still validates its real target dirs.
+    if let Some(parent) = abs_dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let canon = fs::canonicalize(parent)?;
+        for ancestor in canon.ancestors() {
+            if ancestor.as_os_str().is_empty() {
+                continue;
+            }
+            let anc_meta = fs::symlink_metadata(ancestor)?;
+            check_ancestor_meta(&anc_meta, own)?;
+        }
     }
     Ok(())
 }
@@ -256,6 +333,101 @@ fn bind(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+fn socket_mode(own: u32, owner: Option<Owner>) -> u32 {
+    match owner {
+        // Only widen permissions when a privileged server genuinely shares the
+        // socket with a distinct desktop user; per-connection peer-UID checks
+        // still enforce strict access control.
+        Some(uid) if uid != own => 0o666,
+        _ => 0o600,
+    }
+}
+
+fn shared_parent_mode(own: u32, owner: Option<Owner>) -> u32 {
+    match owner {
+        Some(uid) if uid != own => 0o755,
+        _ => 0o700,
+    }
+}
+
+#[derive(Default)]
+struct BusyPool {
+    queue: VecDeque<Conn>,
+    idle: usize,
+    live: usize,
+    closed: bool,
+}
+
+fn enqueue_busy(busy_pool: &Arc<(Mutex<BusyPool>, Condvar)>, conn: Conn) {
+    let mut need_worker = false;
+    {
+        let (lock, cvar) = &**busy_pool;
+        let mut st = lock.lock();
+        if st.closed || st.queue.len() >= MAX_BUSY_QUEUE {
+            return;
+        }
+        st.queue.push_back(conn);
+        if st.idle > 0 {
+            cvar.notify_one();
+        } else if st.live < MAX_BUSY_WORKERS {
+            st.live += 1;
+            need_worker = true;
+        }
+    }
+    if need_worker {
+        let pool_ref = Arc::clone(busy_pool);
+        if std::thread::Builder::new()
+            .name("proxyfilter-ipc-busy".into())
+            .spawn(move || {
+                let (lock, cvar) = &*pool_ref;
+                loop {
+                    let job = {
+                        let mut st = lock.lock();
+                        loop {
+                            if st.closed {
+                                st.live -= 1;
+                                break None;
+                            }
+                            if let Some(c) = st.queue.pop_front() {
+                                break Some(c);
+                            }
+                            st.idle += 1;
+                            let timed_out =
+                                cvar.wait_for(&mut st, Duration::from_secs(2)).timed_out();
+                            st.idle -= 1;
+                            if timed_out && st.queue.is_empty() {
+                                st.live -= 1;
+                                break None;
+                            }
+                        }
+                    };
+                    match job {
+                        Some(mut c) => {
+                            c.arm(Duration::from_millis(200));
+                            let _ = proto::write_frame(
+                                &mut c,
+                                &busy_response(),
+                                proto::MAX_RESPONSE_BYTES,
+                            );
+                        }
+                        None => break,
+                    }
+                }
+            })
+            .is_err()
+        {
+            let (lock, cvar) = &**busy_pool;
+            let mut st = lock.lock();
+            st.live -= 1;
+            if st.live == 0 {
+                let _ = st.queue.pop_back();
+            } else {
+                cvar.notify_one();
+            }
+        }
+    }
+}
+
 pub(super) fn spawn_server(
     endpoint: &Endpoint,
     stop: Arc<AtomicBool>,
@@ -264,25 +436,31 @@ pub(super) fn spawn_server(
     owner: Option<Owner>,
 ) -> io::Result<JoinHandle<()>> {
     let path = Path::new(endpoint.name());
+    let own = own_uid();
     if owner.is_some() {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
-            fs::set_permissions(parent, fs::Permissions::from_mode(0o755))?;
+            fs::set_permissions(
+                parent,
+                fs::Permissions::from_mode(shared_parent_mode(own, owner)),
+            )?;
         }
     }
     let listener = bind(path)?;
-    // The owner has to be able to connect; the credential check on every
-    // connection is what keeps everybody else out.
-    if owner.is_some() {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o666))?;
+    let mode = socket_mode(own, owner);
+    if mode != 0o600 {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
     }
     std::thread::Builder::new()
         .name("proxyfilter-ipc".into())
         .spawn(move || {
             let workers = Arc::new(AtomicUsize::new(0));
+            let busy_pool = Arc::new((Mutex::new(BusyPool::default()), Condvar::new()));
             while !stop.load(Ordering::Acquire) {
                 match listener.accept() {
-                    Ok((stream, _)) => accept(stream, &handler, limits, &workers, owner),
+                    Ok((stream, _)) => {
+                        accept(stream, &handler, limits, &workers, &busy_pool, owner)
+                    }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(25));
                     }
@@ -290,6 +468,13 @@ pub(super) fn spawn_server(
                     Err(_) => std::thread::sleep(Duration::from_millis(100)),
                 }
             }
+            let (lock, cvar) = &*busy_pool;
+            {
+                let mut st = lock.lock();
+                st.closed = true;
+                st.queue.clear();
+            }
+            cvar.notify_all();
         })
 }
 
@@ -298,6 +483,7 @@ fn accept(
     handler: &Handler,
     limits: Limits,
     workers: &Arc<AtomicUsize>,
+    busy_pool: &Arc<(Mutex<BusyPool>, Condvar)>,
     owner: Option<Owner>,
 ) {
     if !peer_uid(&stream).is_ok_and(|uid| client_allowed(uid, own_uid(), owner)) {
@@ -307,8 +493,7 @@ fn accept(
         return;
     };
     let Some(slot) = WorkerSlot::acquire(workers, limits.max_workers) else {
-        conn.arm(Duration::from_millis(200));
-        let _ = proto::write_frame(&mut conn, &busy_response(), proto::MAX_RESPONSE_BYTES);
+        enqueue_busy(busy_pool, conn);
         return;
     };
     let handler = Arc::clone(handler);
@@ -328,13 +513,141 @@ pub(super) fn cleanup(endpoint: &Endpoint) {
     let _ = fs::remove_file(endpoint.name());
 }
 
-pub(super) fn connect(endpoint: &Endpoint, _timeout: Duration) -> Result<Conn, ClientError> {
-    let stream = UnixStream::connect(endpoint.name()).map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => ClientError::Unreachable,
-        io::ErrorKind::PermissionDenied => ClientError::Rejected,
-        io::ErrorKind::TimedOut => ClientError::Protocol(ProtocolError::Timeout),
-        _ => ClientError::Unreachable,
-    })?;
+fn connect_once(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
+    let bytes = path.as_os_str().as_bytes();
+    // SAFETY: zero-initialized `sockaddr_un` is valid on all Unix targets.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if bytes.contains(&0) || bytes.len() >= addr.sun_path.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid unix socket path",
+        ));
+    }
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    // SAFETY: `bytes.len() < addr.sun_path.len()` and `addr` is zeroed, keeping NUL termination.
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            bytes.as_ptr(),
+            addr.sun_path.as_mut_ptr().cast::<u8>(),
+            bytes.len(),
+        );
+    }
+
+    // SAFETY: creating a new AF_UNIX stream socket has no preconditions.
+    let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `raw` is a fresh valid fd exclusively owned by `fd`.
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+
+    // Use fcntl rather than Linux-only SOCK_CLOEXEC/SOCK_NONBLOCK for macOS portability.
+    unsafe {
+        if libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+        if flags < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+
+    let addr_len =
+        (std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1) as libc::socklen_t;
+    // SAFETY: `fd` is valid and `addr` is initialized for `addr_len` bytes.
+    let rc = unsafe {
+        libc::connect(
+            fd.as_raw_fd(),
+            (&addr as *const libc::sockaddr_un).cast::<libc::sockaddr>(),
+            addr_len,
+        )
+    };
+    if rc == 0 {
+        return Ok(UnixStream::from(fd));
+    }
+    let err = io::Error::last_os_error();
+    if err.raw_os_error() != Some(libc::EINPROGRESS) {
+        return Err(err);
+    }
+
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let timeout_ms = left.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
+        let mut pfd = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        // SAFETY: `pfd` is valid for one entry.
+        let prc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+        if prc == 0 {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        if prc < 0 {
+            let perr = io::Error::last_os_error();
+            if perr.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(perr);
+        }
+        let mut so_err: libc::c_int = 0;
+        let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: `so_err` and `len` are valid out-parameters.
+        if unsafe {
+            libc::getsockopt(
+                fd.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_ERROR,
+                (&mut so_err as *mut libc::c_int).cast(),
+                &mut len,
+            )
+        } < 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        if so_err != 0 {
+            return Err(io::Error::from_raw_os_error(so_err));
+        }
+        return Ok(UnixStream::from(fd));
+    }
+}
+
+pub(super) fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<Conn, ClientError> {
+    let path = Path::new(endpoint.name());
+    let deadline = Instant::now() + timeout;
+    let mut backoff = Duration::from_millis(5);
+    let stream = loop {
+        match connect_once(path, deadline) {
+            Ok(stream) => break stream,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                // Linux returns EAGAIN when the listen backlog is temporarily full;
+                // retry with bounded backoff until `timeout` expires.
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(ClientError::Protocol(ProtocolError::Timeout));
+                }
+                std::thread::sleep(left.min(backoff));
+                backoff = (backoff * 2).min(Duration::from_millis(50));
+            }
+            Err(error) => {
+                return Err(match error.kind() {
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
+                        ClientError::Unreachable
+                    }
+                    io::ErrorKind::PermissionDenied => ClientError::Rejected,
+                    io::ErrorKind::TimedOut => ClientError::Protocol(ProtocolError::Timeout),
+                    _ => ClientError::Unreachable,
+                });
+            }
+        }
+    };
     // The server must be the same user or root, or it could harvest requests.
     if !peer_ok(&stream) {
         return Err(ClientError::Rejected);
@@ -445,5 +758,90 @@ mod tests {
             call(&t.endpoint, &Request::Ping, WAIT),
             Err(ClientError::Unreachable)
         ));
+    }
+
+    #[test]
+    fn symlink_parent_and_world_writable_ancestor_are_refused() {
+        let t = test_endpoint();
+        let real = t.dir.path().join("real");
+        fs::create_dir(&real).unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o700)).unwrap();
+        let link = t.dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let link_ep = Endpoint::raw(link.join("t.sock"));
+        let err = IpcServer::start(link_ep, handler())
+            .err()
+            .expect("symlink parent must be refused");
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+
+        let unsafe_anc = t.dir.path().join("open");
+        let sub = unsafe_anc.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&unsafe_anc, fs::Permissions::from_mode(0o777)).unwrap();
+        let sub_ep = Endpoint::raw(sub.join("t.sock"));
+        let err = IpcServer::start(sub_ep.clone(), handler())
+            .err()
+            .expect("world-writable non-sticky ancestor must be refused");
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        fs::set_permissions(&unsafe_anc, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(IpcServer::start(sub_ep, handler()).is_ok());
+    }
+
+    #[test]
+    fn same_uid_owner_keeps_socket_private_0600() {
+        assert_eq!(socket_mode(0, None), 0o600);
+        assert_eq!(socket_mode(0, Some(0)), 0o600);
+        assert_eq!(socket_mode(1000, Some(1000)), 0o600);
+        assert_eq!(socket_mode(0, Some(1000)), 0o666);
+        assert_eq!(shared_parent_mode(0, Some(0)), 0o700);
+        assert_eq!(shared_parent_mode(0, Some(1000)), 0o755);
+
+        let t = test_endpoint();
+        let _server =
+            IpcServer::start_for_owner(t.endpoint.clone(), handler(), t.dir.path()).unwrap();
+        let mode = fs::symlink_metadata(t.endpoint.name()).unwrap().mode() & 0o777;
+        assert_eq!(mode, 0o600, "same-UID start_for_owner must not chmod 0666");
+    }
+
+    #[test]
+    fn nonblocking_connect_roundtrips_and_busy_response_does_not_stall_accept() {
+        let t = test_endpoint();
+        let started = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
+        let (s, r) = (Arc::clone(&started), Arc::clone(&release));
+        let blocking: Handler = Arc::new(move |_| {
+            s.store(true, Ordering::Release);
+            while !r.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Response::ok(Reply::Ack)
+        });
+        let _server = IpcServer::start_with(
+            t.endpoint.clone(),
+            blocking,
+            Limits {
+                read: Duration::from_secs(2),
+                write: Duration::from_secs(2),
+                max_workers: 1,
+            },
+        )
+        .unwrap();
+        let ep = t.endpoint.clone();
+        let occupant = std::thread::spawn(move || call(&ep, &Request::Ping, WAIT));
+        while !started.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _stalled_busy = connect(&t.endpoint, WAIT).unwrap();
+        let reply = call(&t.endpoint, &Request::Ping, WAIT).unwrap();
+        assert!(matches!(
+            reply.body,
+            proxyfilter_core::ipc::ResponseBody::Error {
+                kind: proxyfilter_core::ipc::ErrorKind::Busy,
+                ..
+            }
+        ));
+        release.store(true, Ordering::Release);
+        assert!(occupant.join().unwrap().is_ok());
     }
 }

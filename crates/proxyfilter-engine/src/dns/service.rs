@@ -66,11 +66,19 @@ pub struct DnsService {
 /// Names that must keep resolving for real even in FakeIP mode, and that a
 /// proxy or the local network is left to answer.
 pub(super) fn public_name(name: &str) -> bool {
-    let Some((_, last)) = name.rsplit_once('.') else {
+    let trimmed = name.trim().trim_end_matches('.');
+    let Some((prefix, last)) = trimmed.rsplit_once('.') else {
         return false;
     };
+    if prefix.is_empty() || last.is_empty() {
+        return false;
+    }
     !(last.bytes().all(|b| b.is_ascii_digit())
-        || matches!(last, "local" | "localhost" | "arpa" | "internal" | "lan"))
+        || last.eq_ignore_ascii_case("local")
+        || last.eq_ignore_ascii_case("localhost")
+        || last.eq_ignore_ascii_case("arpa")
+        || last.eq_ignore_ascii_case("internal")
+        || last.eq_ignore_ascii_case("lan"))
 }
 
 pub(super) enum LocalDecision {
@@ -88,20 +96,23 @@ impl DnsService {
             cfg.max_mappings as usize,
             Duration::from_secs(u64::from(cfg.mapping_ttl_secs)),
         )?;
+        let bootstrap: Vec<SocketAddr> = cfg
+            .resolvers()
+            .into_iter()
+            .filter(|r| !pool.contains(r.ip()) && !(cfg.doh && cfg.doh_only))
+            .collect();
+        // Hostname-based DoH servers require at least one plain bootstrap
+        // upstream so they never fall back to unguarded OS DNS.
         let resolvers: Vec<DnsUpstream> = cfg
             .servers()
             .into_iter()
             .filter(|r| r.ip().is_none_or(|ip| !pool.contains(ip)))
+            .filter(|r| r.ip().is_some() || !bootstrap.is_empty())
             .collect();
         ensure!(
             !resolvers.is_empty() || !cfg.in_use(),
             "内置 DNS 没有可用的上游"
         );
-        let bootstrap = cfg
-            .resolvers()
-            .into_iter()
-            .filter(|r| !pool.contains(r.ip()) && !(cfg.doh && cfg.doh_only))
-            .collect();
         Ok(Self {
             mode: cfg.mode,
             pool,
@@ -254,9 +265,11 @@ impl DnsService {
     /// Real addresses for a direct flow, asked of the configured resolvers
     /// (never the system resolver, which may point back at this service).
     pub async fn resolve_real(&self, name: &str) -> Result<Vec<IpAddr>> {
+        let name = name.trim_end_matches('.');
         if let Ok(ip) = name.parse::<IpAddr>() {
             return Ok(vec![ip]);
         }
+        ensure!(!name.is_empty(), "内置 DNS 无法解析空域名");
         if let Some(ips) = self.cache.get("", name) {
             return Ok(ips);
         }
@@ -297,7 +310,8 @@ impl DnsService {
 
     async fn exchange(&self, resolver: &DnsUpstream, packet: &[u8]) -> Result<Vec<u8>> {
         let guard = self.guard.unwrap_or_else(super::outbound_guard);
-        let work = transport::direct(resolver, packet, guard, &self.bootstrap);
+        let pool = (self.mode == DnsServerMode::FakeIp).then_some(&self.pool);
+        let work = transport::direct(resolver, packet, guard, &self.bootstrap, pool);
         tokio::time::timeout(self.timeout, work)
             .await
             .context("上游 DNS 超时")?
@@ -306,18 +320,29 @@ impl DnsService {
 
 pub(super) fn next_id() -> u16 {
     use ring::rand::{SecureRandom, SystemRandom};
+    let rng = SystemRandom::new();
     let mut bytes = [0u8; 2];
-    if SystemRandom::new().fill(&mut bytes).is_ok() {
-        return u16::from_be_bytes(bytes);
+    for _ in 0..4 {
+        if rng.fill(&mut bytes).is_ok() {
+            let id = u16::from_be_bytes(bytes);
+            if id != 0 {
+                return id;
+            }
+        }
     }
-    static SEQ: AtomicU64 = AtomicU64::new(0);
+    static SEQ: AtomicU64 = AtomicU64::new(1);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
     let mix = u64::from(nanos)
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
         .wrapping_add(SEQ.fetch_add(1, Ordering::Relaxed).wrapping_mul(40_503));
-    (mix >> 40) as u16
+    let id = (mix >> 40) as u16;
+    if id == 0 {
+        1
+    } else {
+        id
+    }
 }
 
 #[cfg(test)]
@@ -401,11 +426,42 @@ mod tests {
 
     #[tokio::test]
     async fn local_and_numeric_names_are_not_faked() {
+        assert!(!public_name(""));
+        assert!(!public_name("."));
+        assert!(!public_name("..."));
+        assert!(!public_name(".com"));
         assert!(!public_name("printer"));
+        assert!(!public_name("printer."));
         assert!(!public_name("nas.local"));
+        assert!(!public_name("printer.LOCAL"));
+        assert!(!public_name("printer.LOCAL."));
+        assert!(!public_name("app.LOCALHOST."));
+        assert!(!public_name("host.INTERNAL"));
+        assert!(!public_name("router.LAN."));
         assert!(!public_name("1.2.3.4"));
+        assert!(!public_name("1.2.3.4."));
         assert!(!public_name("5.0.18.198.in-addr.arpa"));
+        assert!(!public_name("5.0.18.198.IN-ADDR.ARPA."));
         assert!(public_name("example.org"));
+        assert!(public_name("example.com."));
+        assert!(public_name("EXAMPLE.ORG."));
+    }
+
+    #[test]
+    fn named_doh_without_plain_bootstrap_fails_closed() {
+        let cfg = DnsServerConfig {
+            enabled: true,
+            mode: DnsServerMode::Normal,
+            upstreams: vec![],
+            doh: true,
+            doh_only: false,
+            doh_urls: vec!["https://dns.example/dns-query".into()],
+            ..DnsServerConfig::default()
+        };
+        assert!(DnsService::new(&cfg, false, OutboundGuard::None).is_err());
+        for _ in 0..64 {
+            assert_ne!(next_id(), 0);
+        }
     }
 
     #[tokio::test]

@@ -159,6 +159,29 @@ async fn windows_adapter_ids_fall_back_off_windows_even_when_fail_closed() {
     }
 }
 
+#[tokio::test]
+async fn empty_nic_sets_are_never_foreign_and_fail_closed() {
+    let target = "127.0.0.1:9".parse().unwrap();
+    for empty in ["failover/", "balance/", "random/", "failover///", ""] {
+        assert!(!is_foreign_adapter_id(empty), "{empty:?}");
+        for policy in [NicMissingPolicy::Block, NicMissingPolicy::FallbackDirect] {
+            let tcp = TcpSocket::new_v4().unwrap();
+            assert!(
+                bind_tcp_interface_or_fallback(&tcp, target, empty, policy)
+                    .await
+                    .is_err(),
+                "{empty:?} / {policy:?}"
+            );
+            assert!(
+                bind_udp_interface_or_fallback(target, empty, policy)
+                    .await
+                    .is_err(),
+                "{empty:?} / {policy:?}"
+            );
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_set_uses_the_member_that_exists() {

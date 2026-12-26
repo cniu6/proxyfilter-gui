@@ -19,8 +19,10 @@ use super::backend::bounded_adapter;
 #[cfg(target_os = "macos")]
 use super::backend::{BackendCapabilities, WifiBackend};
 #[cfg(target_os = "macos")]
-use super::model::{ActionOutcome, AdapterSnapshot, AdapterState, WifiSnapshot};
-use super::model::{SavedNetwork, SignalQuality, UnavailableReason, VisibleNetwork};
+use super::model::{ActionOutcome, AdapterState};
+use super::model::{
+    AdapterSnapshot, SavedNetwork, SignalQuality, UnavailableReason, VisibleNetwork, WifiSnapshot,
+};
 use std::collections::HashSet;
 
 #[cfg(target_os = "macos")]
@@ -62,6 +64,42 @@ const MAX_SSID_BYTES: usize = 32;
 
 fn valid_ssid_data_len(len: usize) -> Option<usize> {
     (1..=MAX_SSID_BYTES).contains(&len).then_some(len)
+}
+
+/// Resolve a CoreWLAN profile's raw SSID identity bytes.
+/// Non-empty valid `ssidData` is authoritative; null or 0-length `ssidData`
+/// (`Some(vec![])`) falls back to textual `ssid`; oversized/invalid `ssidData`
+/// (`None`) is rejected without falling back.
+pub(super) fn resolve_profile_ssid_key(
+    ssid_data: Option<Vec<u8>>,
+    ssid_text: Option<&str>,
+) -> Option<Vec<u8>> {
+    let bytes = ssid_data?;
+    if valid_ssid_data_len(bytes.len()).is_some() {
+        return Some(bytes);
+    }
+    let fallback = ssid_text?;
+    valid_ssid_data_len(fallback.len())?;
+    Some(fallback.as_bytes().to_vec())
+}
+
+/// Finalize a multi-interface snapshot: preserve any adapters that succeeded,
+/// surface `first_error` only when every interface failed, and report
+/// `NoAdapter` when the system exposed no Wi-Fi interfaces at all.
+pub(super) fn finalize_snapshot(
+    adapters: Vec<AdapterSnapshot>,
+    first_error: Option<UnavailableReason>,
+) -> Result<WifiSnapshot, UnavailableReason> {
+    if !adapters.is_empty() {
+        return Ok(WifiSnapshot {
+            adapters,
+            reason: None,
+        });
+    }
+    if let Some(err) = first_error {
+        return Err(err);
+    }
+    Ok(WifiSnapshot::failed(UnavailableReason::NoAdapter))
 }
 
 /// Decode one SSID as UTF-8 lossy, bounded and without control characters.
@@ -254,5 +292,56 @@ mod tests {
             map_corewlan_error(-999, true),
             UnavailableReason::ConnectFailed
         );
+    }
+
+    #[test]
+    fn empty_or_null_ssid_data_falls_back_to_ssid_while_oversized_is_rejected() {
+        assert_eq!(
+            super::resolve_profile_ssid_key(Some(Vec::new()), Some("Home-5G")),
+            Some(b"Home-5G".to_vec())
+        );
+        assert_eq!(
+            super::resolve_profile_ssid_key(Some(b"Raw".to_vec()), Some("Other")),
+            Some(b"Raw".to_vec())
+        );
+        assert_eq!(super::resolve_profile_ssid_key(None, Some("Home-5G")), None);
+        assert_eq!(
+            super::resolve_profile_ssid_key(Some(Vec::new()), Some("")),
+            None
+        );
+        assert_eq!(
+            super::resolve_profile_ssid_key(Some(Vec::new()), None),
+            None
+        );
+    }
+
+    #[test]
+    fn finalize_snapshot_preserves_partial_adapters_and_fails_only_if_all_fail() {
+        use super::super::model::{AdapterSnapshot, AdapterState};
+        let ok_adapter = AdapterSnapshot {
+            id: "en0".into(),
+            label: "en0".into(),
+            state: AdapterState::Disconnected,
+            connected_ssid: None,
+            networks: Vec::new(),
+            visible_networks: Vec::new(),
+            scan_restricted: None,
+        };
+        // One adapter failed scanning, another succeeded -> partial snapshot preserved.
+        let partial =
+            super::finalize_snapshot(vec![ok_adapter], Some(UnavailableReason::Timeout)).unwrap();
+        assert_eq!(partial.adapters.len(), 1);
+        assert_eq!(partial.adapters[0].id, "en0");
+        assert_eq!(partial.reason, None);
+
+        // Every interface failed -> surface the first error.
+        assert_eq!(
+            super::finalize_snapshot(Vec::new(), Some(UnavailableReason::Timeout)),
+            Err(UnavailableReason::Timeout)
+        );
+
+        // Zero interfaces and no errors -> NoAdapter.
+        let empty = super::finalize_snapshot(Vec::new(), None).unwrap();
+        assert_eq!(empty.reason, Some(UnavailableReason::NoAdapter));
     }
 }

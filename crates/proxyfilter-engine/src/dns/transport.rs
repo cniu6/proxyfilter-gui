@@ -1,6 +1,7 @@
 //! One question to one resolver, over plain DNS or DNS-over-HTTPS, on a
 //! socket of our own or on a stream something else opened (a proxy tunnel).
 
+use super::pool::FakePool;
 use super::wire;
 use crate::tun::device::OutboundGuard;
 use crate::upstream::{tls, Io};
@@ -20,27 +21,24 @@ const MAX_MESSAGE: usize = u16::MAX as usize;
 
 /// Ask `server` from this machine. `guard` keeps the socket out of our own
 /// capture. A DoH server written as a name is looked up with `bootstrap`
-/// first, or the system resolver when there is none. The caller bounds the
-/// time.
+/// only (never falling back to unguarded OS DNS). The caller bounds the time.
 pub(crate) async fn direct(
     server: &DnsUpstream,
     packet: &[u8],
     guard: OutboundGuard,
     bootstrap: &[SocketAddr],
+    pool: Option<&FakePool>,
 ) -> Result<Vec<u8>> {
     let response = match server {
-        DnsUpstream::Plain(addr) => {
-            let response = udp(*addr, packet, guard).await?;
-            if wire::is_truncated(&response) {
-                framed(&mut connect(*addr, guard).await?, packet).await?
-            } else {
-                response
-            }
-        }
+        DnsUpstream::Plain(addr) => return plain_exchange(*addr, packet, guard).await,
         DnsUpstream::Https(url) => {
             let mut last = None;
             let mut stream = None;
-            for ip in addresses(url, guard, bootstrap).await?.into_iter().take(4) {
+            for ip in addresses(url, guard, bootstrap, pool)
+                .await?
+                .into_iter()
+                .take(4)
+            {
                 match connect(SocketAddr::new(ip, url.port), guard).await {
                     Ok(connected) => {
                         stream = Some(connected);
@@ -54,6 +52,20 @@ pub(crate) async fn direct(
             };
             https(Box::new(stream), url, packet).await?
         }
+    };
+    checked(response, packet)
+}
+
+async fn plain_exchange(
+    resolver: SocketAddr,
+    packet: &[u8],
+    guard: OutboundGuard,
+) -> Result<Vec<u8>> {
+    let response = udp(resolver, packet, guard).await?;
+    let response = if wire::is_truncated(&response) {
+        framed(&mut connect(resolver, guard).await?, packet).await?
+    } else {
+        response
     };
     checked(response, packet)
 }
@@ -93,26 +105,51 @@ fn checked(response: Vec<u8>, packet: &[u8]) -> Result<Vec<u8>> {
     Ok(response)
 }
 
+fn is_usable_bootstrap_ip(ip: IpAddr, pool: Option<&FakePool>) -> bool {
+    let ip = ip.to_canonical();
+    !(ip.is_loopback()
+        || proxyfilter_core::is_multicast_or_link_local(ip)
+        || super::in_fake_pool(ip)
+        || pool.is_some_and(|p| p.contains(ip)))
+}
+
 async fn addresses(
     url: &DohUrl,
     guard: OutboundGuard,
     bootstrap: &[SocketAddr],
+    pool: Option<&FakePool>,
 ) -> Result<Vec<IpAddr>> {
     if let Some(ip) = url.ip() {
         return Ok(vec![ip]);
     }
-    if bootstrap.is_empty() {
-        let found = tokio::net::lookup_host((url.host.as_str(), url.port)).await?;
-        return Ok(found.map(|a| a.ip()).collect());
-    }
-    let query = wire::build_query(0, &url.host, wire::TYPE_A).context("域名无法编码")?;
-    for &resolver in bootstrap {
-        let Ok(response) = udp(resolver, &query, guard).await else {
-            continue;
-        };
-        if let Ok(parsed) = wire::parse_response_addrs(&response) {
-            if !parsed.addrs.is_empty() {
-                return Ok(parsed.addrs);
+    // Never fall back to unguarded OS `lookup_host` when no plain bootstrap
+    // upstream is available: that bypasses OutboundGuard and FakeIP isolation.
+    ensure!(
+        !bootstrap.is_empty(),
+        "无法解析 DoH 服务器地址：缺少可用的明文引导 DNS"
+    );
+    let mut found = Vec::new();
+    for qtype in [wire::TYPE_A, wire::TYPE_AAAA] {
+        let query = wire::build_query(super::service::next_id(), &url.host, qtype)
+            .context("域名无法编码")?;
+        for &resolver in bootstrap {
+            let Ok(response) = plain_exchange(resolver, &query, guard).await else {
+                continue;
+            };
+            let Ok(parsed) = wire::parse_response_addrs(&response) else {
+                continue;
+            };
+            if parsed.rcode != wire::RCODE_OK {
+                continue;
+            }
+            for ip in parsed.addrs {
+                let ip = ip.to_canonical();
+                if is_usable_bootstrap_ip(ip, pool) && !found.contains(&ip) {
+                    found.push(ip);
+                }
+            }
+            if !found.is_empty() {
+                return Ok(found);
             }
         }
     }

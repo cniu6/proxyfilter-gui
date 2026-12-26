@@ -8,9 +8,9 @@
 //! `associateToNetwork:password:` always receives `nil`.
 
 use super::{
-    bounded_adapter, intersect_saved_with_visible, location_authorized, map_corewlan_error,
-    visible_network_rows, ActionOutcome, AdapterSnapshot, AdapterState, UnavailableReason,
-    WifiSnapshot,
+    bounded_adapter, finalize_snapshot, intersect_saved_with_visible, location_authorized,
+    map_corewlan_error, resolve_profile_ssid_key, visible_network_rows, ActionOutcome,
+    AdapterSnapshot, AdapterState, UnavailableReason, WifiSnapshot,
 };
 use crate::wifi::MAX_NETWORKS_PER_ADAPTER;
 use std::ffi::{c_char, c_void, CStr};
@@ -136,7 +136,13 @@ unsafe fn ns_data(obj: Id) -> Option<Vec<u8>> {
     if obj.is_null() {
         return Some(Vec::new());
     }
-    let len = valid_ssid_data_len(send_usize(obj, sel(c"length")))?;
+    let raw_len = send_usize(obj, sel(c"length"));
+    // Treat non-null 0-length NSData the same as null so callers like
+    // `saved_profiles` can fall back to textual `ssid`.
+    if raw_len == 0 {
+        return Some(Vec::new());
+    }
+    let len = valid_ssid_data_len(raw_len)?;
     let bytes = objc_msgSend(obj, sel(c"bytes")) as *const u8;
     if bytes.is_null() {
         return None;
@@ -328,25 +334,16 @@ unsafe fn saved_profiles(interface: Id) -> Result<Vec<(String, Vec<u8>)>, Unavai
     // CWConfiguration.networkProfiles is an NSOrderedSet with objectAtIndex:.
     for profile in collection_objects(profiles, CollectionCall::SavedProfiles) {
         let text = ns_string(objc_msgSend(profile, sel(c"ssid")));
-        let Some(bytes) = ns_data(objc_msgSend(profile, sel(c"ssidData"))) else {
+        let data = ns_data(objc_msgSend(profile, sel(c"ssidData")));
+        let Some(key) = resolve_profile_ssid_key(data, text.as_deref()) else {
             continue;
         };
-        let key = match valid_ssid_data_len(bytes.len()) {
-            Some(_) => bytes,
-            None => text
-                .as_ref()
-                .and_then(|fallback| valid_ssid_data_len(fallback.len()).map(|_| fallback))
-                .map(|fallback| fallback.as_bytes().to_vec())
-                .unwrap_or_default(),
-        };
-        if valid_ssid_data_len(key.len()).is_some() {
-            // Display names can collide after lossy UTF-8 conversion. Bind only by the raw bytes.
-            let id = key
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
-            out.push((id, key));
-        }
+        // Display names can collide after lossy UTF-8 conversion. Bind only by the raw bytes.
+        let id = key
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        out.push((id, key));
     }
     Ok(out)
 }
@@ -396,6 +393,7 @@ pub(super) fn snapshot() -> Result<WifiSnapshot, UnavailableReason> {
     let client = wifi_client()?;
     let interfaces = unsafe { objc_msgSend(client, sel(c"interfaces")) };
     let mut adapters = Vec::new();
+    let mut first_error = None;
     for interface in unsafe { collection_objects(interfaces, CollectionCall::Interfaces) } {
         let name = unsafe { ns_string(objc_msgSend(interface, sel(c"interfaceName"))) };
         let Some(name) = name.filter(|s| !s.is_empty()) else {
@@ -405,9 +403,23 @@ pub(super) fn snapshot() -> Result<WifiSnapshot, UnavailableReason> {
             send_bool(interface, sel(c"powerOn")) && send_bool(interface, sel(c"serviceActive"))
         };
         let (saved, visible) = if powered {
-            (unsafe { saved_profiles(interface)? }, unsafe {
-                visible_networks(interface, None)?
-            })
+            let saved = match unsafe { saved_profiles(interface) } {
+                Ok(saved) => saved,
+                Err(reason) => {
+                    tracing::warn!(interface = %name, ?reason, "CoreWLAN saved_profiles failed; skipping interface");
+                    first_error.get_or_insert(reason);
+                    continue;
+                }
+            };
+            let visible = match unsafe { visible_networks(interface, None) } {
+                Ok(visible) => visible,
+                Err(reason) => {
+                    tracing::warn!(interface = %name, ?reason, "CoreWLAN scan failed; skipping interface");
+                    first_error.get_or_insert(reason);
+                    continue;
+                }
+            };
+            (saved, visible)
         } else {
             (Vec::new(), Vec::new())
         };
@@ -439,13 +451,7 @@ pub(super) fn snapshot() -> Result<WifiSnapshot, UnavailableReason> {
             scan_restricted: None,
         }));
     }
-    if adapters.is_empty() {
-        return Ok(WifiSnapshot::failed(UnavailableReason::NoAdapter));
-    }
-    Ok(WifiSnapshot {
-        adapters,
-        reason: None,
-    })
+    finalize_snapshot(adapters, first_error)
 }
 
 /// Scan and return the actual `CWNetwork *` object whose `ssidData` matches

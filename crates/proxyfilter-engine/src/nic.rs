@@ -46,8 +46,12 @@ use windows_nic as platform;
 /// missing adapter so callers go on to the next resolved address.
 #[cfg(any(windows, unix))]
 async fn select(target: SocketAddr, id: &str) -> Result<platform::Binding> {
+    let members = attempts(id);
+    // An empty NIC set (e.g. "failover/") is malformed configuration, not a
+    // temporarily absent adapter, so it must fail closed rather than falling back.
+    anyhow::ensure!(!members.is_empty(), "未选择出站网卡");
     let (mut mismatch, mut last) = (None, None);
-    for member in attempts(id) {
+    for member in members {
         match platform::select(target, member).await {
             Ok(binding) => return Ok(binding),
             Err(err) if err.is::<NicFamilyMismatch>() => mismatch = Some(err),
@@ -56,7 +60,7 @@ async fn select(target: SocketAddr, id: &str) -> Result<platform::Binding> {
     }
     Err(mismatch
         .or(last)
-        .unwrap_or_else(|| NicMissingOrOffline("未选择出站网卡").into()))
+        .unwrap_or_else(|| anyhow::anyhow!("未选择出站网卡")))
 }
 
 /// The one adapter a flow with several sockets (a proxy control connection and
@@ -147,7 +151,8 @@ pub async fn bind_udp_interface(target: SocketAddr, id: &str) -> Result<UdpSocke
 /// is a GUID, so nothing is foreign there and missing adapters keep the
 /// rule's own policy.
 pub fn is_foreign_adapter_id(id: &str) -> bool {
-    nic_members(id).into_iter().all(is_foreign_member)
+    let members = nic_members(id);
+    !members.is_empty() && members.into_iter().all(is_foreign_member)
 }
 
 fn is_foreign_member(id: &str) -> bool {
@@ -171,7 +176,8 @@ fn is_foreign_member(id: &str) -> bool {
 /// Missing adapters fall back to direct under `FallbackDirect`, and always
 /// when the id belongs to another operating system.
 fn may_fall_back(id: &str, policy: NicMissingPolicy, err: &anyhow::Error) -> bool {
-    err.is::<NicMissingOrOffline>()
+    !nic_members(id).is_empty()
+        && err.is::<NicMissingOrOffline>()
         && (policy == NicMissingPolicy::FallbackDirect || is_foreign_adapter_id(id))
 }
 

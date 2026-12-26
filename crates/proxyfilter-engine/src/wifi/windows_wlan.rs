@@ -104,9 +104,7 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
     if code != ERROR_SUCCESS {
         return Err(map_code(code));
     }
-    let Some(list) = (unsafe { WlanBox::from_raw(raw.assume_init()) }) else {
-        return Err(map_code(code));
-    };
+    let list = unsafe { WlanBox::from_success(raw.assume_init()) }?;
     let header = unsafe { list.as_ref() };
     let count = header.dwNumberOfItems as usize;
     let mut adapters = Vec::new();
@@ -235,9 +233,7 @@ fn available_networks(
     if code != ERROR_SUCCESS {
         return Err(map_code(code));
     }
-    let Some(list) = (unsafe { WlanBox::from_raw(raw.assume_init()) }) else {
-        return Err(map_code(code));
-    };
+    let list = unsafe { WlanBox::from_success(raw.assume_init()) }?;
     let header = unsafe { list.as_ref() };
     let count = header.dwNumberOfItems as usize;
     let mut saved_out = Vec::new();
@@ -576,6 +572,12 @@ impl<T> WlanBox<T> {
         std::ptr::NonNull::new(ptr).map(Self)
     }
 
+    /// Wrap a pointer returned after `ERROR_SUCCESS`; a null buffer indicates
+    /// malformed OS output rather than a connection failure.
+    unsafe fn from_success(ptr: *mut T) -> Result<Self, UnavailableReason> {
+        Self::from_raw(ptr).ok_or(UnavailableReason::InvalidOutput)
+    }
+
     /// Shared reference to the allocation header.
     unsafe fn as_ref(&self) -> &T {
         // SAFETY: caller ensures `self.0` points to a valid, initialized `T`.
@@ -646,6 +648,11 @@ mod tests {
         assert_eq!(map_code(0x8007_0002), UnavailableReason::NoAdapter);
         assert_eq!(map_code(0x8007_000B), UnavailableReason::AdapterDisabled);
         assert_eq!(map_code(0x8007_000A), UnavailableReason::Timeout);
+        // A null buffer returned after ERROR_SUCCESS must map to InvalidOutput, not ConnectFailed.
+        assert_eq!(
+            unsafe { super::WlanBox::<u8>::from_success(std::ptr::null_mut()) }.err(),
+            Some(UnavailableReason::InvalidOutput)
+        );
     }
 
     #[test]

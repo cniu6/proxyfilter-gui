@@ -4,7 +4,7 @@
 //! only the first one names the ports. The pieces are put back together before
 //! the packet is looked at; replies larger than the MTU are cut the same way.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,10 @@ struct Open {
     since: Instant,
     /// IP header of the finished packet, taken from the first piece.
     header: Option<Vec<u8>>,
-    pieces: Vec<(usize, Vec<u8>)>,
+    /// Disjoint, non-empty payload slices keyed by byte offset.
+    pieces: BTreeMap<usize, Vec<u8>>,
+    /// Sum of stored payload byte lengths across `pieces` (bounded to `u16::MAX`).
+    stored_bytes: usize,
     total: Option<usize>,
 }
 
@@ -107,9 +110,11 @@ impl Reassembler {
         let Some(piece) = piece(&pkt) else {
             return Some(pkt);
         };
-        let end = piece.at + piece.body.len();
-        // Every piece but the last fills whole 8-byte units.
-        if end > usize::from(u16::MAX) || (!piece.last && !piece.body.len().is_multiple_of(8)) {
+        let end = piece.at.checked_add(piece.body.len())?;
+        // Every non-last fragment must carry a non-empty multiple of 8 bytes.
+        if end > usize::from(u16::MAX)
+            || (!piece.last && (piece.body.is_empty() || !piece.body.len().is_multiple_of(8)))
+        {
             return None;
         }
         if !self.0.contains_key(&piece.key) && self.0.len() >= MAX_OPEN {
@@ -118,14 +123,14 @@ impl Reassembler {
                 return None;
             }
         }
-        let first_header = (piece.at == 0).then(|| piece.header.to_vec());
         let proto = piece.key.proto;
         let mut slot = match self.0.entry(piece.key) {
             std::collections::hash_map::Entry::Occupied(slot) => slot,
             std::collections::hash_map::Entry::Vacant(slot) => slot.insert_entry(Open {
                 since: Instant::now(),
                 header: None,
-                pieces: Vec::new(),
+                pieces: BTreeMap::new(),
+                stored_bytes: 0,
                 total: None,
             }),
         };
@@ -134,15 +139,56 @@ impl Reassembler {
             *open = Open {
                 since: Instant::now(),
                 header: None,
-                pieces: Vec::new(),
+                pieces: BTreeMap::new(),
+                stored_bytes: 0,
                 total: None,
             };
         }
-        if let Err(place) = open.pieces.binary_search_by_key(&piece.at, |(at, _)| *at) {
-            open.pieces.insert(place, (piece.at, piece.body.to_vec()));
+        // Reject conflicting final lengths or fragments extending past the declared end.
+        if let Some(existing_total) = open.total {
+            if (piece.last && end != existing_total) || end > existing_total {
+                return None;
+            }
+        } else if piece.last
+            && open
+                .pieces
+                .last_key_value()
+                .is_some_and(|(&at, body)| at + body.len() > end)
+        {
+            return None;
         }
-        if first_header.is_some() {
-            open.header = first_header;
+        // Check immediate BTreeMap neighbors in O(log N) to reject overlapping byte ranges.
+        let mut duplicate = false;
+        if !piece.body.is_empty() {
+            if let Some((&prev_at, prev_body)) = open.pieces.range(..=piece.at).next_back() {
+                if prev_at == piece.at {
+                    if prev_body.as_slice() == piece.body {
+                        duplicate = true;
+                    } else {
+                        return None;
+                    }
+                } else if prev_at + prev_body.len() > piece.at {
+                    return None;
+                }
+            }
+            if !duplicate {
+                if let Some((&next_at, _)) = open.pieces.range(piece.at..).next() {
+                    if end > next_at {
+                        return None;
+                    }
+                }
+                let next_stored = open.stored_bytes.checked_add(piece.body.len())?;
+                if next_stored > usize::from(u16::MAX) {
+                    return None;
+                }
+            }
+        }
+        if !piece.body.is_empty() && !duplicate {
+            open.pieces.insert(piece.at, piece.body.to_vec());
+            open.stored_bytes += piece.body.len();
+        }
+        if piece.at == 0 && open.header.is_none() {
+            open.header = Some(piece.header.to_vec());
         }
         if piece.last {
             open.total = Some(end);
@@ -150,10 +196,12 @@ impl Reassembler {
         let (total, true) = (open.total?, open.header.is_some()) else {
             return None;
         };
+        if open.stored_bytes != total {
+            return None;
+        }
         let mut reached = 0;
-        for (at, body) in &open.pieces {
-            if *at != reached {
-                // A gap, or an overlap, which no sane sender produces.
+        for (&at, body) in &open.pieces {
+            if at != reached {
                 return None;
             }
             reached += body.len();
@@ -163,7 +211,7 @@ impl Reassembler {
         }
         let open = slot.remove();
         let mut whole = open.header?;
-        for (_, body) in &open.pieces {
+        for body in open.pieces.values() {
             whole.extend_from_slice(body);
         }
         finish(&mut whole, proto).then_some(whole)
@@ -288,5 +336,74 @@ mod tests {
             let cut = split(big.clone(), 1500, 5_000).remove(0);
             let _ = r.accept(cut[..len].to_vec());
         }
+    }
+
+    fn v4_fragment(id: u16, offset_bytes: usize, more: bool, body: &[u8]) -> Vec<u8> {
+        let total = (20 + body.len()) as u16;
+        let mut pkt = vec![0u8; 20 + body.len()];
+        pkt[0] = 0x45;
+        pkt[2..4].copy_from_slice(&total.to_be_bytes());
+        pkt[4..6].copy_from_slice(&id.to_be_bytes());
+        let field = ((offset_bytes / 8) as u16) | if more { 0x2000 } else { 0 };
+        pkt[6..8].copy_from_slice(&field.to_be_bytes());
+        pkt[8] = 64;
+        pkt[9] = 17;
+        pkt[12..16].copy_from_slice(&[198, 18, 0, 2]);
+        pkt[16..20].copy_from_slice(&[203, 0, 113, 5]);
+        pkt[20..].copy_from_slice(body);
+        pkt
+    }
+
+    #[test]
+    fn overlapping_fragments_are_rejected_and_stored_bytes_stay_bounded() {
+        let mut r = Reassembler::default();
+        // First fragment occupies [0..16), next overlaps [8..24) and [8..16).
+        assert!(r.accept(v4_fragment(7, 0, true, &[1; 16])).is_none());
+        assert!(r.accept(v4_fragment(7, 8, true, &[2; 16])).is_none());
+        // Different payload at the same offset is also rejected as an overlap.
+        assert!(r.accept(v4_fragment(7, 0, true, &[9; 16])).is_none());
+        // Overlap with a following fragment [32..48) via [24..40) is rejected.
+        assert!(r.accept(v4_fragment(7, 32, true, &[3; 16])).is_none());
+        assert!(r.accept(v4_fragment(7, 24, true, &[4; 16])).is_none());
+        let open = r.0.values().next().unwrap();
+        assert_eq!(open.pieces.len(), 2);
+        assert_eq!(open.stored_bytes, 32);
+
+        // Many overlapping fragments across offsets cannot exceed u16::MAX bytes.
+        let mut flood = Reassembler::default();
+        for offset in (0..4096).step_by(8) {
+            let _ = flood.accept(v4_fragment(9, offset, true, &[0xAA; 1024]));
+        }
+        let open = flood.0.values().next().unwrap();
+        assert!(open.stored_bytes <= usize::from(u16::MAX));
+        assert_eq!(
+            open.stored_bytes,
+            open.pieces.values().map(Vec::len).sum::<usize>()
+        );
+    }
+
+    #[test]
+    fn empty_non_last_and_conflicting_last_totals_are_rejected() {
+        let mut r = Reassembler::default();
+        // Empty non-last fragment must be dropped without occupying a slot.
+        assert!(r.accept(v4_fragment(11, 0, true, &[])).is_none());
+        assert!(r.0.is_empty());
+
+        // Real fragmented packet whose final total is established first.
+        let (whole, payload) = datagram(false, 2_000);
+        let mut pieces = split(whole, 1500, 42);
+        let first = pieces.remove(0);
+        let last = pieces.remove(0);
+        assert!(r.accept(last).is_none());
+        // A conflicting last fragment with a different end must not overwrite `open.total`.
+        let bogus_last = v4_fragment(42, 8, false, &[0; 12]);
+        assert!(r.accept(bogus_last).is_none());
+        // A fragment extending past the already-declared total is rejected.
+        let past_end = v4_fragment(42, 2_400, true, &[0; 16]);
+        assert!(r.accept(past_end).is_none());
+        // The genuine first piece still completes the packet cleanly.
+        let done = r.accept(first).unwrap();
+        assert_eq!(parse_ip_packet(&done).unwrap().payload, payload);
+        assert!(r.0.is_empty());
     }
 }

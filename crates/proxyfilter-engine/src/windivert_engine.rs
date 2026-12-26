@@ -28,16 +28,30 @@ use proxyfilter_core::{EngineMode, ImplementationStage};
 use proxyfilter_core::{MemLogCategory, MemLogLevel};
 use std::net::SocketAddr;
 #[cfg(windows)]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 #[cfg(windows)]
 use std::thread::JoinHandle;
 #[cfg(windows)]
 use tokio::sync::watch;
 
+/// Pairs an `EngineContext` with a monotonic generation ID so context
+/// replacement never suffers raw-pointer ABA on reused `Arc` addresses.
+#[cfg(windows)]
+struct VersionedContext {
+    id: u64,
+    ctx: Arc<EngineContext>,
+}
+
+#[cfg(windows)]
+fn next_context_id() -> u64 {
+    static NEXT_CONTEXT_ID: AtomicU64 = AtomicU64::new(1);
+    NEXT_CONTEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 #[cfg(windows)]
 struct RunningWinDivert {
-    ctx_swap: Arc<ArcSwap<EngineContext>>,
+    ctx_swap: Arc<ArcSwap<VersionedContext>>,
     bitmap: Arc<PortDecisionBitmap>,
     handle: Arc<ffi::WinDivertHandle>,
     running: Arc<AtomicBool>,
@@ -258,7 +272,10 @@ impl TrafficEngine for WinDivertEngine {
                 }
             };
 
-            let ctx_swap = Arc::new(ArcSwap::from(Arc::clone(&ctx)));
+            let ctx_swap = Arc::new(ArcSwap::from_pointee(VersionedContext {
+                id: next_context_id(),
+                ctx: Arc::clone(&ctx),
+            }));
             let bitmap = Arc::new(PortDecisionBitmap::new());
             let flows = Arc::new(DivertedFlowTable::new());
             let running = Arc::new(AtomicBool::new(true));
@@ -403,7 +420,10 @@ impl TrafficEngine for WinDivertEngine {
                     && !run.relay_thread.is_finished(),
                 "WinDivert 工作线程已退出"
             );
-            run.ctx_swap.store(ctx);
+            run.ctx_swap.store(Arc::new(VersionedContext {
+                id: next_context_id(),
+                ctx,
+            }));
             run.bitmap.clear_direct();
             Ok(())
         }
@@ -430,7 +450,7 @@ impl TrafficEngine for WinDivertEngine {
             let Some(run) = self.state.lock().take() else {
                 return Ok(());
             };
-            let telemetry = run.ctx_swap.load().telemetry.clone();
+            let telemetry = run.ctx_swap.load().ctx.telemetry.clone();
             let tcp_p = run.tcp_relay_port;
             let udp_p = run.udp_relay_port;
             run.running.store(false, Ordering::Release);
@@ -440,7 +460,7 @@ impl TrafficEngine for WinDivertEngine {
             let _ = run.packet_thread.join();
             let _ = run.decision_thread.join();
             let _ = run.relay_thread.join();
-            let loop_guard = Arc::clone(&run.ctx_swap.load().loop_guard);
+            let loop_guard = Arc::clone(&run.ctx_swap.load().ctx.loop_guard);
             for addr in &run.registered_listeners {
                 loop_guard.unregister_listener(*addr);
             }
@@ -469,6 +489,7 @@ mod win_worker {
         FlowKey, PortDecisionBitmap, UdpFlowKey,
     };
     use super::verdict::{UdpDecision, UdpVerdicts};
+    use super::VersionedContext;
     use crate::sniff::{self, Found};
     use crate::transparent::{Intercepted, Relay};
     use crate::tun::device::OutboundGuard;
@@ -605,7 +626,7 @@ mod win_worker {
     #[allow(clippy::too_many_arguments)]
     pub fn packet_loop(
         handle: Arc<WinDivertHandle>,
-        ctx_swap: Arc<ArcSwap<EngineContext>>,
+        ctx_swap: Arc<ArcSwap<VersionedContext>>,
         bitmap: Arc<PortDecisionBitmap>,
         flows: Arc<DivertedFlowTable>,
         running: Arc<AtomicBool>,
@@ -665,7 +686,7 @@ mod win_worker {
             }
 
             // Never divert loopback, multicast, unspecified, link-local, or broadcast traffic.
-            let bypass_lan = ctx_swap.load().dns_cfg.load().bypass_lan_multicast;
+            let bypass_lan = ctx_swap.load().ctx.dns_cfg.load().bypass_lan_multicast;
             if meta.dst.ip().is_loopback()
                 || meta.dst.ip().is_multicast()
                 || meta.dst.ip().is_unspecified()
@@ -727,7 +748,7 @@ mod win_worker {
     #[allow(clippy::too_many_arguments)]
     pub fn decision_loop(
         handle: Arc<WinDivertHandle>,
-        ctx_swap: Arc<ArcSwap<EngineContext>>,
+        ctx_swap: Arc<ArcSwap<VersionedContext>>,
         bitmap: Arc<PortDecisionBitmap>,
         flows: Arc<DivertedFlowTable>,
         tcp_relay_port: u16,
@@ -786,15 +807,20 @@ mod win_worker {
                     }
                 }
                 DecisionEvent::Owner(key, owner, last_chance) => {
-                    let ctx = ctx_swap.load_full();
-                    let policy = (Arc::as_ptr(&ctx) as usize, ctx.rules.version());
+                    let versioned = ctx_swap.load_full();
+                    let ctx = &versioned.ctx;
+                    let policy = (versioned.id, ctx.rules.version());
                     verdicts.follow(policy);
+                    let pid = owner.as_ref().map_or(0, |p| p.pid);
+                    let idle = Duration::from_secs(
+                        ctx.dns_cfg.load().udp_session_timeout_secs.clamp(1, 86_400),
+                    );
                     if !last_chance
                         && key.0 == 17
                         && pending.waiting(&key).map(quic_hello) == Some(Found::More)
-                        && !verdicts.knows(&(key.1, key.2))
+                        && !verdicts.knows(&(key.1, key.2), pid, idle)
                         && sniff::wants_host(
-                            &ctx,
+                            ctx,
                             &ctx.rules.snapshot(),
                             sniff::app_of(owner.as_ref()),
                             key.2,
@@ -811,7 +837,7 @@ mod win_worker {
                         owner,
                         self_pid,
                         &handle,
-                        &ctx,
+                        ctx,
                         &bitmap,
                         &flows,
                         &mut verdicts,
@@ -1072,7 +1098,7 @@ mod win_worker {
     pub fn relay_loop(
         relay: RelaySockets,
         handle: Arc<WinDivertHandle>,
-        ctx_swap: Arc<ArcSwap<EngineContext>>,
+        ctx_swap: Arc<ArcSwap<VersionedContext>>,
         flows: Arc<DivertedFlowTable>,
         mut udp_rx: mpsc::Receiver<DivertedUdpDatagram>,
         mut rx: watch::Receiver<bool>,
@@ -1096,7 +1122,7 @@ mod win_worker {
             let udp_sessions: Arc<RwLock<HashMap<UdpFlowKey, UdpSessionEntry>>> =
                 Arc::new(RwLock::new(HashMap::new()));
             let active_tcp = Arc::new(AtomicUsize::new(0));
-            let mut udp_policy: Option<(std::sync::Weak<EngineContext>, u64)> = None;
+            let mut udp_policy: Option<(u64, u64)> = None;
             let mut prune_tick = tokio::time::interval(Duration::from_secs(30));
 
             // Handle one accepted TCP connection from the family-specific relay.
@@ -1113,7 +1139,7 @@ mod win_worker {
                     }) else {
                         continue;
                     };
-                    let ctx = ctx_swap.load_full();
+                    let ctx = Arc::clone(&ctx_swap.load_full().ctx);
                     let limit = crate::limits::flow_limit(&ctx);
                     if active_tcp.load(Ordering::Relaxed) >= limit {
                         crate::limits::note_limit_reached(&ctx, "WinDivert", limit);
@@ -1143,14 +1169,13 @@ mod win_worker {
                     accepted = tcp6.accept() => on_tcp!(accepted),
                     maybe_dgram = udp_rx.recv() => {
                         let Some(dgram) = maybe_dgram else { break; };
-                        let ctx = ctx_swap.load_full();
-                        let version = ctx.rules.version();
-                        if udp_policy.as_ref().is_none_or(|(prior, old)| {
-                            *old != version || !std::ptr::eq(prior.as_ptr(), Arc::as_ptr(&ctx))
-                        }) {
+                        let versioned = ctx_swap.load_full();
+                        let ctx = Arc::clone(&versioned.ctx);
+                        let policy = (versioned.id, ctx.rules.version());
+                        if udp_policy != Some(policy) {
                             // Mirror `UdpHub`: drop cached 4-tuple sessions on context or rule reloads.
                             udp_sessions.write().clear();
-                            udp_policy = Some((Arc::downgrade(&ctx), version));
+                            udp_policy = Some(policy);
                         }
                         let session_key = UdpFlowKey::new(dgram.flow.orig_src, dgram.flow.orig_dst);
                         let item = (dgram.payload, dgram.reply_addr);

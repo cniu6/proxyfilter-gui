@@ -72,6 +72,13 @@ pub fn current() -> Option<Arc<DnsService>> {
     CURRENT.load_full()
 }
 
+/// Whether `ip` lies in the default FakeIP CIDR (`198.18.0.0/15`) or in the
+/// active built-in resolver's configured FakeIP pool.
+pub(super) fn in_fake_pool(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    proxyfilter_core::is_fake_ip(ip) || current().is_some_and(|svc| svc.owns(ip))
+}
+
 /// Restore the original domain for a flow destination, with the resolver
 /// passed explicitly so unit tests do not share global state.
 pub fn restore(service: Option<&DnsService>, ip: IpAddr) -> FakeLookup {
@@ -85,10 +92,11 @@ pub async fn resolve_direct(host: &str, port: u16) -> std::io::Result<Vec<Socket
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
+    let trimmed = host.trim_end_matches('.');
     // Local names are the system's (hosts file, mDNS, the router).
-    let global = || GLOBAL.load_full().filter(|_| service::public_name(host));
+    let global = || GLOBAL.load_full().filter(|_| service::public_name(trimmed));
     if let Some(service) = current().or_else(global) {
-        if let Ok(ips) = service.resolve_real(host).await {
+        if let Ok(ips) = service.resolve_real(trimmed).await {
             return Ok(ips
                 .into_iter()
                 .map(|ip| SocketAddr::new(ip, port))
