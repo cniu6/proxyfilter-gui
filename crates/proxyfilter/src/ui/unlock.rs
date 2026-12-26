@@ -1,8 +1,9 @@
 //! Frameless unlock gate shown at desktop startup when `config.toml` is encrypted
 //! and no `PROXYFILTER_PASSPHRASE_FILE` environment variable was supplied.
-use super::shell::frame::{self, Captions, Chrome, TitleDrag};
+use super::shell::frame::TitleDrag;
+use super::startup_error::StartupErrorView;
 use super::widgets::control::{input, ControlExt};
-use super::{assets, palette, prefs, tokens, typography};
+use super::{palette, prefs, tokens, typography};
 use crate::core::UnifiedCore;
 use crate::i18n::encryption as tr;
 use crate::problem::Problem;
@@ -14,9 +15,8 @@ use gpui_kit::component::{
     input::{InputEvent, InputState},
     scroll::ScrollableElement,
     theme::ActiveTheme,
-    v_flex, Disableable, GlobalState, Icon, IconName, Sizable, StyledExt,
+    v_flex, Disableable, Icon, Sizable, StyledExt,
 };
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -141,117 +141,6 @@ impl UnlockView {
         })
         .detach();
         cx.notify();
-    }
-
-    fn titlebar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let chrome = Chrome::for_window(window);
-        if !chrome.owns_title_row() {
-            return None;
-        }
-        let theme = cx.theme();
-        let hover_plain = theme.secondary_hover;
-        let active_plain = theme.secondary_active;
-        let fg = theme.foreground;
-        let mac = chrome == Chrome::Overlay;
-
-        let brand = h_flex()
-            .flex_shrink_0()
-            .h_full()
-            .pl(if mac {
-                tokens::TRAFFIC_LIGHT_INSET
-            } else {
-                px(12.)
-            })
-            .pr_3()
-            .gap_2()
-            .items_center()
-            .child(
-                img(assets::LOGO_PNG_PATH)
-                    .size(px(20.))
-                    .rounded(px(5.))
-                    .object_fit(ObjectFit::Contain)
-                    .flex_shrink_0(),
-            )
-            .child(
-                div()
-                    .text_size(tokens::BODY)
-                    .font_semibold()
-                    .text_color(fg)
-                    .child("ProxyFilterGUI"),
-            );
-
-        let native_btn =
-            move |id: &'static str, area: WindowControlArea, icon: IconName, close: bool| {
-                let (hover_bg, press_bg, hover_fg) = if close {
-                    (theme.danger, theme.danger_active, theme.danger_foreground)
-                } else {
-                    (hover_plain, active_plain, fg)
-                };
-                let button = div()
-                    .id(id)
-                    .w(tokens::CAPTION_WIDTH)
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(fg)
-                    .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                    .active(move |s| s.bg(press_bg).text_color(hover_fg))
-                    .child(Icon::new(icon).small());
-                frame::caption_action(button, area, false)
-            };
-
-        let captions = Captions::for_window(window);
-        let controls = h_flex().h_full().flex_shrink_0().items_start().child(
-            h_flex()
-                .h(tokens::CAPTION_HEIGHT)
-                .when(captions.min, |row| {
-                    row.child(native_btn(
-                        "unlock-caption-min",
-                        WindowControlArea::Min,
-                        IconName::WindowMinimize,
-                        false,
-                    ))
-                })
-                .when(captions.close, |row| {
-                    row.child(native_btn(
-                        "unlock-caption-close",
-                        WindowControlArea::Close,
-                        IconName::WindowClose,
-                        true,
-                    ))
-                }),
-        );
-
-        // Keep the drag hitbox separate from `controls` so `Drag` never shadows
-        // child `Min`/`Close` hitboxes in forward paint order on Windows.
-        let drag = frame::drag_row(
-            h_flex()
-                .id("unlock-window-titlebar-drag")
-                .flex_1()
-                .h_full()
-                .min_w_0()
-                .items_center()
-                .child(brand)
-                .child(div().flex_1().h_full()),
-            chrome,
-            cx,
-        );
-
-        Some(
-            h_flex()
-                .id("unlock-window-titlebar")
-                .w_full()
-                .h(tokens::SMALL_TITLEBAR_HEIGHT)
-                .flex_shrink_0()
-                .items_center()
-                .justify_between()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                    GlobalState::suppress_text_selection(cx)
-                })
-                .child(drag)
-                .child(controls),
-        )
     }
 }
 
@@ -479,7 +368,7 @@ impl Render for UnlockView {
                     window.remove_window();
                 }
             }))
-            .children(self.titlebar(window, cx))
+            .children(StartupErrorView::titlebar(window, cx, false))
             .child(
                 v_flex()
                     .id("unlock-scroll")

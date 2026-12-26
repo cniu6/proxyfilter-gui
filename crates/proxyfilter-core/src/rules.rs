@@ -506,11 +506,6 @@ impl CompiledRuleSnapshot {
         })
     }
 
-    /// Look up a configured proxy chain by ID.
-    pub fn lookup_chain(&self, id: &str) -> Option<ProxyChain> {
-        self.chains.get(id).cloned()
-    }
-
     /// Look up a configured logical proxy group by ID.
     pub fn lookup_group(&self, id: &str) -> Option<ProxyGroup> {
         self.groups.get(id).cloned()

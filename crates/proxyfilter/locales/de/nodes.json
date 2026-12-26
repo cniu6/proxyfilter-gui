@@ -4,7 +4,6 @@
   "no_nodes": "Noch keine Knoten. Einen Upstream hinzufügen und dann in einer Regel für eine App oder ein Ziel auswählen.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
-  "unsupported": "Protokoll nicht unterstützt",
   "not_probed": "Ungeprüft",
   "probe": "Testen",
   "editor": "Knoten bearbeiten",

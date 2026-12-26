@@ -4,7 +4,6 @@
   "no_nodes": "אין עדיין צמתים. הוסיפו שרת upstream ובחרו בו בכלל עבור יישום או יעד.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
-  "unsupported": "פרוטוקול לא נתמך",
   "not_probed": "לא נבדק",
   "probe": "בדיקה",
   "editor": "עורך צמתים",
