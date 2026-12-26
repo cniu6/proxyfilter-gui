@@ -256,3 +256,35 @@ fn windows7_build_is_checked_and_ships_inside_the_one_installer() {
     assert!(workflow.contains("needs: [release, release-windows7]"));
     assert!(workflow.contains("needs: [release-windows-setup, release-unix]"));
 }
+
+// `bash -p <file>` runs the file, so bash itself stands in for objdump and the
+// "executable" is a script that prints an import table.
+#[cfg(unix)]
+#[test]
+fn windows7_import_check_reads_every_row() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../installer/check-win7-imports.sh"
+    );
+    let dir = std::env::temp_dir().join(format!("pf-win7-imports-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let passes = |name: &str, rows: &str| {
+        let table =
+            format!("\tDLL Name: KERNEL32.dll\n\tvma:  Hint/Ord Member-Name Bound-To\n{rows}\n\n");
+        let file = dir.join(name);
+        std::fs::write(&file, format!("cat <<'EOF'\n{table}EOF\n")).unwrap();
+        std::process::Command::new("bash")
+            .args([script, "bash"])
+            .arg(file)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(passes("plain", "\t11f85b8\t    1  Sleep"));
+    assert!(passes("padded", "\t  1a2b4\t    1  Sleep"));
+    let newer = "\t11f85b8\t    1  Sleep\n\t  1a2b4\t    2  ProcessPrng";
+    assert!(!passes("newer", newer));
+    assert!(!passes("ordinal", "\t11f85b8\t   23  <none>"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
