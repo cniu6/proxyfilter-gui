@@ -107,7 +107,7 @@ fn link(settings: &WebSettings) -> Result<String> {
 
 /// The link that signs a browser on this computer in, turning the console on
 /// if it was off; the flag says whether it was.
-#[cfg(feature = "web-shell")]
+#[cfg(any(feature = "web-shell", feature = "desktop"))]
 pub(crate) fn sign_in_link(data_dir: &Path) -> Result<(String, bool)> {
     let saved = load(data_dir)?;
     let turned_on = !saved.enabled;

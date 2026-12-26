@@ -38,5 +38,9 @@
   "lost": "A conexão com a instância em segundo plano foi perdida ({code}).",
   "done": "Concluído.",
   "failed_with": "O comando falhou ({code}).",
-  "window_title": "Controle remoto do ProxyFilterGUI"
+  "window_title": "Controle remoto do ProxyFilterGUI",
+  "tray_exit_client": "Sair da bandeja (o proxy continua)",
+  "full_ui": "Abrir a interface completa",
+  "full_ui_hint": "Abre no navegador e ativa o console web somente para este computador.",
+  "boot_removed": "O serviço foi removido. Saia da bandeja e abra o programa de novo para rodar o proxy nele."
 }

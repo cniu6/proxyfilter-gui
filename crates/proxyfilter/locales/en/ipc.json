@@ -38,5 +38,9 @@
   "lost": "Lost the connection to the background instance ({code}).",
   "done": "Done.",
   "failed_with": "The command failed ({code}).",
-  "window_title": "ProxyFilterGUI remote control"
+  "window_title": "ProxyFilterGUI remote control",
+  "tray_exit_client": "Quit tray (proxy keeps running)",
+  "full_ui": "Open full interface",
+  "full_ui_hint": "Opens in your browser and turns on the web console for this computer.",
+  "boot_removed": "The background service is removed. Quit the tray and start the program again to run the proxy in the window."
 }

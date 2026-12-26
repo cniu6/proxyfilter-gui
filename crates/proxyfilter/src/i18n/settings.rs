@@ -25,6 +25,16 @@ crate::i18n::catalog! {
     autostart;
     autostart_summary;
     autostart_failed;
+    autostart_welcome_summary;
+    autostart_needs_admin;
+    autostart_before_login;
+    autostart_sign_in_only;
+    autostart_no_tray;
+    autostart_upgrade;
+    autostart_add_tray;
+    autostart_encrypted;
+    autostart_takeover;
+    autostart_remove_hint;
     memory;
     memory_summary;
     open_folder;
@@ -58,9 +68,6 @@ crate::i18n::catalog! {
     close_to_tray_summary;
     close_to_tray_unsupported;
     crash_log_note;
-    service_section;
-    service_title;
-    service_summary;
     service_not_installed;
     service_stopped;
     service_running;

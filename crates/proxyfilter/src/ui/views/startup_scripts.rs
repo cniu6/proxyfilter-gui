@@ -119,7 +119,7 @@ fn boot_status_card(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> D
                 .text_label(tr::enable_boot_service())
                 .disabled(app.service_pending)
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.enable_boot_service(window, cx);
+                    this.set_boot_start(true, window, cx);
                 })),
         );
     }

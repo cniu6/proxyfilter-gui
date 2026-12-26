@@ -46,6 +46,7 @@ pub(crate) const SUBCOMMANDS: &[&str] = &[
     "config",
     "web",
     "encryption",
+    "autostart",
     "prompt",
 ];
 
@@ -122,7 +123,17 @@ pub(crate) enum CliAction {
     Config(ConfigAction),
     Web(crate::web::cli::WebAction),
     EncryptionStatus,
+    Autostart(AutostartAction),
     Prompt { lang: Option<String> },
+}
+
+/// `proxyfilter autostart`: the command line's side of the one "start with the
+/// computer" switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutostartAction {
+    Status,
+    On,
+    Off,
 }
 
 pub(crate) enum EngineAction {
@@ -614,6 +625,21 @@ pub(crate) fn parse_command(
             ensure!(op == "status", UNKNOWN);
             expect_end(&mut iter, &mut data_dir)?;
             CliAction::EncryptionStatus
+        }
+        "autostart" => {
+            let mut words = Vec::new();
+            while let Some(arg) = iter.next() {
+                let text = arg.to_str().ok_or(UNKNOWN)?;
+                if !take_global_data_dir(text, &mut iter, &mut data_dir)? {
+                    words.push(text.to_owned());
+                }
+            }
+            CliAction::Autostart(match words.join(" ").as_str() {
+                "" | "status" => AutostartAction::Status,
+                "on" => AutostartAction::On,
+                "off" => AutostartAction::Off,
+                _ => bail!(UNKNOWN),
+            })
         }
         "prompt" => {
             let mut lang = None;
@@ -1115,6 +1141,7 @@ pub(crate) fn execute(cmd: CliCommand) -> Result<()> {
         CliAction::Config(a) => cmd_config(&cmd.data_dir, a)?,
         CliAction::Web(a) => crate::web::cli::execute(&cmd.data_dir, a)?,
         CliAction::EncryptionStatus => cmd_encryption_status(&cmd.data_dir)?,
+        CliAction::Autostart(a) => cmd_autostart(&cmd.data_dir, a)?,
         CliAction::Prompt { lang } => {
             let locale = lang
                 .as_deref()
@@ -2390,6 +2417,83 @@ fn cmd_config(data_dir: &Path, action: ConfigAction) -> Result<Value> {
     }
 }
 
+/// The sign-in entry of this account; builds without a window have none.
+fn sign_in_entry() -> bool {
+    #[cfg(any(feature = "desktop", feature = "web-shell"))]
+    {
+        crate::system::autostart_enabled()
+    }
+    #[cfg(not(any(feature = "desktop", feature = "web-shell")))]
+    {
+        false
+    }
+}
+
+fn set_sign_in_entry(on: bool, data_dir: &Path) -> Result<()> {
+    #[cfg(any(feature = "desktop", feature = "web-shell"))]
+    {
+        crate::system::set_autostart(on, data_dir)
+            .map_err(|_| Problem::new(crate::i18n::settings::autostart_failed, "PF5301").into())
+    }
+    #[cfg(not(any(feature = "desktop", feature = "web-shell")))]
+    {
+        let _ = (on, data_dir);
+        Ok(())
+    }
+}
+
+fn service_problem(error: crate::service::ServiceError) -> anyhow::Error {
+    match error {
+        crate::service::ServiceError::EncryptedProfile => {
+            proxyfilter_core::CryptoError::ServiceNeedsPassphraseFile.into()
+        }
+        _ => Problem::new(crate::i18n::cli::service_install_failed, "PF5304").into(),
+    }
+}
+
+fn cmd_autostart(data_dir: &Path, action: AutostartAction) -> Result<Value> {
+    use crate::service::{self, ServiceState};
+    let admin = proxyfilter_engine::is_process_elevated();
+    // Under sudo "this account" is root: its sign-in entry is nobody's wish.
+    let own_entry = !(cfg!(unix) && admin);
+    let installed = service::query_status() != ServiceState::NotInstalled;
+    let data_dir = std::path::absolute(data_dir)?;
+    let mut needs_admin = false;
+    let mut command = None;
+    match action {
+        AutostartAction::Status => {}
+        AutostartAction::On => {
+            if own_entry {
+                set_sign_in_entry(true, &data_dir)?;
+            }
+            if admin {
+                service::install_and_start(&data_dir).map_err(service_problem)?;
+            } else if !installed {
+                needs_admin = true;
+                command = service::manual_install_command(&data_dir);
+            }
+        }
+        AutostartAction::Off => {
+            if own_entry {
+                set_sign_in_entry(false, &data_dir)?;
+            }
+            if installed && admin {
+                service::uninstall().map_err(service_problem)?;
+            } else if installed {
+                needs_admin = true;
+                command = service::manual_uninstall_command(&data_dir);
+            }
+        }
+    }
+    Ok(json!({
+        "ok": true,
+        "sign_in_entry": sign_in_entry(),
+        "boot_service": format!("{:?}", service::query_status()),
+        "needs_admin": needs_admin,
+        "admin_command": command,
+    }))
+}
+
 fn ensure_cli_script_run_allowed(
     data_dir: &Path,
     elevated: bool,
@@ -2709,6 +2813,25 @@ mod tests {
             .map(OsString::from),
         )
         .is_err());
+    }
+
+    #[test]
+    fn autostart_reads_as_status_unless_told_to_change() {
+        let action = |words: &[&str]| {
+            let rest = words.iter().map(std::ffi::OsString::from).collect();
+            match super::parse_command("autostart", rest, None).map(|cmd| cmd.action) {
+                Ok(super::CliAction::Autostart(action)) => Some(action),
+                _ => None,
+            }
+        };
+        assert_eq!(action(&[]), Some(super::AutostartAction::Status));
+        assert_eq!(action(&["on"]), Some(super::AutostartAction::On));
+        assert_eq!(
+            action(&["off", "--data-dir", "x"]),
+            Some(super::AutostartAction::Off)
+        );
+        assert_eq!(action(&["on", "off"]), None);
+        assert_eq!(action(&["--force"]), None);
     }
 
     #[test]
