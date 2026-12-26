@@ -16,7 +16,7 @@ import json, sys
 for line in sys.stdin:
     msg = json.loads(line)
     if msg.get("reason") == "compiler-artifact" and msg.get("executable") and msg["profile"]["test"]:
-        print(f"{msg[\"target\"][\"name\"]}\t{msg[\"executable\"]}")
+        print(msg["target"]["name"], msg["executable"], sep="\t")
 ')
 
 failed=()
