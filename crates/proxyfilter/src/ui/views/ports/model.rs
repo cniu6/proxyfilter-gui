@@ -317,10 +317,14 @@ impl State {
         if let Some(draft) = &self.draft {
             draft.refresh(window, cx);
         }
-        if let Some(PortDialog::Account(account)) = &self.dialog {
-            if let Some(auth) = &account.auth {
-                auth.refresh(window, cx);
+        match &self.dialog {
+            Some(PortDialog::Account(account)) => {
+                if let Some(auth) = &account.auth {
+                    auth.refresh(window, cx);
+                }
             }
+            Some(PortDialog::MainAddress(main)) => main.field.refresh(window, cx),
+            None => {}
         }
     }
 

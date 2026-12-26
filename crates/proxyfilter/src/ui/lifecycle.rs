@@ -69,7 +69,11 @@ impl ProxyFilterApp {
             if weak
                 .update_in(cx, |app, window, cx| {
                     // Stay quiet while minimized or hidden in tray so CPU stays ~0% and memory trimmed.
-                    app.minimized = crate::system::is_window_hidden_or_minimized(window);
+                    let now_minimized = crate::system::is_window_hidden_or_minimized(window);
+                    if now_minimized && !app.minimized {
+                        app.clear_hover_holds();
+                    }
+                    app.minimized = now_minimized;
                     if app.hidden_in_tray || app.minimized {
                         return;
                     }
@@ -212,6 +216,8 @@ impl ProxyFilterApp {
             TrayEvent::Hide => {}
             TrayEvent::Exit => {
                 self.exiting = true;
+                cx.default_global::<super::MainWindowState>()
+                    .set_hidden_in_tray(false);
                 self.save_ui_prefs();
                 self.tray = None;
                 cx.quit();
@@ -249,6 +255,9 @@ impl ProxyFilterApp {
             return;
         }
         self.hidden_in_tray = true;
+        cx.default_global::<super::MainWindowState>()
+            .set_hidden_in_tray(true);
+        self.clear_hover_holds();
         self.interfaces = None;
         self.rule_screen.clear_pickers();
         #[cfg(target_os = "linux")]
@@ -283,6 +292,8 @@ impl ProxyFilterApp {
         activation_token: Option<String>,
     ) {
         self.hidden_in_tray = false;
+        cx.default_global::<super::MainWindowState>()
+            .set_hidden_in_tray(false);
         let hwnd = crate::system::hwnd_of(window);
         #[cfg(target_os = "linux")]
         if let Some(hwnd) = hwnd {
@@ -318,6 +329,8 @@ impl ProxyFilterApp {
             false
         } else {
             self.exiting = true;
+            cx.default_global::<super::MainWindowState>()
+                .set_hidden_in_tray(false);
             self.save_ui_prefs();
             self.tray = None;
             cx.quit();
@@ -327,6 +340,8 @@ impl ProxyFilterApp {
 
     pub(in crate::ui) fn exit_application(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.exiting = true;
+        cx.default_global::<super::MainWindowState>()
+            .set_hidden_in_tray(false);
         self.save_ui_prefs();
         self.tray = None;
         window.remove_window();
@@ -456,6 +471,7 @@ impl ProxyFilterApp {
                 app.service_pending = false;
                 app.service_state = state;
                 app.elevated = elevated;
+                app.refresh_startup_boot_status(cx);
                 cx.notify();
             });
         })
@@ -513,6 +529,7 @@ impl ProxyFilterApp {
                 app.service_pending = false;
                 app.service_state = state;
                 app.elevated = crate::system::is_elevated();
+                app.refresh_startup_boot_status(cx);
                 match result {
                     Ok(()) => app.message(settings_tr::saved()),
                     Err(ServiceError::AccessDenied) => {

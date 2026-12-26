@@ -76,6 +76,7 @@ pub(in crate::ui) fn render_confirmation(
         .bg(theme.secondary)
         .border_1()
         .border_color(theme.border)
+        .on_mouse_down(MouseButton::Left, crate::ui::shell::overlay::keep_focus(cx))
         .child(
             div()
                 .flex_shrink_0()

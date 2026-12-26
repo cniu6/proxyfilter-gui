@@ -24,7 +24,7 @@ const SPEC: Spec = Spec::small("port-account", 440.);
 /// Which dialog is open over the ports page.
 pub(in crate::ui) enum PortDialog {
     Account(AccountDraft),
-    MainAddress,
+    MainAddress(MainAddressDraft),
 }
 
 pub(in crate::ui) struct AccountDraft {
@@ -33,6 +33,12 @@ pub(in crate::ui) struct AccountDraft {
     pub(in crate::ui) auth: Option<AuthDraft>,
     /// Also change the other ports that sign in with the old account.
     apply_all: bool,
+    revision: u64,
+}
+
+pub(in crate::ui) struct MainAddressDraft {
+    pub(in crate::ui) field: crate::ui::fields::Field,
+    revision: u64,
 }
 
 pub(super) fn open_account(
@@ -41,18 +47,15 @@ pub(super) fn open_account(
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    let saved = app
-        .core
-        .config
-        .read()
-        .listener_auth(target.as_deref())
-        .cloned();
+    let (revision, cfg) = app.core.config_snapshot();
+    let saved = cfg.listener_auth(target.as_deref()).cloned();
     // Without a password yet the dialog is there to set one.
     let auth = Some(AuthDraft::new(saved.as_ref(), window, cx));
     app.ports.dialog = Some(PortDialog::Account(AccountDraft {
         target,
         auth,
         apply_all: true,
+        revision,
     }));
     cx.notify();
 }
@@ -62,9 +65,17 @@ pub(super) fn open_main_address(
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    let saved = app.core.config.read().mixed_listen_addr.clone();
-    app.listener.set_text(saved, window, cx);
-    app.ports.dialog = Some(PortDialog::MainAddress);
+    let (revision, cfg) = app.core.config_snapshot();
+    let field = crate::ui::fields::Field::new(
+        cfg.mixed_listen_addr,
+        crate::i18n::common::listener_placeholder,
+        window,
+        cx,
+    );
+    app.ports.dialog = Some(PortDialog::MainAddress(MainAddressDraft {
+        field,
+        revision,
+    }));
     cx.notify();
 }
 
@@ -79,12 +90,12 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 save_account(cx),
             )
         }
-        PortDialog::MainAddress => (
+        PortDialog::MainAddress(draft) => (
             tr::main_port_title().to_owned(),
             v_flex()
                 .gap_1()
                 .child(hint(tr::field_listen(), cx))
-                .child(control::input(&app.listener.entity(), tr::field_listen())),
+                .child(control::input(&draft.field.entity(), tr::field_listen())),
             save_address(cx),
         ),
     };
@@ -97,6 +108,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         .bg(theme.secondary)
         .border_1()
         .border_color(theme.border)
+        .on_mouse_down(MouseButton::Left, crate::ui::shell::overlay::keep_focus(cx))
         .child(
             div()
                 .flex_shrink_0()
@@ -225,8 +237,18 @@ fn save_account(cx: &Context<ProxyFilterApp>) -> Button {
             let Some(PortDialog::Account(draft)) = &app.ports.dialog else {
                 return;
             };
+            if !account_revision_fresh(draft.revision, app.core.config_revision()) {
+                app.error(crate::i18n::runtime::stale());
+                cx.notify();
+                return;
+            }
             let target = draft.target.clone();
             let auth = draft.auth.as_ref().map(|auth| auth.value(cx));
+            if auth.as_ref().is_some_and(|a| a.validate().is_err()) {
+                app.error(crate::i18n::problem::port_auth());
+                cx.notify();
+                return;
+            }
             let everyone = draft.apply_all;
             app.change_config(
                 tr::saved(),
@@ -243,19 +265,59 @@ fn save_address(cx: &Context<ProxyFilterApp>) -> Button {
         .primary()
         .text_label(tr::save())
         .on_click(cx.listener(|app, _, window, cx| {
-            let address = app.listener.text(cx).trim().to_owned();
-            app.change_config(
-                tr::saved(),
-                window,
-                cx,
-                move |cfg| cfg.mixed_listen_addr = address,
-                close_when_saved,
-            );
+            let Some(PortDialog::MainAddress(draft)) = &app.ports.dialog else {
+                return;
+            };
+            let Some(edit) = draft.field.checked_edit(window, cx) else {
+                app.problem(
+                    &crate::problem::Problem::new(crate::i18n::engines::finish_input, "PF4002")
+                        .into(),
+                );
+                cx.notify();
+                return;
+            };
+            let (revision, mut candidate) = app.core.config_snapshot();
+            if !account_revision_fresh(draft.revision, revision) {
+                app.error(crate::i18n::runtime::stale());
+                cx.notify();
+                return;
+            }
+            let next = edit.raw.trim().to_owned();
+            if next == candidate.mixed_listen_addr {
+                app.ports.dialog = None;
+                app.message(crate::i18n::engines::no_change());
+                cx.notify();
+                return;
+            }
+            candidate.mixed_listen_addr = next.clone();
+            if let Err(err) = candidate.validate() {
+                app.problem(&err);
+                cx.notify();
+                return;
+            }
+            app.listener.set_text(next, window, cx);
+            app.ports.dialog = None;
+            crate::ui::views::engines::check_rebind(app, window, cx);
         }))
 }
 
 fn close_when_saved(app: &mut ProxyFilterApp, ok: bool, _: &mut Context<ProxyFilterApp>) {
     if ok {
         app.ports.dialog = None;
+    }
+}
+
+fn account_revision_fresh(opened_revision: u64, current_revision: u64) -> bool {
+    opened_revision == current_revision
+}
+
+#[cfg(test)]
+mod tests {
+    use super::account_revision_fresh;
+
+    #[test]
+    fn repro_stale_revision_blocks_account_save() {
+        assert!(account_revision_fresh(7, 7));
+        assert!(!account_revision_fresh(7, 8));
     }
 }

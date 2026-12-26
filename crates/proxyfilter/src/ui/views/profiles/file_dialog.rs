@@ -178,38 +178,48 @@ mod win32 {
         out
     }
 
-    fn load_proc(sym: &[u8]) -> Option<ComdlgFn> {
-        let lib = wide_z("comdlg32.dll");
-        unsafe {
-            let module = LoadLibraryW(lib.as_ptr());
+    struct ComdlgProcs {
+        open: Option<ComdlgFn>,
+        save: Option<ComdlgFn>,
+        error: Option<ErrorFn>,
+    }
+
+    fn procs() -> &'static ComdlgProcs {
+        static PROCS: std::sync::OnceLock<ComdlgProcs> = std::sync::OnceLock::new();
+        PROCS.get_or_init(|| {
+            let lib = wide_z("comdlg32.dll");
+            // Loaded once for the lifetime of the process so repeated file
+            // dialogs never leak `LoadLibraryW` module reference counts.
+            let module = unsafe { LoadLibraryW(lib.as_ptr()) };
             if module.is_null() {
-                return None;
+                return ComdlgProcs {
+                    open: None,
+                    save: None,
+                    error: None,
+                };
             }
-            let proc = GetProcAddress(module, sym.as_ptr())?;
-            Some(std::mem::transmute::<
-                unsafe extern "system" fn() -> isize,
-                ComdlgFn,
-            >(proc))
-        }
+            unsafe {
+                let open = GetProcAddress(module, c"GetOpenFileNameW".as_ptr().cast()).map(|p| {
+                    std::mem::transmute::<unsafe extern "system" fn() -> isize, ComdlgFn>(p)
+                });
+                let save = GetProcAddress(module, c"GetSaveFileNameW".as_ptr().cast()).map(|p| {
+                    std::mem::transmute::<unsafe extern "system" fn() -> isize, ComdlgFn>(p)
+                });
+                let error =
+                    GetProcAddress(module, c"CommDlgExtendedError".as_ptr().cast()).map(|p| {
+                        std::mem::transmute::<unsafe extern "system" fn() -> isize, ErrorFn>(p)
+                    });
+                ComdlgProcs { open, save, error }
+            }
+        })
     }
 
     fn load_error_proc() -> Option<ErrorFn> {
-        let lib = wide_z("comdlg32.dll");
-        unsafe {
-            let module = LoadLibraryW(lib.as_ptr());
-            if module.is_null() {
-                return None;
-            }
-            let proc = GetProcAddress(module, c"CommDlgExtendedError".as_ptr().cast())?;
-            Some(std::mem::transmute::<
-                unsafe extern "system" fn() -> isize,
-                ErrorFn,
-            >(proc))
-        }
+        procs().error
     }
 
     pub(super) fn open_dialog(owner: isize, filter: &str, def_ext: &str) -> super::DialogOutcome {
-        let Some(proc) = load_proc(b"GetOpenFileNameW\0") else {
+        let Some(proc) = procs().open else {
             return super::DialogOutcome::Unavailable;
         };
         run_dialog(
@@ -228,7 +238,7 @@ mod win32 {
         def_ext: &str,
         default_name: &str,
     ) -> super::DialogOutcome {
-        let Some(proc) = load_proc(b"GetSaveFileNameW\0") else {
+        let Some(proc) = procs().save else {
             return super::DialogOutcome::Unavailable;
         };
         run_dialog(

@@ -21,10 +21,55 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 fn quote_exe(exe: &str) -> String {
-    if exe.contains(' ') || exe.contains('\t') {
-        format!("\"{exe}\"")
+    quote_exe_for(exe, cfg!(windows))
+}
+
+fn quote_exe_for(exe: &str, windows: bool) -> String {
+    if windows {
+        let bare_safe = !exe.is_empty()
+            && !exe.ends_with('\\')
+            && exe.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'\\' | b'/' | b':' | b'.' | b'_' | b'-')
+            });
+        if bare_safe {
+            return exe.to_owned();
+        }
+        let mut out = String::with_capacity(exe.len() + 2);
+        out.push('"');
+        let mut backslashes = 0usize;
+        for ch in exe.chars() {
+            if ch == '\\' {
+                backslashes += 1;
+            } else if ch == '"' {
+                for _ in 0..(backslashes * 2 + 1) {
+                    out.push('\\');
+                }
+                out.push('"');
+                backslashes = 0;
+            } else {
+                for _ in 0..backslashes {
+                    out.push('\\');
+                }
+                backslashes = 0;
+                out.push(ch);
+            }
+        }
+        for _ in 0..(backslashes * 2) {
+            out.push('\\');
+        }
+        out.push('"');
+        out
     } else {
-        exe.to_owned()
+        let bare_safe = !exe.is_empty()
+            && exe.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+' | b':' | b'@')
+            });
+        if bare_safe {
+            exe.to_owned()
+        } else {
+            format!("'{}'", exe.replace('\'', "'\\''"))
+        }
     }
 }
 
@@ -199,4 +244,33 @@ pub(super) fn row(_app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Di
         .child(cmd_box)
         .child(prompt_box)
         .child(safety)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quote_exe_for;
+
+    #[test]
+    fn repro_quote_exe_escapes_shell_metacharacters_and_trailing_backslashes() {
+        assert_eq!(
+            quote_exe_for("/usr/local/bin/proxyfilter", false),
+            "/usr/local/bin/proxyfilter"
+        );
+        assert_eq!(
+            quote_exe_for("/home/u/Tools&Apps$(id)/p'f;1", false),
+            "'/home/u/Tools&Apps$(id)/p'\\''f;1'"
+        );
+        assert_eq!(
+            quote_exe_for(r"C:\Tools\proxyfilter.exe", true),
+            r"C:\Tools\proxyfilter.exe"
+        );
+        assert_eq!(
+            quote_exe_for(r"C:\Users\A&B(1)\proxyfilter.exe", true),
+            r#""C:\Users\A&B(1)\proxyfilter.exe""#
+        );
+        assert_eq!(
+            quote_exe_for(r"C:\dir\trailing\", true),
+            r#""C:\dir\trailing\\""#
+        );
+    }
 }

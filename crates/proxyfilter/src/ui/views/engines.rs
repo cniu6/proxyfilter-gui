@@ -44,7 +44,7 @@ use proxyfilter_engine::{
 pub(in crate::ui) use state::Review;
 pub(in crate::ui) use tun_modal::TunModalState;
 
-pub(in crate::ui) use commands::quick_action;
+pub(in crate::ui) use commands::{check_rebind, quick_action};
 pub(in crate::ui) use dependencies::{dialog_text, InstallRequest};
 
 pub(in crate::ui) fn offered_here(mode: EngineMode) -> bool {

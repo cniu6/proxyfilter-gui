@@ -46,6 +46,23 @@ pub(in crate::ui) enum ModalTarget {
 }
 
 #[derive(Debug, Clone)]
+pub(in crate::ui) enum TomlInvalid {
+    TooLarge,
+    ParseAt(usize, usize),
+    Problem(Problem),
+}
+
+impl TomlInvalid {
+    fn message(&self) -> String {
+        match self {
+            Self::TooLarge => tr::file_too_large().to_owned(),
+            Self::ParseAt(line, col) => tr::parse_error_at(*line, *col),
+            Self::Problem(problem) => problem.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub(in crate::ui) enum TomlCheck {
     Valid {
         nodes: usize,
@@ -53,7 +70,17 @@ pub(in crate::ui) enum TomlCheck {
         rules: usize,
         canonical: String,
     },
-    Invalid(String),
+    Invalid(TomlInvalid),
+}
+
+impl TomlCheck {
+    #[cfg(test)]
+    fn invalid_text(&self) -> Option<String> {
+        match self {
+            Self::Valid { .. } => None,
+            Self::Invalid(reason) => Some(reason.message()),
+        }
+    }
 }
 
 pub(in crate::ui) struct ProfileModalState {
@@ -149,7 +176,7 @@ impl ProfileModalState {
 
 fn check_toml(raw: &str) -> TomlCheck {
     if raw.len() > MAX_PROFILE_BYTES {
-        return TomlCheck::Invalid(tr::file_too_large().to_owned());
+        return TomlCheck::Invalid(TomlInvalid::TooLarge);
     }
     if let Ok(parsed) = decode_profile_toml(raw) {
         let canonical = encode_profile_toml(&parsed).unwrap_or_else(|_| raw.to_owned());
@@ -171,10 +198,10 @@ fn check_toml(raw: &str) -> TomlCheck {
         };
     }
     if let Some((line, col)) = toml_error_location(raw) {
-        return TomlCheck::Invalid(tr::parse_error_at(line, col));
+        return TomlCheck::Invalid(TomlInvalid::ParseAt(line, col));
     }
     match decode_profile_toml(raw) {
-        Err(err) => TomlCheck::Invalid(Problem::from_error(&err).to_string()),
+        Err(err) => TomlCheck::Invalid(TomlInvalid::Problem(Problem::from_error(&err))),
         Ok(_) => unreachable!(),
     }
 }
@@ -1006,13 +1033,13 @@ fn render_right_pane(
             .text_color(theme.success)
             .child(Icon::new(IconName::Check).with_size(px(14.)))
             .child(prose(tr::valid_check(*nodes, *groups, *rules))),
-        TomlCheck::Invalid(msg) => h_flex()
+        TomlCheck::Invalid(reason) => h_flex()
             .items_center()
             .gap_2()
             .text_size(tokens::CAPTION)
             .text_color(theme.danger)
             .child(Icon::new(IconName::CircleAlert).with_size(px(14.)))
-            .child(div().flex_1().min_w_0().truncate().child(msg.clone())),
+            .child(div().flex_1().min_w_0().truncate().child(reason.message())),
     };
 
     let footer = h_flex()
@@ -1369,7 +1396,9 @@ fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
         return;
     }
     let has_proxy_draft = app.node.is_some() || app.group.is_some() || app.chain.is_some();
-    if model::switch_blocker(app.rule.is_some(), has_proxy_draft, false) {
+    let has_pending_import =
+        app.batch_io.is_some() || app.pending_bundle.is_some() || app.ports.editing();
+    if model::switch_blocker(app.rule.is_some(), has_proxy_draft, has_pending_import) {
         app.error(crate::i18n::profiles::ops::switch_blocker_text());
         cx.notify();
         return;
@@ -1424,4 +1453,18 @@ fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
     })
     .detach();
     cx.notify();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_toml;
+    use crate::i18n::{with_locale, Locale};
+
+    #[test]
+    fn repro_toml_check_invalid_retranslates_when_locale_switches() {
+        let check = with_locale(Locale::Zh, || check_toml("not = [valid"));
+        let zh = with_locale(Locale::Zh, || check.invalid_text().unwrap());
+        let en = with_locale(Locale::En, || check.invalid_text().unwrap());
+        assert_ne!(zh, en);
+    }
 }

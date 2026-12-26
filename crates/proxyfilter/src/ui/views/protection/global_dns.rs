@@ -23,7 +23,7 @@ fn problem(plain: &[String], doh: &[String], forced: bool) -> Option<&'static st
     for text in doh {
         match parse_dns_upstream(text) {
             Some(server @ DnsUpstream::Https(_)) if server.is_usable() => {
-                if forced && server.ip().is_none() {
+                if (forced || plain.is_empty()) && server.ip().is_none() {
                     return Some(tr::doh_needs_ip());
                 }
             }
@@ -133,6 +133,11 @@ pub(super) fn render(
                                         (server.doh, server.doh && server.doh_only)
                                     };
                                     let checked: &[String] = if on { &doh } else { &[] };
+                                    if on && doh.is_empty() {
+                                        app.error(tr::invalid_doh());
+                                        cx.notify();
+                                        return;
+                                    }
                                     if let Some(message) = problem(&plain, checked, forced) {
                                         app.error(message);
                                         cx.notify();
@@ -172,12 +177,18 @@ mod tests {
         let ip = list(&["https://1.1.1.1/dns-query"]);
         let named = list(&["https://dns.example/dns-query"]);
         assert_eq!(problem(&list(&["1.1.1.1:53"]), &ip, true), None);
-        assert_eq!(problem(&[], &named, false), None);
+        assert_eq!(problem(&list(&["1.1.1.1:53"]), &named, false), None);
         assert_eq!(problem(&[], &named, true), Some(tr::doh_needs_ip()));
         assert_eq!(problem(&ip, &[], false), Some(tr::invalid_server()));
         assert_eq!(
             problem(&[], &list(&["1.1.1.1"]), false),
             Some(tr::invalid_doh())
         );
+    }
+
+    #[test]
+    fn repro_named_doh_requires_plain_bootstrap_even_when_not_forced() {
+        let named = list(&["https://dns.example/dns-query"]);
+        assert_eq!(problem(&[], &named, false), Some(tr::doh_needs_ip()));
     }
 }

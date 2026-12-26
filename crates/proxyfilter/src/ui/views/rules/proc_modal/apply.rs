@@ -343,9 +343,9 @@ fn create_rule(
         rule_editor::saved(),
         window,
         cx,
-        move |app, ok, _| {
+        move |app, ok, cx| {
             if ok {
-                app.reveal_saved_rule(&rule_id);
+                app.reveal_saved_rule(&rule_id, cx);
             }
         },
     );

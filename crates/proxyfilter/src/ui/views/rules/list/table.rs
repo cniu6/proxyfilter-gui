@@ -275,6 +275,13 @@ fn group_entries(rows: Vec<RuleRow>) -> Vec<ListItem> {
     out
 }
 
+pub(in crate::ui::views::rules) fn item_index_of(rows: Vec<RuleRow>, id: &str) -> Option<usize> {
+    group_entries(rows).iter().position(|item| match item {
+        ListItem::Rule { row, .. } => row.id == id,
+        ListItem::GroupHeader(_) => false,
+    })
+}
+
 pub(in crate::ui::views::rules) fn render(
     app: &ProxyFilterApp,
     rows: &[RuleRow],
@@ -805,5 +812,21 @@ mod tests {
             matches!(&items[4], ListItem::GroupHeader(info) if info.name == "AI" && info.member_ids == ["a3"] && info.all_group_ids == ["a1", "a2", "a3"])
         );
         assert!(matches!(&items[5], ListItem::Rule { row, edge: Edge::Last } if row.id == "a3"));
+    }
+
+    #[test]
+    fn repro_item_index_of_accounts_for_group_headers() {
+        let rules = vec![
+            sample("a1", 40, Some("AI")),
+            sample("a2", 30, Some("AI")),
+            sample("mid", 20, None),
+            sample("a3", 10, Some("AI")),
+        ];
+        let order: Vec<usize> = (0..rules.len()).collect();
+        let rows = rows::build_rows(&rules, &order, &[], &HashMap::new(), &HashMap::new());
+        assert_eq!(super::item_index_of(rows.clone(), "a1"), Some(1));
+        assert_eq!(super::item_index_of(rows.clone(), "mid"), Some(3));
+        assert_eq!(super::item_index_of(rows.clone(), "a3"), Some(5));
+        assert_eq!(super::item_index_of(rows, "missing"), None);
     }
 }

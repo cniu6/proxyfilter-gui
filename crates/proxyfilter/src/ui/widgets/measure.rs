@@ -23,12 +23,30 @@ pub(crate) fn text(cx: &App, text: &str, size: Pixels) -> f32 {
         let mut glyphs = glyphs.borrow_mut();
         text.chars()
             .map(|ch| {
-                *glyphs
-                    .entry((ch, key))
-                    .or_insert_with(|| f32::from(system.layout_width(font, size, ch)))
+                cache_glyph(&mut glyphs, (ch, key), || {
+                    f32::from(system.layout_width(font, size, ch))
+                })
             })
             .sum()
     })
+}
+
+const MAX_GLYPHS: usize = 8192;
+
+fn cache_glyph(
+    glyphs: &mut HashMap<(char, u32), f32>,
+    key: (char, u32),
+    measure: impl FnOnce() -> f32,
+) -> f32 {
+    if let Some(&cached) = glyphs.get(&key) {
+        return cached;
+    }
+    if glyphs.len() >= MAX_GLYPHS {
+        glyphs.clear();
+    }
+    let width = measure();
+    glyphs.insert(key, width);
+    width
 }
 
 /// A guess at the width in half-widths: enough to tell long texts from short.
@@ -60,12 +78,23 @@ pub(crate) fn widest<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::rough;
+    use super::{cache_glyph, rough, MAX_GLYPHS};
     use core::prelude::v1::test;
+    use std::collections::HashMap;
 
     #[test]
     fn wide_characters_count_double() {
         assert_eq!(rough("abc"), 3);
         assert_eq!(rough("代理a"), 5);
+    }
+
+    #[test]
+    fn glyph_cache_stays_bounded_under_distinct_codepoints() {
+        let mut glyphs = HashMap::new();
+        for code in 0u32..(MAX_GLYPHS as u32 + 512) {
+            let ch = char::from_u32(0x4E00 + code).unwrap_or('?');
+            let _ = cache_glyph(&mut glyphs, (ch, 13), || 12.0);
+            assert!(glyphs.len() <= MAX_GLYPHS);
+        }
     }
 }

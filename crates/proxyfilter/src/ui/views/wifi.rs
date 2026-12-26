@@ -157,13 +157,23 @@ impl ProxyFilterApp {
                     .config()
                     .check_target;
                 let field = self.wifi.check_target.entity();
-                self.wifi.target_synced = true;
-                cx.spawn(async move |_, cx| {
-                    let _ = win.update(cx, |_, window, cx| {
-                        field.update(cx, |state, cx| {
-                            state.set_value(target, window, cx);
+                cx.spawn(async move |weak, cx| {
+                    let applied = win
+                        .update(cx, |_, window, cx| {
+                            field.update(cx, |state, cx| {
+                                let composing = state.marked_text_range(window, cx).is_some();
+                                if should_sync_initial_target(state.value().as_ref(), composing) {
+                                    state.set_value(target, window, cx);
+                                }
+                                !composing
+                            })
+                        })
+                        .ok();
+                    if applied == Some(true) {
+                        let _ = weak.update(cx, |app, _| {
+                            app.wifi.target_synced = true;
                         });
-                    });
+                    }
                 })
                 .detach();
             }
@@ -178,4 +188,20 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         controller.take_first_entry();
     }
     render::page(app, cx)
+}
+
+fn should_sync_initial_target(current: &str, has_ime_mark: bool) -> bool {
+    !has_ime_mark && current.trim() == DEFAULT_CHECK_TARGET
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{should_sync_initial_target, DEFAULT_CHECK_TARGET};
+
+    #[test]
+    fn repro_initial_target_sync_does_not_overwrite_user_edited_target() {
+        assert!(should_sync_initial_target(DEFAULT_CHECK_TARGET, false));
+        assert!(!should_sync_initial_target("10.0.0.1:443", false));
+        assert!(!should_sync_initial_target(DEFAULT_CHECK_TARGET, true));
+    }
 }

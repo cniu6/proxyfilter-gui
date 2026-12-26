@@ -144,7 +144,15 @@ pub(in crate::ui) fn switch_profile(
     cx: &mut Context<ProxyFilterApp>,
 ) {
     let has_proxy_draft = app.node.is_some() || app.group.is_some() || app.chain.is_some();
-    if model::switch_blocker(app.rule.is_some(), has_proxy_draft, false) {
+    let has_live_toml_draft = app
+        .profile_modal
+        .as_ref()
+        .is_some_and(|m| m.dirty && matches!(m.target, super::modal::ModalTarget::LiveRouting));
+    let has_pending_import = app.batch_io.is_some()
+        || app.pending_bundle.is_some()
+        || app.ports.editing()
+        || has_live_toml_draft;
+    if model::switch_blocker(app.rule.is_some(), has_proxy_draft, has_pending_import) {
         app.error(switch_blocker_text());
         cx.notify();
         return;

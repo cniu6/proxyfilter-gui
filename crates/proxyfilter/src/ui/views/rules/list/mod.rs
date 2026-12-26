@@ -3,7 +3,7 @@
 use crate::i18n::rules::list as tr;
 mod table;
 
-pub(super) use table::{render, visible, KEY};
+pub(super) use table::{item_index_of, render, visible, KEY};
 
 use super::{model, rows::RuleRow};
 use crate::ui::widgets::{columns::Shown, dense_table as dt, reorder};

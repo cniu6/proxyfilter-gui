@@ -49,8 +49,7 @@ impl ProxyFilterApp {
         self.save_ui_prefs();
         let placement = (window.window_bounds(), window.display(cx).map(|d| d.id()));
         let state = cx.default_global::<MainWindowState>();
-        state.hidden_window = true;
-        state.placement = Some(placement);
+        state.on_window_destroy(placement);
         window.remove_window();
         if !self.trim_memory {
             return;
@@ -62,20 +61,38 @@ impl ProxyFilterApp {
                 .timer(Duration::from_millis(200))
                 .await;
             let release = weak.update(cx, |app, cx| {
-                let closed = app.hidden_in_tray
-                    && cx.windows().is_empty()
-                    && !cx.default_global::<MainWindowState>().opening;
-                if !closed {
+                let environment = cx.graphical_environment()?;
+                let no_windows = cx.windows().is_empty();
+                let started = cx
+                    .default_global::<MainWindowState>()
+                    .lifecycle
+                    .start_release(app.hidden_in_tray, no_windows, environment.clone());
+                if !started {
                     return None;
                 }
-                let environment = cx.graphical_environment()?;
-                cx.default_global::<MainWindowState>().released = Some(environment);
-                Some(cx.request_windowing(WindowingRequest::Headless))
+                Some((
+                    environment,
+                    cx.request_windowing(WindowingRequest::Headless),
+                ))
             });
-            if let Ok(Some(release)) = release {
+            if let Ok(Some((environment, release))) = release {
                 // On failure the device just stays attached; reopening
                 // checks which state the platform is in.
                 let _ = release.await;
+                cx.update(|cx| {
+                    let headless_now = cx.graphical_environment().is_none();
+                    let (queued, entity) = {
+                        let state = cx.default_global::<MainWindowState>();
+                        let queued = state
+                            .lifecycle
+                            .finish_release(headless_now, Some(environment));
+                        state.sync_hidden_flag();
+                        (queued, state.entity.clone())
+                    };
+                    if let (Some(token), Some(entity)) = (queued, entity) {
+                        super::reopen_main_window(entity, token, cx);
+                    }
+                });
             }
             cx.background_executor()
                 .timer(Duration::from_millis(500))
@@ -87,5 +104,120 @@ impl ProxyFilterApp {
             });
         })
         .detach();
+    }
+}
+
+/// Pure state transitions for tray window destruction, headless release, and reopen.
+#[derive(Default, Debug)]
+pub(super) struct TrayWindowLifecycle<E> {
+    pub(super) hidden_window: bool,
+    pub(super) released: Option<E>,
+    pub(super) opening: bool,
+    releasing: bool,
+    pending_reopen: Option<Option<String>>,
+}
+
+impl<E: Clone> TrayWindowLifecycle<E> {
+    pub(super) fn on_destroy(&mut self) {
+        self.hidden_window = true;
+    }
+
+    pub(super) fn start_release(
+        &mut self,
+        hidden_in_tray: bool,
+        no_windows: bool,
+        _env: E,
+    ) -> bool {
+        if !(hidden_in_tray && no_windows && !self.opening && !self.releasing) {
+            return false;
+        }
+        self.releasing = true;
+        true
+    }
+
+    pub(super) fn finish_release(
+        &mut self,
+        headless_now: bool,
+        env: Option<E>,
+    ) -> Option<Option<String>> {
+        self.releasing = false;
+        if headless_now {
+            if let Some(env) = env {
+                self.released = Some(env);
+            }
+        }
+        self.pending_reopen.take()
+    }
+
+    pub(super) fn begin_reopen(
+        &mut self,
+        token: Option<String>,
+        has_live_env: bool,
+    ) -> Option<Option<E>> {
+        if self.releasing {
+            self.pending_reopen = Some(token);
+            return None;
+        }
+        if std::mem::replace(&mut self.opening, true) {
+            return None;
+        }
+        let reattach = if has_live_env {
+            self.released = None;
+            None
+        } else {
+            self.released.take()
+        };
+        Some(reattach)
+    }
+
+    pub(super) fn on_reattach_failed(&mut self, env: E) {
+        self.released = Some(env);
+        self.opening = false;
+        self.hidden_window = true;
+    }
+
+    pub(super) fn finish_window_open(&mut self, ok: bool, still_hidden_in_tray: bool) {
+        self.opening = false;
+        self.hidden_window = if ok { still_hidden_in_tray } else { true };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TrayWindowLifecycle;
+
+    #[test]
+    fn repro_tray_reopen_during_headless_release_preserves_env_and_keeps_hidden_until_open() {
+        let mut s = TrayWindowLifecycle::<&'static str>::default();
+        s.on_destroy();
+        assert!(s.hidden_window);
+
+        // Headless release begins while `has_live_env` is still true.
+        assert!(s.start_release(true, true, "wayland-display"));
+
+        // User clicks tray icon BEFORE `request_windowing(Headless).await` completes:
+        // `has_live_env` is still true during the in-flight release!
+        let step = s.begin_reopen(Some("tok-1".into()), true);
+        // Must NOT open immediately while release is in flight, and must NOT drop `"wayland-display"`!
+        assert!(
+            step.is_none(),
+            "reopen during in-flight headless release must wait for release completion"
+        );
+
+        // Headless release finishes (`headless_now = true`): queued reopen token returns and env is saved!
+        let queued = s.finish_release(true, Some("wayland-display"));
+        assert_eq!(queued, Some(Some("tok-1".into())));
+        assert_eq!(s.released, Some("wayland-display"));
+
+        // Now reopen runs against the headless app (`has_live_env = false`), reattaching `"wayland-display"`.
+        assert_eq!(
+            s.begin_reopen(queued.flatten(), false),
+            Some(Some("wayland-display"))
+        );
+        // And `hidden_window` must remain true until `finish_window_open(true, ...)` succeeds,
+        // so `on_window_closed` cannot call `cx.quit()` if `open_window` fails mid-flight!
+        assert!(s.hidden_window);
+        s.finish_window_open(false, true);
+        assert!(s.hidden_window);
     }
 }

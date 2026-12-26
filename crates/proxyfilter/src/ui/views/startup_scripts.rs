@@ -9,8 +9,9 @@ use crate::ui::tokens::{BODY, CAPTION, ROW_RADIUS};
 use crate::ui::widgets::control::{self, refresh_button, ControlExt};
 use crate::ui::widgets::pill::{position_badge, semantic_badge, tag_pill, TagTone};
 use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::reorder;
 use crate::ui::widgets::segmented::segmented_wrap;
-use crate::ui::{NavTab, ProxyFilterApp};
+use crate::ui::{Confirm, NavTab, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -84,7 +85,7 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
 
 fn boot_status_card(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let theme = cx.theme();
-    let boot_on = crate::service::is_boot_service_enabled();
+    let boot_on = app.startup_scripts.boot_enabled;
     let desktop_on = app.autostart;
     let (badge_text, badge_color, detail_text, icon) = if boot_on {
         (
@@ -162,7 +163,7 @@ fn boot_status_card(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> D
         .child(hint(detail_text, cx))
         .child(hint(platform_privilege_note(), cx))
         .when(
-            boot_on && crate::service::pending_changes(&app.core.data_dir),
+            boot_on && app.startup_scripts.boot_pending_changes,
             |this| this.child(pending_row(app, cx)),
         )
 }
@@ -235,7 +236,7 @@ fn scripts_list_card(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         TagTone::Neutral,
         cx,
     );
-    let busy = app.startup_scripts.saving;
+    let busy = app.startup_scripts.saving || app.startup_scripts.loading;
 
     let toolbar = h_flex()
         .flex_wrap()
@@ -285,6 +286,12 @@ fn scripts_list_card(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         container = container.child(empty_state(cx));
     } else {
         let total = cfg.items.len();
+        if total > 1 {
+            container = container.child(reorder::reorder_hint(
+                crate::i18n::common::drag_reorder(),
+                cx,
+            ));
+        }
         let rows = v_flex().w_full().min_w_0().gap_2().children(
             cfg.items
                 .iter()
@@ -340,10 +347,10 @@ fn script_row(
     index: usize,
     total: usize,
     cx: &mut Context<ProxyFilterApp>,
-) -> Div {
+) -> Stateful<Div> {
     let theme = cx.theme();
     let id = script.id.clone();
-    let busy = app.startup_scripts.saving;
+    let busy = app.startup_scripts.saving || app.startup_scripts.loading;
     let is_running = app.startup_scripts.is_running_script(&id);
     let any_running = app.startup_scripts.any_test_running();
     let last_result = app.startup_scripts.last_result_for(&id);
@@ -387,81 +394,87 @@ fn script_row(
             cx,
         ));
 
-    let id_up = id.clone();
-    let id_down = id.clone();
     let id_run = id.clone();
     let id_edit = id.clone();
     let id_del = id.clone();
 
-    let controls = h_flex()
-        .flex_wrap()
-        .flex_shrink_0()
-        .items_center()
-        .gap_1()
-        .child(
-            Button::new(("startup-script-run", index))
-                .dense()
-                .icon(AssetIcon::Play)
-                .text_label(if is_running {
-                    tr::running()
-                } else {
-                    tr::test_run()
-                })
-                .disabled(any_running)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.test_run_startup_script_item(id_run.clone(), cx);
-                })),
-        )
-        .child(
-            Button::new(("startup-script-up", index))
-                .dense()
-                .ghost()
-                .icon(AssetIcon::ArrowUp)
-                .tooltip(tr::move_up())
-                .accessibility_label(tr::move_up())
-                .disabled(busy || index == 0)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.move_startup_script(id_up.clone(), -1, cx);
-                })),
-        )
-        .child(
-            Button::new(("startup-script-down", index))
-                .dense()
-                .ghost()
-                .icon(AssetIcon::ArrowDown)
-                .tooltip(tr::move_down())
-                .accessibility_label(tr::move_down())
-                .disabled(busy || index + 1 >= total)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.move_startup_script(id_down.clone(), 1, cx);
-                })),
-        )
-        .child(
-            Button::new(("startup-script-edit", index))
-                .dense()
-                .ghost()
-                .icon(AssetIcon::SquarePen)
-                .tooltip(tr::edit())
-                .accessibility_label(tr::edit())
-                .disabled(busy)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_edit_startup_script(id_edit.clone(), window, cx);
-                })),
-        )
-        .child(
-            Button::new(("startup-script-delete", index))
-                .dense()
-                .ghost()
-                .icon(AssetIcon::Trash)
-                .tooltip(tr::delete())
-                .accessibility_label(tr::delete())
-                .disabled(busy)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.delete_startup_script(id_del.clone(), cx);
-                })),
-        );
+    let controls = reorder::shield(
+        h_flex()
+            .flex_wrap()
+            .flex_shrink_0()
+            .items_center()
+            .gap_1()
+            .child(
+                Button::new(("startup-script-run", index))
+                    .dense()
+                    .icon(AssetIcon::Play)
+                    .text_label(if is_running {
+                        tr::running()
+                    } else {
+                        tr::test_run()
+                    })
+                    .disabled(any_running)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.test_run_startup_script_item(id_run.clone(), cx);
+                    })),
+            )
+            .child(
+                Button::new(("startup-script-edit", index))
+                    .dense()
+                    .ghost()
+                    .icon(AssetIcon::SquarePen)
+                    .tooltip(tr::edit())
+                    .accessibility_label(tr::edit())
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_edit_startup_script(id_edit.clone(), window, cx);
+                    })),
+            )
+            .child(
+                Button::new(("startup-script-delete", index))
+                    .dense()
+                    .ghost()
+                    .icon(AssetIcon::Trash)
+                    .tooltip(tr::delete())
+                    .accessibility_label(tr::delete())
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.confirm = Some(Confirm::DeleteStartupScript(id_del.clone()));
+                        cx.notify();
+                    })),
+            ),
+    );
 
-    h_flex()
+    let kb_reorder_hint = format!(
+        "{} · Ctrl+↑ {}, Ctrl+↓ {}",
+        crate::i18n::common::drag_reorder(),
+        tr::move_up(),
+        tr::move_down()
+    );
+    let can_reorder = total > 1 && !busy;
+    let row = h_flex()
+        .id(("startup-script-row", index))
+        .tab_index(0)
+        .focus_visible(|s| s.border_1().border_color(theme.ring))
+        .when(total > 1, |el| el.aria_description(kb_reorder_hint))
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+            if this.startup_scripts.saving || this.startup_scripts.loading {
+                return;
+            }
+            let Some(step) = reorder::step_from(event, cx) else {
+                return;
+            };
+            let len = this.startup_scripts.config.items.len();
+            let target = match step {
+                reorder::Step::Up if index > 0 => Some(index - 1),
+                reorder::Step::Down if index + 1 < len => Some(index + 1),
+                _ => None,
+            };
+            if let Some(to) = target {
+                this.reorder_startup_script(index, to, cx);
+                cx.stop_propagation();
+            }
+        }))
         .w_full()
         .min_w_0()
         .flex_wrap()
@@ -479,8 +492,9 @@ fn script_row(
                 .min_w(px(220.))
                 .items_center()
                 .gap_2()
+                .when(total > 1, |r| r.child(reorder::grip(cx)))
                 .child(position_badge(index + 1, cx))
-                .child(
+                .child(reorder::shield(
                     Switch::new(("startup-script-toggle", index))
                         .accessibility_label(tr::toggle_script_label(&script.name))
                         .checked(script.enabled)
@@ -492,10 +506,28 @@ fn script_row(
                                 this.toggle_startup_script_item(id, checked, cx);
                             });
                         }),
-                )
+                ))
                 .child(info),
         )
-        .child(controls)
+        .child(controls);
+
+    if can_reorder {
+        reorder::attach(
+            row,
+            reorder::DragItem {
+                scope: "startup-scripts",
+                from: index,
+                label: script.name.clone().into(),
+                width: px(360.),
+            },
+            cx,
+            |this: &mut ProxyFilterApp, from, to, cx| {
+                this.reorder_startup_script(from, to, cx);
+            },
+        )
+    } else {
+        row
+    }
 }
 
 fn editor_card(
