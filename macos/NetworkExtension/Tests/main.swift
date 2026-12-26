@@ -2,6 +2,14 @@
 import Foundation
 import NetworkExtension
 
+// An optimised build drops precondition's message, so say which line failed.
+func precondition(_ ok: @autoclosure () -> Bool, line: UInt = #line) {
+    if !ok() {
+        FileHandle.standardError.write(Data("FAIL Tests/main.swift:\(line)\n".utf8))
+        exit(1)
+    }
+}
+
 let peer = NWHostEndpoint(hostname: "127.0.0.1", port: "443")
 let body = Data([0x61, 0x62])
 let expected = Data([4, 127, 0, 0, 1, 1, 187, 0, 2, 0x61, 0x62])
