@@ -19,6 +19,7 @@ mod ui;
 mod core;
 #[path = "../../proxyfilter/src/elevation.rs"]
 mod elevation;
+mod files;
 mod kit_icons;
 mod remote;
 mod service;

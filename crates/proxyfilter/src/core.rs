@@ -88,6 +88,18 @@ pub(crate) fn write_ui_file(path: &std::path::Path, text: &str) -> std::io::Resu
     std::fs::write(path, text)
 }
 
+/// Open a file the user picked. The web page reads what its browser handed it.
+#[cfg(feature = "desktop")]
+pub(crate) fn open_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+/// Save where the user picked; the web page hands it to the browser.
+#[cfg(feature = "desktop")]
+pub(crate) fn save_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, bytes)
+}
+
 const MAX_BLOCKING_THREADS: usize = 16;
 
 /// Read-only committed profile. Submit changes through `UnifiedCore::try_submit`.

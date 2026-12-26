@@ -4,8 +4,6 @@
 //! server's last answer and refreshes it on a timer. Anything that changes
 //! something is a call, followed by another look.
 
-#[path = "../../../proxyfilter/src/core/private_file.rs"]
-mod private_file;
 #[path = "../../../proxyfilter/src/core/shared.rs"]
 mod shared;
 
@@ -13,7 +11,6 @@ mod facade;
 mod rules;
 
 pub(crate) use facade::UnifiedCore;
-pub(crate) use private_file::write_private;
 pub(crate) use shared::ExitCheck;
 pub(crate) use shared::HostFacts;
 pub use shared::{AppCommand, CommandState};
@@ -31,6 +28,9 @@ pub(crate) fn os_is(name: &str) -> bool {
 pub(crate) fn known_os() -> bool {
     ["windows", "linux", "macos"].into_iter().any(os_is)
 }
+
+pub(crate) use crate::files::{open as open_file, pick as pick_file, save as save_file};
+pub(crate) use crate::files::save as write_private;
 
 fn name_of(path: &std::path::Path) -> std::io::Result<&str> {
     path.file_name()

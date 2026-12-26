@@ -1112,7 +1112,7 @@ fn open_file_into_editor(
                 cx.background_executor()
                     .spawn(async move {
                         use std::io::Read;
-                        let file = std::fs::File::open(&path)?;
+                        let file = crate::core::open_file(&path)?;
                         let mut raw = String::new();
                         file.take(MAX_PROFILE_BYTES as u64 + 1)
                             .read_to_string(&mut raw)?;
