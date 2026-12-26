@@ -566,8 +566,10 @@
   });
   function countUp(el) {
     const end = +el.dataset.count;
-    const t0 = performance.now();
+    let t0;
     const tick = (t) => {
+      // 起点取第一帧的时间戳：帧时间可能早于 performance.now()，会算出负数。
+      t0 ??= t;
       const k = Math.min(1, (t - t0) / 900);
       el.textContent = Math.round(end * (1 - (1 - k) ** 3));
       if (k < 1) requestAnimationFrame(tick);

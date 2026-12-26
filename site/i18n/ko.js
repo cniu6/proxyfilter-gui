@@ -455,7 +455,6 @@
 "macOS tray": "macOS 트레이",
 "nftables redirect": "nftables 리디렉션",
 "none available": "사용할 멤버 없음",
-"of": "/",
 "online": "온라인",
 "pf and Network Extension are still experimental; the system extension needs your own Apple developer signature.": "pf와 Network Extension은 아직 실험적이며, 시스템 확장에는 본인의 Apple 개발자 서명이 필요합니다.",
 "ports": "실행 포트",
@@ -472,6 +471,7 @@
 "system": "시스템",
 "total": "누적",
 "traffic goes": "어디로 나갈지 정합니다",
+"{on} of {all} rules enabled": "{all}개 중 {on}개 사용",
 "{proc} → {target} matches {rule}: {action}.": "{proc} → {target}은(는) {rule}에 일치: {action}.",
 "“{what}” needs the app; the web demo cannot do it.": "'{what}'은(는) 앱에서만 됩니다. 웹 데모에서는 할 수 없습니다."
 };

@@ -494,7 +494,7 @@
           <button class="wb" data-act="check-all" data-f="ca">${picked ? L('取消选择', 'Clear selection') : L('全选当前筛选', 'Select all shown')}</button>
           ${picked ? `<button class="wb dense" data-act="bulk" data-id="on" data-f="bon">${L('启用', 'Enable')} ${picked}</button><button class="wb dense" data-act="bulk" data-id="off" data-f="boff">${L('停用', 'Disable')}</button><button class="wb dense" data-act="bulk" data-id="del" data-f="bdel">${esc(A('common.delete'))}</button>` : ''}</div>
         <div class="grid-card fill-card"><table class="wt"><thead><tr><th></th><th></th><th>#</th><th>${L('名称', 'Name')}</th><th>${L('应用程序', 'Process')}</th><th>${L('目标主机', 'Host')}</th><th>${L('端口', 'Port')}</th><th>${L('协议', 'Protocol')}</th><th>${L('动作', 'Action')}</th><th class="r">${L('命中', 'Hits')}</th><th></th><th class="r">${L('启用', 'On')}</th></tr></thead><tbody data-rules>${rows.join('')}</tbody></table>
-        <div class="foot-line"><span>${L('已启用', 'Enabled')} ${rules.filter((r) => r.enabled).length} / ${L('共', 'of')} ${rules.length} ${L('项', 'rules')}</span><span>${filtered ? L('清除筛选和搜索后可调序', 'Clear filters to reorder') : L('按住左侧 ⠿ 拖动即可调整顺序，越靠上优先级越高', 'Drag ⠿ to reorder. Higher rows win.')}</span></div></div>`;
+        <div class="foot-line"><span>${L('已启用 {on} / 共 {all} 项', '{on} of {all} rules enabled', { on: rules.filter((r) => r.enabled).length, all: rules.length })}</span><span>${filtered ? L('清除筛选和搜索后可调序', 'Clear filters to reorder') : L('按住左侧 ⠿ 拖动即可调整顺序，越靠上优先级越高', 'Drag ⠿ to reorder. Higher rows win.')}</span></div></div>`;
     },
 
     proxies() {

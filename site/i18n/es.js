@@ -455,7 +455,6 @@
 "macOS tray": "Barra de menús de macOS",
 "nftables redirect": "Redirección nftables",
 "none available": "ninguno disponible",
-"of": "de",
 "online": "en línea",
 "pf and Network Extension are still experimental; the system extension needs your own Apple developer signature.": "pf y Network Extension siguen siendo experimentales; la extensión requiere tu firma de desarrollador de Apple.",
 "ports": "puertos",
@@ -472,6 +471,7 @@
 "system": "sistema",
 "total": "total",
 "traffic goes": "el tráfico de cada programa",
+"{on} of {all} rules enabled": "{on} de {all} reglas activas",
 "{proc} → {target} matches {rule}: {action}.": "{proc} → {target} coincide con {rule}: {action}.",
 "“{what}” needs the app; the web demo cannot do it.": "«{what}» necesita la aplicación; la demo web no puede."
 };

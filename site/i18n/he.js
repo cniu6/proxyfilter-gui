@@ -455,7 +455,6 @@
 "macOS tray": "שורת התפריטים של macOS",
 "nftables redirect": "הפניית nftables",
 "none available": "אין זמין",
-"of": "מתוך",
 "online": "מחוברים",
 "pf and Network Extension are still experimental; the system extension needs your own Apple developer signature.": "pf ו-Network Extension עדיין ניסיוניים; ההרחבה דורשת חתימת מפתח Apple שלכם.",
 "ports": "פורטים",
@@ -472,6 +471,7 @@
 "system": "מערכת",
 "total": "סה״כ",
 "traffic goes": "התעבורה של כל תוכנה",
+"{on} of {all} rules enabled": "{on} מתוך {all} כללים פעילים",
 "{proc} → {target} matches {rule}: {action}.": "{proc} ← {target} מתאים ל-{rule}: {action}.",
 "“{what}” needs the app; the web demo cannot do it.": "״{what}״ דורש את האפליקציה; ההדגמה באתר לא יכולה."
 };
