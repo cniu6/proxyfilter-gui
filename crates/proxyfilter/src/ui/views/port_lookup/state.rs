@@ -176,7 +176,7 @@ impl State {
     }
 
     pub(in crate::ui) fn supported() -> bool {
-        cfg!(any(windows, target_os = "linux", target_os = "macos"))
+        crate::core::known_os()
     }
 
     pub(in crate::ui) fn loading(&self) -> bool {

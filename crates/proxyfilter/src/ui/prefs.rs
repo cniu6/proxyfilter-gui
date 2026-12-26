@@ -273,7 +273,7 @@ impl UiPrefs {
     /// individual bad values all degrade to defaults; the file is never
     /// treated as policy and never blocks the app from starting.
     pub fn load(data_dir: &Path) -> Self {
-        std::fs::read_to_string(prefs_path(data_dir))
+        crate::core::read_ui_file(&prefs_path(data_dir))
             .map_or_else(|_| Self::default(), |raw| Self::parse(&raw))
     }
 
@@ -333,7 +333,7 @@ impl UiPrefs {
     /// Persist preferences. Failure is reported by the caller as a status
     /// message; it must never panic or roll back unrelated state.
     pub fn save(&self, data_dir: &Path) -> std::io::Result<()> {
-        std::fs::write(prefs_path(data_dir), self.encode())
+        crate::core::write_ui_file(&prefs_path(data_dir), &self.encode())
     }
 
     /// The preferences file's text.

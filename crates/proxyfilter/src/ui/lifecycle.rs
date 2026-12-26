@@ -257,7 +257,7 @@ impl ProxyFilterApp {
         let wayland = false;
         // Wayland has no unminimize, so its window is always destroyed.
         // Windows and X11 destroy it to give its memory back.
-        if wayland || (self.trim_memory && !cfg!(target_os = "macos")) {
+        if wayland || (self.trim_memory && !crate::core::os_is("macos")) {
             self.destroy_window(window, cx);
         } else if let Some(hwnd) = crate::system::hwnd_of(window) {
             #[cfg(target_os = "linux")]

@@ -7,7 +7,7 @@ use super::model::{ActionOutcome, AdapterSnapshot, UnavailableReason, WifiSnapsh
 use serde::Serialize;
 
 /// Capabilities declared by the compiled backend, for honest UI labelling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub struct BackendCapabilities {
     pub list: bool,

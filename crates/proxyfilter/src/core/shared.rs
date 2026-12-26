@@ -153,9 +153,10 @@ pub(crate) struct PortStats {
 // --- Wi-Fi ---
 
 /// Latest direct TCP connectivity probe state shown to the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub enum ConnectivityState {
+    #[default]
     Idle,
     Checking,
     Reachable(u32),
@@ -282,7 +283,7 @@ pub(crate) struct Attribution {
     pub(crate) asn: Option<String>,
     /// One of the fixed [`GEO_PROVIDERS`] names, not network input.
     #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "leaked"))]
-    pub(crate) provider: &'static str,
+    pub(crate) provider: proxyfilter_engine::Word,
 }
 
 /// A manual lookup that completed against a third-party service.
@@ -637,6 +638,8 @@ pub(crate) struct HostFacts {
     pub os: String,
     pub elevated: bool,
     pub memory_trim: bool,
+    /// Windows 11's optically sized interface font is installed.
+    pub variable_font: bool,
     pub tray: bool,
     pub exe: String,
     pub data_dir: std::path::PathBuf,
@@ -650,7 +653,7 @@ pub(crate) struct HostFacts {
 pub(crate) struct Mirror {
     pub host: HostFacts,
     pub revision: u64,
-    /// The profile as TOML, left out while the page already has this revision.
+    /// The profile as JSON, left out while the page already has this revision.
     pub config: Option<String>,
     pub encrypted: bool,
     pub preferences: proxyfilter_core::Preferences,
@@ -676,6 +679,7 @@ pub(crate) struct Mirror {
     pub probe_running: bool,
     pub probe_status: HashMap<String, String>,
     pub node_server_ips: HashMap<String, (Option<Ipv4Addr>, Option<Ipv6Addr>)>,
+    pub node_ip_problems: std::collections::HashMap<String, crate::problem::Problem>,
     pub node_ips: HashMap<String, NodeIps>,
     pub own_ips: OwnIps,
     pub ip_lookup: LookupState,
@@ -685,4 +689,19 @@ pub(crate) struct Mirror {
 }
 /// Connections sent with each look, as many as the window reads.
 #[cfg(feature = "console")]
-pub(crate) const CONNECTIONS_SENT: usize = 500;
+pub(crate) const CONNECTIONS_SENT: usize = 1000;
+
+pub(crate) const PASSPHRASE_FILE_ENV: &str = "PROXYFILTER_PASSPHRASE_FILE";
+
+/// Build the localized one-click Agent prompt for `locale` embedding `exe`.
+pub(crate) fn agent_prompt_for(locale: crate::i18n::Locale, exe: &str) -> String {
+    let template = crate::i18n::lookup_in(locale, "cli.agent_prompt");
+    crate::i18n::render(
+        template,
+        &[
+            ("exe", &exe),
+            ("guide", &"agent-readme.md"),
+            ("env", &PASSPHRASE_FILE_ENV),
+        ],
+    )
+}

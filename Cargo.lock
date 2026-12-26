@@ -5651,7 +5651,6 @@ dependencies = [
  "parking_lot",
  "proxyfilter-core",
  "proxyfilter-engine",
- "semver",
  "serde",
  "serde_json",
  "sys-locale",

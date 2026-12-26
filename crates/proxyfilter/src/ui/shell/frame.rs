@@ -206,9 +206,9 @@ enum Platform {
 
 impl Platform {
     fn current() -> Self {
-        if cfg!(target_os = "windows") {
+        if crate::core::os_is("windows") {
             Self::Windows
-        } else if cfg!(target_os = "macos") {
+        } else if crate::core::os_is("macos") {
             Self::MacOs
         } else {
             Self::Linux
@@ -297,7 +297,7 @@ pub(in crate::ui) fn drag_row<V: TitleDrag>(
     if !chrome.owns_title_row() {
         return row;
     }
-    if cfg!(target_os = "windows") {
+    if crate::core::os_is("windows") {
         return row.window_control_area(WindowControlArea::Drag);
     }
     let row = row
@@ -362,7 +362,7 @@ fn caption_action_impl(
         WindowControlArea::Close => crate::i18n::shell::caption_close(),
         WindowControlArea::Drag => return button.window_control_area(area),
     };
-    let native = cfg!(target_os = "windows");
+    let native = crate::core::os_is("windows");
     button
         .window_control_area(area)
         .tab_index(0)

@@ -28,6 +28,28 @@ const MAX_UI_FILE: usize = 256 * 1024;
 #[derive(Default)]
 pub(super) struct PageState {
     wifi: Mutex<Option<crate::core::wifi::WifiController>>,
+    codes: Mutex<std::collections::BTreeSet<&'static str>>,
+}
+
+impl PageState {
+    /// The journal takes only fixed codes, so each one the page names is kept
+    /// once, and only if it has the shape of one.
+    fn code(&self, raw: &str) -> Option<&'static str> {
+        let digits = raw.strip_prefix("PF")?;
+        if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let mut codes = self.codes.lock();
+        if let Some(known) = codes.get(raw) {
+            return Some(known);
+        }
+        if codes.len() >= 256 {
+            return None;
+        }
+        let known: &'static str = Box::leak(raw.to_owned().into_boxed_str());
+        codes.insert(known);
+        Some(known)
+    }
 }
 
 fn arg<T: DeserializeOwned>(params: &Value, index: usize) -> Result<T> {
@@ -89,7 +111,7 @@ fn mirror(core: &UnifiedCore, known: u64) -> Result<Mirror> {
         host: host(core),
         revision,
         config: (revision != known)
-            .then(|| toml::to_string(&config))
+            .then(|| serde_json::to_string(&config))
             .transpose()?,
         encrypted: core.is_encrypted(),
         preferences: core.preferences(),
@@ -117,6 +139,10 @@ fn mirror(core: &UnifiedCore, known: u64) -> Result<Mirror> {
         probe_running: core.any_probe_running(),
         probe_status,
         node_server_ips,
+        node_ip_problems: ids
+            .iter()
+            .filter_map(|id| Some(((*id).to_owned(), core.node_ip_problem(id)?)))
+            .collect(),
         node_ips,
         own_ips: core.own_ips(),
         ip_lookup: core.ip_lookup(),
@@ -134,6 +160,12 @@ fn host(core: &UnifiedCore) -> HostFacts {
         memory_trim: crate::system::supports_memory_trim(),
         #[cfg(not(feature = "desktop"))]
         memory_trim: false,
+        variable_font: std::env::var_os("SystemRoot").is_some_and(|root| {
+            std::path::Path::new(&root)
+                .join("Fonts")
+                .join("SegUIVar.ttf")
+                .is_file()
+        }),
         #[cfg(feature = "desktop")]
         tray: crate::tray::tray_supported(),
         #[cfg(not(feature = "desktop"))]
@@ -173,6 +205,21 @@ fn run(
             core.telemetry.mem_logs().clear();
             value(())
         }
+        "push_memory_log" => (|| {
+            core.telemetry.mem_logs().push(
+                proxyfilter_core::MemLogLevel::Error,
+                proxyfilter_core::MemLogCategory::Error,
+                &arg::<String>(params, 0)?,
+                &arg::<String>(params, 1)?,
+            );
+            value(())
+        })(),
+        "record_journal" => arg::<String>(params, 0).and_then(|code| {
+            if let Some(code) = page.code(&code) {
+                core.journal().record(code);
+            }
+            value(())
+        }),
         "dismiss_recovery_notice" => {
             core.dismiss_recovery_notice();
             value(())
@@ -321,8 +368,12 @@ fn run(
         }),
         "write_ui_file" => (|| {
             let path = ui_file(core, &arg::<String>(params, 0)?)?;
-            let text: String = arg(params, 1)?;
+            let mut text: String = arg(params, 1)?;
             ensure!(text.len() <= MAX_UI_FILE, "size");
+            if path.ends_with("ui_prefs.toml") {
+                // Where the window stands is the window's to keep.
+                text = keep_geometry(&std::fs::read_to_string(&path).unwrap_or_default(), &text);
+            }
             std::fs::write(path, text)?;
             value(())
         })(),
@@ -341,7 +392,7 @@ fn submit(core: &UnifiedCore, params: &Value) -> Result<Value> {
     let command = match kind.as_str() {
         "apply" => {
             let text: String = arg(params, 2)?;
-            let config: AppConfig = toml::from_str(&text)?;
+            let config: AppConfig = serde_json::from_str(&text)?;
             AppCommand::Apply(Box::new(config))
         }
         "switch" => AppCommand::Switch(arg(params, 2)?),
@@ -351,6 +402,13 @@ fn submit(core: &UnifiedCore, params: &Value) -> Result<Value> {
     };
     let task = core.try_submit(command, arg(params, 1)?)?;
     value(core.wait(task)?)
+}
+
+fn keep_geometry(old: &str, new: &str) -> String {
+    let geometry = |line: &&str| line.trim_start().starts_with("window_geometry");
+    let mut kept: Vec<&str> = new.lines().filter(|line| !geometry(line)).collect();
+    kept.extend(old.lines().filter(geometry));
+    kept.join("\n") + "\n"
 }
 
 fn ui_file(core: &UnifiedCore, name: &str) -> Result<PathBuf> {
@@ -395,8 +453,12 @@ fn wifi(
             controller.test_connectivity();
             value(())
         }
+        // A running window already keeps Wi-Fi connected; the page only does
+        // so for the build that has no window.
         "tick" => {
-            controller.tick();
+            if !cfg!(feature = "desktop") {
+                controller.tick();
+            }
             value(())
         }
         "take_first_entry" => {
@@ -524,4 +586,32 @@ fn web_card(
         let wanted = arg(params, 0)?;
         value(core.save_web_settings(wanted))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use proxyfilter_core::AppConfig;
+
+    #[test]
+    fn the_page_cannot_move_the_window() {
+        assert_eq!(
+            super::keep_geometry(
+                "theme = \"light\"\nwindow_geometry = \"1,2,3,4\"\n",
+                "theme = \"dark\"\nwindow_geometry = \"0,0,9,9\"\n"
+            ),
+            "theme = \"dark\"\nwindow_geometry = \"1,2,3,4\"\n"
+        );
+    }
+
+    /// The page gets the profile as JSON and sends changed ones back that way.
+    #[test]
+    fn a_profile_survives_the_trip_to_the_page() {
+        let config = AppConfig {
+            default_rule_priority: Some(i32::MIN),
+            ..AppConfig::default()
+        };
+        let sent = serde_json::to_string(&config).unwrap();
+        let back: AppConfig = serde_json::from_str(&sent).unwrap();
+        assert_eq!(serde_json::to_string(&back).unwrap(), sent);
+    }
 }

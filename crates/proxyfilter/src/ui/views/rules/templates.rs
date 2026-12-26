@@ -40,7 +40,7 @@ pub(super) fn templates(detected: &[String]) -> Vec<Template> {
         known_proxy_cores()
             .iter()
             .map(|name| {
-                if cfg!(windows) {
+                if crate::core::os_is("windows") {
                     // The shared list names Unix-only cores without `.exe`.
                     if name.to_ascii_lowercase().ends_with(".exe") {
                         (*name).to_owned()

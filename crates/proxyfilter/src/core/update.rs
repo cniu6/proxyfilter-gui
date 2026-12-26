@@ -10,6 +10,10 @@ use super::UnifiedCore;
 use std::sync::{atomic::AtomicU64, Arc};
 use tokio::task::JoinHandle;
 
+/// What stops a running download.
+#[cfg(feature = "desktop")]
+pub(crate) use tokio::task::AbortHandle as Cancel;
+
 const REPO: &str = env!("CARGO_PKG_REPOSITORY");
 const MAX_ASSET: u64 = 256 * 1024 * 1024;
 

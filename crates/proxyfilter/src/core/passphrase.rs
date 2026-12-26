@@ -11,7 +11,7 @@ use std::path::Path;
 use zeroize::Zeroizing;
 
 /// Environment variable naming a regular file whose contents hold the passphrase.
-pub(crate) const PASSPHRASE_FILE_ENV: &str = "PROXYFILTER_PASSPHRASE_FILE";
+pub(crate) use super::shared::PASSPHRASE_FILE_ENV;
 
 /// Returns the path configured in `PROXYFILTER_PASSPHRASE_FILE`, if non-empty.
 pub(crate) fn env_passphrase_file() -> Option<std::ffi::OsString> {

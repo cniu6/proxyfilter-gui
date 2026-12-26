@@ -37,9 +37,9 @@ fn shell_label(shell: ScriptShell) -> &'static str {
 }
 
 fn platform_privilege_note() -> &'static str {
-    if cfg!(windows) {
+    if crate::core::os_is("windows") {
         tr::privilege_windows()
-    } else if cfg!(target_os = "macos") {
+    } else if crate::core::os_is("macos") {
         tr::privilege_macos()
     } else {
         tr::privilege_linux()
@@ -172,7 +172,7 @@ fn pending_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let theme = cx.theme();
     // Windows asks for administrator rights itself; elsewhere a standard
     // session copies the command.
-    let command = (!cfg!(windows) && !app.elevated)
+    let command = (!crate::core::os_is("windows") && !app.elevated)
         .then(|| crate::service::manual_install_command(&app.core.data_dir))
         .flatten();
     let action = match command {

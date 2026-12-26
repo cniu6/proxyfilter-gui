@@ -64,6 +64,30 @@ use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 use tokio::time::{interval_at, MissedTickBehavior};
 
+/// Whether the program runs on `name` (`windows`, `linux` or `macos`). The web
+/// page asks the same of the computer that serves it.
+#[cfg_attr(not(feature = "console"), allow(dead_code))]
+pub(crate) fn os_is(name: &str) -> bool {
+    std::env::consts::OS == name
+}
+
+#[cfg_attr(not(feature = "console"), allow(dead_code))]
+pub(crate) fn known_os() -> bool {
+    ["windows", "linux", "macos"].into_iter().any(os_is)
+}
+
+/// The window's own small files beside the profile, such as its preferences.
+/// The web page reads and writes the same ones through the server.
+#[cfg(feature = "desktop")]
+pub(crate) fn read_ui_file(path: &std::path::Path) -> std::io::Result<String> {
+    std::fs::read_to_string(path)
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn write_ui_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    std::fs::write(path, text)
+}
+
 const MAX_BLOCKING_THREADS: usize = 16;
 
 /// Read-only committed profile. Submit changes through `UnifiedCore::try_submit`.

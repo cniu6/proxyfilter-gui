@@ -1063,18 +1063,8 @@ pub(crate) fn current_exe_display() -> String {
         })
 }
 
-/// Build the localized one-click Agent prompt for `locale` embedding `exe`.
-pub(crate) fn agent_prompt_for(locale: Locale, exe: &str) -> String {
-    let template = i18n::lookup_in(locale, "cli.agent_prompt");
-    i18n::render(
-        template,
-        &[
-            ("exe", &exe),
-            ("guide", &"agent-readme.md"),
-            ("env", &crate::core::passphrase::PASSPHRASE_FILE_ENV),
-        ],
-    )
-}
+#[cfg_attr(not(feature = "console"), allow(unused_imports))]
+pub(crate) use super::shared::agent_prompt_for;
 
 /// Execute a parsed CLI subcommand and emit one compact JSON line to stdout.
 pub(crate) fn execute(cmd: CliCommand) -> Result<()> {

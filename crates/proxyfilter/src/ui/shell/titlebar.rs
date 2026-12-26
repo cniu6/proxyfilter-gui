@@ -86,7 +86,7 @@ impl ProxyFilterApp {
             let share = if self.compact { 0.46 } else { 0.36 };
             let width = (f32::from(window.viewport_size().width) * share)
                 .clamp(SEARCH_MIN, f32::from(tokens::SEARCH_WIDTH));
-            let key = if cfg!(target_os = "macos") {
+            let key = if crate::core::os_is("macos") {
                 "⌘F"
             } else {
                 "Ctrl+F"

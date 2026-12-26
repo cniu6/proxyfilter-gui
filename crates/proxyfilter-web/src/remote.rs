@@ -9,6 +9,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::future::Future;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::JsCast;
 use web_sys::XmlHttpRequest;
 
 thread_local! {
@@ -76,10 +79,11 @@ fn unreachable() -> anyhow::Error {
     anyhow!(Problem::new(crate::i18n::web::unreachable, "PF1111"))
 }
 
-fn send(method: &str, params: &Value) -> Result<Value> {
+/// Start a request; `wait` says whether to hold the page until it is answered.
+fn begin(method: &str, params: &Value, wait: bool) -> Result<XmlHttpRequest> {
     let request = XmlHttpRequest::new().map_err(|_| unreachable())?;
     request
-        .open_with_async("POST", "/api/call", false)
+        .open_with_async("POST", "/api/call", !wait)
         .and_then(|()| request.set_request_header("Content-Type", "application/json"))
         .and_then(|()| request.set_request_header("X-ProxyFilter", "1"))
         .map_err(|_| unreachable())?;
@@ -87,10 +91,22 @@ fn send(method: &str, params: &Value) -> Result<Value> {
     request
         .send_with_opt_str(Some(&body))
         .map_err(|_| unreachable())?;
-    match request.status() {
-        Ok(200) => {}
+    Ok(request)
+}
+
+/// The status and body of an answered request.
+fn answered(request: &XmlHttpRequest) -> (u16, String) {
+    (
+        request.status().unwrap_or_default(),
+        request.response_text().ok().flatten().unwrap_or_default(),
+    )
+}
+
+fn read<T: DeserializeOwned>((status, text): (u16, String)) -> Result<T> {
+    match status {
+        200 => {}
         // The session ended: load the sign-in page again.
-        Ok(401) => {
+        401 => {
             if let Some(window) = web_sys::window() {
                 let _ = window.location().reload();
             }
@@ -98,17 +114,8 @@ fn send(method: &str, params: &Value) -> Result<Value> {
         }
         _ => return Err(unreachable()),
     }
-    let text = request
-        .response_text()
-        .ok()
-        .flatten()
-        .ok_or_else(unreachable)?;
-    serde_json::from_str(&text).map_err(|_| unreachable())
-}
+    let mut answer: Value = serde_json::from_str(&text).map_err(|_| unreachable())?;
 
-/// Ask for `method`. A refusal comes back with the server's code and words.
-pub(crate) fn call<T: DeserializeOwned>(method: &str, params: Value) -> Result<T> {
-    let mut answer = send(method, &params)?;
     if let Some(error) = answer.get("error") {
         return Err(refusal(
             error["code"].as_str().unwrap_or("PF0000"),
@@ -120,6 +127,40 @@ pub(crate) fn call<T: DeserializeOwned>(method: &str, params: Value) -> Result<T
         .map(Value::take)
         .ok_or_else(unreachable)?;
     serde_json::from_value(value).map_err(|_| unreachable())
+}
+
+/// Ask for `method`. A refusal comes back with the server's code and words.
+pub(crate) fn call<T: DeserializeOwned>(method: &str, params: Value) -> Result<T> {
+    read(answered(&begin(method, &params, true)?))
+}
+
+/// Like [`call`], for answers that may take a while: the page keeps drawing
+/// and `after` runs when the answer is in.
+pub(crate) fn then<T: DeserializeOwned>(
+    method: &str,
+    params: Value,
+    after: impl FnOnce(Result<T>) + 'static,
+) {
+    match begin(method, &params, false) {
+        Ok(request) => {
+            let finished = request.clone();
+            let handler = Closure::once_into_js(move || after(read(answered(&finished))));
+            request.set_onloadend(Some(handler.unchecked_ref()));
+        }
+        Err(error) => after(Err(error)),
+    }
+}
+
+/// [`then`] as a future.
+pub(crate) fn later<T: DeserializeOwned + Send + 'static>(
+    method: &str,
+    params: Value,
+) -> impl Future<Output = Result<T>> + Send + 'static {
+    let (done, answer) = tokio::sync::oneshot::channel();
+    then(method, params, move |result| {
+        let _ = done.send(result);
+    });
+    async move { answer.await.map_err(|_| unreachable())? }
 }
 
 /// Ask for `method` where the desktop code has no way to report a failure.

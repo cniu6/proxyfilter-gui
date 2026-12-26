@@ -3,7 +3,7 @@
 //! one by one, so they are built into the page instead.
 
 gpui_kit::assets::icon_assets!(
-    KitIcons,
+    pub(crate) KitIcons,
     [
         ALargeSmall,
         ArrowDown,

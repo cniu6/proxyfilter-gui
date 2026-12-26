@@ -177,7 +177,7 @@ impl ProxyFilterApp {
             if !conn.open
                 || conn.tab != ConnTab::System
                 || conn.busy()
-                || !cfg!(any(windows, target_os = "linux", target_os = "macos"))
+                || !crate::core::known_os()
                 || (!force && (conn.batch.is_some() || conn.read_error.is_some()))
             {
                 return;

@@ -26,11 +26,11 @@ pub(crate) enum ServiceOp {
 }
 
 fn platform_tier_label() -> &'static str {
-    if cfg!(windows) {
+    if crate::core::os_is("windows") {
         tr::service_tier_windows()
-    } else if cfg!(target_os = "linux") {
+    } else if crate::core::os_is("linux") {
         tr::service_tier_linux()
-    } else if cfg!(target_os = "macos") {
+    } else if crate::core::os_is("macos") {
         tr::service_tier_macos()
     } else {
         tr::service_section()
