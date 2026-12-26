@@ -318,7 +318,9 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
             tr::autostart_summary(),
             service::row(app, cx),
         )
-        .with_keywords("autostart boot service SCM")
+        .with_keywords("autostart")
+        .with_keywords("boot")
+        .with_keywords("SCM")
         .with_keywords(tr::service_tier_windows())
         .with_keywords(tr::service_tier_linux())
         .with_keywords(tr::service_tier_macos()),
