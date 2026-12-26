@@ -10,6 +10,11 @@
 Unicode true
 ManifestDPIAware true
 SetCompressor /SOLID lzma
+; Every run verifies the installer's own checksum, and "force" keeps /NCRC from
+; skipping it: a truncated or damaged download stops with NSIS's built-in
+; "integrity check has failed" message (English only). This detects accidental
+; damage, not tampering; releases list SHA-256 values for that.
+CRCCheck force
 
 !ifndef VERSION
   !error "Pass VERSION from the workspace manifest"
@@ -39,6 +44,8 @@ SetCompressor /SOLID lzma
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 !define APP_KEY "Software\${APP_NAME}"
+; The window needs IDWriteFactory5 and icuuc.dll: Windows 10 1703 (build 15063).
+!define MIN_BUILD 15063
 
 Name "${APP_NAME}"
 OutFile "${OUT_FILE}"
@@ -59,10 +66,18 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !include "nsDialogs.nsh"
 !include "FileFunc.nsh"
 !include "x64.nsh"
+!include "WinVer.nsh"
 
 !define MUI_ABORTWARNING
 !define MUI_ICON "..\crates\proxyfilter\resources\icons\icon.ico"
 !define MUI_UNICON "..\crates\proxyfilter\resources\icons\icon.ico"
+
+; The first run asks for a language, preselecting the Windows one. The choice is
+; remembered for upgrades and used by the uninstaller.
+!define MUI_LANGDLL_ALLLANGUAGES
+!define MUI_LANGDLL_REGISTRY_ROOT "HKCU"
+!define MUI_LANGDLL_REGISTRY_KEY "${APP_KEY}"
+!define MUI_LANGDLL_REGISTRY_VALUENAME "InstallerLanguage"
 
 !insertmacro MUI_PAGE_WELCOME
 ; The MIT permission notice accompanies every copy of the software.
@@ -92,6 +107,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !insertmacro MUI_LANGUAGE "Hebrew"
 !insertmacro MUI_LANGUAGE "Ukrainian"
 !insertmacro MUI_LANGUAGE "Arabic"
+!insertmacro MUI_RESERVEFILE_LANGDLL
 
 LangString SEC_CORE ${LANG_ENGLISH} "ProxyFilterGUI (required)"
 LangString SEC_CORE ${LANG_SIMPCHINESE} "ProxyFilterGUI（必需）"
@@ -262,6 +278,63 @@ LangString KEEP_DATA ${LANG_HEBREW} "למחוק גם את ההגדרות ויו�
 LangString KEEP_DATA ${LANG_UKRAINIAN} "Також видалити налаштування та журнали діагностики з %LOCALAPPDATA%\ProxyFilterGUI?"
 LangString KEEP_DATA ${LANG_ARABIC} "هل تريد أيضًا حذف الإعدادات وسجلات التشخيص من %LOCALAPPDATA%\ProxyFilterGUI؟"
 
+LangString OLD_WINDOWS ${LANG_ENGLISH} "ProxyFilterGUI needs Windows 10 version 1703 or later. On Windows 7 or 8.1, use the command-line portable package (its name contains windows7), which has no window."
+LangString OLD_WINDOWS ${LANG_SIMPCHINESE} "ProxyFilterGUI 需要 Windows 10 1703 或更高版本。Windows 7、8.1 请使用命令行便携版（文件名含 windows7），它没有图形界面。"
+LangString OLD_WINDOWS ${LANG_TRADCHINESE} "ProxyFilterGUI 需要 Windows 10 1703 或更新版本。Windows 7、8.1 請使用命令列可攜版（檔名含 windows7），它沒有圖形介面。"
+LangString OLD_WINDOWS ${LANG_JAPANESE} "ProxyFilterGUI には Windows 10 バージョン 1703 以降が必要です。Windows 7 / 8.1 では、コマンドライン版のポータブルパッケージ（ファイル名に windows7 を含むもの）を使ってください。画面はありません。"
+LangString OLD_WINDOWS ${LANG_SPANISH} "ProxyFilterGUI necesita Windows 10 versión 1703 o posterior. En Windows 7 u 8.1 usa el paquete portátil de línea de comandos (su nombre contiene windows7), que no tiene ventana."
+LangString OLD_WINDOWS ${LANG_GERMAN} "ProxyFilterGUI benötigt Windows 10 Version 1703 oder neuer. Unter Windows 7 oder 8.1 verwenden Sie das portable Befehlszeilenpaket (Dateiname enthält windows7); es hat kein Fenster."
+LangString OLD_WINDOWS ${LANG_KOREAN} "ProxyFilterGUI에는 Windows 10 버전 1703 이상이 필요합니다. Windows 7 또는 8.1에서는 명령줄 휴대용 패키지(파일 이름에 windows7 포함)를 사용하세요. 창은 없습니다."
+LangString OLD_WINDOWS ${LANG_FRENCH} "ProxyFilterGUI nécessite Windows 10 version 1703 ou ultérieure. Sous Windows 7 ou 8.1, utilisez le paquet portable en ligne de commande (son nom contient windows7), sans fenêtre."
+LangString OLD_WINDOWS ${LANG_RUSSIAN} "Для ProxyFilterGUI нужна Windows 10 версии 1703 или новее. В Windows 7 и 8.1 используйте портативный пакет командной строки (в имени есть windows7), у него нет окна."
+LangString OLD_WINDOWS ${LANG_TURKISH} "ProxyFilterGUI için Windows 10 sürüm 1703 veya üzeri gerekir. Windows 7 veya 8.1’de komut satırı taşınabilir paketini (adında windows7 geçer) kullanın; penceresi yoktur."
+LangString OLD_WINDOWS ${LANG_PORTUGUESEBR} "O ProxyFilterGUI exige o Windows 10 versão 1703 ou posterior. No Windows 7 ou 8.1, use o pacote portátil de linha de comando (o nome contém windows7), que não tem janela."
+LangString OLD_WINDOWS ${LANG_HEBREW} "ProxyFilterGUI דורש את Windows 10 בגרסה 1703 ומעלה. ב-Windows 7 או 8.1 השתמשו בחבילה הניידת לשורת הפקודה (בשמה מופיע windows7), ללא חלון."
+LangString OLD_WINDOWS ${LANG_UKRAINIAN} "Для ProxyFilterGUI потрібна Windows 10 версії 1703 або новішої. У Windows 7 та 8.1 скористайтеся портативним пакетом командного рядка (у назві є windows7), він не має вікна."
+LangString OLD_WINDOWS ${LANG_ARABIC} "يتطلب ProxyFilterGUI نظام Windows 10 الإصدار 1703 أو أحدث. على Windows 7 أو 8.1 استخدم الحزمة المحمولة لسطر الأوامر (يتضمن اسمها windows7)، وهي بلا نافذة."
+LangString NEED_64BIT ${LANG_ENGLISH} "This computer runs 32-bit Windows, which cannot run the ProxyFilterGUI window. Use the 32-bit command-line portable package (its name contains windows7-x86)."
+LangString NEED_64BIT ${LANG_SIMPCHINESE} "这台电脑是 32 位 Windows，无法运行 ProxyFilterGUI 图形界面。请使用 32 位命令行便携版（文件名含 windows7-x86）。"
+LangString NEED_64BIT ${LANG_TRADCHINESE} "這台電腦是 32 位元 Windows，無法執行 ProxyFilterGUI 圖形介面。請使用 32 位元命令列可攜版（檔名含 windows7-x86）。"
+LangString NEED_64BIT ${LANG_JAPANESE} "このコンピューターは 32 ビット版 Windows のため、ProxyFilterGUI の画面は動作しません。32 ビットのコマンドライン版ポータブルパッケージ（ファイル名に windows7-x86 を含むもの）を使ってください。"
+LangString NEED_64BIT ${LANG_SPANISH} "Este equipo usa Windows de 32 bits, que no puede ejecutar la ventana de ProxyFilterGUI. Usa el paquete portátil de línea de comandos de 32 bits (su nombre contiene windows7-x86)."
+LangString NEED_64BIT ${LANG_GERMAN} "Auf diesem Computer läuft 32-Bit-Windows; das Fenster von ProxyFilterGUI funktioniert darauf nicht. Verwenden Sie das portable 32-Bit-Befehlszeilenpaket (Dateiname enthält windows7-x86)."
+LangString NEED_64BIT ${LANG_KOREAN} "이 컴퓨터는 32비트 Windows이므로 ProxyFilterGUI 창을 실행할 수 없습니다. 32비트 명령줄 휴대용 패키지(파일 이름에 windows7-x86 포함)를 사용하세요."
+LangString NEED_64BIT ${LANG_FRENCH} "Cet ordinateur utilise Windows 32 bits, qui ne peut pas exécuter la fenêtre de ProxyFilterGUI. Utilisez le paquet portable 32 bits en ligne de commande (son nom contient windows7-x86)."
+LangString NEED_64BIT ${LANG_RUSSIAN} "На этом компьютере 32-разрядная Windows, окно ProxyFilterGUI на ней не работает. Используйте 32-разрядный портативный пакет командной строки (в имени есть windows7-x86)."
+LangString NEED_64BIT ${LANG_TURKISH} "Bu bilgisayarda 32 bit Windows çalışıyor; ProxyFilterGUI penceresi bunda çalışmaz. 32 bit komut satırı taşınabilir paketini (adında windows7-x86 geçer) kullanın."
+LangString NEED_64BIT ${LANG_PORTUGUESEBR} "Este computador usa Windows de 32 bits, que não executa a janela do ProxyFilterGUI. Use o pacote portátil de linha de comando de 32 bits (o nome contém windows7-x86)."
+LangString NEED_64BIT ${LANG_HEBREW} "במחשב זה פועלת Windows 32 סיביות, שאינה יכולה להפעיל את החלון של ProxyFilterGUI. השתמשו בחבילה הניידת לשורת הפקודה ב-32 סיביות (בשמה מופיע windows7-x86)."
+LangString NEED_64BIT ${LANG_UKRAINIAN} "На цьому комп’ютері 32-розрядна Windows, вікно ProxyFilterGUI на ній не працює. Скористайтеся 32-розрядним портативним пакетом командного рядка (у назві є windows7-x86)."
+LangString NEED_64BIT ${LANG_ARABIC} "يعمل هذا الكمبيوتر بنظام Windows 32 بت، ولا يمكنه تشغيل نافذة ProxyFilterGUI. استخدم حزمة سطر الأوامر المحمولة 32 بت (يتضمن اسمها windows7-x86)."
+LangString ARM_NEEDS_11 ${LANG_ENGLISH} "Windows 10 on Arm cannot run x64 programs. Use the ARM64 installer on this computer."
+LangString ARM_NEEDS_11 ${LANG_SIMPCHINESE} "Windows 10 on Arm 无法运行 x64 程序。这台电脑请使用 ARM64 安装程序。"
+LangString ARM_NEEDS_11 ${LANG_TRADCHINESE} "Windows 10 on Arm 無法執行 x64 程式。這台電腦請使用 ARM64 安裝程式。"
+LangString ARM_NEEDS_11 ${LANG_JAPANESE} "Windows 10 on Arm では x64 プログラムを実行できません。このコンピューターでは ARM64 版のインストーラーを使ってください。"
+LangString ARM_NEEDS_11 ${LANG_SPANISH} "Windows 10 en Arm no puede ejecutar programas x64. En este equipo usa el instalador ARM64."
+LangString ARM_NEEDS_11 ${LANG_GERMAN} "Windows 10 on Arm kann keine x64-Programme ausführen. Verwenden Sie auf diesem Computer das ARM64-Installationsprogramm."
+LangString ARM_NEEDS_11 ${LANG_KOREAN} "Windows 10 on Arm에서는 x64 프로그램을 실행할 수 없습니다. 이 컴퓨터에서는 ARM64 설치 프로그램을 사용하세요."
+LangString ARM_NEEDS_11 ${LANG_FRENCH} "Windows 10 on Arm ne peut pas exécuter les programmes x64. Sur cet ordinateur, utilisez le programme d’installation ARM64."
+LangString ARM_NEEDS_11 ${LANG_RUSSIAN} "Windows 10 on Arm не запускает программы x64. На этом компьютере используйте установщик ARM64."
+LangString ARM_NEEDS_11 ${LANG_TURKISH} "Arm üzerinde Windows 10, x64 programlarını çalıştıramaz. Bu bilgisayarda ARM64 yükleyiciyi kullanın."
+LangString ARM_NEEDS_11 ${LANG_PORTUGUESEBR} "O Windows 10 on Arm não executa programas x64. Neste computador, use o instalador ARM64."
+LangString ARM_NEEDS_11 ${LANG_HEBREW} "Windows 10 on Arm אינה יכולה להריץ תוכניות x64. במחשב זה השתמשו בתוכנית ההתקנה ARM64."
+LangString ARM_NEEDS_11 ${LANG_UKRAINIAN} "Windows 10 on Arm не запускає програми x64. На цьому комп’ютері скористайтеся інсталятором ARM64."
+LangString ARM_NEEDS_11 ${LANG_ARABIC} "لا يمكن لنظام Windows 10 on Arm تشغيل برامج x64. استخدم مثبّت ARM64 على هذا الكمبيوتر."
+LangString STRICT_ON ${LANG_ENGLISH} "Strict mode is still on, so uninstalling would leave this computer offline. Turn it off and run the uninstaller again."
+LangString STRICT_ON ${LANG_SIMPCHINESE} "严格模式仍在开启，此时卸载会让电脑一直断网。请先关闭严格模式再卸载。"
+LangString STRICT_ON ${LANG_TRADCHINESE} "嚴格模式仍在開啟，此時解除安裝會讓電腦一直無法連網。請先關閉嚴格模式再解除安裝。"
+LangString STRICT_ON ${LANG_JAPANESE} "厳格モードがまだオンです。このままアンインストールすると、このコンピューターはネットワークに接続できないままになります。オフにしてから、もう一度アンインストールしてください。"
+LangString STRICT_ON ${LANG_SPANISH} "El modo estricto sigue activado; si desinstalas ahora, este equipo se quedará sin conexión. Desactívalo y vuelve a ejecutar el desinstalador."
+LangString STRICT_ON ${LANG_GERMAN} "Der strikte Modus ist noch aktiv; eine Deinstallation würde diesen Computer offline lassen. Schalten Sie ihn aus und starten Sie die Deinstallation erneut."
+LangString STRICT_ON ${LANG_KOREAN} "엄격 모드가 아직 켜져 있어 지금 제거하면 이 컴퓨터의 네트워크가 끊긴 상태로 남습니다. 끈 다음 제거 프로그램을 다시 실행하세요."
+LangString STRICT_ON ${LANG_FRENCH} "Le mode strict est encore actif : désinstaller maintenant laisserait cet ordinateur hors ligne. Désactivez-le puis relancez la désinstallation."
+LangString STRICT_ON ${LANG_RUSSIAN} "Строгий режим всё ещё включён: после удаления компьютер останется без сети. Отключите его и запустите удаление снова."
+LangString STRICT_ON ${LANG_TURKISH} "Katı mod hâlâ açık; şimdi kaldırmak bu bilgisayarı çevrimdışı bırakır. Kapatıp kaldırıcıyı yeniden çalıştırın."
+LangString STRICT_ON ${LANG_PORTUGUESEBR} "O modo estrito ainda está ativado; desinstalar agora deixaria este computador sem conexão. Desative-o e execute o desinstalador de novo."
+LangString STRICT_ON ${LANG_HEBREW} "המצב המחמיר עדיין פעיל, ולכן הסרה עכשיו תשאיר את המחשב ללא רשת. כבו אותו והפעילו שוב את תוכנית ההסרה."
+LangString STRICT_ON ${LANG_UKRAINIAN} "Суворий режим досі ввімкнено: після видалення комп’ютер залишиться без мережі. Вимкніть його та запустіть видалення ще раз."
+LangString STRICT_ON ${LANG_ARABIC} "ما زال الوضع الصارم مفعّلًا، وإلغاء التثبيت الآن سيترك هذا الكمبيوتر بلا اتصال. أوقفه ثم شغّل أداة إلغاء التثبيت مرة أخرى."
+
 ; Refuse to replace or remove a running copy rather than killing a live proxy.
 !macro RefuseIfRunning
   nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq ${APP_EXE}" /NH | find /I "${APP_EXE}"'
@@ -273,13 +346,33 @@ LangString KEEP_DATA ${LANG_ARABIC} "هل تريد أيضًا حذف الإعد�
   ${EndIf}
 !macroend
 
+; Stop with a reason instead of installing a program that cannot start. NSIS has
+; already picked the Windows display language, so these need no language dialog.
+!macro Refuse MESSAGE
+  MessageBox MB_OK|MB_ICONSTOP "${MESSAGE}" /SD IDOK
+  SetErrorLevel 2
+  Quit
+!macroend
+
 Function .onInit
+  ${IfNot} ${AtLeastBuild} ${MIN_BUILD}
+    !insertmacro Refuse "$(OLD_WINDOWS)"
+  ${EndIf}
 !if "${ARCH}" == "arm64"
   ${IfNot} ${IsNativeARM64}
-    MessageBox MB_OK|MB_ICONSTOP "$(WRONG_ARCH)" /SD IDOK
-    Abort
+    !insertmacro Refuse "$(WRONG_ARCH)"
+  ${EndIf}
+!else
+  ${IfNot} ${RunningX64}
+    !insertmacro Refuse "$(NEED_64BIT)"
+  ${EndIf}
+  ; x64 emulation on Arm arrived with Windows 11 (build 22000).
+  ${If} ${IsNativeARM64}
+  ${AndIfNot} ${AtLeastBuild} 22000
+    !insertmacro Refuse "$(ARM_NEEDS_11)"
   ${EndIf}
 !endif
+  !insertmacro MUI_LANGDLL_DISPLAY
   ; A confirmed update starts the wizard and then shuts down gracefully. Never kill the listener.
   ${GetParameters} $0
   ClearErrors
@@ -295,6 +388,7 @@ Function .onInit
 FunctionEnd
 
 Function un.onInit
+  !insertmacro MUI_UNGETLANGUAGE
   ; Stop the background service before checking for running proxyfilter.exe
   ; instances so the service (same executable image) does not block uninstall.
   nsExec::ExecToStack '"$SYSDIR\sc.exe" stop ProxyFilterService'
@@ -363,7 +457,7 @@ Section "Uninstall"
   ${If} ${FileExists} "$0\ProxyFilterGUI\strict-mode.on"
     ExecShellWait "runas" "$INSTDIR\${APP_EXE}" "--strict-off"
     ${If} ${FileExists} "$0\ProxyFilterGUI\strict-mode.on"
-      MessageBox MB_OK|MB_ICONSTOP "Strict mode is still on, so uninstalling would leave this computer offline. Turn it off and run the uninstaller again.$\r$\n严格模式仍在开启，此时卸载会让电脑一直断网。请先关闭严格模式再卸载。" /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "$(STRICT_ON)" /SD IDOK
       Abort
     ${EndIf}
   ${EndIf}
