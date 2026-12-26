@@ -240,6 +240,11 @@ pub(crate) fn run_admin_command(args: &[std::ffi::OsString]) -> Option<anyhow::R
     }))
 }
 
+/// How long a freed folder is left alone before the service takes it: the
+/// program restarting itself with administrator rights lets go of it for a
+/// moment, and has to get it back.
+const HANDOVER_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Open the profile once nothing else holds its folder: a service installed
 /// from the running program takes over when that program closes, and no second
 /// listener ever starts. `None` when asked to stop while waiting. The flag says
@@ -258,11 +263,17 @@ fn boot_when_free(
             Ok(core) => return Ok(Some((core, waited))),
             // Another instance holds the folder.
             Err(error) if crate::problem::Problem::from_error(&error).code() == "PF1001" => {
-                if stopped() {
-                    return Ok(None);
-                }
                 waited = true;
-                std::thread::sleep(std::time::Duration::from_secs(1));
+                loop {
+                    if stopped() {
+                        return Ok(None);
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    if crate::core::directory_is_free(data_dir) {
+                        break;
+                    }
+                }
+                std::thread::sleep(HANDOVER_GRACE);
             }
             Err(error) => return Err(error),
         }
@@ -1326,6 +1337,26 @@ mod tests {
         assert!(plist.contains(
             "<string>/Library/Application Support/PF &lt;1&gt; &quot;a&quot; &apos;b&apos;</string>"
         ));
+    }
+
+    #[test]
+    fn a_held_folder_is_waited_for_and_never_shared() {
+        let dir = std::env::temp_dir().join(format!("pf-standby-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let held = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(".proxyfilter.lock"))
+            .unwrap();
+        held.try_lock().unwrap();
+        assert!(!crate::core::directory_is_free(&dir));
+        // Asked to stop while waiting: nothing was opened.
+        assert!(boot_when_free(&dir, None, &|| true).unwrap().is_none());
+        drop(held);
+        assert!(crate::core::directory_is_free(&dir));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
