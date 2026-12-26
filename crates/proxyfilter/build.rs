@@ -4,6 +4,42 @@ use std::{
     process::Command,
 };
 
+/// The web console's page, built beforehand by `scripts/build-web.sh` into the
+/// folder `PF_WEB_BUNDLE` names. Without it the console only signs in.
+fn web_bundle() {
+    println!("cargo:rerun-if-env-changed=PF_WEB_BUNDLE");
+    let mut list = String::new();
+    if let Some(dir) = env::var_os("PF_WEB_BUNDLE").map(PathBuf::from) {
+        for (path, content_type, file) in [
+            (
+                "/pkg/proxyfilter_web.js",
+                "text/javascript; charset=utf-8",
+                "proxyfilter_web.js.gz",
+            ),
+            (
+                "/pkg/proxyfilter_web_bg.wasm",
+                "application/wasm",
+                "proxyfilter_web_bg.wasm.gz",
+            ),
+        ] {
+            let file = dir
+                .join(file)
+                .canonicalize()
+                .unwrap_or_else(|error| panic!("web bundle {file}: {error}"));
+            println!("cargo:rerun-if-changed={}", file.display());
+            list.push_str(&format!(
+                "({path:?}, {content_type:?}, include_bytes!({file:?})),\n"
+            ));
+        }
+    }
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("web_bundle.rs");
+    fs::write(
+        out,
+        format!("pub(super) const BUNDLE: &[(&str, &str, &[u8])] = &[\n{list}];\n"),
+    )
+    .expect("write web bundle list");
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=resources/icons/icon.ico");
@@ -28,6 +64,7 @@ fn main() {
         "display-version and package version disagree"
     );
     println!("cargo:rustc-env=PF_DISPLAY_VERSION={version}");
+    web_bundle();
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

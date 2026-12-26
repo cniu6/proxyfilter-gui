@@ -7,6 +7,7 @@
 mod api;
 mod assets;
 mod auth;
+mod fonts;
 pub(crate) mod cli;
 mod server;
 pub(crate) mod settings;

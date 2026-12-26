@@ -640,6 +640,8 @@ pub(crate) struct HostFacts {
     pub memory_trim: bool,
     /// Windows 11's optically sized interface font is installed.
     pub variable_font: bool,
+    /// The system language tag, as the window reads it.
+    pub locale: Option<String>,
     pub tray: bool,
     pub exe: String,
     pub data_dir: std::path::PathBuf,

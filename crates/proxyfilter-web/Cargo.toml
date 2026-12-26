@@ -32,7 +32,6 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # The same interface kit as the desktop window, drawn on a canvas.
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
-sys-locale = { version = "0.3.2", features = ["js"] }
 tokio = { version = "1.43", default-features = false, features = ["sync", "macros"] }
 getrandom = { version = "0.2", features = ["js"] }
 web-time = "1"

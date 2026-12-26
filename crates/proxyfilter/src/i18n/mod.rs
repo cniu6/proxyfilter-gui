@@ -176,11 +176,23 @@ pub(crate) fn current() -> Locale {
     }
 }
 
+/// The language of the computer the program runs on.
+#[cfg(not(target_arch = "wasm32"))]
+fn system_locale() -> Option<String> {
+    sys_locale::get_locale()
+}
+
+/// The web page follows the computer that serves it, not the browser.
+#[cfg(target_arch = "wasm32")]
+fn system_locale() -> Option<String> {
+    crate::core::host().locale
+}
+
 /// Called at startup and on the GPUI thread only after the preference was saved.
 pub(crate) fn activate(preference: Language) -> Locale {
     external::clear_custom();
     let system = if preference == Language::System {
-        sys_locale::get_locale()
+        system_locale()
     } else {
         None
     };

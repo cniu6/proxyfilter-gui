@@ -239,7 +239,7 @@ impl ProxyFilterApp {
         #[cfg(target_os = "linux")]
         let show_pin = !self.compact && !crate::system::is_wayland_window(window);
         #[cfg(not(target_os = "linux"))]
-        let show_pin = !self.compact;
+        let show_pin = !self.compact && !cfg!(target_arch = "wasm32");
         h_flex().h_full().flex_shrink_0().items_start().child(
             h_flex()
                 .h(tokens::CAPTION_HEIGHT)

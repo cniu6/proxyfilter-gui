@@ -16,13 +16,24 @@
     $('signed-in').hidden = !signedIn;
   }
 
+  var hasApp = false;
+
+  // Signed in: open the interface, when this build carries it.
+  function enter() {
+    if (hasApp) {
+      location.replace('/app');
+    } else {
+      show(true);
+    }
+  }
+
   function signIn(token) {
     return post('/api/login', { token: token }).then(function (response) {
       return response.json().then(function (answer) {
         if (response.ok) {
           $('token').value = '';
           $('error').textContent = '';
-          show(true);
+          enter();
         } else {
           $('error').textContent = answer.error === 'wait' ? text.wait : text.wrong;
           show(false);
@@ -48,6 +59,7 @@
 
   fetch('/api/session').then(function (response) { return response.json(); }).then(function (session) {
     text = session.text;
+    hasApp = session.app;
     $('title').textContent = text.title;
     $('token-label').textContent = text.token;
     $('submit').textContent = text.submit;
@@ -56,6 +68,9 @@
     if (given) {
       return signIn(given);
     }
-    show(session.signedIn);
+    if (session.signedIn) {
+      return enter();
+    }
+    show(false);
   });
 })();

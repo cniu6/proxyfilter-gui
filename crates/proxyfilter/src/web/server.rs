@@ -184,6 +184,20 @@ fn refuse(status: StatusCode, error: &str) -> Answer {
     reply(status, &json!({ "error": error }))
 }
 
+fn font_answer(path: &str) -> Answer {
+    let found = super::fonts::installed();
+    if path == "/api/fonts" {
+        return reply(StatusCode::OK, &json!(found.len()));
+    }
+    path.strip_prefix("/api/font/")
+        .and_then(|index| found.get(index.parse::<usize>().ok()?))
+        .and_then(|file| std::fs::read(file).ok())
+        .map_or_else(
+            || refuse(StatusCode::NOT_FOUND, "not_found"),
+            |body| answer(StatusCode::OK, "font/ttf", body),
+        )
+}
+
 fn header_text<'a>(request: &'a Request<Incoming>, name: &str) -> Option<&'a str> {
     request.headers().get(name)?.to_str().ok()
 }
@@ -219,8 +233,27 @@ async fn respond(shared: &Arc<Shared>, peer: IpAddr, request: Request<Incoming>)
         if path == "/api/session" {
             return reply(
                 StatusCode::OK,
-                &json!({ "signedIn": signed_in, "text": assets::sign_in_text() }),
+                &json!({
+                    "signedIn": signed_in,
+                    "app": assets::has_app(),
+                    "text": assets::sign_in_text(),
+                }),
             );
+        }
+        // The interface's own fonts, so the page is set in the same type as
+        // the window. Only for this user: they are the computer's files.
+        if path == "/api/fonts" || path.starts_with("/api/font/") {
+            if !signed_in {
+                return refuse(StatusCode::UNAUTHORIZED, "signed_out");
+            }
+            return font_answer(&path);
+        }
+        if let Some((content_type, body)) = assets::packed(&path) {
+            let mut response = answer(StatusCode::OK, content_type, body);
+            response
+                .headers_mut()
+                .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            return response;
         }
         return match assets::asset(&path) {
             Some((content_type, body)) => answer(StatusCode::OK, content_type, body),

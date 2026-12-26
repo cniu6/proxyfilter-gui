@@ -166,6 +166,7 @@ fn host(core: &UnifiedCore) -> HostFacts {
                 .join("SegUIVar.ttf")
                 .is_file()
         }),
+        locale: sys_locale::get_locale(),
         #[cfg(feature = "desktop")]
         tray: crate::tray::tray_supported(),
         #[cfg(not(feature = "desktop"))]
