@@ -168,3 +168,43 @@ fn several_addresses_are_checked_together() {
     p.more_listen[0].nic_id = None;
     assert_eq!(check(&p), Err(Invalid::NonLoopbackNic));
 }
+
+#[test]
+fn port_names_reject_leading_or_trailing_whitespace() {
+    let cfg = AppConfig::default();
+    for bad in [" Test", "Test ", " Test ", "\tTest"] {
+        let mut p = port("127.0.0.1:17891");
+        p.name = bad.into();
+        assert_eq!(validate(&p, &cfg, &[], None), Err(Invalid::Name), "{bad:?}");
+    }
+    let mut ok = port("127.0.0.1:17891");
+    ok.name = "My Port".into();
+    assert!(validate(&ok, &cfg, &[], None).is_ok());
+}
+
+#[test]
+fn active_mixed_main_port_collision_is_reported_as_port_mixed() {
+    let mut cfg = AppConfig {
+        active_engine: proxyfilter_core::EngineMode::MixedInbound,
+        mixed_listen_addr: "localhost:8765".into(),
+        ..AppConfig::default()
+    };
+    let direct = port("127.0.0.1:8765");
+    assert_eq!(validate(&direct, &cfg, &[], None), Err(Invalid::PortMixed));
+
+    let mut via_more = port("192.168.1.10:8765");
+    via_more.listen_nic_id = Some("nic-1".into());
+    via_more.allowed_clients = vec!["192.168.1.9".into()];
+    via_more.more_listen = vec![proxyfilter_core::PortListen {
+        addr: "127.0.0.1".parse().unwrap(),
+        nic_id: None,
+    }];
+    assert_eq!(
+        validate(&via_more, &cfg, &[nic()], None),
+        Err(Invalid::PortMixed)
+    );
+
+    // When another engine is primary, an independent port may serve the main address.
+    cfg.active_engine = proxyfilter_core::EngineMode::Tun;
+    assert!(validate(&direct, &cfg, &[], None).is_ok());
+}

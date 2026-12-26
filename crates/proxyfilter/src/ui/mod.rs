@@ -291,6 +291,9 @@ pub struct ProxyFilterApp {
     /// A whole-setup file waiting for the user's confirmation.
     pending_bundle: Option<Box<proxyfilter_core::ConfigBundle>>,
     bundle_pending: bool,
+    /// A bundle import completed while the window was closed; reload form fields
+    /// on the next window mount.
+    pending_form_reload: bool,
     profile_order: Vec<String>,
     proc_modal: Option<views::rules::proc_modal::ProcModalState>,
     /// Numbers picker dialogs and window drags, so late results are dropped.
@@ -382,13 +385,21 @@ pub struct ProxyFilterApp {
 #[derive(Default)]
 pub(crate) struct MainWindowState {
     pub(crate) entity: Option<Entity<ProxyFilterApp>>,
-    pub(crate) hidden_window: bool,
     /// Where the destroyed window was, so the next one opens there.
     placement: Option<(WindowBounds, Option<DisplayId>)>,
-    /// The display connection given back while hidden in the tray.
-    released: Option<GraphicalEnvironment>,
-    /// A reopen is in flight; windows open on a later turn of the event loop.
-    opening: bool,
+    /// Serialized hide/release/reopen transition state.
+    windowing: idle::TrayWindowing<GraphicalEnvironment>,
+}
+
+impl MainWindowState {
+    /// Keep the app alive without windows while hidden in the tray or reopening.
+    pub(crate) fn keep_alive_without_window(&self) -> bool {
+        self.windowing.keep_alive_without_window()
+    }
+
+    pub(crate) fn is_hidden_in_tray(&self) -> bool {
+        self.windowing.hidden_window
+    }
 }
 
 impl Global for MainWindowState {}
@@ -400,14 +411,31 @@ pub(crate) fn reopen_main_window(
     activation_token: Option<String>,
     cx: &mut App,
 ) {
-    if std::mem::replace(&mut cx.default_global::<MainWindowState>().opening, true) {
+    if entity.read(cx).exiting {
         return;
     }
-    // The graphics device was given back while hidden; connect again first.
-    let released = cx.default_global::<MainWindowState>().released.take();
-    let Some(environment) = released.filter(|_| cx.graphical_environment().is_none()) else {
-        return open_hidden_window(entity, activation_token, cx);
-    };
+    let graphics_missing = cx.graphical_environment().is_none();
+    let action = cx
+        .default_global::<MainWindowState>()
+        .windowing
+        .request_reopen(activation_token, graphics_missing);
+    match action {
+        idle::ReopenAction::Busy | idle::ReopenAction::Queued => {}
+        idle::ReopenAction::ReattachAndOpen { env, token } => {
+            reattach_and_open(entity, env, token, cx);
+        }
+        idle::ReopenAction::OpenNow { token } => {
+            open_hidden_window(entity, token, cx);
+        }
+    }
+}
+
+pub(super) fn reattach_and_open(
+    entity: Entity<ProxyFilterApp>,
+    environment: GraphicalEnvironment,
+    activation_token: Option<String>,
+    cx: &mut App,
+) {
     let attach = cx.request_windowing(WindowingRequest::Windowed(environment.clone()));
     cx.spawn(async move |cx| {
         let attached = attach.await;
@@ -415,24 +443,23 @@ pub(crate) fn reopen_main_window(
             Ok(()) => open_hidden_window(entity, activation_token, cx),
             // Keep the connection to retry on the next tray click.
             Err(_) => {
-                let state = cx.default_global::<MainWindowState>();
-                state.released = Some(environment);
-                state.opening = false;
+                cx.default_global::<MainWindowState>()
+                    .windowing
+                    .finish_reattach_err(environment);
             }
         });
     })
     .detach();
 }
 
-fn open_hidden_window(
+pub(super) fn open_hidden_window(
     entity: Entity<ProxyFilterApp>,
     activation_token: Option<String>,
     cx: &mut App,
 ) {
-    let prefs = entity.update(cx, |app, cx| {
-        cx.default_global::<MainWindowState>().hidden_window = false;
-        app.current_prefs()
-    });
+    // Keep `hidden_window = true` until `open_then` succeeds so a failed open
+    // cannot trigger premature `cx.quit()` in `on_window_closed`.
+    let prefs = entity.read(cx).current_prefs();
     let mut options = crate::main_window_options(&prefs, cx);
     // Exactly where it was, maximized included.
     let placement = cx.default_global::<MainWindowState>().placement;
@@ -442,6 +469,7 @@ fn open_hidden_window(
     }
     let title = "ProxyFilterGUI";
     let content = entity.clone();
+    let reopen_entity = entity.clone();
     let build = move |window: &mut Window, cx: &mut App| {
         let dark = appearance::apply(prefs.theme, Some(window), cx);
         appearance::apply_backdrop(window, prefs.backdrop, cx);
@@ -455,6 +483,9 @@ fn open_hidden_window(
         content.update(cx, |app, cx| {
             app.attach_window(window, cx);
             app.hidden_in_tray = false;
+            if app.pending_form_reload {
+                views::settings::migrate::reload_forms(app, window, cx);
+            }
             app.refresh_localized_widgets(window, cx);
             crate::system::activate_window(window, activation_token.as_deref());
             #[cfg(target_os = "linux")]
@@ -466,12 +497,20 @@ fn open_hidden_window(
         });
         entity.clone()
     };
-    window_open::open_then(options, cx, build, |opened, cx| {
-        let state = cx.default_global::<MainWindowState>();
-        state.opening = false;
-        if opened.is_err() {
-            state.hidden_window = true;
+    window_open::open_then(options, cx, build, move |opened, cx| {
+        let ok = opened.is_ok();
+        let no_windows = cx.windows().is_empty();
+        // Restore `hidden_in_tray` if `build` cleared it before `open_then`
+        // failed, so subsequent `TrayEvent::Show` clicks can retry.
+        if !ok && no_windows {
+            reopen_entity.update(cx, |app, _| {
+                app.hidden_in_tray = true;
+            });
         }
+        let still_hidden = reopen_entity.read(cx).hidden_in_tray;
+        cx.default_global::<MainWindowState>()
+            .windowing
+            .finish_open(ok, !no_windows && !still_hidden);
     });
 }
 
@@ -613,6 +652,7 @@ impl ProxyFilterApp {
             batch_io: None,
             pending_bundle: None,
             bundle_pending: false,
+            pending_form_reload: false,
             tun_modal: None,
             profile_order,
             proc_modal: None,

@@ -33,6 +33,21 @@ pub(in crate::ui) struct AccountDraft {
     pub(in crate::ui) auth: Option<AuthDraft>,
     /// Also change the other ports that sign in with the old account.
     apply_all: bool,
+    /// Config revision captured when the dialog opened, so `apply_all` never
+    /// overwrites concurrent configuration changes.
+    revision: u64,
+    error: Option<super::validate::Invalid>,
+}
+
+fn check_revision(
+    draft_revision: u64,
+    current_revision: u64,
+    frame_revision: u64,
+) -> Result<(), super::validate::Invalid> {
+    if current_revision != draft_revision || frame_revision != draft_revision {
+        return Err(super::validate::Invalid::Stale);
+    }
+    Ok(())
 }
 
 pub(super) fn open_account(
@@ -41,18 +56,16 @@ pub(super) fn open_account(
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    let saved = app
-        .core
-        .config
-        .read()
-        .listener_auth(target.as_deref())
-        .cloned();
+    let (revision, cfg) = app.core.config_snapshot();
+    let saved = cfg.listener_auth(target.as_deref()).cloned();
     // Without a password yet the dialog is there to set one.
     let auth = Some(AuthDraft::new(saved.as_ref(), window, cx));
     app.ports.dialog = Some(PortDialog::Account(AccountDraft {
         target,
         auth,
         apply_all: true,
+        revision,
+        error: None,
     }));
     cx.notify();
 }
@@ -181,40 +194,48 @@ fn account_body(draft: &AccountDraft, cfg: &AppConfig, cx: &Context<ProxyFilterA
                 })),
         ))
         .child(hint(tr::auth_note(), cx));
-    let Some(auth) = &draft.auth else {
-        return body;
-    };
-    body = body.child(auth.render(cx));
-    let picker = reuse_picker(
-        "port-account-reuse",
-        cfg,
-        target,
-        cx,
-        |app, account, window, cx| {
-            if let Some(PortDialog::Account(draft)) = &app.ports.dialog {
-                if let Some(auth) = &draft.auth {
-                    auth.fill(&account, window, cx);
-                }
-            }
-        },
-    );
-    body = body.children(picker);
-
-    let others = cfg.sharing_account(target).len();
-    body.when(others > 0, |body| {
-        body.child(switch_row(
-            "port-account-everyone",
-            tr::account_apply_all(others),
-            Switch::new("port-account-everyone-switch")
-                .checked(draft.apply_all)
-                .on_change(cx.listener(|this, on: &bool, _, cx| {
-                    if let Some(PortDialog::Account(draft)) = &mut this.ports.dialog {
-                        draft.apply_all = *on;
+    if let Some(auth) = &draft.auth {
+        body = body.child(auth.render(cx));
+        let picker = reuse_picker(
+            "port-account-reuse",
+            cfg,
+            target,
+            cx,
+            |app, account, window, cx| {
+                if let Some(PortDialog::Account(draft)) = &app.ports.dialog {
+                    if let Some(auth) = &draft.auth {
+                        auth.fill(&account, window, cx);
                     }
-                    cx.notify();
-                })),
-        ))
-    })
+                }
+            },
+        );
+        body = body.children(picker);
+
+        let others = cfg.sharing_account(target).len();
+        body = body.when(others > 0, |body| {
+            body.child(switch_row(
+                "port-account-everyone",
+                tr::account_apply_all(others),
+                Switch::new("port-account-everyone-switch")
+                    .checked(draft.apply_all)
+                    .on_change(cx.listener(|this, on: &bool, _, cx| {
+                        if let Some(PortDialog::Account(draft)) = &mut this.ports.dialog {
+                            draft.apply_all = *on;
+                        }
+                        cx.notify();
+                    })),
+            ))
+        });
+    }
+    if let Some(err) = draft.error {
+        body = body.child(
+            div()
+                .text_size(crate::ui::tokens::CAPTION)
+                .text_color(cx.theme().danger)
+                .child(err.message()),
+        );
+    }
+    body
 }
 
 fn save_account(cx: &Context<ProxyFilterApp>) -> Button {
@@ -222,19 +243,25 @@ fn save_account(cx: &Context<ProxyFilterApp>) -> Button {
         .primary()
         .text_label(tr::save())
         .on_click(cx.listener(|app, _, window, cx| {
-            let Some(PortDialog::Account(draft)) = &app.ports.dialog else {
+            let frame = app.frame();
+            let (revision, mut candidate) = app.core.config_snapshot();
+            let Some(PortDialog::Account(draft)) = &mut app.ports.dialog else {
                 return;
             };
+            if let Err(err) = check_revision(draft.revision, revision, frame.revision) {
+                draft.error = Some(err);
+                cx.notify();
+                return;
+            }
+            draft.error = None;
             let target = draft.target.clone();
             let auth = draft.auth.as_ref().map(|auth| auth.value(cx));
             let everyone = draft.apply_all;
-            app.change_config(
-                tr::saved(),
-                window,
-                cx,
-                move |cfg| cfg.set_listener_auth(target.as_deref(), auth, everyone),
-                close_when_saved,
-            );
+            if !app.allows(frame) {
+                return;
+            }
+            candidate.set_listener_auth(target.as_deref(), auth, everyone);
+            app.apply_async(frame, candidate, tr::saved(), window, cx, close_when_saved);
         }))
 }
 
@@ -257,5 +284,18 @@ fn save_address(cx: &Context<ProxyFilterApp>) -> Button {
 fn close_when_saved(app: &mut ProxyFilterApp, ok: bool, _: &mut Context<ProxyFilterApp>) {
     if ok {
         app.ports.dialog = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_revision;
+    use crate::ui::views::ports::validate::Invalid;
+
+    #[test]
+    fn account_save_rejects_stale_config_revision() {
+        assert_eq!(check_revision(7, 7, 7), Ok(()));
+        assert_eq!(check_revision(7, 8, 7), Err(Invalid::Stale));
+        assert_eq!(check_revision(7, 7, 8), Err(Invalid::Stale));
     }
 }

@@ -23,6 +23,7 @@ pub(in crate::ui) enum Invalid {
     Wildcard,
     ProxyConflict,
     ProxyMissing,
+    PortMixed,
     DupAddr,
     MaxPorts,
     NicNoAddress,
@@ -44,6 +45,7 @@ impl Invalid {
             Self::Wildcard => tr::err_wildcard(),
             Self::ProxyConflict => tr::err_proxy_conflict(),
             Self::ProxyMissing => tr::err_proxy_missing(),
+            Self::PortMixed => crate::i18n::problem::port_mixed(),
             Self::DupAddr => tr::err_dup_addr(),
             Self::MaxPorts => tr::err_max_ports(),
             Self::NicNoAddress => tr::err_nic_no_address(),
@@ -210,6 +212,19 @@ fn check_clients(
     Ok(normalized)
 }
 
+/// Parse `AppConfig::mixed_listen_addr` the same way `proxyfilter-core` does.
+fn parse_main_listener(raw: &str) -> Option<std::net::SocketAddr> {
+    let addr = if let Some(port) = raw.strip_prefix("localhost:") {
+        if !port.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port.parse::<u16>().ok()?))
+    } else {
+        raw.parse::<std::net::SocketAddr>().ok()?
+    };
+    (addr.ip().is_loopback() && addr.port() > 0 && !raw.contains('%')).then_some(addr)
+}
+
 /// Validate a draft against the committed config. `skip_address` is the id
 /// being edited, so its own address does not collide with itself.
 pub(in crate::ui) fn validate(
@@ -219,6 +234,7 @@ pub(in crate::ui) fn validate(
     skip_id: Option<&str>,
 ) -> Result<Vec<String>, Invalid> {
     if port.name.trim().is_empty()
+        || port.name.trim() != port.name
         || port.name.len() > 256
         || port.name.chars().any(char::is_control)
     {
@@ -260,6 +276,12 @@ pub(in crate::ui) fn validate(
         if !known {
             return Err(Invalid::ProxyMissing);
         }
+    }
+    if cfg.active_engine == proxyfilter_core::EngineMode::MixedInbound
+        && parse_main_listener(&cfg.mixed_listen_addr)
+            .is_some_and(|primary| primary.port() == number && own.contains(&primary.ip()))
+    {
+        return Err(Invalid::PortMixed);
     }
     if cfg.proxy_ports.iter().any(|p| {
         p.id != skip_id.unwrap_or_default()

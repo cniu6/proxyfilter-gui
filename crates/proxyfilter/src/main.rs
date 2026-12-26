@@ -749,10 +749,10 @@ fn desktop_unlock(
             let prefs = ui::prefs::UiPrefs::load(&data_dir);
             ui::appearance::apply(prefs.theme, None, cx);
             cx.on_window_closed(|cx, _| {
-                let hidden_in_tray = cx
+                let keep_alive = cx
                     .try_global::<ui::MainWindowState>()
-                    .is_some_and(|state| state.hidden_window);
-                if cx.windows().is_empty() && !hidden_in_tray {
+                    .is_some_and(ui::MainWindowState::keep_alive_without_window);
+                if cx.windows().is_empty() && !keep_alive {
                     cx.quit();
                 }
             })
@@ -887,10 +887,10 @@ fn desktop(
                 });
             ui::appearance::apply(prefs.theme, None, cx);
             cx.on_window_closed(|cx, _| {
-                let hidden_in_tray = cx
+                let keep_alive = cx
                     .try_global::<ui::MainWindowState>()
-                    .is_some_and(|state| state.hidden_window);
-                if cx.windows().is_empty() && !hidden_in_tray {
+                    .is_some_and(ui::MainWindowState::keep_alive_without_window);
+                if cx.windows().is_empty() && !keep_alive {
                     cx.quit();
                 }
             })

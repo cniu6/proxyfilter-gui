@@ -203,7 +203,10 @@ impl ProxyFilterApp {
         }
         match event {
             TrayEvent::Show(token) => {
-                if !self.hidden_in_tray {
+                let hidden_window = cx
+                    .try_global::<super::MainWindowState>()
+                    .is_some_and(super::MainWindowState::is_hidden_in_tray);
+                if !self.hidden_in_tray && !hidden_window {
                     return;
                 }
                 let entity = cx.entity();

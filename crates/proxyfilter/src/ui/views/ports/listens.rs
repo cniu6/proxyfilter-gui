@@ -42,6 +42,14 @@ pub(super) fn addresses(port: &ProxyPort) -> Vec<String> {
     port.addresses().iter().map(SocketAddr::to_string).collect()
 }
 
+fn same_listen_addr(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    match (a.parse::<SocketAddr>(), b.parse::<SocketAddr>()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
 /// Whether saving changes who may reach an address that is already served, so
 /// its listener has to stop first.
 pub(super) fn sources_changed(old: &ProxyPort, new: &ProxyPort) -> bool {
@@ -55,8 +63,9 @@ pub(super) fn sources_changed(old: &ProxyPort, new: &ProxyPort) -> bool {
         return true;
     };
     old.iter().any(|o| {
-        new.iter()
-            .any(|n| n.listen_addr == o.listen_addr && n.listen_nic_id != o.listen_nic_id)
+        new.iter().any(|n| {
+            same_listen_addr(&n.listen_addr, &o.listen_addr) && n.listen_nic_id != o.listen_nic_id
+        })
     })
 }
 
@@ -95,6 +104,30 @@ mod tests {
             addr: ip("127.0.0.1"),
             nic_id: None,
         });
+        assert!(!sources_changed(&old, &new));
+        new.listen_nic_id = Some("eth1".into());
+        assert!(sources_changed(&old, &new));
+    }
+
+    #[test]
+    fn equivalent_ipv6_spellings_and_whitespace_match_when_detecting_source_changes() {
+        assert!(same_listen_addr("[::1]:1080", "[0:0:0:0:0:0:0:1]:1080"));
+        assert!(same_listen_addr(" 192.0.2.5:80 ", "192.0.2.5:80"));
+        assert!(same_listen_addr(" invalid:80 ", "invalid:80"));
+        assert!(!same_listen_addr("[::1]:1080", "[::1]:1081"));
+
+        let old = ProxyPort {
+            listen_addr: "[2001:0db8::1]:80".into(),
+            listen_nic_id: Some("eth0".into()),
+            more_listen: vec![PortListen {
+                addr: ip("127.0.0.1"),
+                nic_id: None,
+            }],
+            allowed_clients: vec!["2001:db8::9".into()],
+            ..ProxyPort::default()
+        };
+        let mut new = old.clone();
+        new.listen_addr = "[2001:db8::1]:80".into();
         assert!(!sources_changed(&old, &new));
         new.listen_nic_id = Some("eth1".into());
         assert!(sources_changed(&old, &new));

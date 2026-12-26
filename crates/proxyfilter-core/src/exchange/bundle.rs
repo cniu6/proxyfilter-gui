@@ -51,6 +51,32 @@ pub struct BundleSummary {
     pub auto_start: bool,
     /// Rules, groups and nodes tied to a network adapter of the old computer.
     pub adapter_bound: usize,
+    /// Selected primary traffic engine.
+    pub active_engine: crate::model::EngineMode,
+    /// Whether TUN IPv6 capture is enabled.
+    pub tun_ipv6: bool,
+    /// Whether the main listen address parses as a non-loopback IP.
+    pub non_loopback_listen: bool,
+    /// Independent proxy ports that bind at least one non-loopback address.
+    pub non_loopback_ports: usize,
+    /// Whether the main listener requires authentication.
+    pub mixed_auth: bool,
+    /// Independent proxy ports that require authentication.
+    pub auth_ports: usize,
+    /// Whether the built-in DNS/FakeIP server is enabled.
+    pub dns_enabled: bool,
+    /// Whether the app's own lookups use the configured DNS servers.
+    pub dns_app_lookups: bool,
+    /// Whether DNS-over-HTTPS is enabled.
+    pub dns_doh: bool,
+    /// Whether plain DNS fallback is disabled (forced DoH).
+    pub dns_doh_only: bool,
+    /// Whether plain DNS upstreams or DoH URLs differ from the defaults.
+    pub dns_custom_upstreams: bool,
+    /// HTTPS proxy nodes that skip TLS certificate verification.
+    pub tls_skip_verify_nodes: usize,
+    /// Whether connection or DNS loop detection is turned off.
+    pub loop_detection_disabled: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -114,11 +140,12 @@ pub fn decode_bundle(raw: &str) -> Result<ConfigBundle> {
         root.get("bundle").and_then(|v| v.as_str()) == Some(KIND),
         Issue::InvalidFields
     );
-    let version = root.get("version").and_then(|v| v.as_integer());
-    ensure!(
-        version.is_some_and(|v| v <= i64::from(VERSION)),
-        Issue::FutureVersion
-    );
+    let version = root
+        .get("version")
+        .and_then(|v| v.as_integer())
+        .ok_or_else(|| anyhow!(Issue::InvalidFields))?;
+    ensure!(version >= 1, Issue::InvalidFields);
+    ensure!(version <= i64::from(VERSION), Issue::FutureVersion);
     let stored: Stored = toml::from_str(raw).map_err(|_| anyhow!(Issue::InvalidFields))?;
     ensure!(stored.ui_prefs.len() <= MAX_UI_BYTES, Issue::ProfileSize);
     ensure!(stored.profiles.len() <= MAX_PROFILES, Issue::InvalidFields);
@@ -177,6 +204,36 @@ pub fn summarize_bundle(bundle: &ConfigBundle) -> BundleSummary {
             .iter()
             .filter(|group| group.bind_nic_id.is_some())
             .count();
+    let non_loopback_listen = cfg
+        .mixed_listen_addr
+        .trim()
+        .parse::<std::net::SocketAddr>()
+        .is_ok_and(|addr| !addr.ip().is_loopback());
+    let non_loopback_ports = cfg
+        .proxy_ports
+        .iter()
+        .filter(|port| {
+            port.addresses().iter().any(|addr| !addr.ip().is_loopback())
+                || port.more_listen.iter().any(|m| !m.addr.is_loopback())
+        })
+        .count();
+    let auth_ports = cfg
+        .proxy_ports
+        .iter()
+        .filter(|port| port.auth.is_some())
+        .count();
+    let default_dns = crate::dns::DnsServerConfig::default();
+    let dns = &cfg.dns_and_leak.server;
+    let dns_custom_upstreams =
+        dns.upstreams != default_dns.upstreams || dns.doh_urls != default_dns.doh_urls;
+    let tls_skip_verify_nodes = cfg
+        .proxies
+        .iter()
+        .filter(|node| node.tls_skip_verify)
+        .count();
+    let loops = &cfg.advanced_protection.loop_detection;
+    let loop_detection_disabled =
+        !loops.infinite_connection_loop_detection || !loops.infinite_dns_loop_detection;
     BundleSummary {
         nodes: cfg.proxies.len(),
         groups: cfg.proxy_groups.len(),
@@ -187,6 +244,19 @@ pub fn summarize_bundle(bundle: &ConfigBundle) -> BundleSummary {
         listen: cfg.mixed_listen_addr.clone(),
         auto_start: cfg.auto_start_listener,
         adapter_bound,
+        active_engine: cfg.active_engine,
+        tun_ipv6: cfg.tun_ipv6,
+        non_loopback_listen,
+        non_loopback_ports,
+        mixed_auth: cfg.mixed_auth.is_some(),
+        auth_ports,
+        dns_enabled: dns.enabled,
+        dns_app_lookups: dns.app_lookups,
+        dns_doh: dns.doh,
+        dns_doh_only: dns.doh_only,
+        dns_custom_upstreams,
+        tls_skip_verify_nodes,
+        loop_detection_disabled,
     }
 }
 
@@ -265,5 +335,96 @@ mod tests {
             .any(|cause| matches!(cause.downcast_ref::<Issue>(), Some(Issue::FutureVersion))));
         let unknown = text.replace("version = 1\n", "version = 1\nsurprise = 1\n");
         assert!(decode_bundle(&unknown).is_err());
+
+        for bad_version in ["version = 0\n", "version = -1\n", ""] {
+            let invalid = text.replace("version = 1\n", bad_version);
+            let error = decode_bundle(&invalid).unwrap_err();
+            assert!(
+                error.chain().any(|cause| matches!(
+                    cause.downcast_ref::<Issue>(),
+                    Some(Issue::InvalidFields)
+                )),
+                "expected InvalidFields for {bad_version:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn summary_captures_security_critical_settings() {
+        let defaults = summarize_bundle(&sample());
+        assert_eq!(defaults.active_engine, crate::EngineMode::Tun);
+        assert!(!defaults.tun_ipv6);
+        assert!(!defaults.non_loopback_listen);
+        assert_eq!(defaults.non_loopback_ports, 0);
+        assert!(!defaults.mixed_auth);
+        assert_eq!(defaults.auth_ports, 0);
+        assert!(!defaults.dns_enabled);
+        assert!(!defaults.dns_app_lookups);
+        assert!(!defaults.dns_doh);
+        assert!(!defaults.dns_doh_only);
+        assert!(!defaults.dns_custom_upstreams);
+        assert_eq!(defaults.tls_skip_verify_nodes, 0);
+        assert!(!defaults.loop_detection_disabled);
+
+        let mut bundle = sample();
+        bundle.config.active_engine = crate::EngineMode::MixedInbound;
+        bundle.config.tun_ipv6 = true;
+        bundle.config.mixed_auth = Some(crate::PortAuth {
+            username: "admin".into(),
+            password: "secret".into(),
+        });
+        bundle.config.proxy_ports.push(crate::ProxyPort {
+            id: "lan".into(),
+            name: "LAN".into(),
+            enabled: true,
+            listen_addr: "192.168.1.10:18080".into(),
+            listen_nic_id: Some("eth0".into()),
+            allowed_clients: vec!["192.168.1.0/24".into()],
+            auth: Some(crate::PortAuth {
+                username: "lan".into(),
+                password: "pw".into(),
+            }),
+            ..crate::ProxyPort::default()
+        });
+        bundle.config.proxy_ports.push(crate::ProxyPort {
+            id: "local".into(),
+            name: "Local".into(),
+            enabled: false,
+            listen_addr: "127.0.0.1:18081".into(),
+            ..crate::ProxyPort::default()
+        });
+        bundle.config.dns_and_leak.server.enabled = true;
+        bundle.config.dns_and_leak.server.app_lookups = true;
+        bundle.config.dns_and_leak.server.doh = true;
+        bundle.config.dns_and_leak.server.doh_only = true;
+        bundle.config.dns_and_leak.server.upstreams = vec!["9.9.9.9".into()];
+        bundle.config.proxies.push(
+            toml::from_str(
+                "id = \"tls\"\nname = \"tls\"\nprotocol = \"Https\"\nhost = \"10.0.0.2\"\n\
+                 port = 443\nsupports_udp = false\ntls_skip_verify = true\n",
+            )
+            .unwrap(),
+        );
+        bundle
+            .config
+            .advanced_protection
+            .loop_detection
+            .infinite_dns_loop_detection = false;
+
+        let summary = summarize_bundle(&bundle);
+        assert_eq!(summary.active_engine, crate::EngineMode::MixedInbound);
+        assert!(summary.tun_ipv6);
+        assert!(!summary.non_loopback_listen);
+        assert_eq!(summary.non_loopback_ports, 1);
+        assert!(summary.mixed_auth);
+        assert_eq!(summary.auth_ports, 1);
+        assert_eq!(summary.ports, 2);
+        assert!(summary.dns_enabled);
+        assert!(summary.dns_app_lookups);
+        assert!(summary.dns_doh);
+        assert!(summary.dns_doh_only);
+        assert!(summary.dns_custom_upstreams);
+        assert_eq!(summary.tls_skip_verify_nodes, 1);
+        assert!(summary.loop_detection_disabled);
     }
 }

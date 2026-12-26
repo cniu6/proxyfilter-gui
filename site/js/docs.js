@@ -69,9 +69,32 @@
   const ATTRS = new Set(['href', 'src', 'alt', 'title', 'width', 'height', 'align', 'id', 'class', 'open', 'colspan', 'rowspan', 'start']);
   const DARK_SHOTS = /^shots\/(overview|rules|connections|proxies|ports|engines|protection|settings)-(light|dark)\.png$/;
 
+  // 解码路径并拒绝编码后的点、斜杠、反斜杠或多层编码绕过，避免在 URL 规范化后逃出允许前缀。
+  function decodeRepoPath(raw) {
+    let cur = raw;
+    for (let i = 0; i < 8; i++) {
+      if (/%(?:2e|2f|5c)/i.test(cur)) return null;
+      if (!/%[0-9a-f]{2}/i.test(cur)) break;
+      let next;
+      try {
+        next = decodeURIComponent(cur);
+      } catch (e) {
+        return null;
+      }
+      if (next === cur) break;
+      cur = next;
+    }
+    if (/%[0-9a-f]{2}/i.test(cur) || cur.includes('\\')) return null;
+    const segs = cur.split('/');
+    if (segs.some((seg) => seg === '..' || seg === '.')) return null;
+    return cur;
+  }
+
   function resolve(base, href) {
     const u = new URL(href, `https://repo.invalid/${base}`);
-    return u.host === 'repo.invalid' ? { repo: decode(u.pathname.slice(1)), anchor: decode(u.hash.slice(1)) } : { external: u.href, protocol: u.protocol };
+    if (u.host !== 'repo.invalid') return { external: u.href, protocol: u.protocol };
+    const repo = decodeRepoPath(u.pathname.slice(1));
+    return repo === null ? null : { repo, anchor: decode(u.hash.slice(1)) };
   }
 
   function clean(source, id) {
@@ -117,6 +140,10 @@
       a.removeAttribute('href');
       return;
     }
+    if (!to) {
+      a.removeAttribute('href');
+      return;
+    }
     if (to.external) {
       if (!/^(https?|mailto):$/.test(to.protocol)) return a.removeAttribute('href');
       a.setAttribute('href', to.external);
@@ -129,6 +156,15 @@
     a.setAttribute('rel', 'noopener');
   }
 
+  function safeShotPath(repo) {
+    if (!repo.startsWith('docs/screenshots/')) return '';
+    const rel = repo.slice('docs/screenshots/'.length);
+    if (!rel || rel.includes('\\') || rel.includes('?') || rel.includes('#')) return '';
+    const segs = rel.split('/');
+    if (segs.some((seg) => !seg || seg === '.' || seg === '..')) return '';
+    return `shots/${segs.map(encodeURIComponent).join('/')}`;
+  }
+
   function fixImage(img, base) {
     let to = null;
     try {
@@ -138,7 +174,7 @@
     }
     const repo = to?.repo || '';
     let src = '';
-    if (repo.startsWith('docs/screenshots/')) src = `shots/${repo.slice('docs/screenshots/'.length)}`;
+    if (repo.startsWith('docs/screenshots/')) src = safeShotPath(repo);
     else if (repo === 'crates/proxyfilter/resources/icons/logo-128.png') src = 'assets/logo.png';
     // 外站图片不加载（本页不引用任何外部资源）。
     if (!src) return img.replaceWith(img.getAttribute('alt') || '');

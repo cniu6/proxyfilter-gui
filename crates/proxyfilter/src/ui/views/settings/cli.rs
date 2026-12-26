@@ -20,11 +20,62 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
+#[cfg_attr(windows, allow(dead_code))]
+fn quote_exe_unix(exe: &str) -> String {
+    let is_safe = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+');
+    if !exe.is_empty() && exe.chars().all(is_safe) {
+        return exe.to_owned();
+    }
+    format!("'{}'", exe.replace('\'', "'\\''"))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn quote_exe_windows(exe: &str) -> String {
+    let is_safe = |c: char| {
+        c.is_ascii_alphanumeric() || matches!(c, '\\' | '/' | ':' | '.' | '_' | '-' | '+')
+    };
+    if !exe.is_empty() && exe.chars().all(is_safe) {
+        return exe.to_owned();
+    }
+    // Windows CommandLineToArgvW double-quote escaping: double backslashes
+    // only before an embedded quote or the closing quote so paths stay readable.
+    let mut out = String::with_capacity(exe.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in exe.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                for _ in 0..(backslashes * 2 + 1) {
+                    out.push('\\');
+                }
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                for _ in 0..backslashes {
+                    out.push('\\');
+                }
+                backslashes = 0;
+                out.push(ch);
+            }
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
 fn quote_exe(exe: &str) -> String {
-    if exe.contains(' ') || exe.contains('\t') {
-        format!("\"{exe}\"")
-    } else {
-        exe.to_owned()
+    #[cfg(windows)]
+    {
+        quote_exe_windows(exe)
+    }
+    #[cfg(not(windows))]
+    {
+        quote_exe_unix(exe)
     }
 }
 
@@ -199,4 +250,50 @@ pub(super) fn row(_app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Di
         .child(cmd_box)
         .child(prompt_box)
         .child(safety)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{quote_exe_unix, quote_exe_windows};
+
+    #[test]
+    fn unix_quoting_leaves_safe_paths_plain_and_single_quotes_metacharacters() {
+        assert_eq!(
+            quote_exe_unix("/usr/local/bin/proxyfilter"),
+            "/usr/local/bin/proxyfilter"
+        );
+        assert_eq!(quote_exe_unix(""), "''");
+        assert_eq!(
+            quote_exe_unix("/Applications/Proxy Filter/proxyfilter"),
+            "'/Applications/Proxy Filter/proxyfilter'"
+        );
+        assert_eq!(
+            quote_exe_unix("/tmp/$(id)/a'b\"c;d/proxyfilter"),
+            "'/tmp/$(id)/a'\\''b\"c;d/proxyfilter'"
+        );
+        assert_eq!(quote_exe_unix("~/bin/proxyfilter"), "'~/bin/proxyfilter'");
+    }
+
+    #[test]
+    fn windows_quoting_handles_spaces_metacharacters_quotes_and_trailing_backslashes() {
+        assert_eq!(
+            quote_exe_windows(r"C:\Tools\proxyfilter.exe"),
+            r"C:\Tools\proxyfilter.exe"
+        );
+        assert_eq!(quote_exe_windows(""), "\"\"");
+        assert_eq!(
+            quote_exe_windows(r"C:\Program Files\ProxyFilter\proxyfilter.exe"),
+            r#""C:\Program Files\ProxyFilter\proxyfilter.exe""#
+        );
+        assert_eq!(
+            quote_exe_windows(r"C:\Users\a&b\proxyfilter.exe"),
+            r#""C:\Users\a&b\proxyfilter.exe""#
+        );
+        assert_eq!(
+            quote_exe_windows(r#"C:\dir\a"b\proxyfilter.exe"#),
+            r#""C:\dir\a\"b\proxyfilter.exe""#
+        );
+        assert_eq!(quote_exe_windows(r#"C:\dir\a\"b"#), r#""C:\dir\a\\\"b""#);
+        assert_eq!(quote_exe_windows(r"C:\my dir\"), r#""C:\my dir\\""#);
+    }
 }
