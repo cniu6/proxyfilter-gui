@@ -66,11 +66,19 @@ pub struct DnsService {
 /// Names that must keep resolving for real even in FakeIP mode, and that a
 /// proxy or the local network is left to answer.
 pub(super) fn public_name(name: &str) -> bool {
-    let Some((_, last)) = name.rsplit_once('.') else {
+    let trimmed = name.trim_end_matches('.');
+    let Some((stem, last)) = trimmed.rsplit_once('.') else {
         return false;
     };
+    if stem.is_empty() || last.is_empty() {
+        return false;
+    }
     !(last.bytes().all(|b| b.is_ascii_digit())
-        || matches!(last, "local" | "localhost" | "arpa" | "internal" | "lan"))
+        || last.eq_ignore_ascii_case("local")
+        || last.eq_ignore_ascii_case("localhost")
+        || last.eq_ignore_ascii_case("arpa")
+        || last.eq_ignore_ascii_case("internal")
+        || last.eq_ignore_ascii_case("lan"))
 }
 
 pub(super) enum LocalDecision {
@@ -88,20 +96,36 @@ impl DnsService {
             cfg.max_mappings as usize,
             Duration::from_secs(u64::from(cfg.mapping_ttl_secs)),
         )?;
+        let self_loop = |ip: IpAddr, port: u16| {
+            cfg.enabled
+                && cfg.listen_port != 0
+                && ip.to_canonical().is_loopback()
+                && port == cfg.listen_port
+        };
+        let bootstrap: Vec<SocketAddr> = cfg
+            .resolvers()
+            .into_iter()
+            .filter(|r| {
+                !pool.contains(r.ip()) && !self_loop(r.ip(), r.port()) && !(cfg.doh && cfg.doh_only)
+            })
+            .collect();
         let resolvers: Vec<DnsUpstream> = cfg
             .servers()
             .into_iter()
-            .filter(|r| r.ip().is_none_or(|ip| !pool.contains(ip)))
+            .filter(|r| match r {
+                DnsUpstream::Plain(addr) => {
+                    !pool.contains(addr.ip()) && !self_loop(addr.ip(), addr.port())
+                }
+                DnsUpstream::Https(url) => match url.ip() {
+                    Some(ip) => !pool.contains(ip) && !self_loop(ip, url.port),
+                    None => !bootstrap.is_empty(),
+                },
+            })
             .collect();
         ensure!(
             !resolvers.is_empty() || !cfg.in_use(),
             "内置 DNS 没有可用的上游"
         );
-        let bootstrap = cfg
-            .resolvers()
-            .into_iter()
-            .filter(|r| !pool.contains(r.ip()) && !(cfg.doh && cfg.doh_only))
-            .collect();
         Ok(Self {
             mode: cfg.mode,
             pool,
@@ -257,8 +281,15 @@ impl DnsService {
         if let Ok(ip) = name.parse::<IpAddr>() {
             return Ok(vec![ip]);
         }
+        let name = name.trim_end_matches('.');
         if let Some(ips) = self.cache.get("", name) {
-            return Ok(ips);
+            let valid: Vec<IpAddr> = ips
+                .into_iter()
+                .filter(|ip| !self.owns(*ip) && super::node::usable(ip))
+                .collect();
+            if !valid.is_empty() {
+                return Ok(valid);
+            }
         }
         let (a, aaaa) = tokio::join!(
             self.lookup_family(name, wire::TYPE_A),
@@ -266,7 +297,7 @@ impl DnsService {
         );
         let mut out: Vec<IpAddr> = Vec::new();
         for ip in a.into_iter().chain(aaaa).flatten() {
-            if !self.owns(ip) && !out.contains(&ip) {
+            if !self.owns(ip) && super::node::usable(&ip) && !out.contains(&ip) {
                 out.push(ip);
             }
         }
@@ -308,7 +339,8 @@ pub(super) fn next_id() -> u16 {
     use ring::rand::{SecureRandom, SystemRandom};
     let mut bytes = [0u8; 2];
     if SystemRandom::new().fill(&mut bytes).is_ok() {
-        return u16::from_be_bytes(bytes);
+        let id = u16::from_be_bytes(bytes);
+        return if id == 0 { 1 } else { id };
     }
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
@@ -317,7 +349,12 @@ pub(super) fn next_id() -> u16 {
     let mix = u64::from(nanos)
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
         .wrapping_add(SEQ.fetch_add(1, Ordering::Relaxed).wrapping_mul(40_503));
-    (mix >> 40) as u16
+    let id = (mix >> 40) as u16;
+    if id == 0 {
+        1
+    } else {
+        id
+    }
 }
 
 #[cfg(test)]
@@ -403,9 +440,14 @@ mod tests {
     async fn local_and_numeric_names_are_not_faked() {
         assert!(!public_name("printer"));
         assert!(!public_name("nas.local"));
+        assert!(!public_name("printer.LOCAL"));
+        assert!(!public_name("printer.LOCAL."));
+        assert!(!public_name("5.0.18.198.in-addr.ARPA."));
+        assert!(!public_name(".com"));
         assert!(!public_name("1.2.3.4"));
         assert!(!public_name("5.0.18.198.in-addr.arpa"));
         assert!(public_name("example.org"));
+        assert!(public_name("example.org."));
     }
 
     #[tokio::test]

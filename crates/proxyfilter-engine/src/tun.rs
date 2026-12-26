@@ -92,7 +92,14 @@ pub(crate) fn ipv6_routes_requested(cfg: &TunConfig) -> bool {
 /// configuration must not pick up newly configured v6 nodes just because the
 /// stack's address pool contains an IPv6 entry.
 pub(crate) fn filter_bypass_ips(ips: impl IntoIterator<Item = IpAddr>, ipv6: bool) -> Vec<IpAddr> {
-    ips.into_iter().filter(|ip| ipv6 || ip.is_ipv4()).collect()
+    let mut out = Vec::new();
+    for raw in ips {
+        let ip = raw.to_canonical();
+        if (ipv6 || ip.is_ipv4()) && !out.contains(&ip) {
+            out.push(ip);
+        }
+    }
+    out
 }
 
 struct RunningTun {
@@ -152,12 +159,13 @@ impl TunEngine {
                 .and_then(|h| h.strip_suffix(']'))
                 .unwrap_or(&node.host);
             if let Ok(ip) = host.parse::<IpAddr>() {
+                let ip = ip.to_canonical();
                 if !ips.contains(&ip) {
                     ips.push(ip);
                 }
             } else if let Some(addrs) = lookup_node(&node, host) {
                 for addr in addrs.into_iter().take(4) {
-                    let ip = addr.ip();
+                    let ip = addr.ip().to_canonical();
                     if !ips.contains(&ip) {
                         ips.push(ip);
                     }

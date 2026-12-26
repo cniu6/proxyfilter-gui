@@ -101,6 +101,9 @@ pub fn read_name(buf: &[u8], start: usize) -> Result<(String, usize), WireError>
                 if hops > MAX_POINTER_HOPS || target >= pos {
                     return Err(WireError::PointerLoop);
                 }
+                if target < 12 {
+                    return Err(WireError::BadName);
+                }
                 pos = target;
             }
             _ => return Err(WireError::BadName),
@@ -415,6 +418,12 @@ mod tests {
             read_name(&chain, prev as usize),
             Err(WireError::PointerLoop)
         );
+        // A compression pointer targeting inside the 12-byte DNS header must be rejected.
+        let mut into_hdr = vec![
+            0x01, b'a', 0x00, 0x00, 0x01, b'x', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        into_hdr.extend_from_slice(&[0xC0, 0x04]);
+        assert!(read_name(&into_hdr, 12).is_err());
     }
 
     #[test]

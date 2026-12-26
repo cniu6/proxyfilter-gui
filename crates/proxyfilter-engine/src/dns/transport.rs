@@ -4,7 +4,7 @@
 use super::wire;
 use crate::tun::device::OutboundGuard;
 use crate::upstream::{tls, Io};
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Bytes;
 use hyper::header::{ACCEPT, CONTENT_TYPE, HOST};
@@ -99,24 +99,46 @@ async fn addresses(
     bootstrap: &[SocketAddr],
 ) -> Result<Vec<IpAddr>> {
     if let Some(ip) = url.ip() {
+        ensure!(super::node::usable(&ip), "DoH 服务器地址无效");
         return Ok(vec![ip]);
     }
-    if bootstrap.is_empty() {
-        let found = tokio::net::lookup_host((url.host.as_str(), url.port)).await?;
-        return Ok(found.map(|a| a.ip()).collect());
-    }
-    let query = wire::build_query(0, &url.host, wire::TYPE_A).context("域名无法编码")?;
-    for &resolver in bootstrap {
-        let Ok(response) = udp(resolver, &query, guard).await else {
-            continue;
-        };
-        if let Ok(parsed) = wire::parse_response_addrs(&response) {
-            if !parsed.addrs.is_empty() {
-                return Ok(parsed.addrs);
+    ensure!(!bootstrap.is_empty(), "无法解析 DoH 服务器地址");
+    let host = url.host.trim_end_matches('.');
+    let mut found = Vec::new();
+    for qtype in [wire::TYPE_A, wire::TYPE_AAAA] {
+        for &resolver in bootstrap {
+            let query = wire::build_query(super::service::next_id(), host, qtype)
+                .context("域名无法编码")?;
+            let response = match udp(resolver, &query, guard).await {
+                Ok(resp) if wire::is_truncated(&resp) => {
+                    let Ok(mut stream) = connect(resolver, guard).await else {
+                        continue;
+                    };
+                    let Ok(full) = framed(&mut stream, &query).await else {
+                        continue;
+                    };
+                    let Ok(verified) = checked(full, &query) else {
+                        continue;
+                    };
+                    verified
+                }
+                Ok(resp) => resp,
+                Err(_) => continue,
+            };
+            if let Ok(parsed) = wire::parse_response_addrs(&response) {
+                if parsed.rcode == wire::RCODE_OK {
+                    for ip in parsed.addrs.into_iter().filter(super::node::usable) {
+                        if !found.contains(&ip) {
+                            found.push(ip);
+                        }
+                    }
+                    break;
+                }
             }
         }
     }
-    bail!("无法解析 DoH 服务器地址")
+    ensure!(!found.is_empty(), "无法解析 DoH 服务器地址");
+    Ok(found)
 }
 
 async fn udp(resolver: SocketAddr, packet: &[u8], guard: OutboundGuard) -> Result<Vec<u8>> {

@@ -37,7 +37,10 @@ pub(super) fn listen_address(configured: &str) -> Result<SocketAddr> {
         }
         _ => configured.parse().context("请使用本机回环地址和端口")?,
     };
-    ensure!(address.ip().is_loopback(), "本机代理只允许监听回环地址");
+    ensure!(
+        address.ip().to_canonical().is_loopback(),
+        "本机代理只允许监听回环地址"
+    );
     Ok(address)
 }
 

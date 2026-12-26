@@ -108,8 +108,11 @@ impl Reassembler {
             return Some(pkt);
         };
         let end = piece.at + piece.body.len();
-        // Every piece but the last fills whole 8-byte units.
-        if end > usize::from(u16::MAX) || (!piece.last && !piece.body.len().is_multiple_of(8)) {
+        // Every piece must carry payload, and every piece but the last fills whole 8-byte units.
+        if piece.body.is_empty()
+            || end > usize::from(u16::MAX)
+            || (!piece.last && !piece.body.len().is_multiple_of(8))
+        {
             return None;
         }
         if !self.0.contains_key(&piece.key) && self.0.len() >= MAX_OPEN {
@@ -138,14 +141,36 @@ impl Reassembler {
                 total: None,
             };
         }
-        if let Err(place) = open.pieces.binary_search_by_key(&piece.at, |(at, _)| *at) {
-            open.pieces.insert(place, (piece.at, piece.body.to_vec()));
+        if piece.last {
+            if open.total.is_some_and(|prev| prev != end) {
+                slot.remove();
+                return None;
+            }
+            open.total = Some(end);
+        } else if open.total.is_some_and(|total| end > total) {
+            slot.remove();
+            return None;
+        }
+        match open.pieces.binary_search_by_key(&piece.at, |(at, _)| *at) {
+            Ok(idx) => {
+                if open.pieces[idx].1.len() != piece.body.len() {
+                    slot.remove();
+                    return None;
+                }
+            }
+            Err(place) => {
+                let overlaps_prev = place > 0
+                    && open.pieces[place - 1].0 + open.pieces[place - 1].1.len() > piece.at;
+                let overlaps_next = place < open.pieces.len() && end > open.pieces[place].0;
+                if overlaps_prev || overlaps_next {
+                    slot.remove();
+                    return None;
+                }
+                open.pieces.insert(place, (piece.at, piece.body.to_vec()));
+            }
         }
         if first_header.is_some() {
             open.header = first_header;
-        }
-        if piece.last {
-            open.total = Some(end);
         }
         let (total, true) = (open.total?, open.header.is_some()) else {
             return None;
@@ -288,5 +313,53 @@ mod tests {
             let cut = split(big.clone(), 1500, 5_000).remove(0);
             let _ = r.accept(cut[..len].to_vec());
         }
+    }
+
+    #[test]
+    fn reassembler_rejects_empty_overlapping_and_conflicting_fragments() {
+        let mut r = Reassembler::default();
+        // Empty non-last IPv4 fragment (total_len = 20, MF = 1) must not allocate a slot.
+        let mut empty_mf = vec![0u8; 20];
+        empty_mf[0] = 0x45;
+        empty_mf[2..4].copy_from_slice(&20u16.to_be_bytes());
+        empty_mf[4..6].copy_from_slice(&77u16.to_be_bytes());
+        empty_mf[6..8].copy_from_slice(&0x2000u16.to_be_bytes());
+        empty_mf[9] = 17;
+        assert!(r.accept(empty_mf).is_none());
+        assert!(
+            r.0.is_empty(),
+            "empty fragment must not occupy reassembly slot"
+        );
+
+        // Overlapping fragments at distinct offsets ([0..24] and [8..32]) must be evicted,
+        // never accumulated into unbounded memory.
+        let make_frag = |offset_units: u16, mf: bool, body_len: usize| {
+            let total = 20 + body_len;
+            let mut pkt = vec![0xAAu8; total];
+            pkt[0] = 0x45;
+            pkt[2..4].copy_from_slice(&(total as u16).to_be_bytes());
+            pkt[4..6].copy_from_slice(&88u16.to_be_bytes());
+            let field = offset_units | if mf { 0x2000 } else { 0 };
+            pkt[6..8].copy_from_slice(&field.to_be_bytes());
+            pkt[9] = 17;
+            pkt[12..16].copy_from_slice(&[198, 18, 0, 2]);
+            pkt[16..20].copy_from_slice(&[203, 0, 113, 5]);
+            pkt
+        };
+        assert!(r.accept(make_frag(0, true, 24)).is_none());
+        assert_eq!(r.0.len(), 1);
+        assert!(r.accept(make_frag(1, true, 24)).is_none()); // offset 8 overlaps [0..24]
+        assert!(
+            r.0.is_empty(),
+            "overlapping fragments must drop the corrupted reassembly entry"
+        );
+
+        // Conflicting final fragment total lengths must also drop the entry.
+        assert!(r.accept(make_frag(1, false, 16)).is_none()); // total = 24
+        assert!(r.accept(make_frag(2, false, 16)).is_none()); // total = 32 conflicts!
+        assert!(
+            r.0.is_empty(),
+            "conflicting last-fragment total lengths must drop the entry"
+        );
     }
 }

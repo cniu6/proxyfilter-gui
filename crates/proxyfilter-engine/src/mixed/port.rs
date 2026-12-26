@@ -54,12 +54,23 @@ impl PortBinding {
     }
 
     pub(super) fn permits(&self, address: SocketAddr, peer: IpAddr) -> bool {
+        let peer = peer.to_canonical();
         self.live.load(Ordering::Acquire)
             && self.address == address
-            && if address.ip().is_loopback() {
+            && if address.ip().to_canonical().is_loopback() {
                 peer.is_loopback()
             } else {
-                self.clients.iter().any(|network| network.contains(&peer))
+                self.clients.iter().any(|network| {
+                    network.contains(&peer)
+                        || match (network, peer) {
+                            (IpNet::V6(net6), IpAddr::V4(v4)) => {
+                                net6.prefix_len() >= 96
+                                    && net6.addr().to_ipv4_mapped().is_some()
+                                    && net6.contains(&v4.to_ipv6_mapped())
+                            }
+                            _ => false,
+                        }
+                })
             }
     }
 
@@ -68,6 +79,7 @@ impl PortBinding {
         let Some(id) = &self.config.listen_nic_id else {
             return Ok(());
         };
+        let expected_ip = self.address.ip().to_canonical();
         let interfaces = crate::try_list_system_interfaces().context(Issue::PortAdapter)?;
         ensure!(
             interfaces.iter().any(|nic| nic.is_up
@@ -76,7 +88,7 @@ impl PortBinding {
                     .ipv4
                     .iter()
                     .chain(&nic.ipv6)
-                    .any(|ip| ip.parse::<IpAddr>() == Ok(self.address.ip()))),
+                    .any(|ip| ip.parse::<IpAddr>().map(|a| a.to_canonical()) == Ok(expected_ip))),
             Issue::PortAdapter
         );
         Ok(())
@@ -97,7 +109,7 @@ pub(super) fn address(ctx: &EngineContext) -> Result<SocketAddr> {
 pub(super) fn permits(ctx: &EngineContext, local: SocketAddr, peer: IpAddr) -> bool {
     match &ctx.port {
         Some(port) => port.permits(local, peer),
-        None => local.ip().is_loopback() && peer.is_loopback(),
+        None => local.ip().to_canonical().is_loopback() && peer.to_canonical().is_loopback(),
     }
 }
 
@@ -143,5 +155,45 @@ mod tests {
         assert!(!port.permits(addr, "::1".parse().unwrap()));
         assert!(!port.permits("192.0.2.2:9900".parse().unwrap(), peer));
         assert!(port.validate_interface().is_err());
+    }
+
+    #[test]
+    fn ipv4_mapped_ipv6_peers_match_canonical_allowlists_without_widening_v6_prefixes() {
+        let v4_addr: SocketAddr = "192.0.2.1:9900".parse().unwrap();
+        let v4_cfg = ProxyPort {
+            listen_addr: "192.0.2.1:9900".into(),
+            listen_nic_id: Some("adapter".into()),
+            allowed_clients: vec!["192.0.2.8/30".into()],
+            ..Default::default()
+        };
+        let v4_port = PortBinding::staged(&v4_cfg, Arc::default()).unwrap();
+        v4_port.activate();
+        assert!(v4_port.permits(v4_addr, "::ffff:192.0.2.9".parse().unwrap()));
+        assert!(!v4_port.permits(v4_addr, "::ffff:192.0.2.15".parse().unwrap()));
+
+        let v6_addr: SocketAddr = "[2001:db8::1]:9900".parse().unwrap();
+        let v6_only_cfg = ProxyPort {
+            listen_addr: "[2001:db8::1]:9900".into(),
+            listen_nic_id: Some("adapter".into()),
+            allowed_clients: vec!["2001:db8::/48".into()],
+            ..Default::default()
+        };
+        let v6_port = PortBinding::staged(&v6_only_cfg, Arc::default()).unwrap();
+        v6_port.activate();
+        assert!(v6_port.permits(v6_addr, "2001:db8::2".parse().unwrap()));
+        assert!(!v6_port.permits(v6_addr, "192.0.2.9".parse().unwrap()));
+        assert!(!v6_port.permits(v6_addr, "::ffff:192.0.2.9".parse().unwrap()));
+
+        // Loopback listener admission must also accept canonical ::ffff:127.0.0.1 peers.
+        let loop_cfg = ProxyPort {
+            listen_addr: "127.0.0.1:9901".into(),
+            ..Default::default()
+        };
+        let loop_port = PortBinding::staged(&loop_cfg, Arc::default()).unwrap();
+        loop_port.activate();
+        assert!(loop_port.permits(
+            "127.0.0.1:9901".parse().unwrap(),
+            "::ffff:127.0.0.1".parse().unwrap()
+        ));
     }
 }

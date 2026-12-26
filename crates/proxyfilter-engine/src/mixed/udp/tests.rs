@@ -160,3 +160,82 @@ async fn an_unfinished_hello_is_decided_by_address_after_a_moment() {
     assert_eq!(seen.blocked_connections, 1, "the blocking default action");
     assert_eq!(seen.recent_connections[0].dst_host, "198.51.100.7");
 }
+
+#[tokio::test]
+async fn half_quic_hellos_count_toward_max_flows_budget() {
+    let (ctx, _control, udp, _stop) = client(site(RuleAction::Direct), 9).await;
+    let [first, _] = split_hello("www.site.test");
+    for i in 1..=16u8 {
+        let dst = SocketAddr::from(([198, 51, 100, i], 443));
+        let pkt = [&wire::header(dst), first.as_slice()].concat();
+        udp.send(&pkt).await.unwrap();
+    }
+    // 16 half-open QUIC hellos already occupy MAX_FLOWS; a 17th destination must
+    // be blocked by UdpLimit immediately rather than bypassing the cap.
+    let overflow_dst = SocketAddr::from(([198, 51, 100, 99], 443));
+    let overflow_pkt = [&wire::header(overflow_dst), first.as_slice()].concat();
+    udp.send(&overflow_pkt).await.unwrap();
+
+    let mut waited = 0;
+    while ctx.telemetry.snapshot(4).blocked_connections == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        waited += 1;
+        assert!(
+            waited < 15,
+            "17th flow bypassed MAX_FLOWS instead of blocking immediately"
+        );
+    }
+    let snap = ctx.telemetry.snapshot(4);
+    assert_eq!(snap.blocked_connections, 1);
+    assert_eq!(
+        snap.recent_connections[0].rule_source,
+        proxyfilter_core::RuleSource::UdpLimit
+    );
+}
+
+#[tokio::test]
+async fn pending_quic_hello_reloads_policy_before_expiring_to_address_route() {
+    let echo = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let echo_addr = echo.local_addr().unwrap();
+    // Start with default Direct + a domain rule so 127.0.0.1:<echo> waits in `hellos` for QUIC_WAIT.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let ctx = crate::transparent::tests::ctx(RuleAction::Direct);
+    ctx.rules
+        .hot_reload(vec![site(RuleAction::Block)], vec![], RuleAction::Direct);
+    let (_tx, rx) = watch::channel(false);
+    tokio::spawn(serve_listener(listener, Arc::clone(&ctx), rx));
+
+    let mut control = TcpStream::connect(addr).await.unwrap();
+    control.write_all(&[5, 1, 0]).await.unwrap();
+    control
+        .write_all(&[5, 3, 0, 1, 0, 0, 0, 0, 0, 0])
+        .await
+        .unwrap();
+    let mut reply = [0u8; 12];
+    control.read_exact(&mut reply).await.unwrap();
+    let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let relay = u16::from_be_bytes([reply[10], reply[11]]);
+    udp.connect(("127.0.0.1", relay)).await.unwrap();
+
+    let [first, _] = split_hello("www.other.test");
+    let pkt = [&wire::header(echo_addr), first.as_slice()].concat();
+    udp.send(&pkt).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(25)).await;
+
+    // Hot-reload default action to Block while the incomplete QUIC hello is still waiting,
+    // without sending any new client packet. When QUIC_WAIT expires, it must NOT dial `echo`
+    // under the stale pre-reload Direct policy!
+    ctx.rules
+        .hot_reload(vec![site(RuleAction::Block)], vec![], RuleAction::Block);
+
+    assert!(
+        timeout(sniff::QUIC_WAIT * 2, echo.recv_from(&mut [0u8; 64]))
+            .await
+            .is_err(),
+        "expired QUIC hello dialed upstream using stale pre-reload policy"
+    );
+    let snap = ctx.telemetry.snapshot(4);
+    assert_eq!(snap.blocked_connections, 1);
+    assert_eq!(snap.error_connections, 0);
+}
