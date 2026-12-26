@@ -5,8 +5,11 @@
 set -euo pipefail
 objdump=$1
 exe=$2
-imports=$("$objdump" -p "$exe" | awk '/DLL Name:/ { dll = tolower($3); next }
-    /^\t[0-9a-f]+\t/ && dll { print dll, $NF }')
+# Rows of each "DLL Name:" block, up to the blank line that ends it. Column
+# widths and leading spaces differ between binutils versions.
+imports=$("$objdump" -p "$exe" | awk '/DLL Name:/ { dll = tolower($NF); next }
+    /^[ \t\r]*$/ { dll = ""; next }
+    dll && !/vma:/ && /^[ \t]*[0-9a-fA-F]+[ \t]/ { print dll, $NF }')
 [ -n "$imports" ] || { echo "no import table read from $exe" >&2; exit 1; }
 
 # Only these system DLLs; api-ms-*, bcryptprimitives, combase, dcomp, shcore and
@@ -16,8 +19,11 @@ bad_dll=$(printf '%s\n' "$imports" | awk '{print $1}' | sort -u | grep -Ev "^($a
 # Newer functions that live in DLLs Windows 7 does have.
 newer='WaitOnAddress|WakeByAddressAll|WakeByAddressSingle|GetSystemTimePreciseAsFileTime|ProcessPrng|GetDpiForWindow|GetDpiForSystem|GetSystemMetricsForDpi|SetThreadDescription|GetCurrentThreadStackLimits|GetPointerType|CopyFile2|CreateFile2|GetOverlappedResultEx|SetProcessMitigationPolicy|CreateFileMappingFromApp'
 bad_fn=$(printf '%s\n' "$imports" | grep -E " ($newer)$" || true)
-if [ -n "$bad_dll$bad_fn" ]; then
+# An import by number alone has no name to check, so it does not pass.
+by_number=$(printf '%s\n' "$imports" | grep -F ' <none>' | sort | uniq -c || true)
+if [ -n "$bad_dll$bad_fn$by_number" ]; then
     printf 'Imports outside the Windows 7 list:\n%s\n%s\n' "$bad_dll" "$bad_fn" >&2
+    [ -z "$by_number" ] || printf 'Imports by ordinal, which cannot be checked:\n%s\n' "$by_number" >&2
     exit 1
 fi
 printf 'Windows 7 import check passed: %s imports\n' "$(printf '%s\n' "$imports" | wc -l)"
