@@ -28,16 +28,16 @@ pub(crate) const SERVICE_NAME: &str = "ProxyFilterService";
 #[cfg(windows)]
 const SERVICE_DISPLAY: &str = "ProxyFilterService";
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 pub(crate) const SYSTEMD_UNIT_NAME: &str = "proxyfilter.service";
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 pub(crate) const SYSTEMD_UNIT_PATH: &str = "/etc/systemd/system/proxyfilter.service";
 #[cfg(target_os = "linux")]
 const SYSTEMD_WANTS_LINK: &str = "/etc/systemd/system/multi-user.target.wants/proxyfilter.service";
 
 #[cfg(any(target_os = "macos", test))]
 pub(crate) const LAUNCHD_LABEL: &str = "com.proxyfiltergui.daemon";
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 pub(crate) const LAUNCHD_PLIST_PATH: &str =
     "/Library/LaunchDaemons/com.proxyfiltergui.daemon.plist";
 
