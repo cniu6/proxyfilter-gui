@@ -460,7 +460,7 @@ impl Render for RemoteView {
             .text_size(tokens::BODY)
             .bg(palette::window_base(cx))
             .text_color(theme.foreground)
-            .children(StartupErrorView::titlebar(window, cx))
+            .children(StartupErrorView::titlebar(window, cx, true))
             .child(
                 div()
                     .id("remote-scroll")

@@ -14,9 +14,6 @@ use std::time::Duration;
 
 /// Budget for one hop's handshake, matching the single-node dial timeout.
 pub const HOP_TIMEOUT: Duration = Duration::from_secs(15);
-/// Largest HTTP CONNECT response head accepted from a hop.
-pub const MAX_HTTP_HEAD: usize = http::MAX_HEAD;
-
 /// Host as typed in a node, without IPv6 brackets.
 pub fn bare_host(host: &str) -> &str {
     host.strip_prefix('[')

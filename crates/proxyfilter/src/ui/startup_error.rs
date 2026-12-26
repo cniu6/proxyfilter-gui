@@ -54,9 +54,12 @@ impl StartupErrorView {
 
     /// The window's own top row. Under a system title bar there is none: the
     /// system already names the window and owns its buttons.
+    /// Shared by the recovery, remote and unlock windows. The unlock gate passes
+    /// `allow_max: false` to offer no maximize button.
     pub(super) fn titlebar<V: TitleDrag>(
         window: &Window,
         cx: &mut Context<V>,
+        allow_max: bool,
     ) -> Option<Stateful<Div>> {
         let chrome = Chrome::for_window(window);
         if !chrome.owns_title_row() {
@@ -94,7 +97,7 @@ impl StartupErrorView {
                     .child("ProxyFilterGUI"),
             );
 
-        let maximized = window.is_maximized();
+        let maximized = allow_max && window.is_maximized();
         let native_btn =
             move |id: &'static str, area: WindowControlArea, icon: IconName, close: bool| {
                 let (hover_bg, press_bg, hover_fg) = if close {
@@ -133,7 +136,7 @@ impl StartupErrorView {
                         false,
                     ))
                 })
-                .when(captions.max, |row| {
+                .when(allow_max && captions.max, |row| {
                     row.child(native_btn(
                         "startup-caption-max",
                         WindowControlArea::Max,
@@ -556,7 +559,7 @@ impl Render for StartupErrorView {
             .text_size(tokens::BODY)
             .bg(palette::window_base(cx))
             .text_color(theme.foreground)
-            .children(Self::titlebar(window, cx))
+            .children(Self::titlebar(window, cx, true))
             .child(
                 div()
                     .id("startup-error-scroll")

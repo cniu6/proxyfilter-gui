@@ -4,7 +4,6 @@
   "no_nodes": "Henüz düğüm yok. Bir üst sunucu ekleyin, ardından bir uygulama veya hedef kuralında seçin.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
-  "unsupported": "Desteklenmeyen protokol",
   "not_probed": "Test yok",
   "probe": "Test et",
   "editor": "Düğüm düzenleyici",
