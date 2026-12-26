@@ -586,7 +586,11 @@ fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opti
         }),
         "reveal_file" => require_local(local)
             .and_then(|()| result(system::reveal::reveal_file(&arg::<PathBuf>(params, 0)?))),
+        // Asked through WinRT, which Windows 7 lacks: a program that so much
+        // as names it does not start there.
+        #[cfg(feature = "desktop")]
         "location_blocker" => value(system::location_blocker().map(|at| format!("{at:?}"))),
+        #[cfg(feature = "desktop")]
         "request_location_access" => require_local(local)
             .and_then(|()| value(format!("{:?}", system::request_location_access()))),
         "open_location_privacy" => {

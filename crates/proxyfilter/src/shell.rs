@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 /// A browser that ends sooner than this handed the window to another copy of
 /// itself, or failed to start; its end says nothing about the user.
@@ -28,7 +29,9 @@ pub(crate) fn run(data_dir: PathBuf, minimized: bool) -> Result<()> {
 
 fn start(data_dir: &Path, minimized: bool) -> Result<()> {
     let core = match boot(data_dir) {
-        Ok(core) => core,
+        Ok(Some(core)) => core,
+        // The passphrase prompt was closed.
+        Ok(None) => return Ok(()),
         Err(error) if Problem::from_error(&error).code() == "PF1001" => {
             // The running copy follows the saved settings within a few seconds.
             let (link, turned_on) = crate::web::cli::sign_in_link(data_dir)?;
@@ -63,18 +66,98 @@ fn start(data_dir: &Path, minimized: bool) -> Result<()> {
     core.shutdown()
 }
 
-fn boot(data_dir: &Path) -> Result<Arc<UnifiedCore>> {
-    let encrypted = proxyfilter_core::PersistenceStore::new(data_dir)
-        .is_encrypted()
-        .unwrap_or(false);
-    // There is no window to type a passphrase into before the program runs.
-    let passphrase = encrypted
-        .then(|| crate::core::passphrase::resolve_cli_passphrase(true))
-        .transpose()?;
-    UnifiedCore::boot_desktop_with_passphrase(
-        data_dir.to_owned(),
-        passphrase.as_deref().map(String::as_str),
-    )
+/// Open the profile, asking for its passphrase when it is encrypted and no
+/// passphrase file is named. `None` when the user gives up.
+fn boot(data_dir: &Path) -> Result<Option<Arc<UnifiedCore>>> {
+    let from_file = crate::core::passphrase::env_passphrase_file()
+        .map(|path| crate::core::passphrase::read_passphrase_file(Path::new(&path)));
+    let mut passphrase = from_file.transpose()?;
+    let asks = passphrase.is_none();
+    loop {
+        let error = match UnifiedCore::boot_desktop_with_passphrase(
+            data_dir.to_owned(),
+            passphrase.as_deref().map(String::as_str),
+        ) {
+            Ok(core) => return Ok(Some(core)),
+            Err(error) => error,
+        };
+        // Locked, a wrong passphrase, or one that cannot be one.
+        let code = Problem::from_error(&error).code();
+        if !asks || !matches!(code, "PF1040" | "PF1041" | "PF1045") {
+            return Err(error);
+        }
+        passphrase = match ask((code != "PF1040").then(|| Problem::from_error(&error)))? {
+            Some(typed) => Some(typed),
+            None => return Ok(None),
+        };
+    }
+}
+
+/// The system's own password box: there is no window of ours yet.
+#[cfg(windows)]
+fn ask(wrong: Option<Problem>) -> Result<Option<Zeroizing<String>>> {
+    use windows_sys::Win32::Security::Credentials::{
+        CredUIPromptForCredentialsW, CREDUI_FLAGS_ALWAYS_SHOW_UI, CREDUI_FLAGS_DO_NOT_PERSIST,
+        CREDUI_FLAGS_GENERIC_CREDENTIALS, CREDUI_FLAGS_KEEP_USERNAME, CREDUI_INFOW,
+    };
+    const CANCELLED: u32 = windows_sys::Win32::Foundation::ERROR_CANCELLED;
+    let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let mut message = crate::i18n::encryption::unlock_subtitle().to_owned();
+    if let Some(problem) = wrong {
+        message = format!("{problem} · {}\n{message}", problem.code());
+    }
+    let (message, title) = (
+        wide(&message),
+        wide(crate::i18n::encryption::unlock_title()),
+    );
+    let info = CREDUI_INFOW {
+        cbSize: std::mem::size_of::<CREDUI_INFOW>() as u32,
+        hwndParent: std::ptr::null_mut(),
+        pszMessageText: message.as_ptr(),
+        pszCaptionText: title.as_ptr(),
+        hbmBanner: std::ptr::null_mut(),
+    };
+    let target = wide("ProxyFilterGUI");
+    // The box wants a user name too; ours is fixed.
+    let mut user = [0u16; 64];
+    user[..target.len()].copy_from_slice(&target);
+    let mut typed = Zeroizing::new(vec![0u16; 512]);
+    // SAFETY: every string is null-terminated and outlives the call, and each
+    // buffer is passed with its own length.
+    let outcome = unsafe {
+        CredUIPromptForCredentialsW(
+            &info,
+            target.as_ptr(),
+            std::ptr::null(),
+            0,
+            user.as_mut_ptr(),
+            user.len() as u32,
+            typed.as_mut_ptr(),
+            typed.len() as u32,
+            std::ptr::null_mut(),
+            CREDUI_FLAGS_GENERIC_CREDENTIALS
+                | CREDUI_FLAGS_ALWAYS_SHOW_UI
+                | CREDUI_FLAGS_DO_NOT_PERSIST
+                | CREDUI_FLAGS_KEEP_USERNAME,
+        )
+    };
+    match outcome {
+        0 => {
+            let end = typed.iter().position(|&c| c == 0).unwrap_or(typed.len());
+            Ok(Some(Zeroizing::new(String::from_utf16_lossy(
+                &typed[..end],
+            ))))
+        }
+        CANCELLED => Ok(None),
+        code => Err(anyhow!("CredUIPromptForCredentialsW: {code}"))
+            .context(Problem::new(crate::i18n::encryption::err_locked, "PF1040")),
+    }
+}
+
+/// Elsewhere only a terminal can ask; nothing ships this window there.
+#[cfg(not(windows))]
+fn ask(_: Option<Problem>) -> Result<Option<Zeroizing<String>>> {
+    crate::core::passphrase::resolve_cli_passphrase(false).map(Some)
 }
 
 /// Closing the window ends the program, unless it is still carrying traffic

@@ -14,7 +14,7 @@ imports=$("$objdump" -p "$exe" | awk '/DLL Name:/ { dll = tolower($NF); next }
 
 # Only these system DLLs; api-ms-*, bcryptprimitives, combase, dcomp, shcore and
 # icuuc are all newer than Windows 7.
-allowed='advapi32|bcrypt|crypt32|fwpuclnt|iphlpapi|kernel32|msvcrt|ntdll|ole32|oleaut32|psapi|shell32|user32|wininet|wlanapi|ws2_32'
+allowed='advapi32|bcrypt|credui|crypt32|fwpuclnt|gdi32|iphlpapi|kernel32|msvcrt|ntdll|ole32|oleaut32|psapi|shell32|user32|userenv|wininet|wlanapi|ws2_32'
 bad_dll=$(printf '%s\n' "$imports" | awk '{print $1}' | sort -u | grep -Ev "^($allowed)\.dll$" || true)
 # Newer functions that live in DLLs Windows 7 does have.
 newer='WaitOnAddress|WakeByAddressAll|WakeByAddressSingle|GetSystemTimePreciseAsFileTime|ProcessPrng|GetDpiForWindow|GetDpiForSystem|GetSystemMetricsForDpi|SetThreadDescription|GetCurrentThreadStackLimits|GetPointerType|CopyFile2|CreateFile2|GetOverlappedResultEx|SetProcessMitigationPolicy|CreateFileMappingFromApp'
