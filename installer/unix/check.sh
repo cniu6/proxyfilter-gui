@@ -7,12 +7,12 @@ source "$here/version.sh"
 proxyfilter_versions "$root/Cargo.toml"
 version=$PF_DISPLAY_VERSION
 numeric=$PF_NUMERIC_VERSION
-for script in "$here/version.sh" "$here/identifiers.sh" "$here/linux/icons.sh" "$here/../build-unix.sh" "$here/fetch-appimage-tools.sh" "$here/macos/icon.sh" "$root/macos/NetworkExtension/build.sh" "$here/smoke-test.sh" "$root/scripts/check-unix-desktop.sh" "$root/scripts/check-macos-ne.sh"; do
+for script in "$here/version.sh" "$here/identifiers.sh" "$here/linux/icons.sh" "$here/../build-unix.sh" "$here/fetch-appimage-tools.sh" "$here/../build-win7.sh" "$here/../check-win7-imports.sh" "$here/macos/icon.sh" "$root/macos/NetworkExtension/build.sh" "$here/smoke-test.sh" "$root/scripts/check-unix-desktop.sh" "$root/scripts/check-macos-ne.sh"; do
     bash -n "$script"
 done
 # BSD chmod stops reading options at the mode, so `chmod 0755 -- f` treats
 # `--` as a file on macOS. The packaging scripts must not use that form.
-if grep -nE 'chmod [0-7]{3,4} --' "$here/../build-unix.sh" "$here/fetch-appimage-tools.sh"; then
+if grep -nE 'chmod [0-7]{3,4} --' "$here/../build-unix.sh" "$here/fetch-appimage-tools.sh" "$here/../build-win7.sh" "$here/../check-win7-imports.sh"; then
     echo 'chmod MODE -- FILE fails on macOS; drop the --' >&2
     exit 1
 fi

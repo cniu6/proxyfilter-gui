@@ -187,3 +187,52 @@ fn windows_build_reads_both_versions_from_the_workspace_manifest() {
     assert!(nsis.contains("!error \"Pass VERSION from the workspace manifest\""));
     assert!(nsis.contains("VIProductVersion \"${NUMERIC_VERSION}.0\""));
 }
+
+#[test]
+fn windows_installer_checks_itself_the_system_and_speaks_every_language() {
+    let nsis = include_str!("../../../installer/ProxyFilterGUI.nsi");
+    // A damaged download must stop, even when /NCRC is passed.
+    assert!(nsis.contains("CRCCheck force"));
+    // The window needs Windows 10 1703; older systems are told why.
+    assert!(nsis.contains("!define MIN_BUILD 15063"));
+    assert!(nsis.contains("${IfNot} ${AtLeastBuild} ${MIN_BUILD}"));
+    assert!(nsis.contains("${IfNot} ${RunningX64}"));
+    assert!(nsis.contains("!insertmacro MUI_LANGDLL_DISPLAY"));
+    assert!(nsis.contains("!insertmacro MUI_UNGETLANGUAGE"));
+    let languages = nsis.matches("!insertmacro MUI_LANGUAGE ").count();
+    assert_eq!(languages, 14);
+    let mut strings = std::collections::BTreeMap::<&str, usize>::new();
+    for line in nsis.lines() {
+        if let Some(rest) = line.strip_prefix("LangString ") {
+            *strings
+                .entry(rest.split_whitespace().next().unwrap())
+                .or_default() += 1;
+        }
+    }
+    for (name, count) in strings {
+        assert_eq!(count, languages, "{name} is not translated everywhere");
+    }
+}
+
+#[test]
+fn windows7_packages_are_built_checked_and_released_as_command_line_only() {
+    let build = include_str!("../../../installer/build-win7.sh");
+    assert!(build.contains("--no-default-features"));
+    assert!(build.contains("x86_64-win7-windows-gnu"));
+    assert!(build.contains("i686-win7-windows-gnu"));
+    assert!(build.contains("check-win7-imports.sh"));
+    let check = include_str!("../../../installer/check-win7-imports.sh");
+    for newer in [
+        "ProcessPrng",
+        "WaitOnAddress",
+        "GetSystemTimePreciseAsFileTime",
+    ] {
+        assert!(check.contains(newer), "missing {newer}");
+    }
+    let workflow = include_str!("../../../.github/workflows/ci.yml");
+    for arch in ["x64", "x86"] {
+        let asset = format!("ProxyFilterGUI-$v-windows7-{arch}-cli-portable.zip");
+        assert!(workflow.contains(&asset), "release list misses {asset}");
+    }
+    assert!(workflow.contains("needs: [release, release-windows7, release-unix]"));
+}
