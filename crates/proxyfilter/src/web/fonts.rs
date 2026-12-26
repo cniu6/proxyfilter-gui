@@ -5,10 +5,9 @@ use std::path::PathBuf;
 
 pub(super) fn installed() -> Vec<PathBuf> {
     let candidates: Vec<PathBuf> = if cfg!(windows) {
-        let fonts = PathBuf::from(
-            std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()),
-        )
-        .join("Fonts");
+        let fonts =
+            PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
+                .join("Fonts");
         [
             "SegUIVar.ttf",
             "segoeui.ttf",
@@ -19,9 +18,12 @@ pub(super) fn installed() -> Vec<PathBuf> {
         .map(|name| fonts.join(name))
         .into()
     } else if cfg!(target_os = "macos") {
-        ["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/SFNSMono.ttf"]
-            .map(PathBuf::from)
-            .into()
+        [
+            "/System/Library/Fonts/SFNS.ttf",
+            "/System/Library/Fonts/SFNSMono.ttf",
+        ]
+        .map(PathBuf::from)
+        .into()
     } else {
         [
             "noto/NotoSans-Regular.ttf",
@@ -35,5 +37,8 @@ pub(super) fn installed() -> Vec<PathBuf> {
         .map(|name| PathBuf::from("/usr/share/fonts/truetype").join(name))
         .into()
     };
-    candidates.into_iter().filter(|file| file.is_file()).collect()
+    candidates
+        .into_iter()
+        .filter(|file| file.is_file())
+        .collect()
 }

@@ -37,10 +37,8 @@ pub fn start(fonts: Vec<js_sys::Uint8Array>) -> Result<(), wasm_bindgen::JsValue
     let failed = |error: anyhow::Error| wasm_bindgen::JsValue::from_str(&error.to_string());
     let core = core::UnifiedCore::connect().map_err(failed)?;
     i18n::activate(core.preferences().language);
-    let fonts: Vec<std::borrow::Cow<'static, [u8]>> = fonts
-        .into_iter()
-        .map(|file| file.to_vec().into())
-        .collect();
+    let fonts: Vec<std::borrow::Cow<'static, [u8]>> =
+        fonts.into_iter().map(|file| file.to_vec().into()).collect();
 
     let platform = gpui_kit::web::WebPlatform::new_with_backend_and_font_fallback(
         false,
