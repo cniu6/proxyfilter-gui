@@ -313,7 +313,7 @@ fn run(
             value(())
         }),
         "push_memory_log" => (|| {
-            core.telemetry.mem_logs().push(
+            core.telemetry.mem_logs().push_once(
                 proxyfilter_core::MemLogLevel::Error,
                 proxyfilter_core::MemLogCategory::Error,
                 &arg::<String>(params, 0)?,
@@ -406,7 +406,7 @@ fn run(
                 Ok((Check::Available(release), _)) => release.asset.clone(),
                 _ => None,
             };
-            value(found.map_err(Fault::code))
+            value(found.map_err(Fault::wire))
         }),
 
         // Questions about this computer.
@@ -829,7 +829,7 @@ fn update(
                             update.ready = Some(download);
                             Ok(route)
                         }
-                        Err(fault) => Err(fault.code()),
+                        Err(fault) => Err(fault.wire()),
                     });
                 }
             }
@@ -850,7 +850,7 @@ fn update(
             let download = page.update.lock().ready.take();
             let download = download.context("nothing to install")?;
             let installed = core.wait(core.install_release(download))?;
-            value(installed.map_err(Fault::code))
+            value(installed.map_err(Fault::wire))
         }),
         _ => return None,
     })

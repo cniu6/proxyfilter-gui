@@ -4,7 +4,7 @@
 #[cfg(any(feature = "desktop", test))]
 pub(crate) use super::shared::DEFAULT_CHECK_TARGET;
 pub(crate) use super::shared::{parse_host_port, Reached, Resolved};
-use super::UnifiedCore;
+use super::{notices, UnifiedCore};
 use crate::{i18n::runtime as tr, problem::Problem};
 use anyhow::Result;
 use proxyfilter_engine::LoopGuard;
@@ -42,7 +42,12 @@ impl UnifiedCore {
         host: String,
     ) -> Result<JoinHandle<Result<Resolved, Problem>>> {
         let _gate = self.probe_gate()?;
-        Ok(self.runtime().spawn(async move { resolve(&host).await }))
+        let log = Arc::clone(self.telemetry.mem_logs());
+        Ok(self.runtime().spawn(async move {
+            resolve(&host)
+                .await
+                .inspect_err(|problem| notices::check_failed(&log, *problem))
+        }))
     }
 
     /// Open and close one TCP connection from this machine, not through a proxy.
@@ -53,9 +58,12 @@ impl UnifiedCore {
     ) -> Result<JoinHandle<Result<Reached, Problem>>> {
         let _gate = self.probe_gate()?;
         let guard = Arc::clone(&self.loop_guard);
-        Ok(self
-            .runtime()
-            .spawn(async move { reach(&host, port, &guard).await }))
+        let log = Arc::clone(self.telemetry.mem_logs());
+        Ok(self.runtime().spawn(async move {
+            reach(&host, port, &guard)
+                .await
+                .inspect_err(|problem| notices::check_failed(&log, *problem))
+        }))
     }
 }
 

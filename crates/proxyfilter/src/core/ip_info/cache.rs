@@ -3,6 +3,13 @@
 use super::*;
 
 impl IpCache {
+    pub(crate) fn new(log: Arc<MemoryLogRing>) -> Self {
+        Self {
+            log,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn next_generation(&self) -> u64 {
         self.generation
             .fetch_add(1, Ordering::Relaxed)
@@ -102,7 +109,10 @@ impl IpCache {
         }
         inner.manual = match result {
             Ok(attribution) => ManualState::Found(Lookup { ip, attribution }),
-            Err(error) => ManualState::Failed(error),
+            Err(error) => {
+                notices::check_failed(&self.log, error);
+                ManualState::Failed(error)
+            }
         };
     }
 
@@ -117,6 +127,9 @@ impl IpCache {
             return;
         }
         inner.own_running = None;
+        for problem in [v4.as_ref().err(), v6.as_ref().err()].into_iter().flatten() {
+            notices::check_failed(&self.log, *problem);
+        }
         inner.own = OwnIps {
             v4: v4.as_ref().ok().copied(),
             v6: v6.as_ref().ok().copied(),
@@ -143,7 +156,10 @@ impl IpCache {
         slot.running = None;
         let exit = match result {
             Ok(ips) => CachedExit::Ok(ips),
-            Err(err) => CachedExit::Failed(err),
+            Err(err) => {
+                notices::check_failed(&self.log, err);
+                CachedExit::Failed(err)
+            }
         };
         slot.cached = Some(Cached {
             exit,

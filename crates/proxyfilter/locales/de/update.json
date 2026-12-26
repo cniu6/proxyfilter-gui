@@ -31,6 +31,7 @@
   "invalid_proxy": "direct, auto, gültige HTTPS-Mirror-URLs (ohne Zugangsdaten oder lokale/private Hosts) oder einen HTTP/HTTPS-Forward-Proxy eingeben.",
   "network": "GitHub ist zum Prüfen oder Herunterladen nicht erreichbar. Netzwerk prüfen oder einen HTTP/HTTPS-Proxy eingeben und erneut versuchen.",
   "limit": "GitHub begrenzt Anfragen vorübergehend. Später erneut versuchen.",
+  "limit_until": "GitHub begrenzt Anfragen vorübergehend. Ab {time} erneut versuchen.",
   "metadata": "Die Release-Informationen konnten nicht geprüft werden. Später erneut versuchen oder die Release-Seite besuchen.",
   "integrity": "Die Datei ist unvollständig, stammt aus unerwarteter Quelle oder ihr SHA-256 fehlt oder ist ungültig. Update gestoppt. Siehe Release-Seite.",
   "storage": "Die Datei konnte nicht sicher geschrieben werden. Freien Speicherplatz und Schreibzugriff auf den App-Ordner prüfen.",

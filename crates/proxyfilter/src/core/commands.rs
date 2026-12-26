@@ -123,7 +123,7 @@ impl UnifiedCore {
         Ok(async move {
             task.await.map_err(|_| {
                 if let Some(writer) = journal.upgrade() {
-                    writer.record(notices::TASK_STOPPED.code());
+                    writer.report(notices::TASK_STOPPED);
                 }
                 anyhow!(notices::TASK_STOPPED)
             })?

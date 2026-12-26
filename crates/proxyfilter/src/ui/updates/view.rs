@@ -21,17 +21,7 @@ use gpui_kit::*;
 use std::{sync::atomic::Ordering, time::Duration};
 
 fn fault_text(fault: Fault) -> String {
-    let text = match fault {
-        Fault::Proxy => tr::invalid_proxy(),
-        Fault::Network => tr::network(),
-        Fault::RateLimit => tr::limit(),
-        Fault::Metadata => tr::metadata(),
-        Fault::InvalidAsset => tr::integrity(),
-        Fault::Storage => tr::storage(),
-        Fault::Elevated => tr::elevated(),
-        Fault::Install => tr::launch(),
-    };
-    format!("{text} · {}", fault.code())
+    format!("{} · {}", fault.message(), fault.code())
 }
 
 /// Chrome-like multi-color rim around an update surface.

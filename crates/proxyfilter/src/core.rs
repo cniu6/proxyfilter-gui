@@ -249,13 +249,17 @@ impl UnifiedCore {
         let persistence = Arc::new(PersistenceStore::new(&data_dir));
         let settings = LocalSettings::load(&persistence);
         let prefs = settings.value();
-        let journal = Arc::new(Journal::open(&data_dir, prefs.retention_days));
+        let telemetry = Arc::new(TelemetryStore::new());
+        let journal = Arc::new(
+            Journal::open(&data_dir, prefs.retention_days)
+                .mirror_into(Arc::clone(telemetry.mem_logs())),
+        );
         if opts.process {
             crate::i18n::activate(prefs.language);
             notices::install(&journal);
         }
         if let Some(warning) = settings.warning() {
-            journal.record(warning.code());
+            journal.notice(warning);
         }
         // We hold the directory lock, so nothing of ours runs for this data
         // directory: undo what a killed, logged-out or powered-off run left.
@@ -280,7 +284,7 @@ impl UnifiedCore {
                 Err(err) => tracing::warn!(%err, "system proxy of the last run not restored"),
             }
             for notice in &cleared {
-                journal.record(notice.code());
+                journal.notice(*notice);
             }
         }
         // Keep the directory lock until startup errors have reached the writer.
@@ -319,7 +323,7 @@ impl UnifiedCore {
                 .into_iter()
                 .collect();
             for warning in &restored {
-                journal.record(warning.code());
+                journal.notice(*warning);
             }
             let recovery: Vec<_> = cleared.iter().copied().chain(restored).collect();
             let engine = registry
@@ -338,7 +342,6 @@ impl UnifiedCore {
             notices::record(&journal, error);
             journal.close();
         })?;
-        let telemetry = Arc::new(TelemetryStore::new());
         telemetry.set_process_rss_kb(current_process_rss_kb());
         // A saved list of independent listeners can operate without starting a
         // privileged capture engine. Old headless profiles retain their behavior.
@@ -362,7 +365,7 @@ impl UnifiedCore {
             strict: Default::default(),
             system_port: RwLock::new(None),
             #[cfg(feature = "console")]
-            ip_info: Arc::default(),
+            ip_info: Arc::new(ip_info::IpCache::new(Arc::clone(telemetry.mem_logs()))),
             persistence,
             session: Arc::new(Mutex::new(Some(Session {
                 _lock: lock,

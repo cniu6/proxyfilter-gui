@@ -22,11 +22,15 @@ pub(crate) type Checked = Result<(Check, UpdateRoute), Fault>;
 
 type Downloaded = Result<(Download, UpdateRoute), Fault>;
 
-pub(crate) fn fault(code: &str) -> Fault {
+pub(crate) fn fault(wire: &str) -> Fault {
+    let (code, until) = match wire.split_once('@') {
+        Some((code, until)) => (code, until.parse().ok()),
+        None => (wire, None),
+    };
     [
         Fault::Proxy,
         Fault::Network,
-        Fault::RateLimit,
+        Fault::RateLimit(until),
         Fault::Metadata,
         Fault::InvalidAsset,
         Fault::Storage,

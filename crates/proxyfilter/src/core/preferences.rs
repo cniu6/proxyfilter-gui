@@ -54,7 +54,7 @@ impl UnifiedCore {
                 .set_retention(prefs.retention_days)
                 .err()
                 .map(|_| {
-                    self.journal().record(notices::PREFS_CLEANUP.code());
+                    self.journal().report(notices::PREFS_CLEANUP);
                     notices::PREFS_CLEANUP
                 });
             *self.settings.warning.write() = warning;
