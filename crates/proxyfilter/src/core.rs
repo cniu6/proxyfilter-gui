@@ -21,6 +21,8 @@ pub(crate) mod passphrase;
 mod policy;
 pub(crate) mod ports;
 mod preferences;
+mod private_file;
+pub(crate) use private_file::write_private;
 mod probes;
 mod profiles;
 mod remote;
@@ -435,8 +437,9 @@ fn start_sampler(
 /// another instance holds the directory, or it cannot be written.
 fn lock_directory(dir: &Path) -> Result<File> {
     fs::create_dir_all(dir).context(notices::DATA_ACCESS)?;
+    let path = dir.join(".proxyfilter.lock");
     let mut options = File::options();
-    options.create(true).truncate(false).read(true).write(true);
+    options.read(true).write(true);
     // The boot service takes this lock as root in a user's folder; a link there
     // must not choose where the file gets created.
     #[cfg(unix)]
@@ -444,9 +447,17 @@ fn lock_directory(dir: &Path) -> Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW);
     }
-    let file = options
-        .open(dir.join(".proxyfilter.lock"))
-        .context(notices::DATA_ACCESS)?;
+    let file = match options.clone().create_new(true).open(&path) {
+        Ok(file) => {
+            proxyfilter_core::config::give_to_folder_owner(&file, dir);
+            file
+        }
+        Err(_) => options
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .context(notices::DATA_ACCESS)?,
+    };
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(error @ TryLockError::WouldBlock) => Err(error).context(notices::DATA_LOCK),

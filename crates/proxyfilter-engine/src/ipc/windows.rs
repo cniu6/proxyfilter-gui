@@ -21,11 +21,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     LocalFree, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
-    GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+    HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
-    SDDL_REVISION_1, SE_KERNEL_OBJECT,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+    GetNamedSecurityInfoW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
     GetTokenInformation, TokenElevation, TokenUser, OWNER_SECURITY_INFORMATION,
@@ -406,8 +406,57 @@ fn cached_sddl() -> io::Result<&'static [u16]> {
     Ok(SDDL.get_or_init(|| built).as_slice())
 }
 
-fn create_instance(name: &[u16], first: bool) -> io::Result<File> {
-    let sddl = cached_sddl()?;
+/// The user a server with more rights also serves.
+pub(super) type Owner = String;
+
+/// The account that owns the data folder, when it is a person's: a local,
+/// domain or cloud account, never a built-in group.
+pub(super) fn folder_owner(data_dir: &std::path::Path) -> Option<Owner> {
+    let name = wide(data_dir.as_os_str());
+    let mut owner_sid: *mut core::ffi::c_void = null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: `name` is NUL terminated; `owner_sid` points into `descriptor`,
+    // which is freed once the SID has been copied out.
+    unsafe {
+        let status = GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner_sid,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut descriptor,
+        );
+        if status != 0 {
+            return None;
+        }
+        let owner = sid_to_string(owner_sid);
+        LocalFree(descriptor.cast());
+        owner.ok().filter(|sid| is_person(sid))
+    }
+}
+
+fn is_person(sid: &str) -> bool {
+    sid.starts_with("S-1-5-21-") || sid.starts_with("S-1-12-1-")
+}
+
+/// Let the folder's owner connect as a client, without the right to create
+/// pipe instances of their own.
+fn with_owner(sddl: &str, owner: &str) -> String {
+    format!("{sddl}(A;;0x{CLIENT_PIPE_RIGHTS:08X};;;{owner})")
+}
+
+/// The DACL of this server's pipe, NUL terminated.
+fn pipe_sddl(owner: Option<&str>) -> io::Result<Vec<u16>> {
+    let Some(owner) = owner else {
+        return Ok(cached_sddl()?.to_vec());
+    };
+    let sddl = build_sddl_for(&current_user_sid()?, current_process_is_elevated());
+    Ok(wide(std::ffi::OsStr::new(&with_owner(&sddl, owner))))
+}
+
+fn create_instance(name: &[u16], first: bool, sddl: &[u16]) -> io::Result<File> {
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: `sddl` is NUL terminated; `descriptor` is freed below.
     let converted = unsafe {
@@ -471,9 +520,11 @@ pub(super) fn spawn_server(
     stop: Arc<AtomicBool>,
     handler: Handler,
     limits: Limits,
+    owner: Option<Owner>,
 ) -> io::Result<JoinHandle<()>> {
     let name = wide(endpoint.name());
-    let first = create_instance(&name, true)?;
+    let sddl = pipe_sddl(owner.as_deref())?;
+    let first = create_instance(&name, true, &sddl)?;
     std::thread::Builder::new()
         .name("proxyfilter-ipc".into())
         .spawn(move || {
@@ -607,7 +658,9 @@ fn open_pipe(endpoint: &Endpoint, timeout: Duration) -> Result<File, ClientError
         let handle = unsafe {
             CreateFileW(
                 name.as_ptr(),
-                GENERIC_READ | GENERIC_WRITE,
+                // Not GENERIC_WRITE: on a pipe that also asks to create
+                // instances, which clients are not granted.
+                CLIENT_PIPE_RIGHTS,
                 0,
                 null(),
                 OPEN_EXISTING,
@@ -693,10 +746,33 @@ mod tests {
     }
 
     #[test]
+    fn a_client_without_the_right_to_create_instances_can_connect() {
+        let t = test_endpoint();
+        let user = current_user_sid().unwrap();
+        let sddl = format!("D:P(A;;0x{CLIENT_PIPE_RIGHTS:08X};;;{user})");
+        let name = wide(t.endpoint.name());
+        let _pipe = create_instance(&name, true, &wide(std::ffi::OsStr::new(&sddl))).unwrap();
+        assert!(open_pipe(&t.endpoint, WAIT).is_ok());
+    }
+
+    #[test]
+    fn only_a_person_who_owns_the_data_folder_is_added() {
+        assert!(is_person("S-1-5-21-1-2-3-1001"));
+        assert!(is_person("S-1-12-1-1-2-3-4"));
+        for group in ["S-1-5-18", "S-1-5-32-544", "S-1-5-32-545", "S-1-1-0"] {
+            assert!(!is_person(group), "{group}");
+        }
+        assert_eq!(
+            with_owner("D:P(A;;GA;;;SY)", "S-1-5-21-1-2-3-1001"),
+            "D:P(A;;GA;;;SY)(A;;0x0012019B;;;S-1-5-21-1-2-3-1001)"
+        );
+    }
+
+    #[test]
     fn the_live_pipe_carries_exactly_the_intended_acl() {
         let t = test_endpoint();
         let name = wide(t.endpoint.name());
-        let pipe = create_instance(&name, true).unwrap();
+        let pipe = create_instance(&name, true, &pipe_sddl(None).unwrap()).unwrap();
         let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
         // SAFETY: valid kernel handle; the descriptor is freed below.
         let status = unsafe {

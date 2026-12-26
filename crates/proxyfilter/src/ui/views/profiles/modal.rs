@@ -1218,7 +1218,7 @@ pub(in crate::ui) fn save_editor_to_file(
             Ok(Some(path)) => {
                 cx.background_executor()
                     .spawn(async move {
-                        std::fs::write(&path, content.as_bytes())?;
+                        crate::core::write_private(&path, content.as_bytes())?;
                         Ok::<_, anyhow::Error>(Some(path.display().to_string()))
                     })
                     .await

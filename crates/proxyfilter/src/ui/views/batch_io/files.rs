@@ -29,7 +29,7 @@ pub(in crate::ui) fn save(
             Ok(Some(path)) => {
                 cx.background_executor()
                     .spawn(async move {
-                        std::fs::write(&path, text.as_bytes())?;
+                        crate::core::write_private(&path, text.as_bytes())?;
                         Ok::<_, anyhow::Error>(Some(path.display().to_string()))
                     })
                     .await

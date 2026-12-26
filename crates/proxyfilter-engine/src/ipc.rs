@@ -110,6 +110,19 @@ impl Endpoint {
         }
     }
 
+    /// Where a boot service on Linux or macOS listens. Root cannot safely bind
+    /// inside the user's data folder, so it uses a runtime folder only root can
+    /// change. `None` on Windows, where every instance has the same pipe name.
+    pub fn for_service(data_dir: &Path) -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        let root = Some("/run/proxyfiltergui");
+        #[cfg(target_os = "macos")]
+        let root = Some("/var/run/proxyfiltergui");
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let root: Option<&str> = None;
+        root.map(|root| Self::raw(format!("{root}/{}.sock", proto::endpoint_tag(data_dir))))
+    }
+
     pub fn name(&self) -> &std::ffi::OsStr {
         &self.name
     }
@@ -143,7 +156,30 @@ impl IpcServer {
     /// Binds synchronously, so a squatted or unsafe endpoint is reported here.
     pub fn start_with(endpoint: Endpoint, handler: Handler, limits: Limits) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
-        let thread = imp::spawn_server(&endpoint, Arc::clone(&stop), handler, limits)?;
+        let thread = imp::spawn_server(&endpoint, Arc::clone(&stop), handler, limits, None)?;
+        Ok(Self {
+            endpoint,
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    /// A server with more rights than the desktop user, such as the boot
+    /// service, that also serves the user who owns `data_dir`.
+    pub fn start_for_owner(
+        endpoint: Endpoint,
+        handler: Handler,
+        data_dir: &Path,
+    ) -> io::Result<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let owner = imp::folder_owner(data_dir);
+        let thread = imp::spawn_server(
+            &endpoint,
+            Arc::clone(&stop),
+            handler,
+            Limits::default(),
+            owner,
+        )?;
         Ok(Self {
             endpoint,
             stop,

@@ -110,6 +110,11 @@ pub(super) fn checked_file(path: &Path, append: bool, create: bool) -> io::Resul
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let file = options.open(path)?;
+    if create {
+        if let Some(folder) = path.parent() {
+            proxyfilter_core::config::give_to_folder_owner(&file, folder);
+        }
+    }
     let meta = file.metadata()?;
     if !meta.is_file() || !plain(&meta) || !single_link(&file, &check()?)? {
         return Err(ErrorKind::InvalidData.into());

@@ -316,6 +316,11 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
             core.shutdown()?;
         }
         Err(error) => {
+            // A boot service that started first may hold files this user
+            // cannot open; attach to it rather than report them.
+            if let Ok(report) = ipc::status(&boot_data_dir, ipc::QUERY_TIMEOUT) {
+                return desktop_remote(boot_data_dir, report);
+            }
             let detail = error
                 .chain()
                 .find_map(|e| e.downcast_ref::<proxyfilter_core::issue::ConfigDiagnostic>())

@@ -152,6 +152,17 @@ fn peer_ok(stream: &UnixStream) -> bool {
     peer_uid(stream).is_ok_and(|uid| proto::peer_uid_allowed(uid, own_uid()))
 }
 
+/// The user a server with more rights also serves.
+pub(super) type Owner = u32;
+
+pub(super) fn folder_owner(data_dir: &Path) -> Option<Owner> {
+    fs::metadata(data_dir).ok().map(|meta| meta.uid())
+}
+
+fn client_allowed(peer: u32, own: u32, owner: Option<Owner>) -> bool {
+    proto::peer_uid_allowed(peer, own) || owner == Some(peer)
+}
+
 /// The directory holding the socket must be ours and closed to other writers,
 /// or somebody else could swap the socket for their own.
 fn check_parent(dir: &Path) -> io::Result<()> {
@@ -250,15 +261,28 @@ pub(super) fn spawn_server(
     stop: Arc<AtomicBool>,
     handler: Handler,
     limits: Limits,
+    owner: Option<Owner>,
 ) -> io::Result<JoinHandle<()>> {
-    let listener = bind(Path::new(endpoint.name()))?;
+    let path = Path::new(endpoint.name());
+    if owner.is_some() {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    let listener = bind(path)?;
+    // The owner has to be able to connect; the credential check on every
+    // connection is what keeps everybody else out.
+    if owner.is_some() {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o666))?;
+    }
     std::thread::Builder::new()
         .name("proxyfilter-ipc".into())
         .spawn(move || {
             let workers = Arc::new(AtomicUsize::new(0));
             while !stop.load(Ordering::Acquire) {
                 match listener.accept() {
-                    Ok((stream, _)) => accept(stream, &handler, limits, &workers),
+                    Ok((stream, _)) => accept(stream, &handler, limits, &workers, owner),
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(25));
                     }
@@ -269,8 +293,14 @@ pub(super) fn spawn_server(
         })
 }
 
-fn accept(stream: UnixStream, handler: &Handler, limits: Limits, workers: &Arc<AtomicUsize>) {
-    if !peer_ok(&stream) {
+fn accept(
+    stream: UnixStream,
+    handler: &Handler,
+    limits: Limits,
+    workers: &Arc<AtomicUsize>,
+    owner: Option<Owner>,
+) {
+    if !peer_uid(&stream).is_ok_and(|uid| client_allowed(uid, own_uid(), owner)) {
         return;
     }
     let Ok(mut conn) = Conn::new(stream) else {
@@ -389,6 +419,14 @@ mod tests {
         let t = test_endpoint();
         drop(IpcServer::start(t.endpoint.clone(), handler()).unwrap());
         assert!(fs::symlink_metadata(t.endpoint.name()).is_err());
+    }
+
+    #[test]
+    fn a_shared_server_admits_root_and_the_folder_owner_only() {
+        assert!(client_allowed(0, 0, Some(1000)));
+        assert!(client_allowed(1000, 0, Some(1000)));
+        assert!(!client_allowed(1001, 0, Some(1000)));
+        assert!(!client_allowed(1000, 0, None));
     }
 
     #[test]
