@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Command-line portable ZIP for Windows 7 SP1 / 8.1, 64-bit and 32-bit.
+# Portable ZIP for Windows 7 SP1 / 8.1, 64-bit and 32-bit.
 #
-# The window needs Windows 10 1703 or later (see installer/ProxyFilterGUI.nsi), so
-# these packages hold the windowless core only. Rust's *-win7-windows-gnu targets
+# The window needs Windows 10 1803 or later (see installer/ProxyFilterGUI.nsi), so
+# these packages show the same interface in a Chrome or Edge window instead. Rust's *-win7-windows-gnu targets
 # are tier 3 and ship no standard library, so a pinned nightly builds std from
 # source. MinGW links against msvcrt.dll, which old systems already have.
 #
-# Needs: the pinned nightly with rust-src, mingw-w64, zip. Drivers come from
+# Needs: the pinned nightly with rust-src, mingw-w64, zip, and the interface built
+# by scripts/build-web.sh, its folder named in PF_WEB_BUNDLE. Drivers come from
 # installer/fetch_drivers.ps1 -OutDir <dir> -Arch amd64|x86, passed as --drivers.
 # Nothing is signed, uploaded or published here.
 set -euo pipefail
@@ -37,6 +38,12 @@ if [ "$skip_drivers" -eq 0 ] && [ -z "$drivers" ]; then
     echo "pass --drivers <dir> (from fetch_drivers.ps1) or --skip-drivers" >&2
     exit 2
 fi
+if [ -z "${PF_WEB_BUNDLE:-}" ]; then
+    echo "run scripts/build-web.sh and set PF_WEB_BUNDLE to the folder it names" >&2
+    exit 2
+fi
+PF_WEB_BUNDLE=$(cd "$PF_WEB_BUNDLE" && pwd)
+export PF_WEB_BUNDLE
 proxyfilter_versions "$root/Cargo.toml"
 
 env_triple=${triple//-/_}
@@ -45,7 +52,7 @@ target=${CARGO_TARGET_DIR:-$root/target}
     cd "$root"
     export "CC_$env_triple=$cross-gcc" "AR_$env_triple=$cross-ar"
     cargo "+$toolchain" build --locked --release -p proxyfilter --no-default-features \
-        --bin proxyfilter -Z build-std=std,panic_abort --target "$triple"
+        --features web-shell --bin proxyfilter -Z build-std=std,panic_abort --target "$triple"
 )
 exe=$target/$triple/release/proxyfilter.exe
 
@@ -53,7 +60,7 @@ exe=$target/$triple/release/proxyfilter.exe
 # check the finished file rather than trusting the target name.
 "$here/check-win7-imports.sh" "$cross-objdump" "$exe"
 
-name=ProxyFilterGUI-$PF_DISPLAY_VERSION-windows7-$arch-cli-portable
+name=ProxyFilterGUI-$PF_DISPLAY_VERSION-windows7-$arch-web-portable
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 dir=$stage/$name

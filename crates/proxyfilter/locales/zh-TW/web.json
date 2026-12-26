@@ -31,5 +31,7 @@
   "invalid_settings": "網頁主控台的設定無效。",
   "token_summary": "開啟後在這裡複製登入連結或權杖。",
   "unreachable": "程式沒有回應，請確認它仍在執行。",
-  "local_only": "只有執行本程式的電腦上的瀏覽器可以進行這項操作。"
+  "local_only": "只有執行本程式的電腦上的瀏覽器可以進行這項操作。",
+  "old_browser": "這個瀏覽器太舊，無法顯示介面。請安裝 Google Chrome 109 或更新版本（Windows 7 最高支援 109），然後重新開啟 ProxyFilterGUI。",
+  "no_font": "執行 ProxyFilterGUI 的電腦上沒有本頁面能用的介面字型。"
 }

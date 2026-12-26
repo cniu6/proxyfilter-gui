@@ -110,11 +110,38 @@ jobs:
         env:
           PF_MAX_GLIBC: ${{ matrix.glibc }}
 
+  # The web console's page: the window's interface compiled for a browser,
+  # built once and carried into every package.
+  web-bundle:
+    name: Build the web interface
+    needs: [portable, dataplane, desktop, unix-desktop]
+    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the browser target and wasm-bindgen
+        run: |
+          rustup target add wasm32-unknown-unknown --toolchain stable
+          cargo +stable install --locked wasm-bindgen-cli --version 0.2.130
+      - name: Build the page
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: bash scripts/build-web.sh "$PWD/dist/web"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Built into the programs, not a download of its own.
+          name: web-bundle
+          path: dist/web/*.gz
+          if-no-files-found: error
+
   # Nothing below signs, notarizes or publishes. Each job leaves its files as
   # a workflow artifact; the checksums job lists them all in SHA256SUMS.txt.
   release:
     name: Package Windows ${{ matrix.arch }}
-    needs: [portable, dataplane, desktop, unix-desktop]
+    needs: [portable, dataplane, desktop, unix-desktop, web-bundle]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -129,6 +156,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-bundle
+          path: web-bundle
       - uses: ./.github/actions/setup-rust-cached
         with:
           cache-key: release-win
@@ -136,6 +167,8 @@ jobs:
           save-cache: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
       - name: Package Windows ${{ matrix.arch }} portable copy
         shell: pwsh
+        env:
+          PF_WEB_BUNDLE: ${{ github.workspace }}/web-bundle
         run: |
           $env:RUSTUP_TOOLCHAIN = 'stable'
           ./installer/build.ps1 -Arch ${{ matrix.arch }} -PortableOnly
@@ -150,11 +183,11 @@ jobs:
             LICENSE
           if-no-files-found: error
 
-  # Windows 7 SP1 / 8.1: the windowless core only, 64- and 32-bit. Tier-3 Rust
+  # Windows 7 SP1 / 8.1: the interface in a browser window, 64- and 32-bit. Tier-3 Rust
   # targets need a pinned nightly that builds std; MinGW links to msvcrt.dll.
   release-windows7:
-    name: Package Windows 7 ${{ matrix.arch }} command line
-    needs: [portable, dataplane, desktop, unix-desktop]
+    name: Package Windows 7 ${{ matrix.arch }}
+    needs: [portable, dataplane, desktop, unix-desktop, web-bundle]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -168,10 +201,15 @@ jobs:
             drivers: x86
     env:
       PROXYFILTER_WIN7_TOOLCHAIN: nightly-2026-12-26
+      PF_WEB_BUNDLE: ${{ github.workspace }}/web-bundle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-bundle
+          path: web-bundle
       - name: Install MinGW and the pinned nightly
         run: |
           sudo apt-get update
@@ -186,9 +224,9 @@ jobs:
         with:
           # Input for the Windows installer, not a download of its own: the
           # name keeps it out of the release files (proxyfilter-*).
-          name: windows7-cli-${{ matrix.arch }}
+          name: windows7-web-${{ matrix.arch }}
           path: |
-            dist/ProxyFilterGUI-*-windows7-${{ matrix.arch }}-cli-portable.zip
+            dist/ProxyFilterGUI-*-windows7-${{ matrix.arch }}-web-portable.zip
             LICENSE
           if-no-files-found: error
 
@@ -210,7 +248,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: payloads
-          pattern: windows7-cli-*
+          pattern: windows7-web-*
           merge-multiple: true
       - name: Build the installer
         run: |
@@ -227,7 +265,7 @@ jobs:
 
   release-unix:
     name: Package ${{ matrix.target }}
-    needs: [portable, dataplane, desktop, unix-desktop]
+    needs: [portable, dataplane, desktop, unix-desktop, web-bundle]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -247,6 +285,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-bundle
+          path: web-bundle
       - name: Install Linux build and packaging tools
         if: runner.os == 'Linux'
         run: |
@@ -273,6 +315,7 @@ jobs:
           RUSTUP_TOOLCHAIN: stable
           CARGO_PROFILE_RELEASE_LTO: thin
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+          PF_WEB_BUNDLE: ${{ github.workspace }}/web-bundle
         run: |
           cargo build --locked --release -p proxyfilter --bin proxyfilter
           mkdir -p bin/${{ matrix.target }}

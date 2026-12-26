@@ -206,6 +206,15 @@ fn run(
             core.telemetry.mem_logs().clear();
             value(())
         }
+        // The page's own "exit" button.
+        "quit" => require_local(local).and_then(|()| {
+            #[cfg(feature = "desktop")]
+            if crate::tray::request_exit() {
+                return value(());
+            }
+            core.request_exit();
+            value(())
+        }),
         "push_memory_log" => (|| {
             core.telemetry.mem_logs().push(
                 proxyfilter_core::MemLogLevel::Error,
@@ -381,6 +390,8 @@ fn run(
 
         _ => {
             return wifi(core, page, method, params)
+                .or_else(|| autostart(core, method, params, local))
+                .or_else(|| service(core, method, params, local))
                 .or_else(|| system(core, method, params, local))
                 .or_else(|| scripts(core, method, params, local))
                 .or_else(|| web_card(core, method, params))
@@ -486,16 +497,65 @@ fn wifi(
     })
 }
 
+/// Start at sign-in, for the builds that have something to start: the window,
+/// or the browser window that stands in for it.
+#[cfg(any(feature = "desktop", feature = "web-shell"))]
+fn autostart(
+    core: &UnifiedCore,
+    method: &str,
+    params: &Value,
+    local: bool,
+) -> Option<Result<Value>> {
+    use crate::system;
+    Some(match method {
+        "autostart_enabled" => value(system::autostart_enabled()),
+        "set_autostart" => require_local(local).and_then(|()| {
+            system::set_autostart(arg(params, 0)?, &core.data_dir)?;
+            value(())
+        }),
+        _ => return None,
+    })
+}
+
+#[cfg(not(any(feature = "desktop", feature = "web-shell")))]
+fn autostart(_: &UnifiedCore, _: &str, _: &Value, _: bool) -> Option<Result<Value>> {
+    None
+}
+
+/// The background service that runs before sign-in.
+fn service(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Option<Result<Value>> {
+    use crate::service;
+    Some(match method {
+        "service_status" => value(format!("{:?}", service::query_status())),
+        "service_enabled" => value(service::is_boot_service_enabled()),
+        "service_pending_changes" => value(service::pending_changes(&core.data_dir)),
+        "service_manual_command" => value(service::manual_install_command(&core.data_dir)),
+        "service_action" => require_local(local).and_then(|()| {
+            let outcome = match arg::<String>(params, 0)?.as_str() {
+                "install" => service::install(&core.data_dir),
+                "install_and_start" => service::install_and_start(&core.data_dir),
+                "start" => service::start(),
+                "stop" => service::stop(),
+                "uninstall" => service::uninstall(),
+                _ => return Err(anyhow!("action")),
+            };
+            value(match outcome {
+                Ok(()) => "ok".to_owned(),
+                Err(service::ServiceError::Io(error)) => error.to_string(),
+                Err(error) => format!("{error:?}"),
+            })
+        }),
+        _ => return None,
+    })
+}
+
 /// The parts that need the window's own system code; the command line build
 /// answers none of them, and the page then shows the defaults.
 #[cfg(feature = "desktop")]
 fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Option<Result<Value>> {
-    use crate::{service, system};
+    use crate::system;
     let result = |result: std::io::Result<()>| result.map_err(anyhow::Error::from).and_then(value);
     Some(match method {
-        "autostart_enabled" => value(system::autostart_enabled()),
-        "set_autostart" => require_local(local)
-            .and_then(|()| result(system::set_autostart(arg(params, 0)?, &core.data_dir))),
         // Only the program's own folder; the page cannot name another.
         "open_folder" => require_local(local).and_then(|()| {
             let folder: PathBuf = arg(params, 0)?;
@@ -522,25 +582,6 @@ fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opti
                 "truncated": found.truncated,
                 "unreadable": found.unreadable,
             }))
-        }),
-        "service_status" => value(format!("{:?}", service::query_status())),
-        "service_enabled" => value(service::is_boot_service_enabled()),
-        "service_pending_changes" => value(service::pending_changes(&core.data_dir)),
-        "service_manual_command" => value(service::manual_install_command(&core.data_dir)),
-        "service_action" => require_local(local).and_then(|()| {
-            let outcome = match arg::<String>(params, 0)?.as_str() {
-                "install" => service::install(&core.data_dir),
-                "install_and_start" => service::install_and_start(&core.data_dir),
-                "start" => service::start(),
-                "stop" => service::stop(),
-                "uninstall" => service::uninstall(),
-                _ => return Err(anyhow!("action")),
-            };
-            value(match outcome {
-                Ok(()) => "ok".to_owned(),
-                Err(service::ServiceError::Io(error)) => error.to_string(),
-                Err(error) => format!("{error:?}"),
-            })
         }),
         _ => return None,
     })

@@ -30,6 +30,7 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/app" if has_app() => (HTML, include_bytes!("assets/app.html")),
         "/app.js" => (SCRIPT, include_bytes!("assets/app.js")),
         "/" | "/index.html" => (HTML, include_bytes!("assets/index.html")),
+        "/old.js" => (SCRIPT, include_bytes!("assets/old.js")),
         "/login.js" => (SCRIPT, include_bytes!("assets/login.js")),
         "/style.css" => (STYLE, include_bytes!("assets/style.css")),
         _ => return None,
@@ -46,5 +47,7 @@ pub(super) fn sign_in_text() -> Value {
         "wait": tr::login_wait(),
         "signedIn": tr::login_done(),
         "signOut": tr::login_out(),
+        "oldBrowser": tr::old_browser(),
+        "noFont": tr::no_font(),
     })
 }

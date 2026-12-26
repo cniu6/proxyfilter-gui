@@ -104,10 +104,8 @@ fn show_picker(answered: Answer) -> Result<(), JsValue> {
     let timer = window.clone();
     let focused = Closure::once_into_js(move || {
         let gave_up = Closure::once_into_js(move || answer(&answered, None));
-        let _ = timer.set_timeout_with_callback_and_timeout_and_arguments_0(
-            gave_up.unchecked_ref(),
-            1000,
-        );
+        let _ = timer
+            .set_timeout_with_callback_and_timeout_and_arguments_0(gave_up.unchecked_ref(), 1000);
     });
     let options = web_sys::AddEventListenerOptions::new();
     options.set_once(true);

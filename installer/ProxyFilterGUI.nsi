@@ -5,7 +5,8 @@
 ; four payloads; installer\build.ps1 makes a one-architecture installer for local use.
 ; Payload defines, each a directory whose whole content is installed:
 ;   GUI_X64, GUI_ARM64  the graphical app (Windows 10 1803 or later)
-;   CLI_X64, CLI_X86    the command line version (Windows 7, 8, 8.1, older Windows 10)
+;   CLI_X64, CLI_X86    the version whose window is a Chrome or Edge window
+;                       (Windows 7, 8, 8.1, older Windows 10)
 ;
 ; The installer asks for no administrator rights: everything goes under the
 ; current user (%LOCALAPPDATA%\Programs, HKCU, the user's Start Menu). Starting
@@ -295,20 +296,20 @@ LangString OLD_WINDOWS ${LANG_PORTUGUESEBR} "O ProxyFilterGUI exige o Windows 7 
 LangString OLD_WINDOWS ${LANG_HEBREW} "ProxyFilterGUI דורש את Windows 7 ומעלה."
 LangString OLD_WINDOWS ${LANG_UKRAINIAN} "Для ProxyFilterGUI потрібна Windows 7 або новіша."
 LangString OLD_WINDOWS ${LANG_ARABIC} "يتطلب ProxyFilterGUI نظام Windows 7 أو أحدث."
-LangString CLI_ONLY ${LANG_ENGLISH} "The ProxyFilterGUI window needs Windows 10 version 1803 or later. On this computer the command-line version will be installed: same proxy core, no window."
-LangString CLI_ONLY ${LANG_SIMPCHINESE} "ProxyFilterGUI 的图形界面需要 Windows 10 1803 或更高版本。这台电脑将安装命令行版：代理功能在，但没有窗口。"
-LangString CLI_ONLY ${LANG_TRADCHINESE} "ProxyFilterGUI 的圖形介面需要 Windows 10 1803 或更新版本。這台電腦將安裝命令列版：代理功能在，但沒有視窗。"
-LangString CLI_ONLY ${LANG_JAPANESE} "ProxyFilterGUI の画面には Windows 10 バージョン 1803 以降が必要です。このコンピューターにはコマンドライン版をインストールします。プロキシ機能はありますが、画面はありません。"
-LangString CLI_ONLY ${LANG_SPANISH} "La ventana de ProxyFilterGUI necesita Windows 10 versión 1803 o posterior. En este equipo se instalará la versión de línea de comandos: el mismo núcleo proxy, sin ventana."
-LangString CLI_ONLY ${LANG_GERMAN} "Das Fenster von ProxyFilterGUI benötigt Windows 10 Version 1803 oder neuer. Auf diesem Computer wird die Befehlszeilenversion installiert: gleicher Proxy-Kern, ohne Fenster."
-LangString CLI_ONLY ${LANG_KOREAN} "ProxyFilterGUI 창에는 Windows 10 버전 1803 이상이 필요합니다. 이 컴퓨터에는 명령줄 버전을 설치합니다. 프록시 기능은 같지만 창은 없습니다."
-LangString CLI_ONLY ${LANG_FRENCH} "La fenêtre de ProxyFilterGUI nécessite Windows 10 version 1803 ou ultérieure. Sur cet ordinateur, la version en ligne de commande sera installée : même moteur proxy, sans fenêtre."
-LangString CLI_ONLY ${LANG_RUSSIAN} "Окну ProxyFilterGUI нужна Windows 10 версии 1803 или новее. На этот компьютер будет установлена версия командной строки: то же прокси-ядро, без окна."
-LangString CLI_ONLY ${LANG_TURKISH} "ProxyFilterGUI penceresi için Windows 10 sürüm 1803 veya üzeri gerekir. Bu bilgisayara komut satırı sürümü kurulacak: aynı proxy çekirdeği, penceresiz."
-LangString CLI_ONLY ${LANG_PORTUGUESEBR} "A janela do ProxyFilterGUI exige o Windows 10 versão 1803 ou posterior. Neste computador será instalada a versão de linha de comando: o mesmo núcleo de proxy, sem janela."
-LangString CLI_ONLY ${LANG_HEBREW} "החלון של ProxyFilterGUI דורש את Windows 10 בגרסה 1803 ומעלה. במחשב זה תותקן גרסת שורת הפקודה: אותה ליבת פרוקסי, ללא חלון."
-LangString CLI_ONLY ${LANG_UKRAINIAN} "Вікну ProxyFilterGUI потрібна Windows 10 версії 1803 або новішої. На цей комп’ютер буде встановлено версію командного рядка: те саме проксі-ядро, без вікна."
-LangString CLI_ONLY ${LANG_ARABIC} "تتطلب نافذة ProxyFilterGUI نظام Windows 10 الإصدار 1803 أو أحدث. سيُثبَّت على هذا الكمبيوتر إصدار سطر الأوامر: نواة الوكيل نفسها، من دون نافذة."
+LangString CLI_ONLY ${LANG_ENGLISH} "The ProxyFilterGUI window needs Windows 10 version 1803 or later. On this computer the same interface opens in Google Chrome or Microsoft Edge (on Windows 7 and 8, install version 109)."
+LangString CLI_ONLY ${LANG_SIMPCHINESE} "ProxyFilterGUI 的原生窗口需要 Windows 10 1803 或更高版本。这台电脑上，同样的界面会在 Google Chrome 或 Microsoft Edge 里打开（Windows 7/8 请装 109 版）。"
+LangString CLI_ONLY ${LANG_TRADCHINESE} "ProxyFilterGUI 的原生視窗需要 Windows 10 1803 或更新版本。這台電腦上，同樣的介面會在 Google Chrome 或 Microsoft Edge 中開啟（Windows 7/8 請安裝 109 版）。"
+LangString CLI_ONLY ${LANG_JAPANESE} "ProxyFilterGUI のウィンドウには Windows 10 バージョン 1803 以降が必要です。このコンピューターでは、同じ画面が Google Chrome または Microsoft Edge で開きます（Windows 7/8 はバージョン 109 をインストールしてください）。"
+LangString CLI_ONLY ${LANG_SPANISH} "La ventana de ProxyFilterGUI necesita Windows 10 versión 1803 o posterior. En este equipo la misma interfaz se abre en Google Chrome o Microsoft Edge (en Windows 7 y 8, instale la versión 109)."
+LangString CLI_ONLY ${LANG_GERMAN} "Das Fenster von ProxyFilterGUI benötigt Windows 10 Version 1803 oder neuer. Auf diesem Computer öffnet sich dieselbe Oberfläche in Google Chrome oder Microsoft Edge (unter Windows 7 und 8 Version 109 installieren)."
+LangString CLI_ONLY ${LANG_KOREAN} "ProxyFilterGUI 창에는 Windows 10 버전 1803 이상이 필요합니다. 이 컴퓨터에서는 같은 화면이 Google Chrome 또는 Microsoft Edge에서 열립니다(Windows 7/8에는 109 버전을 설치하세요)."
+LangString CLI_ONLY ${LANG_FRENCH} "La fenêtre de ProxyFilterGUI nécessite Windows 10 version 1803 ou ultérieure. Sur cet ordinateur, la même interface s’ouvre dans Google Chrome ou Microsoft Edge (sous Windows 7 et 8, installez la version 109)."
+LangString CLI_ONLY ${LANG_RUSSIAN} "Окну ProxyFilterGUI нужна Windows 10 версии 1803 или новее. На этом компьютере тот же интерфейс открывается в Google Chrome или Microsoft Edge (в Windows 7 и 8 установите версию 109)."
+LangString CLI_ONLY ${LANG_TURKISH} "ProxyFilterGUI penceresi için Windows 10 sürüm 1803 veya üzeri gerekir. Bu bilgisayarda aynı arayüz Google Chrome ya da Microsoft Edge içinde açılır (Windows 7 ve 8’de 109 sürümünü kurun)."
+LangString CLI_ONLY ${LANG_PORTUGUESEBR} "A janela do ProxyFilterGUI exige o Windows 10 versão 1803 ou posterior. Neste computador a mesma interface abre no Google Chrome ou no Microsoft Edge (no Windows 7 e 8, instale a versão 109)."
+LangString CLI_ONLY ${LANG_HEBREW} "החלון של ProxyFilterGUI דורש את Windows 10 בגרסה 1803 ומעלה. במחשב זה אותו ממשק נפתח ב-Google Chrome או ב-Microsoft Edge (ב-Windows 7 ו-8 התקינו את גרסה 109)."
+LangString CLI_ONLY ${LANG_UKRAINIAN} "Вікну ProxyFilterGUI потрібна Windows 10 версії 1803 або новішої. На цьому комп’ютері той самий інтерфейс відкривається в Google Chrome або Microsoft Edge (у Windows 7 і 8 установіть версію 109)."
+LangString CLI_ONLY ${LANG_ARABIC} "تتطلب نافذة ProxyFilterGUI نظام Windows 10 الإصدار 1803 أو أحدث. على هذا الكمبيوتر تُفتح الواجهة نفسها في Google Chrome أو Microsoft Edge (على Windows 7 و8 ثبّت الإصدار 109)."
 LangString NOT_INCLUDED ${LANG_ENGLISH} "This installer has no build for this computer. Download the full Windows installer from the release page."
 LangString NOT_INCLUDED ${LANG_SIMPCHINESE} "这个安装包不含适合本机的程序。请到发布页下载完整的 Windows 安装包。"
 LangString NOT_INCLUDED ${LANG_TRADCHINESE} "這個安裝包不含適合本機的程式。請到發布頁下載完整的 Windows 安裝程式。"
@@ -385,7 +386,6 @@ Function .onInit
   ${If} $IsCli == 1
     MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(CLI_ONLY)" /SD IDOK IDOK +2
     Quit
-    Call HideWindowSections
   ${EndIf}
   ; A confirmed update starts the wizard and then shuts down gracefully. Never kill the listener.
   ${GetParameters} $0
@@ -466,13 +466,7 @@ Section "$(SEC_CORE)" SecCore
 SectionEnd
 
 Section "$(SEC_START)" SecStart
-  ${If} $IsCli == 1
-    ; A command prompt in the program folder that starts with the help text.
-    SetOutPath "$INSTDIR"
-    CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$SYSDIR\cmd.exe" '/k ${APP_EXE} --help' "$INSTDIR\Uninstall.exe" 0
-  ${Else}
-    CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
-  ${EndIf}
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 SectionEnd
 
 Section /o "$(SEC_DESKTOP)" SecDesktop
@@ -483,21 +477,8 @@ Section /o "$(SEC_AUTORUN)" SecAutorun
   WriteRegStr HKCU "${RUN_KEY}" "${APP_NAME}" '"$INSTDIR\${APP_EXE}" --minimized'
 SectionEnd
 
-; A shortcut or autostart that opens a window makes no sense without one.
-Function HideWindowSections
-  SectionSetFlags ${SecDesktop} 0
-  SectionSetText ${SecDesktop} ""
-  SectionSetFlags ${SecAutorun} 0
-  SectionSetText ${SecAutorun} ""
-FunctionEnd
-
 Function LaunchApp
-  ${If} $IsCli == 1
-    SetOutPath "$INSTDIR"
-    Exec '"$SYSDIR\cmd.exe" /k ${APP_EXE} --help'
-  ${Else}
-    Exec '"$INSTDIR\${APP_EXE}"'
-  ${EndIf}
+  Exec '"$INSTDIR\${APP_EXE}"'
 FunctionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN

@@ -29,8 +29,17 @@ pub(crate) fn known_os() -> bool {
     ["windows", "linux", "macos"].into_iter().any(os_is)
 }
 
-pub(crate) use crate::files::{open as open_file, pick as pick_file, save as save_file};
 pub(crate) use crate::files::save as write_private;
+pub(crate) use crate::files::{open as open_file, pick as pick_file, save as save_file};
+
+/// End the program that serves the page, then close the page.
+pub(crate) fn quit_program() {
+    if crate::remote::call::<()>("quit", serde_json::Value::Null).is_ok() {
+        if let Some(window) = web_sys::window() {
+            let _ = window.close();
+        }
+    }
+}
 
 fn name_of(path: &std::path::Path) -> std::io::Result<&str> {
     path.file_name()

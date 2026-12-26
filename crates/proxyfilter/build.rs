@@ -22,10 +22,10 @@ fn web_bundle() {
                 "proxyfilter_web_bg.wasm.gz",
             ),
         ] {
-            let file = dir
-                .join(file)
-                .canonicalize()
-                .unwrap_or_else(|error| panic!("web bundle {file}: {error}"));
+            // Absolute, as the list is included from another folder; not
+            // canonical, which Windows spells in a form rustc may not read.
+            let file = std::path::absolute(dir.join(file)).expect("web bundle path");
+            assert!(file.is_file(), "web bundle: {} is missing", file.display());
             println!("cargo:rerun-if-changed={}", file.display());
             list.push_str(&format!(
                 "({path:?}, {content_type:?}, include_bytes!({file:?})),\n"

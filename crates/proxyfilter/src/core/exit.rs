@@ -22,6 +22,13 @@ impl UnifiedCore {
         }
     }
 
+    /// Wait until something asks the program to close. A failed listener does
+    /// not end it: the window is there to put it right.
+    #[cfg(feature = "web-shell")]
+    pub(crate) fn wait_for_quit(&self) {
+        self.runtime().block_on(self.exit.notified());
+    }
+
     /// Wait on the same runtime as the sampler. Do not hold application locks while waiting.
     pub fn wait_for_exit(&self, run_for: Option<Duration>) -> Result<()> {
         self.runtime()

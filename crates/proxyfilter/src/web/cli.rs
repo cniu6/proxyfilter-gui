@@ -105,6 +105,21 @@ fn link(settings: &WebSettings) -> Result<String> {
     Ok(format!("http://127.0.0.1:{port}/#token={}", settings.token))
 }
 
+/// The link that signs a browser on this computer in, turning the console on
+/// if it was off; the flag says whether it was.
+#[cfg(feature = "web-shell")]
+pub(crate) fn sign_in_link(data_dir: &Path) -> Result<(String, bool)> {
+    let saved = load(data_dir)?;
+    let turned_on = !saved.enabled;
+    let had_token = !saved.token.is_empty();
+    let mut settings = with_token(saved)?;
+    settings.enabled = true;
+    if turned_on || !had_token {
+        settings::save(data_dir, &settings).context(Problem::new(tr::save_failed, "PF1110"))?;
+    }
+    Ok((link(&settings)?, turned_on))
+}
+
 pub(crate) fn execute(data_dir: &Path, action: WebAction) -> Result<Value> {
     Ok(match action {
         WebAction::Status => describe(&load(data_dir)?)?,

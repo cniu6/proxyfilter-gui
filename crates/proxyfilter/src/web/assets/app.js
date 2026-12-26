@@ -10,6 +10,12 @@ if (!session.signedIn) {
     const answer = await fetch('/api/font/' + index);
     return new Uint8Array(await answer.arrayBuffer());
   }));
-  await init();
-  start(fonts);
+  if (fonts.length === 0) {
+    // The window cannot draw a letter without one.
+    document.body.style.color = '#fff';
+    document.body.textContent = session.text.noFont;
+  } else {
+    await init();
+    start(fonts);
+  }
 }

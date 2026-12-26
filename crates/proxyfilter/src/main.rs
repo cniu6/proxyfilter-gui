@@ -1,7 +1,11 @@
 // Without the window, what only the window reads goes unused.
 #![cfg_attr(all(feature = "console", not(feature = "desktop")), allow(dead_code))]
 #![cfg_attr(
-    all(windows, feature = "desktop", not(debug_assertions)),
+    all(
+        windows,
+        any(feature = "desktop", feature = "web-shell"),
+        not(debug_assertions)
+    ),
     windows_subsystem = "windows"
 )]
 
@@ -14,7 +18,9 @@ mod ipc;
 mod journal;
 mod problem;
 mod service;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "web-shell")]
+mod shell;
+#[cfg(any(feature = "desktop", feature = "web-shell"))]
 mod system;
 #[cfg(feature = "desktop")]
 mod tray;
@@ -37,7 +43,11 @@ pub(crate) fn wide(text: &str) -> Vec<u16> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    #[cfg(all(windows, feature = "desktop", not(debug_assertions)))]
+    #[cfg(all(
+        windows,
+        any(feature = "desktop", feature = "web-shell"),
+        not(debug_assertions)
+    ))]
     if cli::is_console_invocation(&args) {
         // GUI releases normally have no console. Piped and detached invocations can
         // legitimately lack one, so this is not a prerequisite to running CLI commands.
@@ -202,6 +212,10 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
             let _ = (waited_boot, locked);
             return Ok(());
         }
+    }
+    #[cfg(all(feature = "web-shell", not(feature = "desktop")))]
+    if !options.headless {
+        return shell::run(options.data_dir, options.minimized);
     }
     #[cfg(feature = "desktop")]
     if !options.headless && crate::tray::wake_existing(&options.data_dir) {

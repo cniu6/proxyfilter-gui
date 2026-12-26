@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The one Windows installer: it carries the graphical app for x64 and ARM64 and
-# the command line version for Windows 7/8/8.1 (x64 and x86), and installs the
+# the browser-window version for Windows 7/8/8.1 (x64 and x86), and installs the
 # one that runs on the computer at hand.
 #
 # Input: a folder holding the four portable ZIPs of one version, from
@@ -39,7 +39,7 @@ unpack() {
 unpack "ProxyFilterGUI-$version-windows-x64-portable.zip" gui-x64 .
 unpack "ProxyFilterGUI-$version-windows-arm64-portable.zip" gui-arm64 .
 for arch in x64 x86; do
-    name=ProxyFilterGUI-$version-windows7-$arch-cli-portable
+    name=ProxyFilterGUI-$version-windows7-$arch-web-portable
     unpack "$name.zip" "cli-$arch" "$name"
 done
 
@@ -49,7 +49,7 @@ setup=$out/ProxyFilterGUI-$version-windows-setup.exe
 makensis -V2 -INPUTCHARSET UTF8 \
     "-DVERSION=$version" "-DNUMERIC_VERSION=$PF_NUMERIC_VERSION" \
     "-DGUI_X64=$stage/gui-x64" "-DGUI_ARM64=$stage/gui-arm64" \
-    "-DCLI_X64=$stage/cli-x64/ProxyFilterGUI-$version-windows7-x64-cli-portable" \
-    "-DCLI_X86=$stage/cli-x86/ProxyFilterGUI-$version-windows7-x86-cli-portable" \
+    "-DCLI_X64=$stage/cli-x64/ProxyFilterGUI-$version-windows7-x64-web-portable" \
+    "-DCLI_X86=$stage/cli-x86/ProxyFilterGUI-$version-windows7-x86-web-portable" \
     "-DOUT_FILE=$setup" "$here/ProxyFilterGUI.nsi"
 sha256sum "$setup"

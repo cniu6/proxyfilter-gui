@@ -10,6 +10,9 @@ default = ["desktop"]
 # Everything the program can do, without the window: what the web console needs
 # on a machine where the window cannot run.
 console = ["dep:reqwest", "dep:semver", "dep:sha2", "dep:tempfile", "tokio/fs", "dep:tokio-rustls", "dep:webpki-roots", "dep:toml"]
+# For computers the window cannot run on: starting the program opens the same
+# interface in a browser window of its own.
+web-shell = ["console"]
 desktop = [
     "console",
     "dep:gpui-kit", "dep:image", "dep:ksni", "dep:raw-window-handle", "dep:x11rb", "dep:zbus", "dep:wayland-client", "dep:wayland-protocols",

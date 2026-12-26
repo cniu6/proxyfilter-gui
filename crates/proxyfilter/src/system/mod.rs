@@ -1,13 +1,15 @@
 //! Small OS integrations the desktop shell needs: starting at sign-in
 //! (Windows `Run` key, Linux XDG autostart, macOS LaunchAgent), checking
 //! privilege, showing/hiding the window and giving idle memory back.
+// The browser-window build keeps only starting at sign-in from here.
+#![cfg_attr(not(feature = "desktop"), allow(dead_code, unused_imports))]
 use std::io;
 use std::path::Path;
 
 mod diagnostics;
 pub(crate) use diagnostics::{format_diagnostics, DiagnosticReport};
 pub(crate) mod entries;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "desktop", target_os = "linux"))]
 pub(crate) mod portal;
 #[cfg(feature = "desktop")]
 pub(crate) mod programs;

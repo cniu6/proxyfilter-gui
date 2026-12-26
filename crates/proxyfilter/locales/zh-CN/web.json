@@ -31,5 +31,7 @@
   "invalid_settings": "网页控制台的设置无效。",
   "token_summary": "开启后在这里复制登录链接或口令。",
   "unreachable": "程序没有响应，请确认它仍在运行。",
-  "local_only": "只有运行本程序的电脑上的浏览器可以做这个操作。"
+  "local_only": "只有运行本程序的电脑上的浏览器可以做这个操作。",
+  "old_browser": "这个浏览器太旧，显示不了界面。请安装 Google Chrome 109 或更新版本（Windows 7 最高支持 109），然后重新打开 ProxyFilterGUI。",
+  "no_font": "运行 ProxyFilterGUI 的电脑上没有本页面能用的界面字体。"
 }

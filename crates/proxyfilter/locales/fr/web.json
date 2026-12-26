@@ -31,5 +31,7 @@
   "invalid_settings": "Les réglages de la console web ne sont pas valides.",
   "token_summary": "Une fois activée, copiez ici le lien de connexion ou le jeton.",
   "unreachable": "Le programme ne répond pas. Vérifiez qu’il est toujours lancé.",
-  "local_only": "Seul un navigateur sur l’ordinateur qui exécute le programme peut faire cela."
+  "local_only": "Seul un navigateur sur l’ordinateur qui exécute le programme peut faire cela.",
+  "old_browser": "Ce navigateur est trop ancien pour afficher la fenêtre. Installez Google Chrome 109 ou une version ultérieure (la 109 est la dernière pour Windows 7), puis rouvrez ProxyFilterGUI.",
+  "no_font": "L’ordinateur qui exécute ProxyFilterGUI n’a aucune police d’interface utilisable par cette page."
 }

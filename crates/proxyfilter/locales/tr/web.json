@@ -31,5 +31,7 @@
   "invalid_settings": "Web konsolu ayarları geçerli değil.",
   "token_summary": "Açtıktan sonra oturum bağlantısını veya anahtarı buradan kopyalayın.",
   "unreachable": "Program yanıt vermiyor. Hâlâ çalıştığını kontrol edin.",
-  "local_only": "Bunu yalnızca programın çalıştığı bilgisayardaki tarayıcı yapabilir."
+  "local_only": "Bunu yalnızca programın çalıştığı bilgisayardaki tarayıcı yapabilir.",
+  "old_browser": "Bu tarayıcı pencereyi gösteremeyecek kadar eski. Google Chrome 109 veya daha yenisini kurun (Windows 7 için son sürüm 109) ve ProxyFilterGUI’yi yeniden açın.",
+  "no_font": "ProxyFilterGUI’nin çalıştığı bilgisayarda bu sayfanın kullanabileceği bir arayüz yazı tipi yok."
 }

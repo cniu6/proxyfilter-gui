@@ -36,4 +36,6 @@ crate::i18n::catalog! {
     login_wait;
     login_done;
     login_out;
+    old_browser;
+    no_font;
 }

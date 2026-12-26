@@ -27,6 +27,19 @@ pub(crate) use types::WebError;
 #[cfg(any(feature = "console", test))]
 pub(crate) use types::WebStatus;
 
+/// Set where the console is the program's only window, so it stays on.
+static KEEP_ON: AtomicBool = AtomicBool::new(false);
+
+#[cfg(feature = "web-shell")]
+pub(crate) fn keep_on() {
+    KEEP_ON.store(true, Ordering::Release);
+}
+
+fn kept(mut settings: WebSettings) -> WebSettings {
+    settings.enabled |= KEEP_ON.load(Ordering::Acquire);
+    settings
+}
+
 /// How often the saved file is read again, for changes made by `proxyfilter web`.
 const FILE_CHECK: Duration = Duration::from_secs(3);
 /// File checks between two looks at the chosen network cards' addresses.
@@ -123,6 +136,7 @@ impl WebControl {
         mut settings: WebSettings,
         api: Arc<dyn Api>,
     ) -> Result<WebStatus, WebError> {
+        settings = kept(settings);
         let plan = settings::plan(&settings, &adapters(&settings)).map_err(WebError::Invalid)?;
         if settings.enabled && settings.token.is_empty() {
             settings.token =
@@ -138,7 +152,7 @@ impl WebControl {
     /// Open the console as last saved. A file that cannot be read leaves it off.
     pub(crate) fn restore(&self, data_dir: &Path, api: Arc<dyn Api>) -> Result<(), WebError> {
         let settings =
-            settings::load(data_dir).map_err(|error| WebError::Save(error.to_string()))?;
+            kept(settings::load(data_dir).map_err(|error| WebError::Save(error.to_string()))?);
         let plan = settings::plan(&settings, &adapters(&settings)).map_err(WebError::Invalid)?;
         let mut state = self.state.lock();
         state.settings = settings;
@@ -150,7 +164,7 @@ impl WebControl {
         let Ok(saved) = settings::load(data_dir) else {
             return;
         };
-        if saved != self.settings() && self.restore(data_dir, api()).is_err() {
+        if kept(saved) != self.settings() && self.restore(data_dir, api()).is_err() {
             tracing::warn!("web console settings could not be applied");
         }
     }

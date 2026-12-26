@@ -329,6 +329,10 @@ impl ProxyFilterApp {
         self.exiting = true;
         self.save_ui_prefs();
         self.tray = None;
+        // In a browser, closing the page's window would leave the program
+        // running.
+        #[cfg(target_arch = "wasm32")]
+        crate::core::quit_program();
         window.remove_window();
         cx.quit();
     }
