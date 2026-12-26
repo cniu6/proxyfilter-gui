@@ -141,3 +141,62 @@ async fn forced_doh_never_asks_plain_dns_even_when_it_fails() {
     let waited = tokio::time::timeout(Duration::from_millis(200), plain.recv_from(&mut buf)).await;
     assert!(waited.is_err(), "a plain query was sent");
 }
+
+#[tokio::test]
+async fn doh_bootstrap_randomizes_txid_and_falls_back_to_aaaa_when_no_a_record_exists() {
+    let Ok(v6_doh) = TcpListener::bind("[::1]:0").await else {
+        return; // IPv6 loopback disabled on host
+    };
+    let doh_port = v6_doh.local_addr().unwrap().port();
+    drop(v6_doh);
+
+    let bootstrap_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let bootstrap_addr = bootstrap_sock.local_addr().unwrap();
+    let seen_non_zero_id = Arc::new(AtomicUsize::new(0));
+    let seen_aaaa = Arc::new(AtomicUsize::new(0));
+    let id_counter = Arc::clone(&seen_non_zero_id);
+    let aaaa_counter = Arc::clone(&seen_aaaa);
+
+    tokio::spawn(async move {
+        let mut buf = [0u8; 512];
+        while let Ok((n, peer)) = bootstrap_sock.recv_from(&mut buf).await {
+            let Ok(q) = wire::parse_query(&buf[..n]) else {
+                continue;
+            };
+            if q.id != 0 {
+                id_counter.fetch_add(1, Ordering::SeqCst);
+            }
+            let ips: &[IpAddr] = if q.qtype == wire::TYPE_AAAA {
+                aaaa_counter.fetch_add(1, Ordering::SeqCst);
+                &[IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)]
+            } else {
+                &[] // NODATA for TYPE_A
+            };
+            let resp = wire::build_response(&q, wire::RCODE_OK, ips, 60);
+            let _ = bootstrap_sock.send_to(&resp, peer).await;
+        }
+    });
+
+    let DnsUpstream::Https(url) =
+        parse_dns_upstream(&format!("https://v6only.example:{doh_port}/dns-query")).unwrap()
+    else {
+        unreachable!()
+    };
+    let addrs = super::addresses(&url, OutboundGuard::None, &[bootstrap_addr])
+        .await
+        .expect("DoH bootstrap must query AAAA when A returns NODATA");
+    assert_eq!(addrs, vec![IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)]);
+    assert!(
+        seen_aaaa.load(Ordering::SeqCst) >= 1,
+        "bootstrap never queried TYPE_AAAA"
+    );
+    // Out of multiple queries (A + AAAA), randomized 16-bit IDs should not all be hardcoded 0.
+    // Retry once if by 1-in-2^32 chance both random 16-bit IDs rolled 0.
+    if seen_non_zero_id.load(Ordering::SeqCst) == 0 {
+        let _ = super::addresses(&url, OutboundGuard::None, &[bootstrap_addr]).await;
+    }
+    assert!(
+        seen_non_zero_id.load(Ordering::SeqCst) >= 1,
+        "DoH bootstrap used hardcoded transaction ID 0"
+    );
+}

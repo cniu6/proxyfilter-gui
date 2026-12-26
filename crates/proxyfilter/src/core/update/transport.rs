@@ -117,11 +117,16 @@ pub(super) fn allowed_mirror_redirect(url: &Url, mirror_host: &str) -> bool {
     {
         return false;
     }
-    let Some(host) = url.host_str() else {
+    let Some(host) = bare_host(url) else {
         return false;
     };
     let host_lower = host.to_ascii_lowercase();
-    host_lower == mirror_host.to_ascii_lowercase()
+    let mirror_bare = mirror_host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(mirror_host)
+        .to_ascii_lowercase();
+    host_lower == mirror_bare
         || host_lower == "github.com"
         || (host_lower.ends_with(".githubusercontent.com")
             && host_lower.len() > ".githubusercontent.com".len())
@@ -129,7 +134,9 @@ pub(super) fn allowed_mirror_redirect(url: &Url, mirror_host: &str) -> bool {
 
 fn is_private_or_local_ipv4(ip: Ipv4Addr) -> bool {
     let [a, b, _, _] = ip.octets();
-    ip.is_loopback()
+    a == 0
+        || a >= 240
+        || ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()
         || ip.is_unspecified()
@@ -137,6 +144,7 @@ fn is_private_or_local_ipv4(ip: Ipv4Addr) -> bool {
         || ip.is_multicast()
         || ip.is_documentation()
         || (a == 100 && (b & 0xc0) == 64)
+        || (a == 198 && (b == 18 || b == 19))
 }
 
 fn is_private_or_local_ipv6(ip: Ipv6Addr) -> bool {
@@ -150,11 +158,27 @@ fn is_private_or_local_ipv6(ip: Ipv6Addr) -> bool {
         );
         return is_private_or_local_ipv4(v4);
     }
-    ip.is_loopback()
+    // NAT64 well-known prefix 64:ff9b::/96 and local-use NAT64 64:ff9b:1::/48.
+    let is_nat64 = (seg[0] == 0x0064
+        && seg[1] == 0xff9b
+        && seg[2] == 0
+        && seg[3] == 0
+        && seg[4] == 0
+        && seg[5] == 0)
+        || (seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0x0001);
+    is_nat64
+        || ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
         || (seg[0] & 0xfe00) == 0xfc00
         || (seg[0] & 0xffc0) == 0xfe80
+}
+
+pub(super) fn is_private_or_local_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_private_or_local_ipv4(v4),
+        IpAddr::V6(v6) => is_private_or_local_ipv6(v6),
+    }
 }
 
 fn bare_host(url: &Url) -> Option<&str> {
@@ -389,8 +413,47 @@ fn build_direct_or_proxy_client(
     builder.build().map_err(|_| Fault::Network)
 }
 
+/// Rejects mirror DNS resolutions that point at loopback, private, link-local,
+/// or NAT64 addresses (preventing DNS-rebinding SSRF via custom HTTPS mirrors).
+struct PublicMirrorResolver;
+
+pub(super) fn filter_public_mirror_addrs(
+    addrs: impl IntoIterator<Item = std::net::SocketAddr>,
+) -> Result<Vec<std::net::SocketAddr>, std::io::Error> {
+    let mut public = Vec::new();
+    for addr in addrs {
+        if is_private_or_local_ip(addr.ip()) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "mirror hostname resolved to a non-public IP address",
+            ));
+        }
+        public.push(addr);
+    }
+    if public.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "mirror hostname returned no public addresses",
+        ));
+    }
+    Ok(public)
+}
+
+impl reqwest::dns::Resolve for PublicMirrorResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let resolved = tokio::net::lookup_host((host.as_str(), 443)).await?;
+            let public = filter_public_mirror_addrs(resolved)?;
+            let iter: reqwest::dns::Addrs = Box::new(public.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
 fn build_mirror_client(mirror_host: String, timeouts: AttemptTimeouts) -> Result<Client, Fault> {
     base_client_builder(timeouts)
+        .dns_resolver(std::sync::Arc::new(PublicMirrorResolver))
         .redirect(redirect::Policy::custom(move |attempt| {
             if attempt.previous().len() <= 5 && allowed_mirror_redirect(attempt.url(), &mirror_host)
             {

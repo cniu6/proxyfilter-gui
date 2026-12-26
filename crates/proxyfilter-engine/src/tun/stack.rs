@@ -386,7 +386,11 @@ pub struct TunStack {
     sockets: SocketSet<'static>,
     tcp_sessions: HashMap<(SocketAddr, SocketAddr), TcpBridge>,
     udp_sessions: HashMap<(SocketAddr, SocketAddr), UdpSessionEntry>,
-    udp_policy: Option<(usize, u64)>,
+    udp_policy: Option<(
+        Arc<CompiledRuleSnapshot>,
+        Arc<AdvancedProtectionConfig>,
+        Arc<DnsAndLeakConfig>,
+    )>,
     udp_reply_tx: mpsc::Sender<Vec<u8>>,
     udp_reply_rx: mpsc::Receiver<Vec<u8>>,
     guard: OutboundGuard,
@@ -823,6 +827,19 @@ impl TunStack {
                 dead.push(key);
                 continue;
             }
+            if !sock.may_send() && !matches!(sock.state(), TcpState::Listen | TcpState::SynReceived)
+            {
+                bridge.from_upstream.close();
+            }
+            if sock.state() == TcpState::Closed && !bridge.upstream_closed {
+                // The guest aborted (RST or retransmission timeout) before we closed locally;
+                // release buffered channels immediately so upstream relays do not orphan.
+                bridge.pending_rx = None;
+                bridge.to_upstream = None;
+                bridge.from_upstream.close();
+                dead.push(key);
+                continue;
+            }
             sock.set_nagle_enabled(!buf_cfg.tcp_nodelay);
             sock.set_ack_delay(if buf_cfg.tcp_nodelay {
                 None
@@ -949,9 +966,13 @@ impl TunStack {
                 let closed_at = *bridge.closed_at.get_or_insert_with(Instant::now);
                 if sock.is_open() {
                     sock.close();
+                    moved = true;
                 }
                 if closed_at.elapsed() >= TCP_CLOSE_GRACE {
                     sock.abort();
+                    bridge.aborted = true;
+                    moved = true;
+                    continue;
                 }
             }
 
@@ -990,12 +1011,16 @@ impl TunStack {
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) {
-        let version = ctx.rules.version();
-        let ctx_ptr = Arc::as_ptr(ctx) as usize;
-        if self.udp_policy != Some((ctx_ptr, version)) {
+        let rules = ctx.rules.snapshot();
+        let protection = ctx.protection.load_full();
+        let dns_cfg = ctx.dns_cfg.load_full();
+        let policy_current = self.udp_policy.as_ref().is_some_and(|(r, p, d)| {
+            Arc::ptr_eq(r, &rules) && Arc::ptr_eq(p, &protection) && Arc::ptr_eq(d, &dns_cfg)
+        });
+        if !policy_current {
             self.udp_sessions.clear();
             self.udp_refused.clear();
-            self.udp_policy = Some((ctx_ptr, version));
+            self.udp_policy = Some((rules, protection, dns_cfg));
         }
         let key = (src, dst);
         let payload = if let Some(existing) = self.udp_sessions.get_mut(&key) {
@@ -3121,5 +3146,70 @@ mod tests {
             assert!(crate::windivert_engine::nat::recalc_checksums(&mut f));
             assert!(!is_valid_tcp_syn(bad_flags, &f));
         }
+    }
+
+    #[tokio::test]
+    async fn guest_rst_under_bidirectional_backpressure_reaps_bridge_and_unblocks_upstream() {
+        let cfg = TunConfig::default();
+        let mock = MockTunDevice::new(1500);
+        let ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+        let mut stack = TunStack::new(&cfg);
+
+        let client_ip = Ipv4Addr::new(198, 18, 0, 2);
+        let src = SocketAddr::from((client_ip, 54399));
+        let dst = SocketAddr::from(([198, 18, 0, 99], 8443));
+
+        // Pre-install a bridge whose smoltcp socket aborted/closed (as after guest RST)
+        // while pending_rx is still occupied because to_upstream is full.
+        let mut srv_sock = SmolTcpSocket::new(
+            SmolTcpBuffer::new(vec![0u8; 4096]),
+            SmolTcpBuffer::new(vec![0u8; 4096]),
+        );
+        // Fresh SmolTcpSocket starts in TcpState::Closed (identical to post-RST state).
+        assert_eq!(srv_sock.state(), TcpState::Closed);
+        srv_sock.abort();
+        let srv_handle = stack.sockets.add(srv_sock);
+
+        let (to_up_tx, mut to_up_rx) = mpsc::channel::<Vec<u8>>(1);
+        to_up_tx.try_send(vec![1; 16]).unwrap(); // to_upstream is full
+        let (from_up_tx, from_up_rx) = mpsc::channel::<Vec<u8>>(1);
+        from_up_tx.try_send(vec![2; 16]).unwrap(); // from_upstream is also full
+
+        let mut pending_tx = AdaptiveStagingBuffer::new(Instant::now());
+        pending_tx.push(
+            &vec![3; stack.buffer_cfg.max_bytes],
+            &stack.buffer_cfg,
+            Instant::now(),
+        );
+
+        stack.tcp_sessions.insert(
+            (src, dst),
+            TcpBridge {
+                handle: srv_handle,
+                to_upstream: Some(to_up_tx),
+                pending_rx: Some(vec![4; 16]),
+                from_upstream: from_up_rx,
+                pending_tx,
+                upstream_closed: false,
+                reset: Default::default(),
+                aborted: false,
+                created_at: Instant::now(),
+                closed_at: None,
+            },
+        );
+
+        stack.step(&mock, &ctx, &tokio::runtime::Handle::current());
+
+        assert!(
+            stack.tcp_sessions.is_empty(),
+            "aborted/closed guest socket must not stay orphaned behind pending_rx"
+        );
+        assert!(
+            from_up_tx.is_closed(),
+            "from_upstream must close so blocked downstream relays exit immediately"
+        );
+        // Upstream receiver also observes clean channel closure once its 1 queued item is read.
+        let _ = to_up_rx.recv().await;
+        assert!(to_up_rx.recv().await.is_none());
     }
 }

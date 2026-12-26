@@ -8,6 +8,10 @@ fn valid_text(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
 }
 
+pub(crate) fn valid_proxy_host(value: &str) -> bool {
+    valid_host(value)
+}
+
 fn valid_host(value: &str) -> bool {
     // Some import formats keep IPv6 literals in brackets. Accept that spelling
     // only when the brackets contain a real IP, so a malformed pair cannot fall
@@ -127,15 +131,21 @@ impl AppConfig {
                 Issue::ProxyUdp.at(Position::Node(i + 1))
             );
             ensure!(
-                node.bind_nic_id.as_deref().is_none_or(valid_text),
+                node.bind_nic_id
+                    .as_deref()
+                    .is_none_or(crate::nic_set::valid_nic_spec),
                 Issue::ProxyInterface.at(Position::Node(i + 1))
             );
             ensure!(
                 node.dns.len() <= crate::MAX_NODE_DNS
-                    && node
-                        .dns
-                        .iter()
-                        .all(|d| crate::parse_dns_upstream(d).is_some_and(|s| s.is_usable())),
+                    && node.dns.iter().all(|d| {
+                        crate::parse_dns_upstream(d).is_some_and(|s| {
+                            self.dns_and_leak
+                                .server
+                                .allows_upstream(&s)
+                                .unwrap_or(false)
+                        })
+                    }),
                 Issue::InvalidFields.at(Position::Node(i + 1))
             );
             ensure!(

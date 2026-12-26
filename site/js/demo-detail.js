@@ -677,8 +677,9 @@
       S.modal.values = v;
       S.modal.error = A(key);
     };
-    const m = v.addr.trim().match(/^(\[[0-9a-f:]+\]|[\d.]+):(\d+)$/i);
-    if (!m || +m[2] < 1 || +m[2] > 65535 || m[1] === '0.0.0.0') return fail('ports.err_invalid_addr');
+    const m = v.addr.trim().match(/^(\[[0-9a-f:.]+\]|[\d.]+):(\d+)$/i);
+    const validHost = m && (m[1].startsWith('[') ? E.isIpv6(m[1]) && !/^\[(?:0*:)*0*\]$/.test(m[1]) : E.isIpv4(m[1]) && m[1] !== '0.0.0.0');
+    if (!validHost || +m[2] < 1 || +m[2] > 65535) return fail('ports.err_invalid_addr');
     if (S.ports.some((x) => x.id !== S.modal.id && x.addr === v.addr.trim())) return fail('ports.err_dup_addr');
     const loop = /^127\.|^\[::1\]/.test(m[1]);
     if (loop && v.clients.trim()) return fail('ports.err_loopback_clients');
@@ -757,8 +758,8 @@
 
   /* ───── 表格：分组行、排序、隐藏列、列宽 ───── */
   const num = (s) => {
-    const m = s.trim().match(/^(<)?([\d.]+)\s*(B|KiB|MiB|GiB)?/);
-    return m ? +m[2] * ({ KiB: 1024, MiB: 1048576, GiB: 1073741824 }[m[3]] || 1) : null;
+    const m = s.trim().match(/^(?:<)?(\d+(?:\.\d+)?)(?:\s*(B|KiB|MiB|GiB)(?:\/s)?|\s*(?:ms|s|秒|次|hits))?$/i);
+    return m ? +m[1] * ({ KiB: 1024, MiB: 1048576, GiB: 1073741824 }[m[2]] || 1) : null;
   };
   function sortRows(t) {
     const rule = S.sort[S.page];

@@ -44,6 +44,7 @@ mod running {
             .write(true)
             .open("/dev/pf")
             .context("无法打开 /dev/pf（需要以 root 运行）")?;
+        let _ = rules::reclaim(crate::leftovers::port_in_use);
         let tcp4 = TcpListener::bind("127.0.0.1:0").context("无法监听 127.0.0.1")?;
         let tcp6 = TcpListener::bind("[::1]:0").ok();
         let ports = rules::Ports {

@@ -96,7 +96,11 @@ try {
     # Refuse a binary for the other architecture (PE machine field).
     $machine = @{ x64 = 0x8664; arm64 = 0xAA64 }[$Arch]
     $bytes = [IO.File]::ReadAllBytes($exe)
+    if ($bytes.Length -lt 0x40) { throw "proxyfilter.exe is truncated" }
     $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+    if ($pe -lt 0 -or ($pe + 6) -gt $bytes.Length -or [BitConverter]::ToInt32($bytes, $pe) -ne 0x00004550) {
+        throw "proxyfilter.exe is not a valid PE executable"
+    }
     if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne $machine) { throw "proxyfilter.exe is not a windows-$Arch binary" }
     if ($SkipBuild -and -not $SkipDrivers -and $Arch -eq 'x64') {
         function Test-Subslice([byte[]]$Haystack, [byte[]]$Needle) {
@@ -145,7 +149,8 @@ try {
             foreach ($file in $shipped) { Copy-Item -LiteralPath (Join-Path $driverDir $file) -Destination $dest }
         }
         $archive = Join-Path $out "$base-portable.zip"
-        Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -Force
+        $stagedEntries = @(Get-ChildItem -LiteralPath $stage | ForEach-Object { $_.FullName })
+        Compress-Archive -LiteralPath $stagedEntries -DestinationPath $archive -Force
         # The updater replaces only the executable of a portable copy.
         $raw = Join-Path $out "$base-portable.exe"
         Copy-Item -LiteralPath $exe -Destination $raw -Force

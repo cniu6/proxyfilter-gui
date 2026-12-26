@@ -27,6 +27,8 @@ crate::i18n::catalog! {
     save_failed;
     #[cfg_attr(not(feature = "console"), allow(dead_code))]
     local_only;
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
+    service_restricted;
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     unreachable;
     invalid_settings;

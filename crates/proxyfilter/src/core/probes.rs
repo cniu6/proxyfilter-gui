@@ -423,6 +423,7 @@ impl Probes {
                     && prev.password == node.password
                     && prev.cipher == node.cipher
                     && prev.tls_skip_verify == node.tls_skip_verify
+                    && prev.dns == node.dns
                     && same_probe
                 {
                     node.latency_ms = prev.latency_ms;

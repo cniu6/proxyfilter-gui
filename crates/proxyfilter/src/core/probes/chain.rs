@@ -25,6 +25,7 @@ pub(super) enum HopSpec {
         cipher: Option<ShadowsocksCipher>,
         tls_skip_verify: bool,
         bind_nic_id: Option<String>,
+        dns: Vec<String>,
     },
     Group {
         id: String,
@@ -63,6 +64,7 @@ fn signature_in(hops: &[String], proxies: &[ProxyNode], groups: &[ProxyGroup]) -
                 cipher: node.cipher,
                 tls_skip_verify: node.tls_skip_verify,
                 bind_nic_id: node.bind_nic_id.clone(),
+                dns: node.dns.clone(),
             };
         }
         if let Some(group) = groups.iter().find(|g| g.id == id) {
@@ -102,7 +104,8 @@ pub(super) fn restore(old: &AppConfig, cfg: &mut AppConfig, keep: &mut HashSet<S
     let previous: HashMap<_, _> = old.proxy_chains.iter().map(|c| (&c.id, c)).collect();
     let new_proxies = &cfg.proxies;
     let new_groups = &cfg.proxy_groups;
-    let same_listener = old.mixed_listen_addr == cfg.mixed_listen_addr;
+    let same_probe = old.mixed_listen_addr == cfg.mixed_listen_addr
+        && old.latency_target() == cfg.latency_target();
     for chain in &mut cfg.proxy_chains {
         chain.latency_ms = None;
         chain.healthy = false;
@@ -113,7 +116,7 @@ pub(super) fn restore(old: &AppConfig, cfg: &mut AppConfig, keep: &mut HashSet<S
         if let Some(prev) = previous.get(&chain.id) {
             if prev.hops == chain.hops
                 && unchanged_direct_nodes
-                && same_listener
+                && same_probe
                 && signature(&prev.hops, old) == signature_in(&chain.hops, new_proxies, new_groups)
             {
                 chain.latency_ms = prev.latency_ms;
@@ -303,5 +306,57 @@ mod tests {
         assert!(kept3.contains("c1"));
         assert!(same.proxy_chains[0].healthy);
         assert_eq!(same.proxy_chains[0].latency_ms, Some(25));
+    }
+
+    #[test]
+    fn node_dns_and_latency_url_edits_invalidate_node_and_group_chain_health() {
+        let base = AppConfig {
+            proxies: vec![sample_node("n1", 1080), sample_node("n2", 1081)],
+            proxy_groups: vec![
+                ProxyGroup {
+                    id: "g1".into(),
+                    name: "g1".into(),
+                    strategy: ProxyGroupStrategy::Manual,
+                    members: vec!["n1".into()],
+                    selected_member: Some("n1".into()),
+                    ..ProxyGroup::default()
+                },
+                ProxyGroup {
+                    id: "g2".into(),
+                    name: "g2".into(),
+                    strategy: ProxyGroupStrategy::Manual,
+                    members: vec!["n2".into()],
+                    selected_member: Some("n2".into()),
+                    ..ProxyGroup::default()
+                },
+            ],
+            proxy_chains: vec![ProxyChain {
+                id: "c1".into(),
+                name: "c1".into(),
+                hops: vec!["g1".into(), "g2".into()],
+                notes: String::new(),
+                latency_ms: Some(25),
+                healthy: true,
+            }],
+            ..AppConfig::default()
+        };
+
+        // 1. Editing per-node bootstrap DNS must invalidate both the node and any chain routing via it.
+        let mut dns_changed = base.clone();
+        dns_changed.proxies[0].dns = vec!["1.1.1.1".into()];
+        let kept_dns = Probes::restore_observations(&base, &mut dns_changed);
+        assert!(!kept_dns.contains("n1"));
+        assert!(!dns_changed.proxies[0].healthy);
+        assert!(!kept_dns.contains("c1"));
+        assert!(!dns_changed.proxy_chains[0].healthy);
+
+        // 2. Editing latency_test_url must invalidate group-only chains as well as direct nodes.
+        let mut url_changed = base.clone();
+        url_changed.latency_test_url = Some(String::new());
+        let kept_url = Probes::restore_observations(&base, &mut url_changed);
+        assert!(!kept_url.contains("n1"));
+        assert!(!kept_url.contains("c1"));
+        assert!(!url_changed.proxy_chains[0].healthy);
+        assert_eq!(url_changed.proxy_chains[0].latency_ms, None);
     }
 }

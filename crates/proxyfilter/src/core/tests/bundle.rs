@@ -61,3 +61,24 @@ fn a_whole_setup_moves_to_another_data_directory() {
     assert_eq!(new.list_profiles().unwrap().len(), 2);
     assert_eq!(new.config.read().active_profile, active);
 }
+
+#[test]
+fn import_bundle_disambiguates_case_colliding_profile_names() {
+    let (_old_dir, old) = booted(with_node("from-bundle"));
+    old.save_profile_as("Office").unwrap();
+    let text = old.export_bundle(String::new()).unwrap();
+
+    let (_new_dir, new) = booted(with_node("local-office"));
+    new.save_profile_as("office").unwrap();
+
+    let bundle = decode_bundle(&text).unwrap();
+    new.import_bundle(bundle).unwrap();
+    let names: Vec<String> = new
+        .list_profiles()
+        .unwrap()
+        .into_iter()
+        .map(|info| info.name)
+        .collect();
+    assert!(names.iter().any(|n| n == "office"), "{names:?}");
+    assert!(names.iter().any(|n| n == "Office (2)"), "{names:?}");
+}

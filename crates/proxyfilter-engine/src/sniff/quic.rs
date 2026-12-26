@@ -78,9 +78,14 @@ pub(super) fn v1_keys(dcid: &[u8]) -> Keys {
 }
 
 fn varint(r: &mut Reader<'_>) -> Option<usize> {
-    let first = usize::from(*r.0.first()?);
-    let bytes = 1 << (first >> 6);
-    Some(r.uint(bytes)? & (usize::MAX >> (usize::BITS as usize - (bytes * 8 - 2))))
+    let first = *r.0.first()?;
+    let bytes = 1usize << (first >> 6);
+    let raw = r
+        .take(bytes)?
+        .iter()
+        .fold(0u64, |n, b| (n << 8) | u64::from(*b));
+    let masked = raw & ((1u64 << (bytes * 8 - 2)) - 1);
+    usize::try_from(masked).ok()
 }
 
 /// Decrypt every client Initial packet in one datagram and pass its CRYPTO
@@ -174,7 +179,10 @@ pub(crate) fn initial_host(datagrams: &[Vec<u8>]) -> Found {
     let mut quic = false;
     for datagram in datagrams {
         quic |= crypto_frames(datagram, |at, data| {
-            if at + data.len() <= MAX_HELLO {
+            if at
+                .checked_add(data.len())
+                .is_some_and(|end| end <= MAX_HELLO)
+            {
                 pieces.push((at, data.to_vec()));
             }
         })

@@ -414,3 +414,81 @@ fn flow_limit_defaults_for_old_files_and_rejects_out_of_range_values() {
         cfg.validate().unwrap();
     }
 }
+
+#[test]
+fn nic_bindings_and_node_dns_reject_malformed_sets_fake_ip_and_dns_loops() {
+    let base = decode_toml(sample()).unwrap();
+
+    // Valid multi-NIC set is allowed on outbound bindings (rule, node, group, port outbound).
+    let mut ok_set = base.clone();
+    ok_set.proxies[0].bind_nic_id = Some("failover/eth0/eth1".into());
+    ok_set.rules[0].action = RuleAction::DirectNic("balance/eth0/eth1".into());
+    ok_set.validate().unwrap();
+
+    // Malformed empty/slash NIC sets must be rejected everywhere.
+    for bad_nic in [
+        "failover/",
+        "balance/",
+        "random/",
+        "failover/eth0/",
+        "failover//eth0",
+        "eth0/eth1",
+        "failover/a/b/c/d/e/f/g",
+    ] {
+        let mut bad_rule = base.clone();
+        bad_rule.rules[0].action = RuleAction::DirectNic(bad_nic.into());
+        assert!(bad_rule.validate().is_err(), "rule DirectNic {bad_nic:?}");
+
+        let mut bad_via = base.clone();
+        bad_via.rules[0].action = RuleAction::Proxy("mine".into());
+        bad_via.rules[0].via_nic = Some(bad_nic.into());
+        assert!(bad_via.validate().is_err(), "rule via_nic {bad_nic:?}");
+
+        let mut bad_node = base.clone();
+        bad_node.proxies[0].bind_nic_id = Some(bad_nic.into());
+        assert!(bad_node.validate().is_err(), "node bind_nic_id {bad_nic:?}");
+
+        let mut bad_group = base.clone();
+        bad_group.proxy_groups.push(crate::ProxyGroup {
+            id: "g1".into(),
+            name: "g1".into(),
+            members: vec!["mine".into()],
+            bind_nic_id: Some(bad_nic.into()),
+            ..Default::default()
+        });
+        assert!(
+            bad_group.validate().is_err(),
+            "group bind_nic_id {bad_nic:?}"
+        );
+    }
+
+    // ProxyPort::listen_nic_id binds a single inbound interface and must reject multi-NIC sets.
+    let mut bad_listen = base.clone();
+    bad_listen.schema_version = CURRENT_SCHEMA_VERSION;
+    bad_listen.proxy_ports.push(crate::ProxyPort {
+        id: "lan".into(),
+        name: "LAN".into(),
+        listen_addr: "192.0.2.10:9090".into(),
+        listen_nic_id: Some("failover/eth0/eth1".into()),
+        allowed_clients: vec!["192.0.2.20".into()],
+        follow_rules: true,
+        ..Default::default()
+    });
+    assert!(bad_listen.validate().is_err());
+
+    // node.dns must reject FakeIP pool addresses and built-in DNS listener self-loops.
+    let mut dns_cfg = base.clone();
+    dns_cfg.dns_and_leak.server.listen_port = 5353;
+    for bad_dns in [
+        "198.18.0.5",
+        "https://198.18.0.5/dns-query",
+        "fdfe:dcba:9876::5",
+        "127.0.0.1:5353",
+        "[::1]:5353",
+        "https://127.0.0.1:5353/dns-query",
+        "https://localhost:5353/dns-query",
+    ] {
+        dns_cfg.proxies[0].dns = vec![bad_dns.into()];
+        assert!(dns_cfg.validate().is_err(), "node.dns {bad_dns:?}");
+    }
+}

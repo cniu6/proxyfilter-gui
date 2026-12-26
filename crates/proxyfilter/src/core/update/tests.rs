@@ -746,3 +746,48 @@ fn a_rate_limit_names_its_end_only_when_github_does() {
     assert_eq!(end(&[("retry-after", "90000")]), None);
     assert_eq!(end(&[]), None);
 }
+
+#[test]
+fn ipv6_mirror_redirect_private_ranges_and_case_insensitive_windows_exe() {
+    assert!(
+        transport::allowed_mirror_redirect(
+            &Url::parse("https://[2606:4700::1]/next").unwrap(),
+            "2606:4700::1"
+        ),
+        "IPv6 literal mirror redirect must match bracket-stripped mirror_host"
+    );
+    for private_or_reserved in [
+        "https://0.0.0.1/",
+        "https://198.18.0.1/",
+        "https://240.0.0.1/",
+        "https://[64:ff9b::7f00:1]/",
+        "https://[64:ff9b:1::a00:1]/",
+    ] {
+        assert!(
+            matches!(
+                transport::parse_route(private_or_reserved),
+                Err(Fault::Proxy)
+            ),
+            "expected private/reserved IP rejection for {private_or_reserved}"
+        );
+    }
+    assert!(install::is_installed_path(
+        // Joined, so the file name also splits off on the hosts that run this test.
+        &std::path::Path::new("ProxyFilterGUI").join("ProxyFilter.EXE"),
+        "windows",
+        true,
+        false,
+    ));
+    // DNS rebinding guard: any private/loopback IP in a mirror DNS answer rejects the resolution.
+    assert!(transport::filter_public_mirror_addrs([
+        "1.1.1.1:443".parse().unwrap(),
+        "127.0.0.1:443".parse().unwrap(),
+    ])
+    .is_err());
+    assert_eq!(
+        transport::filter_public_mirror_addrs(["1.1.1.1:443".parse().unwrap()])
+            .unwrap()
+            .len(),
+        1
+    );
+}

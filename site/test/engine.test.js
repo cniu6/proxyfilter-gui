@@ -70,3 +70,65 @@ test('explain names the first failing field and stops at the first hit', () => {
   const rules = [rule({ enabled: false }), rule({ procs: 'chat' }), rule({ ports: '80' }), rule({ proto: 'udp' }), rule({ hosts: 'b.example.com' }), rule({}), rule({})];
   assert.deepStrictEqual(E.explain(rules, conn()), ['disabled', 'proc', 'port', 'proto', 'host', 'hit', 'after']);
 });
+
+test('IPv6 literals, CIDRs, ranges, brackets and IPv4-mapped IPv6 addresses', () => {
+  assert.ok(E.hostMatches('::1', conn({ host: '::1', ip: '::1' })));
+  assert.ok(E.hostMatches('::1', conn({ host: '[::1]', ip: '' })));
+  assert.ok(E.hostMatches('fc00::/7', conn({ host: 'fd12:3456::1', ip: 'fd12:3456::1' })));
+  assert.ok(!E.hostMatches('fc00::/7', conn({ host: '2001:db8::1', ip: '2001:db8::1' })));
+  assert.ok(E.hostMatches('2001:db8::1-2001:db8::f', conn({ host: '2001:db8::a', ip: '' })));
+  assert.ok(!E.hostMatches('2001:db8::1-2001:db8::f', conn({ host: '2001:db8::10', ip: '' })));
+  assert.ok(E.hostMatches('192.168.0.0/16', conn({ host: '::ffff:192.168.1.5', ip: '::ffff:192.168.1.5' })));
+});
+
+test('domain wildcards, trailing dots, and IP literals never matching domain wildcards', () => {
+  assert.ok(E.hostMatches('example.com.', conn({ host: 'example.com' })));
+  assert.ok(E.hostMatches('*.example.com.', conn({ host: 'sub.example.com' })));
+  assert.ok(E.hostMatches('api-*.example.com', conn({ host: 'api-eu.example.com' })));
+  assert.ok(E.hostMatches('*github.com', conn({ host: 'api.github.com' })));
+  assert.ok(!E.hostMatches('*168*', conn({ host: '192.168.1.1', ip: '192.168.1.1' })));
+  assert.ok(!E.hostMatches('*db8*', conn({ host: '2001:db8::1', ip: '2001:db8::1' })));
+});
+
+test('malformed port ranges and port 0 do not match valid ports', () => {
+  assert.ok(!E.portMatches('-80', 53));
+  assert.ok(!E.portMatches('80-', 80));
+  assert.ok(!E.portMatches('80-90-100', 85));
+  assert.ok(!E.portMatches('0', 0));
+  assert.ok(!E.portMatches('0-100', 80));
+  assert.ok(!E.portMatches('500-400', 450));
+  assert.ok(E.portMatches('80-90', 85));
+});
+
+test('QUIC requests match UDP rules and UDP group resolution skips TCP-only members', () => {
+  const udpRule = rule({ proto: 'udp', action: 'proxy:a' });
+  assert.ok(E.ruleMatches(udpRule, conn({ proto: 'quic', port: 443 })));
+
+  const mixedGroupNet = {
+    nodes: {
+      tcpFast: { up: true, udp: false, ms: 15 },
+      udpOk: { up: true, udp: true, ms: 45 },
+    },
+    groups: {
+      auto: { mode: 'fastest', members: ['tcpFast', 'udpOk'] },
+      fb: { mode: 'failover', members: ['downNode'], fallback: true },
+      noFb: { mode: 'failover', members: ['downNode'], fallback: false },
+      manualUnset: { mode: 'manual', members: ['udpOk', 'tcpFast'] },
+    },
+    chains: {},
+    nics: {},
+  };
+  mixedGroupNet.nodes.downNode = { up: false, udp: true, ms: null };
+
+  const udpOut = E.resolve('group:auto', mixedGroupNet, conn({ proto: 'udp' }), {});
+  assert.strictEqual(udpOut.ok, true);
+  assert.deepStrictEqual(udpOut.path, ['udpOk']);
+
+  const tcpOut = E.resolve('group:auto', mixedGroupNet, conn({ proto: 'tcp' }), {});
+  assert.strictEqual(tcpOut.ok, true);
+  assert.deepStrictEqual(tcpOut.path, ['tcpFast']);
+
+  assert.strictEqual(E.pickMember(mixedGroupNet.groups.manualUnset, mixedGroupNet), 'udpOk');
+  assert.strictEqual(E.resolve('group:fb', mixedGroupNet, conn(), {}).kind, 'direct');
+  assert.strictEqual(E.resolve('group:noFb', mixedGroupNet, conn(), {}).ok, false);
+});

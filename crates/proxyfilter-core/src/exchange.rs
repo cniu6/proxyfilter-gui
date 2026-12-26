@@ -240,6 +240,7 @@ fn ordered(cfg: &AppConfig) -> Result<Vec<&RoutingRule>> {
             && cfg.default_rule_priority.is_none()
             && cfg.proxy_groups.is_empty()
             && cfg.proxy_chains.is_empty()
+            && cfg.proxies.iter().all(|n| n.dns.is_empty())
             && cfg.rules.iter().all(|r| {
                 r.via_nic.is_none()
                     && r.udp_action.is_none()

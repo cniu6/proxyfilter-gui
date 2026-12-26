@@ -37,9 +37,7 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::{
-    evaluation_order_with_default, OrderEntry, TransportProtocol, DEFAULT_RULE_ID,
-};
+use proxyfilter_core::{TransportProtocol, DEFAULT_RULE_ID};
 
 /// The table's name in the preferences file.
 pub(in crate::ui) const TABLE: &str = list::KEY;
@@ -75,7 +73,10 @@ impl ProxyFilterApp {
             self.page_scrolls
                 .swap_viewport(NavTab::Rules, &mut self.rule_screen.alternate);
             // Collapsing or closing the editor clears every picker too.
-            if !edit {
+            if edit {
+                self.rules_hovered = false;
+                self.rules_frozen_hits = None;
+            } else {
                 self.rule_screen.clear_pickers();
                 self.proc_modal = None;
             }
@@ -126,18 +127,9 @@ impl ProxyFilterApp {
     }
 
     /// After a save or a move, select the rule and scroll the table to it.
-    pub(in crate::ui) fn reveal_saved_rule(&mut self, id: &str) {
+    pub(in crate::ui) fn reveal_saved_rule(&mut self, id: &str, cx: &App) {
         self.rule_screen.selected = Some(id.to_owned());
-        let position = {
-            let cfg = self.core.config.read();
-            evaluation_order_with_default(&cfg.rules, cfg.default_rule_priority)
-                .iter()
-                .position(|entry| match entry {
-                    OrderEntry::Default => id == DEFAULT_RULE_ID,
-                    OrderEntry::Rule(i) => cfg.rules[*i].id == id,
-                })
-        };
-        if let Some(position) = position {
+        if let Some(position) = list::item_index_of(list::visible(self, cx), id) {
             self.rule_screen
                 .scroll
                 .scroll_to_item(position, ScrollStrategy::Nearest);
@@ -168,9 +160,9 @@ impl ProxyFilterApp {
                 )
                 .map(|_| ())
             },
-            move |app, ok, _| {
+            move |app, ok, cx| {
                 if ok {
-                    app.reveal_saved_rule(&target_id);
+                    app.reveal_saved_rule(&target_id, cx);
                 }
             },
         );
@@ -213,9 +205,9 @@ impl ProxyFilterApp {
                 )
                 .map(|_| ())
             },
-            move |app, ok, _| {
+            move |app, ok, cx| {
                 if ok {
-                    app.reveal_saved_rule(&reveal_id);
+                    app.reveal_saved_rule(&reveal_id, cx);
                 }
             },
         );
@@ -600,7 +592,7 @@ impl ProxyFilterApp {
             }
             batch::RowKey::ClearFilterAndMove(how) => {
                 self.reset_rule_filters(window, cx);
-                self.reveal_saved_rule(id);
+                self.reveal_saved_rule(id, cx);
                 self.reorder_rule(id, how, window, cx);
             }
         }

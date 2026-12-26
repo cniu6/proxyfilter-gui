@@ -86,15 +86,16 @@ pub async fn resolve_direct(host: &str, port: u16) -> std::io::Result<Vec<Socket
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
     // Local names are the system's (hosts file, mDNS, the router).
-    let global = || GLOBAL.load_full().filter(|_| service::public_name(host));
-    if let Some(service) = current().or_else(global) {
-        if let Ok(ips) = service.resolve_real(host).await {
-            return Ok(ips
-                .into_iter()
-                .map(|ip| SocketAddr::new(ip, port))
-                .collect());
+    if service::public_name(host) {
+        if let Some(service) = current().or_else(|| GLOBAL.load_full()) {
+            if let Ok(ips) = service.resolve_real(host).await {
+                return Ok(ips
+                    .into_iter()
+                    .map(|ip| SocketAddr::new(ip, port))
+                    .collect());
+            }
+            return Err(std::io::Error::other("built-in DNS could not resolve host"));
         }
-        return Err(std::io::Error::other("built-in DNS could not resolve host"));
     }
     Ok(tokio::net::lookup_host((host, port)).await?.collect())
 }
@@ -132,7 +133,10 @@ impl DnsRuntime {
     ) -> Result<Self> {
         let service = Arc::new(DnsService::new(cfg, ipv6, guard)?.with_timeout(upstream_timeout));
         if let Some(addr) = listen {
-            anyhow::ensure!(addr.ip().is_loopback(), "内置 DNS 只允许监听回环地址");
+            anyhow::ensure!(
+                addr.ip().to_canonical().is_loopback(),
+                "内置 DNS 只允许监听回环地址"
+            );
         }
         let sockets = listen.map(server::bind_pair).transpose()?;
         let runtime = tokio::runtime::Builder::new_multi_thread()

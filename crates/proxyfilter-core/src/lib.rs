@@ -45,7 +45,9 @@ pub use mem_log::{
     MAX_MEM_LOG_BYTES,
 };
 pub use model::*;
-pub use nic_set::{join_nics, nic_members, nic_strategy, NicStrategy, MAX_NIC_SET};
+pub use nic_set::{
+    join_nics, nic_members, nic_strategy, valid_nic_id, valid_nic_spec, NicStrategy, MAX_NIC_SET,
+};
 pub use profiles::{
     decode_profile_toml, encode_profile_toml, ProfileInfo, ProfileLibrary, ProfileSummary,
     RoutingProfile, CURRENT_PROFILE_VERSION, MAX_PROFILES, MAX_PROFILE_NAME_CHARS,

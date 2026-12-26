@@ -396,6 +396,46 @@ fn macos_tcp_states_collapse_like_other_platforms() {
     assert_eq!(macos_state(0), SocketState::Other);
 }
 
+#[test]
+fn listener_matches_endpoint_respects_address_family_boundaries() {
+    use super::listener_matches_endpoint;
+    let v4_any: SocketAddr = "0.0.0.0:1080".parse().unwrap();
+    let v6_any: SocketAddr = "[::]:1080".parse().unwrap();
+    let v6_lo: SocketAddr = "[::1]:1080".parse().unwrap();
+    let v4_lo: SocketAddr = "127.0.0.1:1080".parse().unwrap();
+
+    // An IPv4 0.0.0.0 listener cannot accept IPv6 traffic destined for ::1.
+    assert!(!listener_matches_endpoint(
+        v4_any,
+        &[(Some("::1".parse().unwrap()), 1080)]
+    ));
+    // An IPv6-only loopback [::1] listener cannot accept IPv4 traffic for 0.0.0.0 or 127.0.0.1.
+    assert!(!listener_matches_endpoint(
+        v6_lo,
+        &[(Some("0.0.0.0".parse().unwrap()), 1080)]
+    ));
+    assert!(!listener_matches_endpoint(
+        v6_lo,
+        &[(Some("127.0.0.1".parse().unwrap()), 1080)]
+    ));
+    // Dual-stack [::] listener CAN accept both IPv4 and IPv6 endpoints on the port.
+    assert!(listener_matches_endpoint(
+        v6_any,
+        &[(Some("127.0.0.1".parse().unwrap()), 1080)]
+    ));
+    assert!(listener_matches_endpoint(
+        v6_any,
+        &[(Some("::1".parse().unwrap()), 1080)]
+    ));
+    // Same-family wildcard and loopback matches remain intact.
+    assert!(listener_matches_endpoint(
+        v4_any,
+        &[(Some("127.0.0.1".parse().unwrap()), 1080)]
+    ));
+    assert!(listener_matches_endpoint(v4_lo, &[(None, 1080)]));
+    assert!(listener_matches_endpoint(v6_lo, &[(None, 1080)]));
+}
+
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 #[test]
 fn unsupported_platform_reports_chinese_error() {

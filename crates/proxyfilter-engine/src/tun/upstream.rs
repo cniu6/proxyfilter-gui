@@ -448,14 +448,6 @@ async fn resolve_proxy_hops(proxy: &ProxyNode) -> Result<Vec<SocketAddr>> {
     Ok(hops)
 }
 
-async fn resolve_proxy_hop(proxy: &ProxyNode) -> Result<SocketAddr> {
-    resolve_proxy_hops(proxy)
-        .await?
-        .into_iter()
-        .next()
-        .context("无法解析代理节点地址")
-}
-
 async fn dial_raw(
     ctx: &EngineContext,
     target: SocketAddr,
@@ -574,68 +566,92 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
                     .is_none(),
                 "TUN 上游代理地址回环"
             );
-            let hop = resolve_proxy_hop(proxy).await?;
-            ensure_no_upstream_loop(&req.ctx, dst, hop)?;
+            let hops = resolve_proxy_hops(proxy).await?;
             // FakeIPv6 placeholders resolve remotely on the proxy without leaking local IPv6.
             let is_fake_domain =
                 req.domain.is_some() && crate::dns::current().is_some_and(|s| s.owns(dst.ip()));
-            if !is_fake_domain && !req.named {
-                ensure_ipv6_guard(&req.ctx, dst, hop)?;
-            }
             let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
-            if proxy.protocol == ProxyProtocol::Shadowsocks {
-                let ss = shadowsocks::UdpSession::from_node(proxy)?;
-                let any: IpAddr = if hop.is_ipv4() {
-                    Ipv4Addr::UNSPECIFIED.into()
-                } else {
-                    Ipv6Addr::UNSPECIFIED.into()
-                };
-                let sock = bind_udp(hop, any, nic, req.nic_missing_policy, req.guard).await?;
-                ensure!(
-                    canonical(sock.local_addr()?) != hop,
-                    "Shadowsocks UDP 地址回环"
-                );
-                sock.connect(hop).await?;
-                req.ctx.loop_guard.record_server(proxy, hop.ip());
-                (sock, UdpPeer::Shadowsocks(ss), hop)
-            } else {
-                // The control connection and the relay socket must leave the same way.
-                let member = match nic {
-                    Some(id) => Some(resolve_interface(hop, id).await),
-                    None => None,
-                };
-                let nic = member.as_deref();
-                let mut ctl =
-                    dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
-                let sock = bind_udp(
-                    hop,
-                    ctl.local_addr()?.ip().to_canonical(),
-                    nic,
-                    req.nic_missing_policy,
-                    req.guard,
-                )
-                .await?;
-                let local = canonical(sock.local_addr()?);
-                let local_ip = local.ip().to_string();
-                let assoc = socks5::request(
-                    &mut ctl,
-                    Credentials::of(proxy),
-                    socks5::UDP_ASSOCIATE,
-                    &local_ip,
-                    local.port(),
-                );
-                let (host, port) = tokio::time::timeout(CONNECT_TIMEOUT, assoc).await??;
-                ensure!(port != 0, "SOCKS5 UDP 中继端口无效");
-                let relay = SocketAddr::new(
-                    validate_socks5_relay_host(&host, &proxy.host, hop.ip())?,
-                    port,
-                );
-                ensure!(local != relay, "SOCKS5 UDP 中继地址回环");
-                ensure_no_upstream_loop(&req.ctx, dst, relay)?;
-                sock.connect(relay).await?;
-                req.ctx.loop_guard.record_server(proxy, hop.ip());
-                (sock, UdpPeer::Socks5(ctl), relay)
+            let mut last_err = None;
+            let mut opened = None;
+            for hop in hops {
+                if let Err(err) = ensure_no_upstream_loop(&req.ctx, dst, hop) {
+                    last_err = Some(err);
+                    continue;
+                }
+                if !is_fake_domain && !req.named {
+                    if let Err(err) = ensure_ipv6_guard(&req.ctx, dst, hop) {
+                        last_err = Some(err);
+                        continue;
+                    }
+                }
+                let attempt: Result<(UdpSocket, UdpPeer, SocketAddr)> = async {
+                    if proxy.protocol == ProxyProtocol::Shadowsocks {
+                        let ss = shadowsocks::UdpSession::from_node(proxy)?;
+                        let any: IpAddr = if hop.is_ipv4() {
+                            Ipv4Addr::UNSPECIFIED.into()
+                        } else {
+                            Ipv6Addr::UNSPECIFIED.into()
+                        };
+                        let sock =
+                            bind_udp(hop, any, nic, req.nic_missing_policy, req.guard).await?;
+                        ensure!(
+                            canonical(sock.local_addr()?) != hop,
+                            "Shadowsocks UDP 地址回环"
+                        );
+                        sock.connect(hop).await?;
+                        req.ctx.loop_guard.record_server(proxy, hop.ip());
+                        Ok((sock, UdpPeer::Shadowsocks(ss), hop))
+                    } else {
+                        // The control connection and the relay socket must leave the same way.
+                        let member = match nic {
+                            Some(id) => Some(resolve_interface(hop, id).await),
+                            None => None,
+                        };
+                        let nic = member.as_deref();
+                        let mut ctl =
+                            dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
+                        let sock = bind_udp(
+                            hop,
+                            ctl.local_addr()?.ip().to_canonical(),
+                            nic,
+                            req.nic_missing_policy,
+                            req.guard,
+                        )
+                        .await?;
+                        let local = canonical(sock.local_addr()?);
+                        let local_ip = local.ip().to_string();
+                        let assoc = socks5::request(
+                            &mut ctl,
+                            Credentials::of(proxy),
+                            socks5::UDP_ASSOCIATE,
+                            &local_ip,
+                            local.port(),
+                        );
+                        let (host, port) = tokio::time::timeout(CONNECT_TIMEOUT, assoc).await??;
+                        ensure!(port != 0, "SOCKS5 UDP 中继端口无效");
+                        let relay = SocketAddr::new(
+                            validate_socks5_relay_host(&host, &proxy.host, hop.ip())?,
+                            port,
+                        );
+                        ensure!(local != relay, "SOCKS5 UDP 中继地址回环");
+                        ensure_no_upstream_loop(&req.ctx, dst, relay)?;
+                        sock.connect(relay).await?;
+                        req.ctx.loop_guard.record_server(proxy, hop.ip());
+                        Ok((sock, UdpPeer::Socks5(ctl), relay))
+                    }
+                }
+                .await;
+                match attempt {
+                    Ok(triple) => {
+                        opened = Some(triple);
+                        break;
+                    }
+                    Err(err) => last_err = Some(err),
+                }
             }
+            opened.ok_or_else(|| {
+                last_err.unwrap_or_else(|| anyhow::anyhow!("无法解析代理节点地址"))
+            })?
         }
         _ => bail!("不支持的 TUN UDP 路由动作"),
     };

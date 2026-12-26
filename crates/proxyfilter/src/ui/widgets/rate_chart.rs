@@ -46,10 +46,15 @@ pub(in crate::ui) fn nice_top(peak: f64) -> f64 {
         return 1.;
     }
     let mut unit = 1.;
-    while peak / unit >= 1024. {
+    while peak / unit >= 1024. && unit <= f64::MAX / 1024. {
         unit *= 1024.;
     }
-    decimal_top(peak / unit) * unit
+    let top = decimal_top(peak / unit) * unit;
+    if top.is_finite() {
+        top
+    } else {
+        peak
+    }
 }
 
 fn decimal_top(peak: f64) -> f64 {
@@ -65,12 +70,18 @@ fn decimal_top(peak: f64) -> f64 {
 
 /// Sample index under a pointer `x` (window coordinates) within `bounds`.
 pub(in crate::ui) fn slot_at(bounds: Bounds<Pixels>, x: Pixels, len: usize) -> Option<usize> {
-    let plot_w = f32::from(bounds.size.width) - AXIS_W;
-    if len == 0 || plot_w <= 4. {
+    let width = f32::from(bounds.size.width);
+    let left = f32::from(bounds.left());
+    let x = f32::from(x);
+    if len == 0 || !width.is_finite() || !left.is_finite() || !x.is_finite() {
         return None;
     }
-    let rel = (f32::from(x - bounds.left()) - AXIS_W) / plot_w;
-    if !(0. ..=1.).contains(&rel) {
+    let plot_w = width - AXIS_W;
+    if !plot_w.is_finite() || plot_w <= 4. {
+        return None;
+    }
+    let rel = (x - left - AXIS_W) / plot_w;
+    if !rel.is_finite() || !(0. ..=1.).contains(&rel) {
         return None;
     }
     let last = len.saturating_sub(1);
@@ -309,5 +320,16 @@ mod tests {
         assert_eq!(slot_at(b, px(AXIS_W + 52.), 11), Some(5));
         assert_eq!(slot_at(b, px(10.), 11), None);
         assert_eq!(slot_at(b, px(AXIS_W + 50.), 0), None);
+    }
+
+    #[test]
+    fn non_finite_rate_chart_coordinates_and_extreme_peaks_stay_bounded() {
+        let b = Bounds::new(point(px(0.), px(0.)), size(px(AXIS_W + 100.), px(200.)));
+        assert_eq!(slot_at(b, px(f32::NAN), 11), None);
+        let inf_w = Bounds::new(point(px(0.), px(0.)), size(px(f32::INFINITY), px(200.)));
+        assert_eq!(slot_at(inf_w, px(AXIS_W + 20.), 11), None);
+        assert!(nice_top(f64::MAX).is_finite());
+        assert_eq!(nice_top(f64::NAN), 1.);
+        assert_eq!(nice_top(f64::INFINITY), 1.);
     }
 }

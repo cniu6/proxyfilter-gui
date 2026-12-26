@@ -402,3 +402,24 @@ async fn a_port_limited_to_one_family_refuses_the_other_in_its_own_protocol() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn socks5_reply_canonicalizes_ipv4_mapped_ipv6_bound_address_to_atyp_v4() {
+    timeout(LIMIT, async {
+        let (mut wire, mut receiver) = pair().await;
+        let mapped: SocketAddr = "[::ffff:127.0.0.1]:8080".parse().unwrap();
+        socks::reply(receiver.get_mut(), 0, Some(mapped))
+            .await
+            .unwrap();
+        drop(receiver);
+        let mut got = Vec::new();
+        wire.read_to_end(&mut got).await.unwrap();
+        assert_eq!(
+            got,
+            vec![5, 0, 0, 1, 127, 0, 0, 1, 0x1f, 0x90],
+            "IPv4-mapped IPv6 BND.ADDR must be encoded as ATYP=1 IPv4"
+        );
+    })
+    .await
+    .unwrap();
+}

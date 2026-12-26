@@ -115,10 +115,13 @@ fn usable_adapter<'a>(
 
 /// Whether a rule asks for more than its addresses, which a route cannot tell apart.
 fn needs_capture(rule: &RoutingRule) -> bool {
+    let nets = proxyfilter_core::rule_networks(rule);
     !rule.processes.is_empty()
         || !rule.domains.is_empty()
         || !rule.ports.is_empty()
         || rule.cidrs.is_empty()
+        || nets.is_empty()
+        || nets.iter().any(|p| p.prefix_len() == 0)
         || rule.protocol != proxyfilter_core::TransportProtocol::Any
         // Several adapters are chosen per connection; a route names only one.
         || matches!(&rule.action, RuleAction::DirectNic(id) if proxyfilter_core::nic_strategy(id).is_some())
@@ -471,7 +474,9 @@ impl TrafficEngine for DirectNicEngine {
             // The independent path already serves non-domain per-app rules; a
             // missing relay delegate is only non-fatal when nothing else needs it.
             Err(err)
-                if independent.as_ref().is_some_and(|c| c.is_active())
+                if independent
+                    .as_ref()
+                    .is_some_and(|c| c.is_active() && !c.has_unsupported())
                     && !has_relay_only_rules(&snapshot, &adapters) =>
             {
                 tracing::warn!(%err, "DirectNIC relay delegate unavailable; independent path only");
@@ -522,7 +527,10 @@ impl TrafficEngine for DirectNicEngine {
         Self::reload_independent(active, &snapshot, &adapters)?;
         if matches!(active.delegate, TransparentDelegate::None)
             && needs_delegate(&snapshot, &adapters)
-            && (!active.independent.as_ref().is_some_and(|c| c.is_active())
+            && (!active
+                .independent
+                .as_ref()
+                .is_some_and(|c| c.is_active() && !c.has_unsupported())
                 || has_relay_only_rules(&snapshot, &adapters))
         {
             active.delegate = Self::start_optional_delegate(&ctx, &adapters)?;
@@ -552,7 +560,10 @@ impl TrafficEngine for DirectNicEngine {
         Self::reload_independent(active, &snapshot, &adapters)?;
         if matches!(active.delegate, TransparentDelegate::None)
             && needs_delegate(&snapshot, &adapters)
-            && (!active.independent.as_ref().is_some_and(|c| c.is_active())
+            && (!active
+                .independent
+                .as_ref()
+                .is_some_and(|c| c.is_active() && !c.has_unsupported())
                 || has_relay_only_rules(&snapshot, &adapters))
         {
             active.delegate = Self::start_optional_delegate(&active.ctx, &adapters)?;
@@ -931,5 +942,19 @@ mod tests {
             ..nic_rule("10.1.0.0/16")
         };
         assert_eq!(plan(vec![wide, exception], true), (vec![], true));
+    }
+
+    #[test]
+    fn default_prefix_direct_nic_rules_require_capture_delegate() {
+        assert_eq!(
+            plan(vec![nic_rule("0.0.0.0/0")], true),
+            (vec![], true),
+            "0.0.0.0/0 cannot be installed as an OS route and must trigger capture delegate"
+        );
+        assert_eq!(
+            plan(vec![nic_rule("::/0")], true),
+            (vec![], true),
+            "::/0 cannot be installed as an OS route and must trigger capture delegate"
+        );
     }
 }

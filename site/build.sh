@@ -19,8 +19,9 @@ cp "$root"/docs/*.md "$out/docs/"
 cp "$root"/docs/readme/README.*.md "$out/docs/readme/"
 cp "$root/README.md" "$out/docs/readme/README.zh-CN.md"
 cp "$root/agent-readme.md" "$out/docs/"
-python3 "$root/site/tools/clean-docs.py" "$out/docs"
+py=$(command -v python3 || command -v python)
+"$py" "$root/site/tools/clean-docs.py" "$out/docs"
 
 # 多语言：应用的界面文字现场生成，网页自己的译文直接拷。
-python3 "$root/site/tools/app-strings.py" "$root" "$out/i18n"
-cp "$root"/site/i18n/*.js "$out/i18n/" 2>/dev/null || true
+"$py" "$root/site/tools/app-strings.py" "$root" "$out/i18n"
+cp "$root"/site/i18n/*.js "$out/i18n/"

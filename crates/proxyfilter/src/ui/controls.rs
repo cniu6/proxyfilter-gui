@@ -115,6 +115,9 @@ pub(super) fn perform_delete(
                 }
             }
         }
+        Confirm::DeleteStartupScript(id) => {
+            this.delete_startup_script(id.clone(), cx);
+        }
         _ => {}
     }
 }

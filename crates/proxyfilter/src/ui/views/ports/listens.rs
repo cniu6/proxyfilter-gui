@@ -42,6 +42,18 @@ pub(super) fn addresses(port: &ProxyPort) -> Vec<String> {
     port.addresses().iter().map(SocketAddr::to_string).collect()
 }
 
+fn same_listen_addr(a: &str, b: &str) -> bool {
+    match (
+        a.trim().parse::<SocketAddr>(),
+        b.trim().parse::<SocketAddr>(),
+    ) {
+        (Ok(left), Ok(right)) => {
+            left.port() == right.port() && left.ip().to_canonical() == right.ip().to_canonical()
+        }
+        _ => a == b,
+    }
+}
+
 /// Whether saving changes who may reach an address that is already served, so
 /// its listener has to stop first.
 pub(super) fn sources_changed(old: &ProxyPort, new: &ProxyPort) -> bool {
@@ -49,14 +61,16 @@ pub(super) fn sources_changed(old: &ProxyPort, new: &ProxyPort) -> bool {
         return true;
     }
     if old.more_listen.is_empty() && new.more_listen.is_empty() {
-        return old.listen_nic_id != new.listen_nic_id;
+        return same_listen_addr(&old.listen_addr, &new.listen_addr)
+            && old.listen_nic_id != new.listen_nic_id;
     }
     let (Ok(old), Ok(new)) = (old.endpoints(), new.endpoints()) else {
         return true;
     };
     old.iter().any(|o| {
-        new.iter()
-            .any(|n| n.listen_addr == o.listen_addr && n.listen_nic_id != o.listen_nic_id)
+        new.iter().any(|n| {
+            same_listen_addr(&n.listen_addr, &o.listen_addr) && n.listen_nic_id != o.listen_nic_id
+        })
     })
 }
 
@@ -96,6 +110,24 @@ mod tests {
             nic_id: None,
         });
         assert!(!sources_changed(&old, &new));
+        new.listen_nic_id = Some("eth1".into());
+        assert!(sources_changed(&old, &new));
+    }
+
+    #[test]
+    fn repro_equivalent_ipv6_spellings_detect_adapter_source_changes() {
+        let old = ProxyPort {
+            listen_addr: "[2001:db8::1]:1080".into(),
+            listen_nic_id: Some("eth0".into()),
+            more_listen: vec![PortListen {
+                addr: ip("127.0.0.1"),
+                nic_id: None,
+            }],
+            allowed_clients: vec!["2001:db8::2".into()],
+            ..ProxyPort::default()
+        };
+        let mut new = old.clone();
+        new.listen_addr = "[2001:db8:0:0:0:0:0:1]:1080".into();
         new.listen_nic_id = Some("eth1".into());
         assert!(sources_changed(&old, &new));
     }

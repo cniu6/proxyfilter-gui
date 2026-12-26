@@ -770,3 +770,46 @@ fn http_connect_and_chain_reject_crlf_or_whitespace_in_host() {
     };
     assert!(chain::check_route(&route).is_err());
 }
+
+#[tokio::test]
+async fn shadowsocks_coalesced_valid_and_tampered_frames_preserve_valid_prefix() {
+    timeout(LIMIT, async {
+        let key = random_test_key();
+        let cipher = ShadowsocksCipher::Aes128Gcm;
+        let (mut server_raw, client_raw) = tokio::io::duplex(4096);
+
+        // Seal a valid first chunk into a memory pipe, then append a corrupted second chunk
+        // in the exact same read buffer.
+        let (mut seal_side, mut capture_side) = tokio::io::duplex(4096);
+        let mut sealer = shadowsocks::ShadowsocksStream::new(&mut seal_side, cipher, &key);
+        sealer.write_all(b"first-ok").await.unwrap();
+        sealer.flush().await.unwrap();
+        let mut wire = vec![0u8; 256];
+        let n1 = capture_side.read(&mut wire).await.unwrap();
+        wire.truncate(n1);
+
+        sealer.write_all(b"second-bad").await.unwrap();
+        sealer.flush().await.unwrap();
+        let mut frame2 = vec![0u8; 256];
+        let n2 = capture_side.read(&mut frame2).await.unwrap();
+        frame2.truncate(n2);
+        *frame2.last_mut().unwrap() ^= 0x01;
+        wire.extend_from_slice(&frame2);
+
+        server_raw.write_all(&wire).await.unwrap();
+        server_raw.shutdown().await.unwrap();
+
+        let mut client = shadowsocks::ShadowsocksStream::new(client_raw, cipher, &key);
+        let mut out = vec![0u8; 1024];
+        let got = client
+            .read(&mut out)
+            .await
+            .expect("authenticated first frame must be delivered before reporting frame 2 error");
+        assert_eq!(&out[..got], b"first-ok");
+        assert!(client.read(&mut out).await.is_err());
+        // Retrying after authentication failure must remain failed, never advancing nonces.
+        assert!(client.read(&mut out).await.is_err());
+    })
+    .await
+    .unwrap();
+}

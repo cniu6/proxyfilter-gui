@@ -68,6 +68,8 @@ fn write_rule(out: &mut String, ids: &HashMap<&str, usize>, r: &RoutingRule) -> 
     write_selectors(out, "Applications", &r.processes)?;
     let mut targets = r.cidrs.clone();
     for domain in &r.domains {
+        let domain = domain.trim();
+        let domain = domain.strip_suffix('.').unwrap_or(domain);
         if let Some(suffix) = domain
             .strip_prefix("*.")
             .or_else(|| domain.strip_prefix('.'))
@@ -79,7 +81,7 @@ fn write_rule(out: &mut String, ids: &HashMap<&str, usize>, r: &RoutingRule) -> 
         } else {
             super::check_domain(domain)?;
             ensure!(!domain.contains('*'), Issue::PpxKeyword);
-            targets.push(domain.clone());
+            targets.push(domain.to_string());
         }
     }
     write_selectors(out, "Targets", &targets)?;

@@ -251,8 +251,8 @@ fn detection(
                                 .text_label(tr::save())
                                 .disabled(!exempt_dirty)
                                 .on_click(cx.listener(move |app, _, window, cx| {
-                                    let parsed =
-                                        parse_exempt_processes(&app.exempt_procs_input.text(cx));
+                                    let submitted_raw = app.exempt_procs_input.text(cx);
+                                    let parsed = parse_exempt_processes(&submitted_raw);
                                     let normalized = parsed.join(", ");
                                     let input = app.exempt_procs_input.entity();
                                     let weak_win = window.window_handle();
@@ -267,7 +267,16 @@ fn detection(
                                             if ok {
                                                 let _ = weak_win.update(cx, |_, window, cx| {
                                                     input.update(cx, |state, cx| {
-                                                        state.set_value(normalized, window, cx);
+                                                        let composing = state
+                                                            .marked_text_range(window, cx)
+                                                            .is_some();
+                                                        if should_normalize_exempt_input(
+                                                            state.value().as_ref(),
+                                                            &submitted_raw,
+                                                            composing,
+                                                        ) {
+                                                            state.set_value(normalized, window, cx);
+                                                        }
                                                     });
                                                 });
                                             }
@@ -384,6 +393,13 @@ fn routing(
         ))
 }
 
+fn should_normalize_exempt_input(current: &str, submitted: &str, has_ime_mark: bool) -> bool {
+    let trimmed = current.trim();
+    !has_ime_mark
+        && !trimmed.ends_with([',', ';'])
+        && parse_exempt_processes(current) == parse_exempt_processes(submitted)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -393,5 +409,29 @@ mod tests {
             vec!["clash", "xray.exe", "sing-box"]
         );
         assert!(super::parse_exempt_processes(" , ; \n ").is_empty());
+    }
+
+    #[test]
+    fn repro_async_writeback_does_not_clobber_newer_edits_or_active_ime() {
+        assert!(super::should_normalize_exempt_input(
+            " clash , xray ",
+            "clash, xray",
+            false
+        ));
+        assert!(!super::should_normalize_exempt_input(
+            "clash, xray, ",
+            "clash, xray",
+            false
+        ));
+        assert!(!super::should_normalize_exempt_input(
+            "clash, xray, sing-box",
+            "clash, xray",
+            false
+        ));
+        assert!(!super::should_normalize_exempt_input(
+            "clash, xray",
+            "clash, xray",
+            true
+        ));
     }
 }
