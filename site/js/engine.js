@@ -77,12 +77,28 @@
     });
   }
 
-  function ruleMatches(rule, conn) {
+  // 返回第一个不满足的字段；全部满足时返回 null。
+  function mismatch(rule, conn) {
     const procs = list(rule.procs);
-    if (procs.length && !processMatches(procs, conn.proc)) return false;
-    if (!hostMatches(rule.hosts, conn)) return false;
-    if (!portMatches(rule.ports, conn.port)) return false;
-    return !rule.proto || rule.proto === 'any' || rule.proto === conn.proto;
+    if (procs.length && !processMatches(procs, conn.proc)) return 'proc';
+    if (!hostMatches(rule.hosts, conn)) return 'host';
+    if (!portMatches(rule.ports, conn.port)) return 'port';
+    return !rule.proto || rule.proto === 'any' || rule.proto === conn.proto ? null : 'proto';
+  }
+
+  const ruleMatches = (rule, conn) => mismatch(rule, conn) === null;
+
+  // 逐条记录匹配过程：'hit' 命中、'disabled' 停用、'after' 前面已命中不再检查，其余是没满足的字段。
+  function explain(rules, conn) {
+    let done = false;
+    return rules.map((rule) => {
+      if (done) return 'after';
+      if (!rule.enabled) return 'disabled';
+      const why = mismatch(rule, conn);
+      if (why) return why;
+      done = true;
+      return 'hit';
+    });
   }
 
   function match(rules, defaultAction, conn) {
@@ -132,5 +148,5 @@
     return out;
   }
 
-  return { match, resolve, ruleMatches, hostMatches, portMatches, processMatches, list };
+  return { match, resolve, explain, ruleMatches, hostMatches, portMatches, processMatches, list };
 });

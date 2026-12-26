@@ -57,3 +57,8 @@ test('failover, chains and UDP limits', () => {
   assert.strictEqual(E.resolve('direct', net, conn({ proto: 'udp' }), { quic: 'drop' }).reason, 'quic-dropped');
   assert.strictEqual(E.resolve('direct', net, conn({ proto: 'udp', port: 53 }), { udp: 'block' }).reason, 'udp-blocked');
 });
+
+test('explain names the first failing field and stops at the first hit', () => {
+  const rules = [rule({ enabled: false }), rule({ procs: 'chat' }), rule({ ports: '80' }), rule({ proto: 'udp' }), rule({ hosts: 'b.example.com' }), rule({}), rule({})];
+  assert.deepStrictEqual(E.explain(rules, conn()), ['disabled', 'proc', 'port', 'proto', 'host', 'hit', 'after']);
+});

@@ -977,6 +977,15 @@
     },
     processes: () => [...new Set(flows.map((f) => f.proc))],
     targets: () => flows.map((f) => ({ proc: f.proc, host: f.host, port: f.port, proto: f.proto })),
+    trace(conn) {
+      const why = E.explain(rules, conn);
+      return rules.map((r, i) => ({ n: i + 1, name: tx(r.name), why: why[i], action: actionLabel(conn.proto === 'udp' && r.udp ? r.udp : r.action) })).concat({
+        n: 0,
+        name: L('默认规则', 'Default rule'),
+        why: why.includes('hit') ? 'after' : 'hit',
+        action: actionLabel(S.def.action),
+      });
+    },
     evaluate(conn) {
       const hit = decide(conn);
       return {
