@@ -86,6 +86,13 @@ fn open(
         cx.background_executor()
             .timer(std::time::Duration::from_secs(1))
             .await;
+        // Nothing to draw while the tab is out of sight.
+        if web_sys::window()
+            .and_then(|window| window.document())
+            .is_some_and(|document| document.hidden())
+        {
+            continue;
+        }
         let (done, seen) = tokio::sync::oneshot::channel();
         core.poll(move || {
             let _ = done.send(());

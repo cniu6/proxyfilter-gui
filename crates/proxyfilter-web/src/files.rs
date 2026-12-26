@@ -102,8 +102,19 @@ fn show_picker(answered: Answer) -> Result<(), JsValue> {
     // Chrome 109 says nothing when the dialog is dismissed. The page getting
     // the focus back with no file a moment later means just that.
     let timer = window.clone();
+    let shown = input.clone();
     let focused = Closure::once_into_js(move || {
-        let gave_up = Closure::once_into_js(move || answer(&answered, None));
+        let gave_up = Closure::once_into_js(move || {
+            // Still unanswered, so `changed` has not run: run it with no file,
+            // which answers and frees it.
+            let unanswered = answered.lock().is_some();
+            if unanswered {
+                if let Ok(event) = web_sys::Event::new("change") {
+                    let _ = input.dispatch_event(&event);
+                }
+                input.set_onchange(None);
+            }
+        });
         let _ = timer
             .set_timeout_with_callback_and_timeout_and_arguments_0(gave_up.unchecked_ref(), 1000);
     });
@@ -114,7 +125,7 @@ fn show_picker(answered: Answer) -> Result<(), JsValue> {
         focused.unchecked_ref(),
         &options,
     )?;
-    input.click();
+    shown.click();
     Ok(())
 }
 
