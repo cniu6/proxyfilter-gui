@@ -2,6 +2,7 @@
 //! The block itself is installed in Windows (see `proxyfilter_engine::strict`)
 //! and needs nothing from this process to hold.
 
+pub(crate) use super::shared::StrictStatus;
 use super::{notices, CommandState, Lifecycle, UnifiedCore};
 use anyhow::{ensure, Context, Result};
 use parking_lot::Mutex;
@@ -28,16 +29,6 @@ impl StrictGate {
     pub(super) fn close(&self) {
         *self.open.lock() = None;
     }
-}
-
-/// What the settings page shows.
-#[derive(Debug, Clone, Copy)]
-#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
-pub(crate) struct StrictStatus {
-    pub supported: bool,
-    pub on: bool,
-    /// Traffic is currently let through because we are routing it.
-    pub routing: bool,
 }
 
 impl Lifecycle {
@@ -131,7 +122,7 @@ impl UnifiedCore {
         });
     }
 
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) fn strict_status(&self) -> StrictStatus {
         StrictStatus {
             supported: strict::supported(),
@@ -141,7 +132,7 @@ impl UnifiedCore {
     }
 
     /// Turn strict mode on or off. Both need administrator rights.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) fn set_strict(&self, on: bool) -> Result<()> {
         self.sync(CommandState::Applying, |state, _| {
             ensure!(

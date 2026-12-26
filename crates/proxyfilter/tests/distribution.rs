@@ -34,7 +34,10 @@ fn version_and_help_flags_do_not_create_a_data_directory_or_start_a_listener() {
 #[test]
 fn windows_packaging_ships_the_guide_and_removes_only_its_own_copy() {
     let setup = include_str!("../../../installer/ProxyFilterGUI.nsi");
-    assert!(setup.contains(r#"File "..\agent-readme.md""#));
+    // The guide arrives with whichever payload is installed; both builds stage it.
+    assert!(setup.contains(r#"File /r "${${DEFINE}}\*.*""#));
+    let win7 = include_str!("../../../installer/build-win7.sh");
+    assert!(win7.contains(r#"cp "$root/agent-readme.md""#));
     assert!(setup.contains(r#"Delete "$INSTDIR\agent-readme.md""#));
     let build = include_str!("../../../installer/build.ps1");
     assert!(build.contains("agent-readme.md"));
@@ -74,6 +77,13 @@ fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
     }
     // Packaging never talks to Releases; only the tag-only draft job does.
     assert!(!build.contains("gh release"));
+    // Windows offers one download: the installer. Its parts are neither
+    // published nor left on the run page.
+    assert!(!build.contains("name: proxyfilter-windows-${{"));
+    assert!(!build.contains("windows-$arch-portable"));
+    assert!(build.contains("name: windows-part-${{ matrix.arch }}"));
+    assert!(build.contains("name: windows-part-win7-${{ matrix.arch }}"));
+    assert!(build.contains(r#"startswith("windows-part-")"#));
 }
 
 #[test]
@@ -134,7 +144,7 @@ fn native_unix_checks_do_not_package_or_publish_anything() {
     }
     assert!(unix.contains("./.github/actions/check-unix-desktop"));
     assert!(!unix.contains("upload-artifact"));
-    assert!(release.contains("needs: [portable, dataplane, desktop, unix-desktop]"));
+    assert!(release.contains("needs: [portable, dataplane, desktop, unix-desktop, web-bundle]"));
     let action = include_str!("../../../.github/actions/check-unix-desktop/action.yml");
     assert!(action.contains("bash scripts/check-unix-desktop.sh --release"));
     assert!(!action.contains("upload-artifact"));
@@ -186,4 +196,102 @@ fn windows_build_reads_both_versions_from_the_workspace_manifest() {
     let nsis = include_str!("../../../installer/ProxyFilterGUI.nsi");
     assert!(nsis.contains("!error \"Pass VERSION from the workspace manifest\""));
     assert!(nsis.contains("VIProductVersion \"${NUMERIC_VERSION}.0\""));
+}
+
+#[test]
+fn windows_installer_checks_itself_the_system_and_speaks_every_language() {
+    let nsis = include_str!("../../../installer/ProxyFilterGUI.nsi");
+    // A damaged download must stop, even when /NCRC is passed.
+    assert!(nsis.contains("CRCCheck force"));
+    // The window needs Windows 10 1803; older systems are told why.
+    assert!(nsis.contains("!define GUI_MIN_BUILD 17134"));
+    // Windows 7 and later install something; the installer picks what runs.
+    assert!(nsis.contains("${IfNot} ${AtLeastBuild} 7600"));
+    for payload in ["gui-x64", "gui-arm64", "cli-x64", "cli-x86"] {
+        assert!(
+            nsis.contains(&format!("!insertmacro InstallPayload \"{payload}\"")),
+            "{payload} is never installed"
+        );
+    }
+    assert!(nsis.contains("!insertmacro MUI_LANGDLL_DISPLAY"));
+    assert!(nsis.contains("!insertmacro MUI_UNGETLANGUAGE"));
+    let languages = nsis.matches("!insertmacro MUI_LANGUAGE ").count();
+    assert_eq!(languages, 14);
+    let mut strings = std::collections::BTreeMap::<&str, usize>::new();
+    for line in nsis.lines() {
+        if let Some(rest) = line.strip_prefix("LangString ") {
+            *strings
+                .entry(rest.split_whitespace().next().unwrap())
+                .or_default() += 1;
+        }
+    }
+    for (name, count) in strings {
+        assert_eq!(count, languages, "{name} is not translated everywhere");
+    }
+}
+
+#[test]
+fn windows7_build_is_checked_and_ships_inside_the_one_installer() {
+    let build = include_str!("../../../installer/build-win7.sh");
+    assert!(build.contains("--no-default-features"));
+    assert!(build.contains("x86_64-win7-windows-gnu"));
+    assert!(build.contains("i686-win7-windows-gnu"));
+    assert!(build.contains("check-win7-imports.sh"));
+    // Old Windows shows the interface in a browser, so the page goes along.
+    assert!(build.contains("--features web-shell"));
+    assert!(build.contains("PF_WEB_BUNDLE"));
+    let check = include_str!("../../../installer/check-win7-imports.sh");
+    for newer in [
+        "ProcessPrng",
+        "WaitOnAddress",
+        "GetSystemTimePreciseAsFileTime",
+    ] {
+        assert!(check.contains(newer), "missing {newer}");
+    }
+    let setup = include_str!("../../../installer/build-setup.sh");
+    for package in [
+        "windows-x64-portable.zip",
+        "windows-arm64-portable.zip",
+        "windows7-$arch-web-portable",
+    ] {
+        assert!(setup.contains(package), "installer misses {package}");
+    }
+    let workflow = include_str!("../../../.github/workflows/ci.yml");
+    // One Windows installer is published, not one per architecture.
+    assert!(workflow.contains("ProxyFilterGUI-$v-windows-setup.exe"));
+    assert!(!workflow.contains("windows-$arch-setup.exe"));
+    assert!(workflow.contains("needs: [release, release-windows7]"));
+    assert!(workflow.contains("needs: [release-windows-setup, release-unix]"));
+}
+
+// `bash -p <file>` runs the file, so bash itself stands in for objdump and the
+// "executable" is a script that prints an import table.
+#[cfg(unix)]
+#[test]
+fn windows7_import_check_reads_every_row() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../installer/check-win7-imports.sh"
+    );
+    let dir = std::env::temp_dir().join(format!("pf-win7-imports-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let passes = |name: &str, rows: &str| {
+        let table =
+            format!("\tDLL Name: KERNEL32.dll\n\tvma:  Hint/Ord Member-Name Bound-To\n{rows}\n\n");
+        let file = dir.join(name);
+        std::fs::write(&file, format!("cat <<'EOF'\n{table}EOF\n")).unwrap();
+        std::process::Command::new("bash")
+            .args([script, "bash"])
+            .arg(file)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(passes("plain", "\t11f85b8\t    1  Sleep"));
+    assert!(passes("padded", "\t  1a2b4\t    1  Sleep"));
+    let newer = "\t11f85b8\t    1  Sleep\n\t  1a2b4\t    2  ProcessPrng";
+    assert!(!passes("newer", newer));
+    assert!(!passes("ordinal", "\t11f85b8\t   23  <none>"));
+    std::fs::remove_dir_all(dir).unwrap();
 }

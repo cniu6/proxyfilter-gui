@@ -1,5 +1,30 @@
 //! Convert typed failures into safe, re-translatable notices. Never copy anyhow
 //! chains, OS descriptions, names, paths, addresses or user input into notices.
+/// Across the web console a problem travels as its code and the sentence the
+/// server's language gives it.
+impl serde::Serialize for Problem {
+    fn serialize<S: serde::Serializer>(&self, target: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut fields = target.serialize_struct("Problem", 2)?;
+        fields.serialize_field("code", self.code())?;
+        fields.serialize_field("text", &self.text())?;
+        fields.end()
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl<'de> serde::Deserialize<'de> for Problem {
+    fn deserialize<D: serde::Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Sent {
+            code: String,
+            text: String,
+        }
+        let sent = <Sent as serde::Deserialize>::deserialize(source)?;
+        Ok(crate::remote::problem(&sent.code, &sent.text))
+    }
+}
+
 #[cfg(test)]
 mod tests;
 mod validation;

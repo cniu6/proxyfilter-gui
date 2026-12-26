@@ -235,7 +235,7 @@ fn scan_root(root: &Path, out: &mut BTreeMap<String, LoadedPack>) {
 }
 
 /// Scan `<exe_dir>/locales` and `<data_dir>/locales` for JSON packs and overrides.
-#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+#[cfg_attr(not(feature = "console"), allow(dead_code))]
 pub(crate) fn reload(data_dir: Option<&Path>) {
     let mut loaded = BTreeMap::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -256,7 +256,7 @@ pub(crate) fn reload(data_dir: Option<&Path>) {
 }
 
 /// Custom (non-built-in) language packs currently available on disk.
-#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+#[cfg_attr(not(feature = "console"), allow(dead_code))]
 pub(crate) fn custom_packs() -> Vec<PackInfo> {
     state()
         .read()
@@ -267,7 +267,7 @@ pub(crate) fn custom_packs() -> Vec<PackInfo> {
         .collect()
 }
 
-#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+#[cfg_attr(not(feature = "console"), allow(dead_code))]
 pub(crate) fn activate_custom(tag: &str) -> bool {
     let mut guard = state().write();
     if !is_builtin_tag(tag) && guard.packs.contains_key(tag) {

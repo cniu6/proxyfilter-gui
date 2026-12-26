@@ -64,6 +64,9 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 | | `config validate` | 读取并校验配置合法性。 |
 | | `config export <PATH>` | 导出完整迁移包（**警告：迁移包内含明文代理凭据**，仅在用户明确要求时使用）。 |
 | | `config import <PATH>` | 导入迁移包；若目标数据目录已加密，写入时会自动重新加密。 |
+| `web` | `web [status]` / `web off` | 查看或关闭网页控制台（默认关闭）。运行中的实例几秒内按新设置生效。 |
+| | `web on [--port 8815,9000] [--listen "IP 或 IP:端口,…"] [--card <网卡ID>]…` | 开启网页控制台；不给地址和网卡时只有本机能访问。监听非本机地址时连接是未加密的 HTTP，仅在用户明确要求时使用。 |
+| | `web url` / `web token [--new]` / `web cards` | 输出本机登录链接、访问口令（**含口令，勿写入日志或外发**）、网卡 ID 列表。 |
 | `encryption` | `encryption status` | 返回 `{"ok":true,"encrypted":bool,"passphrase_file_configured":bool}`，绝不读取或打印口令文件内容。 |
 | `prompt` | `prompt [--lang <TAG>]` | 返回指定语言（或当前语言）的一键 Agent 提示词 JSON（与桌面端「设置 → CLI / Agent 模式」一致）。 |
 

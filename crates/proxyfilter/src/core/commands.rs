@@ -1,43 +1,15 @@
 //! Admission is independent of the session lock, disk access and listener shutdown.
 
+pub use super::shared::{AppCommand, CommandState};
 use super::{notices, Lifecycle, UnifiedCore};
 use anyhow::{anyhow, ensure, Context, Result};
 use arc_swap::ArcSwap;
 use parking_lot::{Condvar, Mutex};
-use proxyfilter_core::{AppConfig, EngineMode};
 use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-/// A whole profile or an explicit lifecycle action.
-pub enum AppCommand {
-    Apply(Box<AppConfig>),
-    Switch(EngineMode),
-    Start,
-    Stop,
-}
-
-/// Nonblocking UI status, including accepted work still waiting for a blocking thread.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CommandState {
-    Idle,
-    Applying,
-    Switching,
-    Starting,
-    Stopping,
-    Closing,
-}
-
 impl AppCommand {
-    fn state(&self) -> CommandState {
-        match self {
-            Self::Apply(_) => CommandState::Applying,
-            Self::Switch(_) => CommandState::Switching,
-            Self::Start => CommandState::Starting,
-            Self::Stop => CommandState::Stopping,
-        }
-    }
-
     fn execute(self, lifecycle: &Lifecycle, expected: u64) -> Result<u64> {
         lifecycle.run(|state, session| {
             // Check inside the same critical section as the operation, before any side effect.

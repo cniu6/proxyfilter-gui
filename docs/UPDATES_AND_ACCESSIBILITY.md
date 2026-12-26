@@ -34,7 +34,7 @@
 
 | 系统 | 安装版 | 便携更新文件 |
 | --- | --- | --- |
-| Windows x64 / arm64 | `ProxyFilterGUI-<版本>-windows-<架构>-setup.exe` | `ProxyFilterGUI-<版本>-windows-<架构>-portable.exe` |
+| Windows | `ProxyFilterGUI-<版本>-windows-setup.exe`（一个安装包通用） | 同一个安装包（不单独发布便携版） |
 | Linux x64 / arm64 | `ProxyFilterGUI-<版本>-linux-<架构>.deb` 和 `.rpm` | `ProxyFilterGUI-<版本>-linux-<架构>-portable` 和 `.AppImage` |
 | macOS x64 / arm64 | `ProxyFilterGUI-<版本>-macos-<架构>.pkg` | `ProxyFilterGUI-<版本>-macos-<架构>-portable` |
 

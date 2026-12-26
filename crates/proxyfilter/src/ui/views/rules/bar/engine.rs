@@ -194,12 +194,12 @@ mod tests {
         ];
         let (real, reserved) = mode_groups(&list);
         assert_eq!(real, [EngineMode::Tun]);
-        if cfg!(windows) {
+        if crate::core::os_is("windows") {
             assert_eq!(reserved, [EngineMode::WinDivert]);
         } else {
             assert!(reserved.is_empty());
         }
-        let foreign = if cfg!(windows) {
+        let foreign = if crate::core::os_is("windows") {
             EngineMode::PfRedirect
         } else {
             EngineMode::WfpFirewall

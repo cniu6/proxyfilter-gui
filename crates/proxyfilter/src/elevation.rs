@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 #[cfg(any(windows, test))]
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(any(windows, test))]
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 /// Service operation tag usable in both headless CLI parsing and desktop UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

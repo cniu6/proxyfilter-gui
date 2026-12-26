@@ -20,7 +20,8 @@ pub use lookup::{
 };
 
 /// TCP states collapsed to what a rule author needs to read a row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub enum SocketState {
     Listen,
     Connecting,
@@ -31,7 +32,8 @@ pub enum SocketState {
 
 /// One kernel table row. `process` is an executable basename, empty when the
 /// owner cannot be resolved (system pseudo-processes or access denied).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub struct SystemConnection {
     pub protocol: TransportProtocol,
     pub local: SocketAddr,
@@ -45,7 +47,8 @@ pub struct SystemConnection {
 }
 
 /// One bounded snapshot plus truncation and owner-resolution counters.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub struct ConnectionTable {
     pub items: Vec<SystemConnection>,
     pub truncated: bool,

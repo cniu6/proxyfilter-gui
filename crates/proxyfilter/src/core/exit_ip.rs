@@ -6,6 +6,7 @@
 //! echo is sent; no credentials, cookies or local data. The connection shows
 //! up in the connection log like any other.
 
+pub(crate) use super::shared::ExitCheck;
 use super::UnifiedCore;
 use crate::{i18n::engines as tr, problem::Problem};
 use anyhow::{ensure, Result};
@@ -25,14 +26,6 @@ pub(super) const ECHO_HOST: &str = "api.ipify.org";
 const TIMEOUT: Duration = Duration::from_secs(8);
 /// Enough for the status line, headers and one address; anything longer is not an echo.
 const MAX_REPLY: usize = 8 * 1024;
-
-/// What the engine page shows next to the Test button.
-#[derive(Clone, Debug)]
-pub(crate) enum ExitCheck {
-    Running,
-    Found { ip: IpAddr, ms: u32 },
-    Failed(Problem),
-}
 
 /// The last check and the listener it went through; a result for another
 /// address is never shown.

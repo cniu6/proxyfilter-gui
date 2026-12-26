@@ -31,14 +31,14 @@ pub(crate) struct Options {
     pub(crate) data_dir: PathBuf,
     pub(crate) headless: bool,
     /// Start the window minimized (used by sign-in autostart).
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) minimized: bool,
     /// Run as a Windows Service Control Manager process.
     pub(crate) service: bool,
     /// Nonce written back after an elevated UAC launch verifies its admin token.
     pub(crate) elevated_verify: Option<String>,
     /// Target engine or service action to automatically activate after elevation.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) auto_activate: Option<crate::elevation::ElevationTarget>,
     pub(crate) run_for: Option<Duration>,
     /// Query a running background instance over its control channel and exit.
@@ -68,7 +68,7 @@ pub(crate) enum Invocation {
 /// True when `args` asks for console output (legacy CLI flags or any subcommand),
 /// so Windows GUI release builds attach to the parent console.
 #[cfg_attr(
-    not(all(windows, feature = "desktop", not(debug_assertions))),
+    not(all(windows, feature = "console", not(debug_assertions))),
     allow(dead_code)
 )]
 pub(crate) fn is_console_invocation(args: &[OsString]) -> bool {
@@ -154,7 +154,7 @@ impl Options {
         }
         let mut args = raw.into_iter();
         let mut data_dir = None;
-        let mut headless = !cfg!(feature = "desktop");
+        let mut headless = !cfg!(feature = "console");
         let mut minimized = false;
         let mut service = false;
         let mut elevated_verify = None;
@@ -510,7 +510,7 @@ mod tests {
         ] {
             assert!(parse(args).is_err());
         }
-        #[cfg(feature = "desktop")]
+        #[cfg(feature = "console")]
         assert!(parse(&["--run-for", "1"]).is_err());
     }
 

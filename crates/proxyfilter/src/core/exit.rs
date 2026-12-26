@@ -22,6 +22,13 @@ impl UnifiedCore {
         }
     }
 
+    /// Wait until something asks the program to close. A failed listener does
+    /// not end it: the window is there to put it right.
+    #[cfg(feature = "web-shell")]
+    pub(crate) fn wait_for_quit(&self) {
+        self.runtime().block_on(self.exit.notified());
+    }
+
     /// Wait on the same runtime as the sampler. Do not hold application locks while waiting.
     pub fn wait_for_exit(&self, run_for: Option<Duration>) -> Result<()> {
         self.runtime()
@@ -108,7 +115,7 @@ impl UnifiedCore {
     /// to end by a signal (logout, `kill`, a service manager, a closed
     /// terminal). Without this the process dies before any undo list runs and
     /// leaves the host's traffic redirected to ports nobody listens on.
-    #[cfg(all(unix, feature = "desktop"))]
+    #[cfg(all(unix, feature = "console"))]
     pub fn stop_on_signal(self: &std::sync::Arc<Self>) {
         use tokio::signal::unix::{signal, SignalKind};
         let weak = std::sync::Arc::downgrade(self);

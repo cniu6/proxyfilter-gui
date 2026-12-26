@@ -1,5 +1,5 @@
 use super::*;
-use proxyfilter_engine::wifi::{AdapterSnapshot, AdapterState, SignalQuality};
+use proxyfilter_engine::wifi::{AdapterSnapshot, AdapterState, BackendCapabilities, SignalQuality};
 use std::sync::atomic::AtomicUsize;
 use tempfile::TempDir;
 

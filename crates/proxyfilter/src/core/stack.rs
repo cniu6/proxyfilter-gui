@@ -182,14 +182,14 @@ impl Lifecycle {
 
 impl UnifiedCore {
     /// The main Mixed listener accepts clients, as primary engine or beside it.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) fn main_listener_running(&self) -> bool {
         let mode = self.config.read().active_engine;
         self.lifecycle.main_listener_running(mode)
     }
 
     /// The main listener's address to show and hand to clients.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) fn main_address(&self, cfg: &AppConfig) -> String {
         self.lifecycle
             .bound_main(cfg.active_engine)

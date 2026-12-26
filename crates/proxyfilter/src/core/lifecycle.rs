@@ -43,7 +43,7 @@ impl UnifiedCore {
     }
 
     /// Attach the OS proxy only to an explicitly chosen, currently live loopback listener.
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     pub(crate) fn select_system_proxy(
         &self,
         id: Option<String>,
@@ -87,13 +87,13 @@ impl UnifiedCore {
         })
     }
 
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     pub(crate) fn system_port_id(&self) -> Option<String> {
         self.lifecycle.system_port.read().clone()
     }
 
     /// Whether ProxyFilterGUI currently holds an active OS system proxy override.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub fn is_os_system_proxy_applied(&self) -> bool {
         self.system_proxy.is_applied()
     }
@@ -113,6 +113,7 @@ impl UnifiedCore {
     pub fn shutdown(&self) -> Result<()> {
         // A queued command still needs the session lock to run to completion.
         self.commands.close();
+        self.web.stop();
         let state = &self.lifecycle;
         let mut session = state.session.lock();
         let Some(current) = session.as_mut() else {
@@ -129,7 +130,7 @@ impl UnifiedCore {
         {
             first_error.get_or_insert(error);
         }
-        #[cfg(feature = "desktop")]
+        #[cfg(feature = "console")]
         state.ip_info.cancel_all();
         if let Err(error) = stop(&**state.active_engine.read())
             .inspect_err(|error| notices::record(self.journal(), error))
@@ -301,7 +302,7 @@ impl Lifecycle {
         }
         candidate.loop_guard.sync_servers(&cfg.proxies);
         ports.publish(self);
-        #[cfg(feature = "desktop")]
+        #[cfg(feature = "console")]
         self.ip_info.retain(&cfg);
         let version = candidate.rules.version();
         // Snapshot the write-through payload before `cfg` moves into the guard.

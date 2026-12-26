@@ -49,8 +49,8 @@ struct RefreshButton {
 
 impl RenderOnce for RefreshButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let started = window.use_keyed_state(self.id, cx, |_, _| None::<std::time::Instant>);
-        let now = std::time::Instant::now();
+        let started = window.use_keyed_state(self.id, cx, |_, _| None::<web_time::Instant>);
+        let now = web_time::Instant::now();
         let mut start = *started.read(cx);
         if self.busy && start.is_none() {
             start = Some(now);
@@ -67,7 +67,7 @@ impl RenderOnce for RefreshButton {
         }
         let action = self.on_click;
         button.on_click(move |event, window, cx| {
-            started.write(cx, Some(std::time::Instant::now()));
+            started.write(cx, Some(web_time::Instant::now()));
             action(event, window, cx);
         })
     }

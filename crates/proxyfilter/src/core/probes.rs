@@ -563,7 +563,7 @@ impl UnifiedCore {
     }
 
     /// Most recently observed server address of each family for this endpoint.
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     pub fn node_server_ips(
         &self,
         id: &str,
@@ -583,7 +583,7 @@ impl UnifiedCore {
     }
 
     /// Whether any node or chain probe is currently queued or running.
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     pub fn any_probe_running(&self) -> bool {
         self.lifecycle
             .probes

@@ -1,0 +1,560 @@
+//! The core the window holds, answered by the server.
+
+use super::rules::LiveRules;
+use super::shared::{
+    AppCommand, CommandState, ExitCheck, HostFacts, LookupState, Mirror, NodeIps, OwnIps,
+    PortStats, Reached, Resolved, StrictStatus,
+};
+use super::task::Task;
+use super::update::{self, Asset, Checked, Download, Fault, UpdateRoute};
+use crate::problem::Problem;
+use crate::remote;
+use crate::web::{settings::WebSettings, WebError, WebStatus};
+use anyhow::{anyhow, Result};
+use parking_lot::{RwLock, RwLockReadGuard};
+use proxyfilter_core::{
+    AppConfig, ConfigBundle, EngineMode, MemLogCategory, MemLogLevel, MemoryLogRing,
+    MemoryLogSnapshot, Preferences, ProfileInfo, RoutingProfile, TelemetrySnapshot,
+};
+use proxyfilter_engine::{EngineDescriptor, EngineStatus, LoopGuard};
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use std::future::Future;
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Weak};
+
+pub(super) static HOST: LazyLock<RwLock<HostFacts>> = LazyLock::new(Default::default);
+
+/// Read-only committed profile, as on the desktop.
+#[derive(Clone)]
+pub struct ConfigView(Arc<RwLock<AppConfig>>);
+
+impl ConfigView {
+    pub fn read(&self) -> RwLockReadGuard<'_, AppConfig> {
+        self.0.read()
+    }
+}
+
+/// The server's memory log, copied here.
+pub struct MemLogs(MemoryLogRing);
+
+impl MemLogs {
+    pub fn snapshot(
+        &self,
+        query: &str,
+        category: Option<MemLogCategory>,
+        limit: usize,
+    ) -> MemoryLogSnapshot {
+        self.0.snapshot(query, category, limit)
+    }
+
+    pub fn push(
+        &self,
+        level: MemLogLevel,
+        category: MemLogCategory,
+        target: impl AsRef<str>,
+        message: impl AsRef<str>,
+    ) {
+        let (target, message) = (target.as_ref(), message.as_ref());
+        self.0.push(level, category, target, message);
+        remote::then::<()>("push_memory_log", json!([target, message]), |_| {});
+    }
+
+    pub fn clear(&self) {
+        self.0.clear();
+        let _ = remote::call::<()>("clear_memory_logs", Value::Null);
+    }
+}
+
+pub struct Telemetry {
+    seen: RwLock<TelemetrySnapshot>,
+    logs: MemLogs,
+}
+
+impl Telemetry {
+    pub fn snapshot(&self, connections: usize) -> TelemetrySnapshot {
+        let mut snapshot = self.seen.read().clone();
+        snapshot.recent_connections.truncate(connections);
+        snapshot
+    }
+
+    pub fn mem_logs(&self) -> &MemLogs {
+        &self.logs
+    }
+}
+
+pub(crate) struct Journal(Arc<RwLock<Mirror>>);
+
+impl Journal {
+    pub(crate) fn record(&self, code: &str) {
+        remote::then::<()>("record_journal", json!([code]), |_| {});
+    }
+
+    pub(crate) fn available(&self) -> bool {
+        self.0.read().journal_available
+    }
+}
+
+/// Outcome of `switch_profile`.
+pub struct SwitchReport {
+    pub backup_name: Option<String>,
+}
+
+pub struct UnifiedCore {
+    pub data_dir: PathBuf,
+    pub config: ConfigView,
+    pub rule_engine: LiveRules,
+    pub telemetry: Arc<Telemetry>,
+    pub loop_guard: Arc<LoopGuard>,
+    seen: Arc<RwLock<Mirror>>,
+    journal: Journal,
+    /// The revision of the profile held in `config`.
+    held: AtomicU64,
+    /// Counts looks taken, so that a slow one cannot undo a newer one.
+    looks: AtomicU64,
+    engines: Vec<EngineDescriptor>,
+    me: Weak<UnifiedCore>,
+}
+
+fn ask<T: DeserializeOwned>(method: &str, params: Value) -> Result<T> {
+    remote::call(method, params)
+}
+
+impl UnifiedCore {
+    /// The first look; nothing can be drawn before it.
+    pub(crate) fn connect() -> Result<Arc<Self>> {
+        let mut first: Mirror = ask("mirror", json!([u64::MAX]))?;
+        let text = first.config.take().ok_or_else(|| anyhow!("profile"))?;
+        let config: AppConfig = serde_json::from_str(&text)?;
+        let logs = MemoryLogRing::default();
+        logs.mirror(first.logs.clone());
+        let loop_guard = Arc::new(LoopGuard::default());
+        loop_guard.mirror(first.loop_diagnostics);
+        *HOST.write() = first.host.clone();
+        let rule_engine = LiveRules::new(&config);
+        *rule_engine.hits.write() = (first.hits.clone(), first.default_hits);
+        let telemetry = Arc::new(Telemetry {
+            seen: RwLock::new(first.telemetry.clone()),
+            logs: MemLogs(logs),
+        });
+        let data_dir = first.host.data_dir.clone();
+        let held = AtomicU64::new(first.revision);
+        let seen = Arc::new(RwLock::new(first));
+        let engines = ask("engines", Value::Null)?;
+        Ok(Arc::new_cyclic(|me| Self {
+            data_dir,
+            config: ConfigView(Arc::new(RwLock::new(config))),
+            rule_engine,
+            telemetry,
+            loop_guard,
+            journal: Journal(seen.clone()),
+            seen,
+            held,
+            looks: AtomicU64::new(0),
+            engines,
+            me: me.clone(),
+        }))
+    }
+
+    /// The server is already running; there is nothing to unlock from here.
+    pub(crate) fn boot_desktop_with_passphrase(_: PathBuf, _: Option<&str>) -> Result<Arc<Self>> {
+        Self::connect()
+    }
+
+    fn publish(&self, mut next: Mirror) {
+        if let Some(text) = next.config.take() {
+            let Ok(config) = serde_json::from_str::<AppConfig>(&text) else {
+                return;
+            };
+            // Someone is reading the profile right now: take it next time.
+            let Some(mut held) = self.config.0.try_write() else {
+                return;
+            };
+            self.rule_engine.publish(&config);
+            *held = config;
+            self.held.store(next.revision, Ordering::Release);
+        }
+        *HOST.write() = next.host.clone();
+        *self.rule_engine.hits.write() = (std::mem::take(&mut next.hits), next.default_hits);
+        *self.telemetry.seen.write() = next.telemetry.clone();
+        self.telemetry.logs.0.mirror(next.logs.clone());
+        self.loop_guard.mirror(next.loop_diagnostics);
+        *self.seen.write() = next;
+    }
+
+    /// Look again now, after a change.
+    pub(crate) fn refresh(&self) {
+        self.looks.fetch_add(1, Ordering::AcqRel);
+        if let Ok(next) = ask("mirror", json!([self.held.load(Ordering::Acquire)])) {
+            self.publish(next);
+        }
+    }
+
+    /// The timer's look, which does not hold the page up.
+    pub(crate) fn poll(self: &Arc<Self>, after: impl FnOnce() + 'static) {
+        let asked = self.looks.load(Ordering::Acquire);
+        let core = self.clone();
+        remote::then::<Mirror>(
+            "mirror",
+            json!([self.held.load(Ordering::Acquire)]),
+            move |answer| {
+                if let Ok(next) = answer {
+                    if asked == core.looks.load(Ordering::Acquire) {
+                        core.publish(next);
+                    }
+                }
+                after();
+            },
+        );
+    }
+
+    /// Make a change, then look at what it did.
+    fn change<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
+        let result = remote::call(method, params);
+        self.refresh();
+        result
+    }
+
+    pub(crate) fn journal(&self) -> &Journal {
+        &self.journal
+    }
+
+    pub fn config_revision(&self) -> u64 {
+        self.held.load(Ordering::Acquire)
+    }
+
+    pub fn config_snapshot(&self) -> (u64, AppConfig) {
+        (self.config_revision(), self.config.read().clone())
+    }
+
+    pub fn engine_status(&self) -> EngineStatus {
+        self.seen.read().engine_status.clone()
+    }
+
+    pub(crate) fn display_status(&self) -> EngineStatus {
+        self.seen.read().display_status.clone()
+    }
+
+    pub fn command_state(&self) -> CommandState {
+        self.seen.read().command_state
+    }
+
+    pub(crate) fn main_address(&self, _: &AppConfig) -> String {
+        self.seen.read().main_address.clone()
+    }
+
+    pub(crate) fn main_listener_running(&self) -> bool {
+        self.seen.read().main_listener_running
+    }
+
+    pub fn active_profile(&self) -> Option<String> {
+        self.seen.read().active_profile.clone()
+    }
+
+    pub(crate) fn system_port_id(&self) -> Option<String> {
+        self.seen.read().system_port.clone()
+    }
+
+    pub fn is_os_system_proxy_applied(&self) -> bool {
+        self.seen.read().system_proxy_applied
+    }
+
+    pub(crate) fn running_ports(&self) -> usize {
+        self.seen.read().running_ports
+    }
+
+    pub(crate) fn port_stats(&self, id: &str) -> PortStats {
+        self.seen
+            .read()
+            .port_stats
+            .get(id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn strict_status(&self) -> StrictStatus {
+        self.seen.read().strict.clone()
+    }
+
+    pub fn has_recovery_notice(&self) -> bool {
+        self.seen.read().recovery_notice
+    }
+
+    pub fn diagnostic(&self) -> Option<String> {
+        self.seen.read().diagnostic.clone()
+    }
+
+    pub fn is_encrypted(&self) -> bool {
+        self.seen.read().encrypted
+    }
+
+    pub fn preferences(&self) -> Preferences {
+        self.seen.read().preferences
+    }
+
+    pub fn engine_descriptors(&self) -> Vec<EngineDescriptor> {
+        self.engines.clone()
+    }
+
+    pub fn any_probe_running(&self) -> bool {
+        self.seen.read().probe_running
+    }
+
+    pub fn probe_status(&self, id: &str) -> Option<String> {
+        self.seen.read().probe_status.get(id).cloned()
+    }
+
+    pub fn node_server_ips(&self, id: &str) -> (Option<Ipv4Addr>, Option<Ipv6Addr>) {
+        self.seen
+            .read()
+            .node_server_ips
+            .get(id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn node_ips(&self, id: &str) -> NodeIps {
+        self.seen
+            .read()
+            .node_ips
+            .get(id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn node_ip_problem(&self, id: &str) -> Option<Problem> {
+        self.seen.read().node_ip_problems.get(id).cloned()
+    }
+
+    pub(crate) fn own_ips(&self) -> OwnIps {
+        self.seen.read().own_ips.clone()
+    }
+
+    pub(crate) fn ip_lookup(&self) -> LookupState {
+        self.seen.read().ip_lookup.clone()
+    }
+
+    pub(crate) fn exit_ip(&self) -> Option<ExitCheck> {
+        self.seen.read().exit_check.clone()
+    }
+
+    pub(crate) fn web_settings(&self) -> WebSettings {
+        self.seen.read().web_settings.clone()
+    }
+
+    pub(crate) fn web_status(&self) -> WebStatus {
+        self.seen.read().web_status.clone()
+    }
+
+    pub(crate) fn save_web_settings(
+        self: &Arc<Self>,
+        settings: WebSettings,
+    ) -> Result<WebStatus, WebError> {
+        self.change::<Result<WebStatus, WebError>>("save_web_settings", json!([settings]))
+            .unwrap_or_else(|error| Err(WebError::Start(error.to_string())))
+    }
+
+    pub fn try_submit(
+        &self,
+        command: AppCommand,
+        expected_config_revision: u64,
+    ) -> Result<impl Future<Output = Result<u64>> + Send + 'static> {
+        let state = command.state();
+        let params = match command {
+            AppCommand::Apply(config) => json!([
+                "apply",
+                expected_config_revision,
+                serde_json::to_string(&config)?
+            ]),
+            AppCommand::Switch(mode) => json!(["switch", expected_config_revision, mode]),
+            AppCommand::Start => json!(["start", expected_config_revision]),
+            AppCommand::Stop => json!(["stop", expected_config_revision]),
+        };
+        self.seen.write().command_state = state;
+        let answer = remote::later::<u64>("submit", params);
+        let me = self.me.clone();
+        Ok(async move {
+            let answer = answer.await;
+            if let Some(core) = me.upgrade() {
+                core.refresh();
+            }
+            answer
+        })
+    }
+
+    pub fn start_engine(&self) -> Result<()> {
+        self.change("start_engine", Value::Null)
+    }
+
+    pub fn switch_engine(&self, mode: EngineMode) -> Result<()> {
+        self.change("switch_engine", json!([mode]))
+    }
+
+    pub(crate) fn set_strict(&self, on: bool) -> Result<()> {
+        self.change("set_strict", json!([on]))
+    }
+
+    pub(crate) fn select_system_proxy(
+        &self,
+        id: Option<String>,
+        enabled: bool,
+        expected: u64,
+    ) -> Result<()> {
+        self.change("select_system_proxy", json!([id, enabled, expected]))
+    }
+
+    pub fn save_preferences(&self, preferences: Preferences) -> Result<()> {
+        self.change("save_preferences", json!([preferences]))
+    }
+
+    pub fn clear_logs(&self) -> Result<()> {
+        self.change("clear_logs", Value::Null)
+    }
+
+    pub fn dismiss_recovery_notice(&self) {
+        let _ = self.change::<()>("dismiss_recovery_notice", Value::Null);
+    }
+
+    pub fn read_profile_toml(&self, id: Option<&str>) -> Result<String> {
+        ask("read_profile_toml", json!([id]))
+    }
+
+    pub fn list_profiles(&self) -> Result<Vec<ProfileInfo>> {
+        ask("list_profiles", Value::Null)
+    }
+
+    pub fn switch_profile(&self, id: &str) -> Result<SwitchReport> {
+        let backup_name = self.change("switch_profile", json!([id]))?;
+        Ok(SwitchReport { backup_name })
+    }
+
+    pub fn rename_profile(&self, id: &str, name: &str) -> Result<()> {
+        self.change("rename_profile", json!([id, name]))
+    }
+
+    pub fn duplicate_profile(&self, id: &str, name: &str) -> Result<String> {
+        self.change("duplicate_profile", json!([id, name]))
+    }
+
+    pub fn delete_profile(&self, id: &str) -> Result<()> {
+        self.change("delete_profile", json!([id]))
+    }
+
+    pub fn save_profile_as(&self, name: &str) -> Result<String> {
+        self.change("save_profile_as", json!([name]))
+    }
+
+    pub fn save_profile_toml(&self, id: &str, raw: &str) -> Result<RoutingProfile> {
+        self.change("save_profile_toml", json!([id, raw]))
+    }
+
+    pub fn apply_profile_toml(&self, raw: &str) -> Result<RoutingProfile> {
+        self.change("apply_profile_toml", json!([raw]))
+    }
+
+    pub fn create_profile_from_toml(
+        &self,
+        raw: &str,
+        name_hint: &str,
+    ) -> Result<(String, RoutingProfile)> {
+        self.change("create_profile_from_toml", json!([raw, name_hint]))
+    }
+
+    pub fn import_profile(&self, name: &str, profile: RoutingProfile) -> Result<String> {
+        self.change("import_profile", json!([name, profile]))
+    }
+
+    pub fn import_bundle(&self, bundle: ConfigBundle) -> Result<()> {
+        let text = proxyfilter_core::encode_bundle(&bundle)?;
+        self.change("import_bundle", json!([text]))
+    }
+
+    pub fn export_bundle(&self, ui_prefs: String) -> Result<String> {
+        ask("export_bundle", json!([ui_prefs]))
+    }
+
+    pub fn enable_encryption(&self, passphrase: &str) -> Result<()> {
+        self.change("enable_encryption", json!([passphrase]))
+    }
+
+    pub fn disable_encryption(&self, current_passphrase: &str) -> Result<()> {
+        self.change("disable_encryption", json!([current_passphrase]))
+    }
+
+    pub fn change_passphrase(&self, current: &str, new: &str) -> Result<()> {
+        self.change("change_passphrase", json!([current, new]))
+    }
+
+    pub fn probe_all_nodes(&self, ids: &[String]) -> Result<usize> {
+        self.change("probe_all_nodes", json!([ids]))
+    }
+
+    pub(crate) fn refresh_node_ips(&self, ids: &[String]) -> Result<usize> {
+        self.change("refresh_node_ips", json!([ids]))
+    }
+
+    pub(crate) fn refresh_own_ips(&self) -> Result<()> {
+        self.change("refresh_own_ips", Value::Null)
+    }
+
+    pub(crate) fn lookup_ip(&self, raw: &str) -> Result<()> {
+        self.change("lookup_ip", json!([raw]))
+    }
+
+    pub(crate) fn check_exit_ip(&self) -> Result<()> {
+        self.change("check_exit_ip", Value::Null)
+    }
+
+    pub(crate) fn resolve_host(&self, host: String) -> Result<Task<Result<Resolved, Problem>>> {
+        let answer = remote::later("resolve_host", json!([host]));
+        Ok(Task::new(async move { flatten(answer.await) }))
+    }
+
+    pub(crate) fn check_port(
+        &self,
+        host: String,
+        port: u16,
+    ) -> Result<Task<Result<Reached, Problem>>> {
+        let answer = remote::later("check_port", json!([host, port]));
+        Ok(Task::new(async move { flatten(answer.await) }))
+    }
+
+    pub(crate) fn check_release(&self, proxy: String) -> Task<Checked> {
+        let answer =
+            remote::later::<std::result::Result<_, String>>("check_release", json!([proxy]));
+        Task::new(async move {
+            match answer.await {
+                Ok(found) => found.map_err(|code| update::fault(&code)),
+                Err(_) => Err(Fault::Network),
+            }
+        })
+    }
+
+    /// The server downloads what it offered; the asset named here is not sent.
+    pub(crate) fn download_release(
+        &self,
+        proxy: String,
+        _: Asset,
+        preferred: Option<UpdateRoute>,
+        count: Arc<AtomicU64>,
+    ) -> Task<std::result::Result<(Download, UpdateRoute), Fault>> {
+        update::download(proxy, preferred, count)
+    }
+
+    pub(crate) fn install_release(&self, _: Download) -> Task<std::result::Result<(), Fault>> {
+        let answer = remote::later::<std::result::Result<(), String>>("install_release", json!([]));
+        Task::new(async move {
+            match answer.await {
+                Ok(installed) => installed.map_err(|code| update::fault(&code)),
+                Err(_) => Err(Fault::Install),
+            }
+        })
+    }
+}
+
+/// A failed call reads like a failed check.
+fn flatten<T>(answer: Result<std::result::Result<T, Problem>>) -> std::result::Result<T, Problem> {
+    answer.unwrap_or_else(|error| Err(Problem::from_error(&error)))
+}

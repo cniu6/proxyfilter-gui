@@ -3,7 +3,7 @@
 //! holds until the next step, and a count that rests long enough reads as idle.
 use proxyfilter_core::{ConnectionRecord, ConnectionState};
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 const MIN_GAP: Duration = Duration::from_millis(900);
 const IDLE: Duration = Duration::from_millis(3500);

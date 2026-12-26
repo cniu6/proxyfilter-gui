@@ -38,7 +38,7 @@ pub(in crate::ui) fn reason_text(reason: UnavailableReason) -> &'static str {
 pub(super) fn action_hint(reason: UnavailableReason) -> Option<&'static str> {
     match reason {
         UnavailableReason::PermissionDenied => {
-            if cfg!(target_os = "linux") {
+            if crate::core::os_is("linux") {
                 Some(tr::permission_hint_linux())
             } else {
                 crate::system::location_blocker()
@@ -46,9 +46,9 @@ pub(super) fn action_hint(reason: UnavailableReason) -> Option<&'static str> {
                     .or_else(|| Some(tr::permission_hint()))
             }
         }
-        UnavailableReason::AccessDenied if cfg!(target_os = "macos") => Some(tr::access_hint()),
+        UnavailableReason::AccessDenied if crate::core::os_is("macos") => Some(tr::access_hint()),
         UnavailableReason::ServiceNotActive => {
-            if cfg!(target_os = "linux") {
+            if crate::core::os_is("linux") {
                 Some(tr::service_hint_linux())
             } else {
                 Some(tr::service_hint())
@@ -62,8 +62,8 @@ pub(super) fn action_hint(reason: UnavailableReason) -> Option<&'static str> {
 /// 以及 macOS 的定位服务。其余平台和原因不显示，避免指向不存在的页面。
 pub(super) fn offers_privacy_settings(reason: UnavailableReason) -> bool {
     match reason {
-        UnavailableReason::PermissionDenied => cfg!(windows),
-        UnavailableReason::AccessDenied => cfg!(target_os = "macos"),
+        UnavailableReason::PermissionDenied => crate::core::os_is("windows"),
+        UnavailableReason::AccessDenied => crate::core::os_is("macos"),
         _ => false,
     }
 }

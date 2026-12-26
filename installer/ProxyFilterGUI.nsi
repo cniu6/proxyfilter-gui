@@ -1,6 +1,12 @@
 ; ProxyFilterGUI per-user installer (NSIS 3, Modern UI 2).
 ;
-; Build through installer\build.ps1, which reads both version formats from Cargo.toml.
+; One installer for every Windows computer: it detects the system and installs the
+; program that runs there. installer/build-setup.sh makes the release file with all
+; four payloads; installer\build.ps1 makes a one-architecture installer for local use.
+; Payload defines, each a directory whose whole content is installed:
+;   GUI_X64, GUI_ARM64  the graphical app (Windows 10 1803 or later)
+;   CLI_X64, CLI_X86    the version whose window is a Chrome or Edge window
+;                       (Windows 7, 8, 8.1, older Windows 10)
 ;
 ; The installer asks for no administrator rights: everything goes under the
 ; current user (%LOCALAPPDATA%\Programs, HKCU, the user's Start Menu). Starting
@@ -10,6 +16,11 @@
 Unicode true
 ManifestDPIAware true
 SetCompressor /SOLID lzma
+; Every run verifies the installer's own checksum, and "force" keeps /NCRC from
+; skipping it: a truncated or damaged download stops with NSIS's built-in
+; "integrity check has failed" message (English only). This detects accidental
+; damage, not tampering; releases list SHA-256 values for that.
+CRCCheck force
 
 !ifndef VERSION
   !error "Pass VERSION from the workspace manifest"
@@ -17,21 +28,13 @@ SetCompressor /SOLID lzma
 !ifndef NUMERIC_VERSION
   !error "Pass NUMERIC_VERSION from the workspace manifest"
 !endif
-; x64 or arm64. The arm64 installer refuses other machines; the x64 one also
-; runs on Windows 11 on Arm through emulation.
-!ifndef ARCH
-  !define ARCH "x64"
+!ifndef GUI_X64
+!ifndef GUI_ARM64
+  !error "Pass at least GUI_X64 or GUI_ARM64"
 !endif
-!if "${ARCH}" != "x64"
-!if "${ARCH}" != "arm64"
-  !error "ARCH must be x64 or arm64"
-!endif
-!endif
-!ifndef EXE_PATH
-  !error "Pass EXE_PATH from installer\build.ps1"
 !endif
 !ifndef OUT_FILE
-  !define OUT_FILE "..\dist\ProxyFilterGUI-${VERSION}-windows-${ARCH}-setup.exe"
+  !error "Pass OUT_FILE"
 !endif
 
 !define APP_NAME "ProxyFilterGUI"
@@ -39,6 +42,8 @@ SetCompressor /SOLID lzma
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 !define APP_KEY "Software\${APP_NAME}"
+; The window needs IDXGIFactory6: Windows 10 1803 (build 17134).
+!define GUI_MIN_BUILD 17134
 
 Name "${APP_NAME}"
 OutFile "${OUT_FILE}"
@@ -59,10 +64,22 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !include "nsDialogs.nsh"
 !include "FileFunc.nsh"
 !include "x64.nsh"
+!include "WinVer.nsh"
+
+; "gui-x64", "gui-arm64", "cli-x64" or "cli-x86", chosen in .onInit.
+Var Payload
+Var IsCli
 
 !define MUI_ABORTWARNING
 !define MUI_ICON "..\crates\proxyfilter\resources\icons\icon.ico"
 !define MUI_UNICON "..\crates\proxyfilter\resources\icons\icon.ico"
+
+; The first run asks for a language, preselecting the Windows one. The choice is
+; remembered for upgrades and used by the uninstaller.
+!define MUI_LANGDLL_ALLLANGUAGES
+!define MUI_LANGDLL_REGISTRY_ROOT "HKCU"
+!define MUI_LANGDLL_REGISTRY_KEY "${APP_KEY}"
+!define MUI_LANGDLL_REGISTRY_VALUENAME "InstallerLanguage"
 
 !insertmacro MUI_PAGE_WELCOME
 ; The MIT permission notice accompanies every copy of the software.
@@ -70,7 +87,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
 !define MUI_FINISHPAGE_RUN_TEXT "$(RUN_NOW)"
 !insertmacro MUI_PAGE_FINISH
 
@@ -92,6 +110,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !insertmacro MUI_LANGUAGE "Hebrew"
 !insertmacro MUI_LANGUAGE "Ukrainian"
 !insertmacro MUI_LANGUAGE "Arabic"
+!insertmacro MUI_RESERVEFILE_LANGDLL
 
 LangString SEC_CORE ${LANG_ENGLISH} "ProxyFilterGUI (required)"
 LangString SEC_CORE ${LANG_SIMPCHINESE} "ProxyFilterGUI（必需）"
@@ -233,20 +252,6 @@ LangString RUNNING ${LANG_PORTUGUESEBR} "O ProxyFilterGUI está em execução. F
 LangString RUNNING ${LANG_HEBREW} "ProxyFilterGUI פועל. סגרו אותו ונסו שוב."
 LangString RUNNING ${LANG_UKRAINIAN} "ProxyFilterGUI працює. Закрийте його та спробуйте ще раз."
 LangString RUNNING ${LANG_ARABIC} "ProxyFilterGUI قيد التشغيل. أغلقه ثم أعد المحاولة."
-LangString WRONG_ARCH ${LANG_ENGLISH} "This installer is for Windows on Arm (ARM64). Use the x64 installer on this computer."
-LangString WRONG_ARCH ${LANG_SIMPCHINESE} "此安装程序仅适用于 Windows on Arm（ARM64）。这台电脑请使用 x64 安装程序。"
-LangString WRONG_ARCH ${LANG_TRADCHINESE} "此安裝程式僅適用於 Windows on Arm（ARM64）。這台電腦請使用 x64 安裝程式。"
-LangString WRONG_ARCH ${LANG_JAPANESE} "このインストーラーは Windows on Arm（ARM64）専用です。このコンピューターでは x64 版のインストーラーを使ってください。"
-LangString WRONG_ARCH ${LANG_SPANISH} "Este instalador es para Windows en Arm (ARM64). En este equipo usa el instalador x64."
-LangString WRONG_ARCH ${LANG_GERMAN} "Dieses Installationsprogramm ist für Windows on Arm (ARM64). Verwenden Sie auf diesem Computer das x64-Installationsprogramm."
-LangString WRONG_ARCH ${LANG_KOREAN} "이 설치 프로그램은 Windows on Arm(ARM64)용입니다. 이 컴퓨터에서는 x64 설치 프로그램을 사용하세요."
-LangString WRONG_ARCH ${LANG_FRENCH} "Ce programme d’installation est destiné à Windows on Arm (ARM64). Sur cet ordinateur, utilisez la version x64."
-LangString WRONG_ARCH ${LANG_RUSSIAN} "Этот установщик предназначен для Windows on Arm (ARM64). На этом компьютере используйте установщик x64."
-LangString WRONG_ARCH ${LANG_TURKISH} "Bu yükleyici Arm üzerinde Windows (ARM64) içindir. Bu bilgisayarda x64 yükleyiciyi kullanın."
-LangString WRONG_ARCH ${LANG_PORTUGUESEBR} "Este instalador é para Windows on Arm (ARM64). Neste computador, use o instalador x64."
-LangString WRONG_ARCH ${LANG_HEBREW} "תוכנית התקנה זו מיועדת ל-Windows on Arm (ARM64). במחשב זה השתמשו בתוכנית ההתקנה x64."
-LangString WRONG_ARCH ${LANG_UKRAINIAN} "Цей інсталятор призначений для Windows on Arm (ARM64). На цьому комп’ютері скористайтеся інсталятором x64."
-LangString WRONG_ARCH ${LANG_ARABIC} "هذا المثبّت مخصص لنظام Windows on Arm (ARM64). استخدم مثبّت x64 على هذا الكمبيوتر."
 LangString KEEP_DATA ${LANG_ENGLISH} "Also delete settings and diagnostic logs in %LOCALAPPDATA%\ProxyFilterGUI?"
 LangString KEEP_DATA ${LANG_SIMPCHINESE} "是否同时删除 %LOCALAPPDATA%\ProxyFilterGUI 中的设置与诊断日志？"
 LangString KEEP_DATA ${LANG_TRADCHINESE} "是否一併刪除 %LOCALAPPDATA%\ProxyFilterGUI 中的設定與診斷記錄？"
@@ -262,6 +267,64 @@ LangString KEEP_DATA ${LANG_HEBREW} "למחוק גם את ההגדרות ויו�
 LangString KEEP_DATA ${LANG_UKRAINIAN} "Також видалити налаштування та журнали діагностики з %LOCALAPPDATA%\ProxyFilterGUI?"
 LangString KEEP_DATA ${LANG_ARABIC} "هل تريد أيضًا حذف الإعدادات وسجلات التشخيص من %LOCALAPPDATA%\ProxyFilterGUI؟"
 
+LangString STRICT_ON ${LANG_ENGLISH} "Strict mode is still on, so uninstalling would leave this computer offline. Turn it off and run the uninstaller again."
+LangString STRICT_ON ${LANG_SIMPCHINESE} "严格模式仍在开启，此时卸载会让电脑一直断网。请先关闭严格模式再卸载。"
+LangString STRICT_ON ${LANG_TRADCHINESE} "嚴格模式仍在開啟，此時解除安裝會讓電腦一直無法連網。請先關閉嚴格模式再解除安裝。"
+LangString STRICT_ON ${LANG_JAPANESE} "厳格モードがまだオンです。このままアンインストールすると、このコンピューターはネットワークに接続できないままになります。オフにしてから、もう一度アンインストールしてください。"
+LangString STRICT_ON ${LANG_SPANISH} "El modo estricto sigue activado; si desinstalas ahora, este equipo se quedará sin conexión. Desactívalo y vuelve a ejecutar el desinstalador."
+LangString STRICT_ON ${LANG_GERMAN} "Der strikte Modus ist noch aktiv; eine Deinstallation würde diesen Computer offline lassen. Schalten Sie ihn aus und starten Sie die Deinstallation erneut."
+LangString STRICT_ON ${LANG_KOREAN} "엄격 모드가 아직 켜져 있어 지금 제거하면 이 컴퓨터의 네트워크가 끊긴 상태로 남습니다. 끈 다음 제거 프로그램을 다시 실행하세요."
+LangString STRICT_ON ${LANG_FRENCH} "Le mode strict est encore actif : désinstaller maintenant laisserait cet ordinateur hors ligne. Désactivez-le puis relancez la désinstallation."
+LangString STRICT_ON ${LANG_RUSSIAN} "Строгий режим всё ещё включён: после удаления компьютер останется без сети. Отключите его и запустите удаление снова."
+LangString STRICT_ON ${LANG_TURKISH} "Katı mod hâlâ açık; şimdi kaldırmak bu bilgisayarı çevrimdışı bırakır. Kapatıp kaldırıcıyı yeniden çalıştırın."
+LangString STRICT_ON ${LANG_PORTUGUESEBR} "O modo estrito ainda está ativado; desinstalar agora deixaria este computador sem conexão. Desative-o e execute o desinstalador de novo."
+LangString STRICT_ON ${LANG_HEBREW} "המצב המחמיר עדיין פעיל, ולכן הסרה עכשיו תשאיר את המחשב ללא רשת. כבו אותו והפעילו שוב את תוכנית ההסרה."
+LangString STRICT_ON ${LANG_UKRAINIAN} "Суворий режим досі ввімкнено: після видалення комп’ютер залишиться без мережі. Вимкніть його та запустіть видалення ще раз."
+LangString STRICT_ON ${LANG_ARABIC} "ما زال الوضع الصارم مفعّلًا، وإلغاء التثبيت الآن سيترك هذا الكمبيوتر بلا اتصال. أوقفه ثم شغّل أداة إلغاء التثبيت مرة أخرى."
+
+LangString OLD_WINDOWS ${LANG_ENGLISH} "ProxyFilterGUI needs Windows 7 or later."
+LangString OLD_WINDOWS ${LANG_SIMPCHINESE} "ProxyFilterGUI 需要 Windows 7 或更高版本。"
+LangString OLD_WINDOWS ${LANG_TRADCHINESE} "ProxyFilterGUI 需要 Windows 7 或更新版本。"
+LangString OLD_WINDOWS ${LANG_JAPANESE} "ProxyFilterGUI には Windows 7 以降が必要です。"
+LangString OLD_WINDOWS ${LANG_SPANISH} "ProxyFilterGUI necesita Windows 7 o posterior."
+LangString OLD_WINDOWS ${LANG_GERMAN} "ProxyFilterGUI benötigt Windows 7 oder neuer."
+LangString OLD_WINDOWS ${LANG_KOREAN} "ProxyFilterGUI에는 Windows 7 이상이 필요합니다."
+LangString OLD_WINDOWS ${LANG_FRENCH} "ProxyFilterGUI nécessite Windows 7 ou une version ultérieure."
+LangString OLD_WINDOWS ${LANG_RUSSIAN} "Для ProxyFilterGUI нужна Windows 7 или новее."
+LangString OLD_WINDOWS ${LANG_TURKISH} "ProxyFilterGUI için Windows 7 veya üzeri gerekir."
+LangString OLD_WINDOWS ${LANG_PORTUGUESEBR} "O ProxyFilterGUI exige o Windows 7 ou posterior."
+LangString OLD_WINDOWS ${LANG_HEBREW} "ProxyFilterGUI דורש את Windows 7 ומעלה."
+LangString OLD_WINDOWS ${LANG_UKRAINIAN} "Для ProxyFilterGUI потрібна Windows 7 або новіша."
+LangString OLD_WINDOWS ${LANG_ARABIC} "يتطلب ProxyFilterGUI نظام Windows 7 أو أحدث."
+LangString CLI_ONLY ${LANG_ENGLISH} "The ProxyFilterGUI window needs Windows 10 version 1803 or later. On this computer the same interface opens in Google Chrome or Microsoft Edge (on Windows 7 and 8, install version 109)."
+LangString CLI_ONLY ${LANG_SIMPCHINESE} "ProxyFilterGUI 的原生窗口需要 Windows 10 1803 或更高版本。这台电脑上，同样的界面会在 Google Chrome 或 Microsoft Edge 里打开（Windows 7/8 请装 109 版）。"
+LangString CLI_ONLY ${LANG_TRADCHINESE} "ProxyFilterGUI 的原生視窗需要 Windows 10 1803 或更新版本。這台電腦上，同樣的介面會在 Google Chrome 或 Microsoft Edge 中開啟（Windows 7/8 請安裝 109 版）。"
+LangString CLI_ONLY ${LANG_JAPANESE} "ProxyFilterGUI のウィンドウには Windows 10 バージョン 1803 以降が必要です。このコンピューターでは、同じ画面が Google Chrome または Microsoft Edge で開きます（Windows 7/8 はバージョン 109 をインストールしてください）。"
+LangString CLI_ONLY ${LANG_SPANISH} "La ventana de ProxyFilterGUI necesita Windows 10 versión 1803 o posterior. En este equipo la misma interfaz se abre en Google Chrome o Microsoft Edge (en Windows 7 y 8, instale la versión 109)."
+LangString CLI_ONLY ${LANG_GERMAN} "Das Fenster von ProxyFilterGUI benötigt Windows 10 Version 1803 oder neuer. Auf diesem Computer öffnet sich dieselbe Oberfläche in Google Chrome oder Microsoft Edge (unter Windows 7 und 8 Version 109 installieren)."
+LangString CLI_ONLY ${LANG_KOREAN} "ProxyFilterGUI 창에는 Windows 10 버전 1803 이상이 필요합니다. 이 컴퓨터에서는 같은 화면이 Google Chrome 또는 Microsoft Edge에서 열립니다(Windows 7/8에는 109 버전을 설치하세요)."
+LangString CLI_ONLY ${LANG_FRENCH} "La fenêtre de ProxyFilterGUI nécessite Windows 10 version 1803 ou ultérieure. Sur cet ordinateur, la même interface s’ouvre dans Google Chrome ou Microsoft Edge (sous Windows 7 et 8, installez la version 109)."
+LangString CLI_ONLY ${LANG_RUSSIAN} "Окну ProxyFilterGUI нужна Windows 10 версии 1803 или новее. На этом компьютере тот же интерфейс открывается в Google Chrome или Microsoft Edge (в Windows 7 и 8 установите версию 109)."
+LangString CLI_ONLY ${LANG_TURKISH} "ProxyFilterGUI penceresi için Windows 10 sürüm 1803 veya üzeri gerekir. Bu bilgisayarda aynı arayüz Google Chrome ya da Microsoft Edge içinde açılır (Windows 7 ve 8’de 109 sürümünü kurun)."
+LangString CLI_ONLY ${LANG_PORTUGUESEBR} "A janela do ProxyFilterGUI exige o Windows 10 versão 1803 ou posterior. Neste computador a mesma interface abre no Google Chrome ou no Microsoft Edge (no Windows 7 e 8, instale a versão 109)."
+LangString CLI_ONLY ${LANG_HEBREW} "החלון של ProxyFilterGUI דורש את Windows 10 בגרסה 1803 ומעלה. במחשב זה אותו ממשק נפתח ב-Google Chrome או ב-Microsoft Edge (ב-Windows 7 ו-8 התקינו את גרסה 109)."
+LangString CLI_ONLY ${LANG_UKRAINIAN} "Вікну ProxyFilterGUI потрібна Windows 10 версії 1803 або новішої. На цьому комп’ютері той самий інтерфейс відкривається в Google Chrome або Microsoft Edge (у Windows 7 і 8 установіть версію 109)."
+LangString CLI_ONLY ${LANG_ARABIC} "تتطلب نافذة ProxyFilterGUI نظام Windows 10 الإصدار 1803 أو أحدث. على هذا الكمبيوتر تُفتح الواجهة نفسها في Google Chrome أو Microsoft Edge (على Windows 7 و8 ثبّت الإصدار 109)."
+LangString NOT_INCLUDED ${LANG_ENGLISH} "This installer has no build for this computer. Download the full Windows installer from the release page."
+LangString NOT_INCLUDED ${LANG_SIMPCHINESE} "这个安装包不含适合本机的程序。请到发布页下载完整的 Windows 安装包。"
+LangString NOT_INCLUDED ${LANG_TRADCHINESE} "這個安裝包不含適合本機的程式。請到發布頁下載完整的 Windows 安裝程式。"
+LangString NOT_INCLUDED ${LANG_JAPANESE} "このインストーラーには、このコンピューター向けのプログラムが含まれていません。リリースページから完全版の Windows インストーラーを入手してください。"
+LangString NOT_INCLUDED ${LANG_SPANISH} "Este instalador no incluye una versión para este equipo. Descarga el instalador completo de Windows desde la página de versiones."
+LangString NOT_INCLUDED ${LANG_GERMAN} "Dieses Installationsprogramm enthält keine Version für diesen Computer. Laden Sie das vollständige Windows-Installationsprogramm von der Release-Seite herunter."
+LangString NOT_INCLUDED ${LANG_KOREAN} "이 설치 프로그램에는 이 컴퓨터용 프로그램이 없습니다. 릴리스 페이지에서 전체 Windows 설치 프로그램을 내려받으세요."
+LangString NOT_INCLUDED ${LANG_FRENCH} "Ce programme d’installation ne contient pas de version pour cet ordinateur. Téléchargez le programme d’installation Windows complet sur la page des versions."
+LangString NOT_INCLUDED ${LANG_RUSSIAN} "В этом установщике нет сборки для этого компьютера. Скачайте полный установщик для Windows со страницы выпусков."
+LangString NOT_INCLUDED ${LANG_TURKISH} "Bu yükleyicide bu bilgisayara uygun bir sürüm yok. Sürüm sayfasından tam Windows yükleyicisini indirin."
+LangString NOT_INCLUDED ${LANG_PORTUGUESEBR} "Este instalador não tem uma versão para este computador. Baixe o instalador completo do Windows na página de versões."
+LangString NOT_INCLUDED ${LANG_HEBREW} "תוכנית התקנה זו אינה כוללת גרסה למחשב זה. הורידו את תוכנית ההתקנה המלאה ל-Windows מדף הגרסאות."
+LangString NOT_INCLUDED ${LANG_UKRAINIAN} "У цьому інсталяторі немає збірки для цього комп’ютера. Завантажте повний інсталятор Windows зі сторінки випусків."
+LangString NOT_INCLUDED ${LANG_ARABIC} "لا يحتوي هذا المثبّت على إصدار لهذا الكمبيوتر. نزّل مثبّت Windows الكامل من صفحة الإصدارات."
+
 ; Refuse to replace or remove a running copy rather than killing a live proxy.
 !macro RefuseIfRunning
   nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq ${APP_EXE}" /NH | find /I "${APP_EXE}"'
@@ -273,13 +336,57 @@ LangString KEEP_DATA ${LANG_ARABIC} "هل تريد أيضًا حذف الإعد�
   ${EndIf}
 !macroend
 
-Function .onInit
-!if "${ARCH}" == "arm64"
-  ${IfNot} ${IsNativeARM64}
-    MessageBox MB_OK|MB_ICONSTOP "$(WRONG_ARCH)" /SD IDOK
-    Abort
-  ${EndIf}
+; Stop with a reason instead of installing a program that cannot start. NSIS has
+; already picked the Windows display language, so these need no language dialog.
+!macro Refuse MESSAGE
+  MessageBox MB_OK|MB_ICONSTOP "${MESSAGE}" /SD IDOK
+  SetErrorLevel 2
+  Quit
+!macroend
+
+; Pick the program for this computer, if this installer carries it.
+!macro Choose NAME DEFINE
+!ifdef ${DEFINE}
+  StrCpy $Payload "${NAME}"
+!else
+  !insertmacro Refuse "$(NOT_INCLUDED)"
 !endif
+!macroend
+
+Function ChoosePayload
+  StrCpy $IsCli 0
+  ${If} ${IsNativeARM64}
+    ${If} ${AtLeastBuild} ${GUI_MIN_BUILD}
+      !insertmacro Choose "gui-arm64" GUI_ARM64
+    ${Else}
+      ; Older Windows on Arm only emulates 32-bit x86.
+      StrCpy $IsCli 1
+      !insertmacro Choose "cli-x86" CLI_X86
+    ${EndIf}
+  ${ElseIf} ${RunningX64}
+    ${If} ${AtLeastBuild} ${GUI_MIN_BUILD}
+      !insertmacro Choose "gui-x64" GUI_X64
+    ${Else}
+      StrCpy $IsCli 1
+      !insertmacro Choose "cli-x64" CLI_X64
+    ${EndIf}
+  ${Else}
+    StrCpy $IsCli 1
+    !insertmacro Choose "cli-x86" CLI_X86
+  ${EndIf}
+FunctionEnd
+
+Function .onInit
+  ; Windows 7 is build 7600; Rust programs do not start on anything older.
+  ${IfNot} ${AtLeastBuild} 7600
+    !insertmacro Refuse "$(OLD_WINDOWS)"
+  ${EndIf}
+  Call ChoosePayload
+  !insertmacro MUI_LANGDLL_DISPLAY
+  ${If} $IsCli == 1
+    MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(CLI_ONLY)" /SD IDOK IDOK +2
+    Quit
+  ${EndIf}
   ; A confirmed update starts the wizard and then shuts down gracefully. Never kill the listener.
   ${GetParameters} $0
   ClearErrors
@@ -295,6 +402,7 @@ Function .onInit
 FunctionEnd
 
 Function un.onInit
+  !insertmacro MUI_UNGETLANGUAGE
   ; Stop the background service before checking for running proxyfilter.exe
   ; instances so the service (same executable image) does not block uninstall.
   nsExec::ExecToStack '"$SYSDIR\sc.exe" stop ProxyFilterService'
@@ -306,24 +414,43 @@ Function un.onInit
   !insertmacro RefuseIfRunning
 FunctionEnd
 
+; Driver files and notes that one variant ships beside the program and another
+; does not. Named one by one so nothing else in the folder is touched.
+!macro DeletePayloadExtras
+  Delete "$INSTDIR\drivers\amd64\wintun.dll"
+  Delete "$INSTDIR\drivers\amd64\WinDivert.dll"
+  Delete "$INSTDIR\drivers\amd64\WinDivert64.sys"
+  RMDir "$INSTDIR\drivers\amd64"
+  Delete "$INSTDIR\drivers\x86\wintun.dll"
+  Delete "$INSTDIR\drivers\x86\WinDivert.dll"
+  Delete "$INSTDIR\drivers\x86\WinDivert32.sys"
+  RMDir "$INSTDIR\drivers\x86"
+  Delete "$INSTDIR\drivers\arm64\wintun.dll"
+  RMDir "$INSTDIR\drivers\arm64"
+  RMDir "$INSTDIR\drivers"
+  Delete "$INSTDIR\README-windows7.txt"
+  Delete "$INSTDIR\Wintun-LICENSE.txt"
+  Delete "$INSTDIR\WinDivert-LICENSE.txt"
+!macroend
+
+!macro InstallPayload NAME DEFINE
+!ifdef ${DEFINE}
+  ${If} $Payload == "${NAME}"
+    File /r "${${DEFINE}}\*.*"
+  ${EndIf}
+!endif
+!macroend
+
 Section "$(SEC_CORE)" SecCore
   SectionIn RO
   SetOutPath "$INSTDIR"
-  File "/oname=${APP_EXE}" "${EXE_PATH}"
-  File "..\agent-readme.md"
-  File "/oname=LICENSE.txt" "..\LICENSE"
-; x64 embeds its verified drivers in the executable, so only their licenses
-; ship. WinDivert has no ARM64 build: arm64 ships Wintun beside the app.
-!ifdef DRIVER_LICENSES
-  File "${DRIVER_LICENSES}\Wintun-LICENSE.txt"
-!if "${ARCH}" == "x64"
-  File "${DRIVER_LICENSES}\WinDivert-LICENSE.txt"
-!else
-  SetOutPath "$INSTDIR\drivers\arm64"
-  File "${DRIVER_LICENSES}\wintun.dll"
-  SetOutPath "$INSTDIR"
-!endif
-!endif
+  !insertmacro DeletePayloadExtras
+  ; x64 embeds its verified drivers in the program. The other payloads carry
+  ; theirs under drivers\<arch>, each with its license.
+  !insertmacro InstallPayload "gui-x64" GUI_X64
+  !insertmacro InstallPayload "gui-arm64" GUI_ARM64
+  !insertmacro InstallPayload "cli-x64" CLI_X64
+  !insertmacro InstallPayload "cli-x86" CLI_X86
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
@@ -350,6 +477,10 @@ Section /o "$(SEC_AUTORUN)" SecAutorun
   WriteRegStr HKCU "${RUN_KEY}" "${APP_NAME}" '"$INSTDIR\${APP_EXE}" --minimized'
 SectionEnd
 
+Function LaunchApp
+  Exec '"$INSTDIR\${APP_EXE}"'
+FunctionEnd
+
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "$(DESC_CORE)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStart} "$(DESC_START)"
@@ -363,7 +494,7 @@ Section "Uninstall"
   ${If} ${FileExists} "$0\ProxyFilterGUI\strict-mode.on"
     ExecShellWait "runas" "$INSTDIR\${APP_EXE}" "--strict-off"
     ${If} ${FileExists} "$0\ProxyFilterGUI\strict-mode.on"
-      MessageBox MB_OK|MB_ICONSTOP "Strict mode is still on, so uninstalling would leave this computer offline. Turn it off and run the uninstaller again.$\r$\n严格模式仍在开启，此时卸载会让电脑一直断网。请先关闭严格模式再卸载。" /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "$(STRICT_ON)" /SD IDOK
       Abort
     ${EndIf}
   ${EndIf}
@@ -375,16 +506,8 @@ Section "Uninstall"
   Pop $0
   Pop $1
   Delete "$INSTDIR\${APP_EXE}"
-  Delete "$INSTDIR\drivers\amd64\wintun.dll"
-  Delete "$INSTDIR\drivers\amd64\WinDivert.dll"
-  Delete "$INSTDIR\drivers\amd64\WinDivert64.sys"
-  RMDir "$INSTDIR\drivers\amd64"
-  Delete "$INSTDIR\drivers\arm64\wintun.dll"
-  RMDir "$INSTDIR\drivers\arm64"
-  RMDir "$INSTDIR\drivers"
+  !insertmacro DeletePayloadExtras
   Delete "$INSTDIR\agent-readme.md"
-  Delete "$INSTDIR\Wintun-LICENSE.txt"
-  Delete "$INSTDIR\WinDivert-LICENSE.txt"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

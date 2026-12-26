@@ -2,6 +2,7 @@
 use anyhow::Result;
 use proxyfilter_core::{nic_members, nic_strategy, NetworkInterfaceInfo, NicMissingPolicy};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::net::{TcpSocket, UdpSocket};
 
 /// The selected adapter is missing or disconnected (eligible for `FallbackDirect`).
@@ -30,12 +31,15 @@ impl std::fmt::Display for NicFamilyMismatch {
 
 impl std::error::Error for NicFamilyMismatch {}
 
+#[cfg(not(target_arch = "wasm32"))]
 mod sets;
 #[cfg(unix)]
 mod unix_nic;
 #[cfg(windows)]
 mod windows_nic;
+#[cfg(not(target_arch = "wasm32"))]
 use sets::attempts;
+#[cfg(not(target_arch = "wasm32"))]
 pub use sets::{connect_tcp_interface, MEMBER_TIMEOUT};
 #[cfg(unix)]
 use unix_nic as platform;
@@ -106,6 +110,7 @@ fn unavailable() -> anyhow::Error {
     .into()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Bind a new TCP socket to a current interface ID before connecting. Discard the
 /// socket on any error. This does not alter the system routing table or other sockets.
 pub async fn bind_tcp_interface(socket: &TcpSocket, target: SocketAddr, id: &str) -> Result<()> {
@@ -123,6 +128,7 @@ pub async fn bind_tcp_interface(socket: &TcpSocket, target: SocketAddr, id: &str
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Create a UDP socket bound to the selected interface for this target. The
 /// caller connects it to the checked peer. No wildcard or default-route retry.
 pub async fn bind_udp_interface(target: SocketAddr, id: &str) -> Result<UdpSocket> {
@@ -175,6 +181,7 @@ fn may_fall_back(id: &str, policy: NicMissingPolicy, err: &anyhow::Error) -> boo
         && (policy == NicMissingPolicy::FallbackDirect || is_foreign_adapter_id(id))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Bind a new TCP socket to `id`, honoring `policy` if the adapter is missing or offline.
 /// Returns `Ok(true)` when pinned to `id`, or `Ok(false)` when falling back to system default egress.
 pub async fn bind_tcp_interface_or_fallback(
@@ -190,6 +197,7 @@ pub async fn bind_tcp_interface_or_fallback(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Create a UDP socket bound to `id`, honoring `policy` if the adapter is missing or offline.
 /// Returns `(socket, true)` when pinned to `id`, or `(default_socket, false)` on default fallback.
 pub async fn bind_udp_interface_or_fallback(

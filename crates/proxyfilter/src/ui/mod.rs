@@ -5,6 +5,7 @@ mod app_names;
 pub(crate) mod appearance;
 pub(crate) mod assets;
 mod chain_draft;
+mod clipboard;
 mod components;
 mod controls;
 pub(crate) mod d3d_guard;
@@ -17,6 +18,9 @@ mod node_draft;
 mod palette;
 pub(crate) mod prefs;
 mod profiles_cache;
+// Forwards to a background instance over the local control channel; the web
+// console's page has no such channel.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod remote;
 pub(crate) mod render_env;
 mod rule_draft;
@@ -241,6 +245,7 @@ pub struct ProxyFilterApp {
     wide: bool,
     snapshot: TelemetrySnapshot,
     interfaces: Option<Vec<NetworkInterfaceInfo>>,
+    web_form: views::settings::WebForm,
     descriptors: Vec<EngineDescriptor>,
     host_env: HostEnvironment,
     proto_filter: ProtoFilter,
@@ -333,7 +338,7 @@ pub struct ProxyFilterApp {
     /// Last normal window frame, written back to `ui_prefs.toml` at most once
     /// per couple of seconds while the user resizes or moves the window.
     window_geometry: Option<prefs::WindowGeometry>,
-    last_geometry_write: std::time::Instant,
+    last_geometry_write: web_time::Instant,
     ripple_epoch: u64,
     ripple: Option<Ripple>,
     onboarded: bool,
@@ -500,6 +505,7 @@ impl ProxyFilterApp {
                 cfg.dns_and_leak.exempt_process_names.join(", "),
             )
         };
+        let web_form = views::settings::WebForm::new(&core.web_settings(), window, cx);
         let fakeip_inputs =
             fakeip_inputs::FakeIpInputs::new(&core.config.read().dns_and_leak.server, window, cx);
         // Startup touches many one-off pages; settle, then release them.
@@ -635,6 +641,7 @@ impl ProxyFilterApp {
                 cx,
             ),
             fakeip_inputs,
+            web_form,
             confirm: None,
             encryption_modal: None,
             toasts: Vec::new(),
@@ -653,7 +660,7 @@ impl ProxyFilterApp {
             title_drag: false,
             ui_scale: ui_prefs.ui_scale,
             window_geometry: ui_prefs.window_geometry,
-            last_geometry_write: std::time::Instant::now(),
+            last_geometry_write: web_time::Instant::now(),
             ripple_epoch: 0,
             ripple: None,
             onboarded: ui_prefs.onboarded,
@@ -782,7 +789,7 @@ impl ProxyFilterApp {
         self.window_geometry = Some(geometry);
         if self.last_geometry_write.elapsed() >= Duration::from_secs(2) {
             self.save_ui_prefs();
-            self.last_geometry_write = std::time::Instant::now();
+            self.last_geometry_write = web_time::Instant::now();
         }
     }
 
@@ -931,6 +938,7 @@ impl ProxyFilterApp {
         }
         self.exempt_procs_input.refresh(window, cx);
         self.fakeip_inputs.refresh(window, cx);
+        self.web_form.refresh(window, cx);
         self.ports.refresh(window, cx);
         self.wifi.refresh(window, cx);
         self.ip_info.refresh(window, cx);
@@ -1378,7 +1386,7 @@ impl ProxyFilterApp {
         self.snapshot = self.core.telemetry.snapshot(CONNECTIONS_READ);
         self.conn_view
             .speeds
-            .sample(std::time::Instant::now(), &self.snapshot.recent_connections);
+            .sample(web_time::Instant::now(), &self.snapshot.recent_connections);
     }
 
     pub(in crate::ui) fn conn_hover_frozen(&self) -> bool {

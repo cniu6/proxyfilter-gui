@@ -9,6 +9,7 @@ mod logs;
 pub(in crate::ui) mod migrate;
 mod rail;
 mod service;
+mod web;
 
 pub(in crate::ui) use about::AboutNotice;
 pub(in crate::ui) use encryption::{
@@ -16,6 +17,7 @@ pub(in crate::ui) use encryption::{
 };
 pub(in crate::ui) use rail::Screen;
 pub(crate) use service::ServiceOp;
+pub(in crate::ui) use web::WebForm;
 
 use crate::i18n::{self, desk, settings as tr, shell as shell_tr};
 use crate::ui::widgets::control::ControlExt;
@@ -335,6 +337,34 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
         Section::new(AssetIcon::Keyboard, desk::set_keys(), window_rows(app, cx)),
         Section::new(AssetIcon::Power, desk::set_start(), start),
     ];
+    use crate::i18n::web as web_tr;
+    all.push(Section::new(
+        AssetIcon::Globe,
+        web_tr::section(),
+        vec![
+            Row::new(web_tr::title(), web_tr::summary(), web::switch_row(app, cx)),
+            Row::new(
+                web_tr::ports(),
+                web_tr::ports_summary(),
+                web::ports_row(app, cx),
+            ),
+            Row::new(
+                web_tr::addresses(),
+                web_tr::addresses_summary(),
+                web::addresses_row(app, cx),
+            ),
+            Row::new(
+                web_tr::adapters(),
+                web_tr::adapters_summary(),
+                web::adapters_row(app, cx),
+            ),
+            Row::new(
+                web_tr::token(),
+                web_tr::token_summary(),
+                web::actions_row(app, cx),
+            ),
+        ],
+    ));
     all.push(Section::new(
         AssetIcon::Server,
         tr::service_section(),

@@ -3,7 +3,7 @@ use super::{ConnectionRecord, ConnectionState, TelemetryStore, RING_CAPACITY};
 use crate::model::{FailureReason, RuleAction, TransportProtocol};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
-use std::time::Instant;
+use web_time::Instant;
 
 struct Pending {
     up: AtomicU64,

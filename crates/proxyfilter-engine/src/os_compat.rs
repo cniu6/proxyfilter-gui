@@ -17,8 +17,10 @@ use std::path::{Path, PathBuf};
 /// Normalized host operating-system family and version summary.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostEnvironment {
-    pub os_family: &'static str,
-    pub arch: &'static str,
+    #[serde(deserialize_with = "crate::leaked")]
+    pub os_family: crate::Word,
+    #[serde(deserialize_with = "crate::leaked")]
+    pub arch: crate::Word,
     pub os_version: String,
     pub windows_build: Option<u32>,
     pub is_elevated: bool,
@@ -33,6 +35,26 @@ pub struct HostEnvironment {
 }
 
 impl HostEnvironment {
+    /// What the web console's page assumes while the server cannot be asked.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn unknown() -> Self {
+        Self {
+            os_family: "",
+            arch: "",
+            os_version: String::new(),
+            windows_build: None,
+            is_elevated: false,
+            secure_boot: None,
+            hvci_enabled: None,
+            test_signing: None,
+            wintun_dll: None,
+            windivert_dll: None,
+            windivert_sys: None,
+            linux_tun_device: false,
+            linux_btf: false,
+        }
+    }
+
     /// Whether a usable Wintun DLL is discoverable or embedded in this build.
     ///
     /// This is a readiness-only check: an embedded payload is described by the
@@ -73,6 +95,18 @@ pub struct EngineReadiness {
     pub level: ReadinessLevel,
     pub reason: String,
     pub search_hint: Option<String>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl EngineReadiness {
+    pub(crate) fn unknown() -> Self {
+        Self {
+            mode: EngineMode::MixedInbound,
+            level: ReadinessLevel::UnsupportedOs,
+            reason: String::new(),
+            search_hint: None,
+        }
+    }
 }
 
 /// Architecture subdirectory name matching WireGuard Wintun / WinDivert distributions.

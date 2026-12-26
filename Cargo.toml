@@ -4,6 +4,7 @@ members = [
     "crates/proxyfilter-core",
     "crates/proxyfilter-engine",
     "crates/proxyfilter",
+    "crates/proxyfilter-web",
 ]
 
 [workspace.package]

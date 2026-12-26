@@ -125,6 +125,17 @@ fn restyle(svg: &[u8]) -> Cow<'static, [u8]> {
     )
 }
 
+/// The kit's own icons, for the parts it draws by itself.
+#[cfg(not(target_arch = "wasm32"))]
+fn kit() -> gpui_kit::assets::Assets {
+    gpui_kit::assets::Assets
+}
+
+#[cfg(target_arch = "wasm32")]
+fn kit() -> crate::kit_icons::KitIcons {
+    crate::kit_icons::KitIcons
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ProductAssets;
 
@@ -148,7 +159,7 @@ impl AssetSource for ProductAssets {
         if let Some(bytes) = ProductIcons.load(path)? {
             return Ok(Some(restyle(&bytes)));
         }
-        if let Some(bytes) = gpui_kit::assets::Assets.load(path)? {
+        if let Some(bytes) = kit().load(path)? {
             return Ok(Some(restyle(&bytes)));
         }
         Ok(None)
@@ -156,7 +167,7 @@ impl AssetSource for ProductAssets {
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut paths = ProductIcons.list(path)?;
-        paths.extend(gpui_kit::assets::Assets.list(path)?);
+        paths.extend(kit().list(path)?);
         if LOGO_PATH.starts_with(path) {
             paths.push(LOGO_PATH.into());
         }

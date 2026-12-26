@@ -46,7 +46,7 @@ pub enum Language {
 }
 
 /// Device-local UI and diagnostic preferences, independent of the active profile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
     pub language: Language,
     pub retention_days: u16,

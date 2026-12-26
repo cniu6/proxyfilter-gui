@@ -8,7 +8,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::net::IpAddr;
 
 /// Distinct port+protocol pair observed in active kernel sockets for an application.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub struct AppPortEntry {
     pub protocol: TransportProtocol,
     pub port: u16,
@@ -16,7 +17,8 @@ pub struct AppPortEntry {
 }
 
 /// One aggregated application row from a point-in-time snapshot capture.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub struct AppProcessSnapshot {
     pub name: String,
     pub path: String,

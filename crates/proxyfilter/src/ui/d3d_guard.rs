@@ -95,7 +95,7 @@ pub(crate) fn run_with_graphics_guard<F: FnOnce()>(f: F) -> Result<()> {
 /// When `open_window()` returns `PF1107` (for example `DirectXRenderer::new()`
 /// failed), show the native dialog on Windows GUI builds where stderr is hidden.
 pub(crate) fn notify_window_error(error: &anyhow::Error) {
-    if cfg!(windows) && Problem::from_error(error).code() == "PF1107" {
+    if crate::core::os_is("windows") && Problem::from_error(error).code() == "PF1107" {
         show_graphics_error_dialog();
     }
 }

@@ -4,14 +4,13 @@ mod view;
 pub(super) use view::panel;
 
 use super::{NavTab, ProxyFilterApp, SettingsTab};
-use crate::core::update::{Check, Download, Fault, Kind, Release, UpdateRoute};
+use crate::core::update::{Cancel, Check, Download, Fault, Kind, Release, UpdateRoute};
 use gpui_kit::component::WindowExt;
 use gpui_kit::*;
 use std::{
     sync::{atomic::AtomicU64, Arc},
     time::Duration,
 };
-use tokio::task::AbortHandle;
 
 #[derive(Default)]
 enum Phase {
@@ -35,7 +34,7 @@ pub(super) struct Updates {
     route: Option<UpdateRoute>,
     proxy_visible: bool,
     request: u64,
-    cancel: Option<AbortHandle>,
+    cancel: Option<Cancel>,
 }
 
 impl Updates {

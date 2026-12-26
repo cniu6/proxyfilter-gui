@@ -1,0 +1,774 @@
+//! What the page may ask: the same operations the window performs, by name.
+//!
+//! Anything that runs programs, reads folders of this computer, installs
+//! services or handles the encryption passphrase is answered only to a browser
+//! on this computer, never to one that came over the network.
+
+use crate::core::update::{Asset, Check, Download, Fault, UpdateRoute};
+use crate::core::{
+    shared::{HostFacts, Mirror},
+    AppCommand, UnifiedCore,
+};
+use crate::problem::Problem;
+use anyhow::{anyhow, ensure, Context, Result};
+use parking_lot::Mutex;
+use proxyfilter_core::{AppConfig, EngineMode};
+use proxyfilter_engine::{Dependency, PackageManager};
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+/// Files of the window itself that the page reads and writes on this computer.
+const UI_FILES: [&str; 2] = ["ui_prefs.toml", "profile_order.json"];
+/// Newest log lines sent with each look; the page shows no more.
+const LOG_LINES: usize = 2000;
+const MAX_UI_FILE: usize = 256 * 1024;
+
+/// State the page needs that no window holds.
+#[derive(Default)]
+pub(super) struct PageState {
+    wifi: Mutex<Option<crate::core::wifi::WifiController>>,
+    codes: Mutex<std::collections::BTreeSet<&'static str>>,
+    update: Mutex<Update>,
+}
+
+/// An update the page asked for, downloaded and installed here.
+#[derive(Default)]
+struct Update {
+    /// What the last check found. The page cannot name another download.
+    offered: Option<Asset>,
+    count: Arc<AtomicU64>,
+    job: Option<tokio::task::JoinHandle<Downloaded>>,
+    ready: Option<Download>,
+}
+
+type Downloaded = std::result::Result<(Download, UpdateRoute), Fault>;
+
+impl PageState {
+    /// The journal takes only fixed codes, so each one the page names is kept
+    /// once, and only if it has the shape of one.
+    fn code(&self, raw: &str) -> Option<&'static str> {
+        let digits = raw.strip_prefix("PF")?;
+        if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let mut codes = self.codes.lock();
+        if let Some(known) = codes.get(raw) {
+            return Some(known);
+        }
+        if codes.len() >= 256 {
+            return None;
+        }
+        let known: &'static str = Box::leak(raw.to_owned().into_boxed_str());
+        codes.insert(known);
+        Some(known)
+    }
+}
+
+fn arg<T: DeserializeOwned>(params: &Value, index: usize) -> Result<T> {
+    let value = match params {
+        Value::Array(list) => list.get(index).cloned().unwrap_or(Value::Null),
+        single if index == 0 => single.clone(),
+        _ => Value::Null,
+    };
+    serde_json::from_value(value).context("parameter")
+}
+
+fn value(of: impl serde::Serialize) -> Result<Value> {
+    Ok(serde_json::to_value(of)?)
+}
+
+/// Only for a browser on the computer itself.
+fn require_local(local: bool) -> Result<()> {
+    ensure!(local, Problem::new(crate::i18n::web::local_only, "PF1112"));
+    Ok(())
+}
+
+pub(super) fn answer(
+    core: &std::sync::Arc<UnifiedCore>,
+    page: &PageState,
+    method: &str,
+    params: &Value,
+    local: bool,
+) -> Option<Value> {
+    Some(match run(core, page, method, params, local)? {
+        Ok(found) => json!({ "ok": found }),
+        Err(error) => {
+            let problem = Problem::from_error(&error);
+            json!({ "error": { "code": problem.code(), "text": problem.text() } })
+        }
+    })
+}
+
+fn mirror(core: &UnifiedCore, known: u64) -> Result<Mirror> {
+    let (revision, config) = core.config_snapshot();
+    let ids: Vec<&str> = config.proxies.iter().map(|node| node.id.as_str()).collect();
+    let port_stats = config
+        .proxy_ports
+        .iter()
+        .map(|port| (port.id.clone(), core.port_stats(&port.id)))
+        .collect();
+    let probe_status = ids
+        .iter()
+        .filter_map(|id| Some(((*id).to_owned(), core.probe_status(id)?)))
+        .collect();
+    let node_server_ips = ids
+        .iter()
+        .map(|id| ((*id).to_owned(), core.node_server_ips(id)))
+        .collect();
+    let node_ips = ids
+        .iter()
+        .map(|id| ((*id).to_owned(), core.node_ips(id)))
+        .collect::<HashMap<_, _>>();
+    Ok(Mirror {
+        host: host(core),
+        revision,
+        config: (revision != known)
+            .then(|| serde_json::to_string(&config))
+            .transpose()?,
+        encrypted: core.is_encrypted(),
+        preferences: core.preferences(),
+        engine_status: core.engine_status(),
+        display_status: core.display_status(),
+        command_state: core.command_state(),
+        main_address: core.main_address(&config),
+        main_listener_running: core.main_listener_running(),
+        active_profile: core.active_profile(),
+        system_port: core.system_port_id(),
+        system_proxy_applied: core.is_os_system_proxy_applied(),
+        running_ports: core.running_ports(),
+        port_stats,
+        strict: core.strict_status(),
+        recovery_notice: core.has_recovery_notice(),
+        diagnostic: core.diagnostic(),
+        journal_available: core.journal().available(),
+        telemetry: core
+            .telemetry
+            .snapshot(crate::core::shared::CONNECTIONS_SENT),
+        logs: core.telemetry.mem_logs().snapshot("", None, LOG_LINES),
+        hits: core.rule_engine.hit_snapshot(),
+        default_hits: core.rule_engine.default_hit_count(),
+        loop_diagnostics: core.loop_guard.diagnostics(),
+        probe_running: core.any_probe_running(),
+        probe_status,
+        node_server_ips,
+        node_ip_problems: ids
+            .iter()
+            .filter_map(|id| Some(((*id).to_owned(), core.node_ip_problem(id)?)))
+            .collect(),
+        node_ips,
+        own_ips: core.own_ips(),
+        ip_lookup: core.ip_lookup(),
+        exit_check: core.exit_ip(),
+        web_settings: core.web_settings(),
+        web_status: core.web_status(),
+    })
+}
+
+fn host(core: &UnifiedCore) -> HostFacts {
+    HostFacts {
+        os: std::env::consts::OS.to_owned(),
+        elevated: proxyfilter_engine::is_process_elevated(),
+        #[cfg(feature = "desktop")]
+        memory_trim: crate::system::supports_memory_trim(),
+        #[cfg(not(feature = "desktop"))]
+        memory_trim: false,
+        variable_font: std::env::var_os("SystemRoot").is_some_and(|root| {
+            std::path::Path::new(&root)
+                .join("Fonts")
+                .join("SegUIVar.ttf")
+                .is_file()
+        }),
+        locale: sys_locale::get_locale(),
+        #[cfg(feature = "desktop")]
+        tray: crate::tray::tray_supported(),
+        #[cfg(not(feature = "desktop"))]
+        tray: false,
+        exe: crate::core::cli_cmd::current_exe_display(),
+        data_dir: core.data_dir.clone(),
+        default_data_dir: crate::core::cli::default_data_dir(),
+    }
+}
+
+fn run(
+    core: &std::sync::Arc<UnifiedCore>,
+    page: &PageState,
+    method: &str,
+    params: &Value,
+    local: bool,
+) -> Option<Result<Value>> {
+    let done = |result: Result<()>| result.and_then(|()| value(()));
+    Some(match method {
+        "mirror" => arg::<u64>(params, 0)
+            .and_then(|known| mirror(core, known))
+            .and_then(value),
+
+        // The routing profile and the listener.
+        "submit" => submit(core, params),
+        "start_engine" => done(core.start_engine()),
+        "switch_engine" => {
+            arg::<EngineMode>(params, 0).and_then(|mode| done(core.switch_engine(mode)))
+        }
+        "set_strict" => arg::<bool>(params, 0).and_then(|on| done(core.set_strict(on))),
+        "select_system_proxy" => {
+            (|| done(core.select_system_proxy(arg(params, 0)?, arg(params, 1)?, arg(params, 2)?)))()
+        }
+        "save_preferences" => arg(params, 0).and_then(|prefs| done(core.save_preferences(prefs))),
+        "clear_logs" => done(core.clear_logs()),
+        "clear_memory_logs" => {
+            core.telemetry.mem_logs().clear();
+            value(())
+        }
+        // The page's own "exit" button.
+        "quit" => require_local(local).and_then(|()| {
+            #[cfg(feature = "desktop")]
+            if crate::tray::request_exit() {
+                return value(());
+            }
+            core.request_exit();
+            value(())
+        }),
+        "push_memory_log" => (|| {
+            core.telemetry.mem_logs().push(
+                proxyfilter_core::MemLogLevel::Error,
+                proxyfilter_core::MemLogCategory::Error,
+                &arg::<String>(params, 0)?,
+                &arg::<String>(params, 1)?,
+            );
+            value(())
+        })(),
+        "record_journal" => arg::<String>(params, 0).and_then(|code| {
+            if let Some(code) = page.code(&code) {
+                core.journal().record(code);
+            }
+            value(())
+        }),
+        "dismiss_recovery_notice" => {
+            core.dismiss_recovery_notice();
+            value(())
+        }
+
+        // Saved profiles.
+        "read_profile_toml" => arg::<Option<String>>(params, 0)
+            .and_then(|id| core.read_profile_toml(id.as_deref()))
+            .and_then(value),
+        "list_profiles" => core.list_profiles().and_then(value),
+        "switch_profile" => arg::<String>(params, 0)
+            .and_then(|id| core.switch_profile(&id))
+            .and_then(|report| value(report.backup_name)),
+        "rename_profile" => {
+            (|| done(core.rename_profile(&arg::<String>(params, 0)?, &arg::<String>(params, 1)?)))()
+        }
+        "duplicate_profile" => (|| {
+            value(core.duplicate_profile(&arg::<String>(params, 0)?, &arg::<String>(params, 1)?)?)
+        })(),
+        "delete_profile" => arg::<String>(params, 0).and_then(|id| done(core.delete_profile(&id))),
+        "save_profile_as" => arg::<String>(params, 0)
+            .and_then(|name| core.save_profile_as(&name))
+            .and_then(value),
+        "save_profile_toml" => (|| {
+            value(core.save_profile_toml(&arg::<String>(params, 0)?, &arg::<String>(params, 1)?)?)
+        })(),
+        "apply_profile_toml" => arg::<String>(params, 0)
+            .and_then(|raw| core.apply_profile_toml(&raw))
+            .and_then(value),
+        "create_profile_from_toml" => {
+            (|| {
+                value(core.create_profile_from_toml(
+                    &arg::<String>(params, 0)?,
+                    &arg::<String>(params, 1)?,
+                )?)
+            })()
+        }
+        "import_profile" => {
+            (|| value(core.import_profile(&arg::<String>(params, 0)?, arg(params, 1)?)?))()
+        }
+        "export_bundle" => arg::<String>(params, 0)
+            .and_then(|prefs| core.export_bundle(prefs))
+            .and_then(value),
+        "import_bundle" => arg::<String>(params, 0)
+            .and_then(|raw| done(core.import_bundle(proxyfilter_core::decode_bundle(&raw)?))),
+
+        // Passphrases stay on this computer.
+        "enable_encryption" => require_local(local)
+            .and_then(|()| done(core.enable_encryption(&arg::<String>(params, 0)?))),
+        "disable_encryption" => require_local(local)
+            .and_then(|()| done(core.disable_encryption(&arg::<String>(params, 0)?))),
+        "change_passphrase" => require_local(local).and_then(|()| {
+            done(core.change_passphrase(&arg::<String>(params, 0)?, &arg::<String>(params, 1)?))
+        }),
+
+        // Checks the user starts.
+        "probe_all_nodes" => arg::<Vec<String>>(params, 0)
+            .and_then(|ids| core.probe_all_nodes(&ids))
+            .and_then(value),
+        "refresh_node_ips" => arg::<Vec<String>>(params, 0)
+            .and_then(|ids| core.refresh_node_ips(&ids))
+            .and_then(value),
+        "refresh_own_ips" => done(core.refresh_own_ips()),
+        "lookup_ip" => arg::<String>(params, 0).and_then(|raw| done(core.lookup_ip(&raw))),
+        "check_exit_ip" => done(core.check_exit_ip()),
+        "resolve_host" => arg::<String>(params, 0).and_then(|host| {
+            let task = core.resolve_host(host)?;
+            value(core.wait(task)?)
+        }),
+        "check_port" => (|| {
+            let task = core.check_port(arg(params, 0)?, arg(params, 1)?)?;
+            value(core.wait(task)?)
+        })(),
+        "check_release" => arg::<String>(params, 0).and_then(|proxy| {
+            let found = core.wait(core.check_release(proxy))?;
+            page.update.lock().offered = match &found {
+                Ok((Check::Available(release), _)) => release.asset.clone(),
+                _ => None,
+            };
+            value(found.map_err(Fault::code))
+        }),
+
+        // Questions about this computer.
+        "connections" => proxyfilter_engine::list_system_connections().and_then(value),
+        "running_processes" => value(proxyfilter_engine::list_running_processes()),
+        "process_nodes" => value(proxyfilter_engine::list_process_nodes()),
+        "lookup_process" => {
+            arg(params, 0).and_then(|pid| value(proxyfilter_engine::lookup_process(pid)))
+        }
+        "interfaces" => proxyfilter_engine::try_list_system_interfaces().and_then(value),
+        "probe_host" => value(proxyfilter_engine::probe_host(Some(&core.data_dir))),
+        "assess_engine" => arg::<EngineMode>(params, 0).and_then(|mode| {
+            let env = proxyfilter_engine::probe_host(Some(&core.data_dir));
+            value(proxyfilter_engine::assess_engine(mode, &env))
+        }),
+        "engines" => value(core.engine_descriptors()),
+        "missing_dependencies" => {
+            let env = proxyfilter_engine::probe_host(Some(&core.data_dir));
+            value(proxyfilter_engine::missing_dependencies(&env))
+        }
+        "install_script" => (|| {
+            let missing: Vec<Dependency> = arg(params, 0)?;
+            let manager: Option<PackageManager> = arg(params, 1)?;
+            value(proxyfilter_engine::install_script(&missing, manager))
+        })(),
+        "terminal_command" => (|| {
+            value(proxyfilter_engine::terminal_command(
+                &arg::<String>(params, 0)?,
+                arg(params, 1)?,
+            ))
+        })(),
+        "can_run_as_root" => {
+            arg(params, 0).and_then(|elevated| value(proxyfilter_engine::can_run_as_root(elevated)))
+        }
+        // The command is built here from what is missing, never taken from
+        // the page.
+        "run_install" => require_local(local).and_then(|()| {
+            let env = proxyfilter_engine::probe_host(Some(&core.data_dir));
+            let script: String = arg(params, 0)?;
+            let elevated: bool = arg(params, 1)?;
+            let manager = PackageManager::detect();
+            let expected = proxyfilter_engine::install_script(
+                &proxyfilter_engine::missing_dependencies(&env),
+                manager,
+            );
+            ensure!(expected.as_deref() == Some(script.as_str()), "script");
+            value(proxyfilter_engine::run_install(&script, elevated))
+        }),
+        "dns_stats" => value(proxyfilter_engine::dns::current().map(|dns| {
+            let s = dns.stats();
+            json!({
+                "queries": s.queries,
+                "fake_answers": s.fake_answers,
+                "forwarded": s.forwarded,
+                "upstream_errors": s.upstream_errors,
+                "fail_closed": s.fail_closed,
+                "pool": { "mappings": s.pool.mappings, "capacity": s.pool.capacity },
+            })
+        })),
+        "independent_statuses" => value(proxyfilter_engine::independent_nic::published_statuses()),
+
+        // The window's own two small files.
+        "read_ui_file" => arg::<String>(params, 0).and_then(|name| {
+            let path = ui_file(core, &name)?;
+            match std::fs::read_to_string(path) {
+                Ok(text) => value(Some(text)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => value(None::<String>),
+                Err(error) => Err(error.into()),
+            }
+        }),
+        "write_ui_file" => (|| {
+            let path = ui_file(core, &arg::<String>(params, 0)?)?;
+            let mut text: String = arg(params, 1)?;
+            ensure!(text.len() <= MAX_UI_FILE, "size");
+            if path.ends_with("ui_prefs.toml") {
+                // Where the window stands is the window's to keep.
+                text = keep_geometry(&std::fs::read_to_string(&path).unwrap_or_default(), &text);
+            }
+            std::fs::write(path, text)?;
+            value(())
+        })(),
+
+        _ => {
+            return wifi(core, page, method, params)
+                .or_else(|| autostart(core, method, params, local))
+                .or_else(|| service(core, method, params, local))
+                .or_else(|| system(core, method, params, local))
+                .or_else(|| update(core, page, method, params, local))
+                .or_else(|| scripts(core, method, params, local))
+                .or_else(|| web_card(core, method, params))
+        }
+    })
+}
+
+fn submit(core: &UnifiedCore, params: &Value) -> Result<Value> {
+    let kind: String = arg(params, 0)?;
+    let command = match kind.as_str() {
+        "apply" => {
+            let text: String = arg(params, 2)?;
+            let config: AppConfig = serde_json::from_str(&text)?;
+            AppCommand::Apply(Box::new(config))
+        }
+        "switch" => AppCommand::Switch(arg(params, 2)?),
+        "start" => AppCommand::Start,
+        "stop" => AppCommand::Stop,
+        _ => return Err(anyhow!("command")),
+    };
+    let task = core.try_submit(command, arg(params, 1)?)?;
+    value(core.wait(task)?)
+}
+
+fn keep_geometry(old: &str, new: &str) -> String {
+    let geometry = |line: &&str| line.trim_start().starts_with("window_geometry");
+    let mut kept: Vec<&str> = new.lines().filter(|line| !geometry(line)).collect();
+    kept.extend(old.lines().filter(geometry));
+    kept.join("\n") + "\n"
+}
+
+fn ui_file(core: &UnifiedCore, name: &str) -> Result<PathBuf> {
+    ensure!(UI_FILES.contains(&name), "file");
+    Ok(core.data_dir.join(name))
+}
+
+fn wifi(
+    core: &UnifiedCore,
+    page: &PageState,
+    method: &str,
+    params: &Value,
+) -> Option<Result<Value>> {
+    let what = method.strip_prefix("wifi.")?;
+    let controller = page
+        .wifi
+        .lock()
+        .get_or_insert_with(|| {
+            crate::core::wifi::WifiController::new(&core.data_dir, core.loop_guard.clone())
+        })
+        .clone();
+    let saved = |result: Result<(), crate::core::wifi::SaveError>| value(result);
+    Some(match what {
+        "look" => value((
+            controller.status(),
+            controller.snapshot(),
+            controller.config(),
+        )),
+        "set_enabled" => arg(params, 0).and_then(|on| saved(controller.set_enabled(on))),
+        "set_check_connectivity" => {
+            arg(params, 0).and_then(|on| saved(controller.set_check_connectivity(on)))
+        }
+        "set_check_target" => {
+            arg(params, 0).and_then(|target| saved(controller.set_check_target(target)))
+        }
+        "set_poll_secs" => arg(params, 0).and_then(|secs| saved(controller.set_poll_secs(secs))),
+        "set_networks" => (|| {
+            let adapter: String = arg(params, 0)?;
+            saved(controller.set_networks(&adapter, arg(params, 1)?))
+        })(),
+        "test_connectivity" => {
+            controller.test_connectivity();
+            value(())
+        }
+        // A running window already keeps Wi-Fi connected; the page only does
+        // so for the build that has no window.
+        "tick" => {
+            if !cfg!(feature = "desktop") {
+                controller.tick();
+            }
+            value(())
+        }
+        "take_first_entry" => {
+            controller.take_first_entry();
+            value(())
+        }
+        "refresh" => {
+            controller.refresh();
+            value(())
+        }
+        "invalidate" => {
+            controller.invalidate();
+            value(())
+        }
+        "connect" => (|| {
+            controller.connect(arg(params, 0)?, arg(params, 1)?);
+            value(())
+        })(),
+        "disconnect" => arg(params, 0).and_then(|adapter| {
+            controller.disconnect(adapter);
+            value(())
+        }),
+        _ => return None,
+    })
+}
+
+/// Start at sign-in, for the builds that have something to start: the window,
+/// or the browser window that stands in for it.
+#[cfg(any(feature = "desktop", feature = "web-shell"))]
+fn autostart(
+    core: &UnifiedCore,
+    method: &str,
+    params: &Value,
+    local: bool,
+) -> Option<Result<Value>> {
+    use crate::system;
+    Some(match method {
+        "autostart_enabled" => value(system::autostart_enabled()),
+        "set_autostart" => require_local(local).and_then(|()| {
+            system::set_autostart(arg(params, 0)?, &core.data_dir)?;
+            value(())
+        }),
+        _ => return None,
+    })
+}
+
+#[cfg(not(any(feature = "desktop", feature = "web-shell")))]
+fn autostart(_: &UnifiedCore, _: &str, _: &Value, _: bool) -> Option<Result<Value>> {
+    None
+}
+
+/// The background service that runs before sign-in.
+fn service(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Option<Result<Value>> {
+    use crate::service;
+    Some(match method {
+        "service_status" => value(format!("{:?}", service::query_status())),
+        "service_enabled" => value(service::is_boot_service_enabled()),
+        "service_pending_changes" => value(service::pending_changes(&core.data_dir)),
+        "service_manual_command" => value(service::manual_install_command(&core.data_dir)),
+        "service_action" => require_local(local).and_then(|()| {
+            let outcome = match arg::<String>(params, 0)?.as_str() {
+                "install" => service::install(&core.data_dir),
+                "install_and_start" => service::install_and_start(&core.data_dir),
+                "start" => service::start(),
+                "stop" => service::stop(),
+                "uninstall" => service::uninstall(),
+                _ => return Err(anyhow!("action")),
+            };
+            value(match outcome {
+                Ok(()) => "ok".to_owned(),
+                Err(service::ServiceError::Io(error)) => error.to_string(),
+                Err(error) => format!("{error:?}"),
+            })
+        }),
+        _ => return None,
+    })
+}
+
+/// The parts that need system code of the builds with a window, their own or a
+/// browser's; the command line build answers none of them, and the page then
+/// shows the defaults.
+#[cfg(any(feature = "desktop", feature = "web-shell"))]
+fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Option<Result<Value>> {
+    use crate::system;
+    let result = |result: std::io::Result<()>| result.map_err(anyhow::Error::from).and_then(value);
+    Some(match method {
+        // Only the program's own folder; the page cannot name another.
+        "open_folder" => require_local(local).and_then(|()| {
+            let folder: PathBuf = arg(params, 0)?;
+            ensure!(folder.starts_with(&core.data_dir), "folder");
+            result(system::open_folder(&folder))
+        }),
+        "reveal_file" => require_local(local)
+            .and_then(|()| result(system::reveal::reveal_file(&arg::<PathBuf>(params, 0)?))),
+        // Asked through WinRT, which Windows 7 lacks: a program that so much
+        // as names it does not start there.
+        #[cfg(feature = "desktop")]
+        "location_blocker" => value(system::location_blocker().map(|at| format!("{at:?}"))),
+        #[cfg(feature = "desktop")]
+        "request_location_access" => require_local(local)
+            .and_then(|()| value(format!("{:?}", system::request_location_access()))),
+        "open_location_privacy" => {
+            require_local(local).and_then(|()| result(system::open_location_privacy()))
+        }
+        "inspect_program" => require_local(local).and_then(|()| {
+            let found = system::programs::inspect(&arg::<PathBuf>(params, 0)?);
+            value(found.map(program))
+        }),
+        "program_icon" => require_local(local).and_then(|()| {
+            use system::icons::Raw;
+            let mut path: String = arg(params, 0)?;
+            if !path.contains(['\\', '/']) {
+                path = system::icons::find_on_path(&path).unwrap_or(path);
+            }
+            value(system::icons::extract(&path).map(|icon| match icon {
+                Raw::Bgra {
+                    width,
+                    height,
+                    pixels,
+                } => json!({ "width": width, "height": height, "bgra": pixels }),
+                Raw::Png(bytes) => json!({ "png": bytes }),
+            }))
+        }),
+        // The page's chooser, in place of the file dialog.
+        "list_folder" => require_local(local).and_then(|()| {
+            let folder: Option<PathBuf> = arg(params, 0)?;
+            let found = system::programs::list(folder.as_deref())?;
+            value(json!({
+                "path": found.path,
+                "parent": found.parent,
+                "folders": found.folders,
+                "files": found.files,
+                "truncated": found.truncated,
+            }))
+        }),
+        "scan_programs" => require_local(local).and_then(|()| {
+            let folder: PathBuf = arg(params, 0)?;
+            let found = system::programs::scan(&folder, &Default::default())?;
+            value(json!({
+                "programs": found.programs.into_iter().map(program).collect::<Vec<_>>(),
+                "truncated": found.truncated,
+                "unreadable": found.unreadable,
+            }))
+        }),
+        _ => return None,
+    })
+}
+
+#[cfg(any(feature = "desktop", feature = "web-shell"))]
+fn program(found: crate::system::programs::ProgramFile) -> Value {
+    json!({
+        "name": found.name,
+        "path": found.path,
+        "size": found.size,
+        "helpers": found.helpers,
+    })
+}
+
+#[cfg(not(any(feature = "desktop", feature = "web-shell")))]
+fn system(_: &UnifiedCore, _: &str, _: &Value, _: bool) -> Option<Result<Value>> {
+    None
+}
+
+/// Downloading and installing replace the program, so only this computer may
+/// ask for them.
+fn update(
+    core: &UnifiedCore,
+    page: &PageState,
+    method: &str,
+    params: &Value,
+    local: bool,
+) -> Option<Result<Value>> {
+    Some(match method {
+        "download_release" => require_local(local).and_then(|()| {
+            let proxy: String = arg(params, 0)?;
+            let preferred: Option<UpdateRoute> = arg(params, 1)?;
+            let mut update = page.update.lock();
+            let asset = update.offered.clone().context("nothing to download")?;
+            if let Some(job) = update.job.take() {
+                job.abort();
+            }
+            update.ready = None;
+            update.count = Arc::default();
+            let count = update.count.clone();
+            update.job = Some(core.download_release(proxy, asset, preferred, count));
+            value(())
+        }),
+        // How far it is, and how it ended once it has.
+        "download_status" => require_local(local).and_then(|()| {
+            let mut update = page.update.lock();
+            let mut result = None;
+            if update.job.as_ref().is_some_and(|job| job.is_finished()) {
+                if let Some(job) = update.job.take() {
+                    result = Some(match core.wait(job)? {
+                        Ok((download, route)) => {
+                            update.ready = Some(download);
+                            Ok(route)
+                        }
+                        Err(fault) => Err(fault.code()),
+                    });
+                }
+            }
+            value(json!({
+                "done": update.count.load(Ordering::Relaxed),
+                "result": result,
+            }))
+        }),
+        "cancel_download" => require_local(local).and_then(|()| {
+            let mut update = page.update.lock();
+            if let Some(job) = update.job.take() {
+                job.abort();
+            }
+            update.ready = None;
+            value(())
+        }),
+        "install_release" => require_local(local).and_then(|()| {
+            let download = page.update.lock().ready.take();
+            let download = download.context("nothing to install")?;
+            let installed = core.wait(core.install_release(download))?;
+            value(installed.map_err(Fault::code))
+        }),
+        _ => return None,
+    })
+}
+
+/// Startup scripts run programs, so only this computer may change or run them.
+fn scripts(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Option<Result<Value>> {
+    use crate::core::startup_scripts as scripts;
+    Some(match method {
+        "scripts_load" => scripts::load_config(&core.data_dir).and_then(value),
+        "scripts_results" => value(scripts::last_results()),
+        "scripts_save" => require_local(local)
+            .and_then(|()| value(scripts::save_config(&core.data_dir, &arg(params, 0)?)?)),
+        "scripts_run" => require_local(local).and_then(|()| {
+            let result = scripts::run_script_blocking(&arg(params, 0)?);
+            scripts::record_result(result.clone());
+            value(result)
+        }),
+        _ => return None,
+    })
+}
+
+fn web_card(
+    core: &std::sync::Arc<UnifiedCore>,
+    method: &str,
+    params: &Value,
+) -> Option<Result<Value>> {
+    (method == "save_web_settings").then(|| {
+        let wanted = arg(params, 0)?;
+        value(core.save_web_settings(wanted))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use proxyfilter_core::AppConfig;
+
+    #[test]
+    fn the_page_cannot_move_the_window() {
+        assert_eq!(
+            super::keep_geometry(
+                "theme = \"light\"\nwindow_geometry = \"1,2,3,4\"\n",
+                "theme = \"dark\"\nwindow_geometry = \"0,0,9,9\"\n"
+            ),
+            "theme = \"dark\"\nwindow_geometry = \"1,2,3,4\"\n"
+        );
+    }
+
+    /// The page gets the profile as JSON and sends changed ones back that way.
+    #[test]
+    fn a_profile_survives_the_trip_to_the_page() {
+        let config = AppConfig {
+            default_rule_priority: Some(i32::MIN),
+            ..AppConfig::default()
+        };
+        let sent = serde_json::to_string(&config).unwrap();
+        let back: AppConfig = serde_json::from_str(&sent).unwrap();
+        assert_eq!(serde_json::to_string(&back).unwrap(), sent);
+    }
+}

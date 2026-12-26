@@ -14,8 +14,8 @@ mod tests;
 use proxyfilter_engine::connections::PortRange;
 use proxyfilter_engine::ConnectionTable;
 use std::cell::RefCell;
-use std::time::{Duration, Instant};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
+use web_time::{Duration, Instant};
 
 mod query;
 
@@ -176,7 +176,7 @@ impl State {
     }
 
     pub(in crate::ui) fn supported() -> bool {
-        cfg!(any(windows, target_os = "linux", target_os = "macos"))
+        crate::core::known_os()
     }
 
     pub(in crate::ui) fn loading(&self) -> bool {

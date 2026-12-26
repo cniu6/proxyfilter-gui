@@ -168,7 +168,7 @@ fn run(
         };
         if let Some((check_mode, elevate_target)) = maybe_elevate {
             let readiness = proxyfilter_engine::assess_engine(check_mode, &app.host_env);
-            if cfg!(windows)
+            if crate::core::os_is("windows")
                 && readiness.level == proxyfilter_engine::ReadinessLevel::NeedsElevation
             {
                 app.open_elevation_modal(elevate_target, cx);
