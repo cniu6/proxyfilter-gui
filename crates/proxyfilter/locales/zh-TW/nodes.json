@@ -4,7 +4,6 @@
   "no_nodes": "尚未設定節點。先添加上游，再為應用或目標選擇分流規則。",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
-  "unsupported": "當前不支援的協議",
   "not_probed": "尚未探測",
   "probe": "探測",
   "editor": "節點編輯",

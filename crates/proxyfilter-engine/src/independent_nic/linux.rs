@@ -357,20 +357,6 @@ pub fn iptables_steps(plan: &Plan, v6: bool) -> Vec<Reversible> {
     out
 }
 
-pub fn move_step(cg: &str, pid: u32) -> Reversible {
-    Reversible {
-        forward: Step::Write {
-            path: procs_file(&cgroup_path(cg)),
-            text: pid.to_string(),
-        },
-        // Back to the root group; a vanished pid simply fails and is reported.
-        undo: Step::Write {
-            path: format!("{CGROUP_ROOT}/cgroup.procs"),
-            text: pid.to_string(),
-        },
-    }
-}
-
 /// Removes anything a crashed earlier run left, recognised only by our table
 /// name, chain names, number ranges and cgroup directory. Safe to repeat.
 pub fn cleanup_leftovers(host: &dyn HostOps) -> Vec<String> {

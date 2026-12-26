@@ -4,7 +4,6 @@
   "no_nodes": "아직 노드가 없습니다. 업스트림을 추가한 다음 앱이나 대상의 규칙에서 선택하세요.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
-  "unsupported": "지원되지 않는 프로토콜",
   "not_probed": "미검사",
   "probe": "검사",
   "editor": "노드 편집기",

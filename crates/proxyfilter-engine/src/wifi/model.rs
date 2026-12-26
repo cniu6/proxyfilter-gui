@@ -114,13 +114,6 @@ pub enum AdapterState {
     Unavailable(UnavailableReason),
 }
 
-impl AdapterState {
-    /// True only for a fresh, concrete state.
-    pub fn is_available(self) -> bool {
-        !matches!(self, AdapterState::Unavailable(_))
-    }
-}
-
 /// One adapter's point-in-time state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdapterSnapshot {

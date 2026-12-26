@@ -4,7 +4,6 @@
   "no_nodes": "Aucun nœud. Ajoutez un proxy amont, puis choisissez-le dans une règle pour une app ou une destination.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
-  "unsupported": "Protocole non pris en charge",
   "not_probed": "Non testé",
   "probe": "Tester",
   "editor": "Édition du nœud",
