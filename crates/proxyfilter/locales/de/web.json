@@ -39,7 +39,7 @@
   "window_pick_title": "Im Browser lassen sich keine Fenster anzeigen",
   "window_pick_detail": "Er sieht die Fenster anderer Programme nicht. Wählen Sie aus laufenden Programmen, Verbindungen oder einem Ordner.",
   "entry": "Geheimer Zugangspfad",
-  "entry_summary": "Die Konsole antwortet nur auf Adressen, die damit beginnen; jede andere Anfrage erhält gar keine Antwort. 8 bis 64 Buchstaben, Ziffern, - oder _. Leer: zufällig.",
+  "entry_summary": "Die Konsole antwortet nur auf Adressen, die damit beginnen; jede andere Anfrage erhält gar keine Antwort. 8 bis 64 Buchstaben, Ziffern, - oder _.",
   "new_entry": "Neuer Pfad",
   "password": "Passwort",
   "password_summary": "Damit melden sich andere Geräte an. Mindestens 8 Zeichen; gespeichert wird nur ein gesalzener Hash. Vergessen? Setzen Sie auf diesem Computer ein neues.",

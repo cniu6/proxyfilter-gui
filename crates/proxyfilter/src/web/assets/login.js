@@ -69,11 +69,12 @@
     $('submit').textContent = text.submit;
     $('signed-in-text').textContent = text.signedIn;
     $('sign-out').textContent = text.signOut;
-    if (given) {
-      return signIn(given);
-    }
+    // A ticket works once, so a browser that is already in does not use it.
     if (session.signedIn) {
       return enter();
+    }
+    if (given) {
+      return signIn(given);
     }
     show(false);
   });

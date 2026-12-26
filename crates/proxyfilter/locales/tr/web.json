@@ -39,7 +39,7 @@
   "window_pick_title": "Tarayıcıda pencere gösterilemez",
   "window_pick_detail": "Diğer programların pencerelerini göremez. Çalışan programlardan, bağlantılardan veya bir klasörden seçin.",
   "entry": "Gizli giriş yolu",
-  "entry_summary": "Konsol yalnızca bununla başlayan adreslere yanıt verir; başka hiçbir isteğe yanıt dönmez. 8-64 harf, rakam, - veya _. Boş bırakılırsa rastgele üretilir.",
+  "entry_summary": "Konsol yalnızca bununla başlayan adreslere yanıt verir; başka hiçbir isteğe yanıt dönmez. 8-64 harf, rakam, - veya _.",
   "new_entry": "Yeni giriş yolu",
   "password": "Parola",
   "password_summary": "Diğer cihazlar bununla oturum açar. En az 8 karakter; yalnızca tuzlanmış özet saklanır. Unuttunuz mu? Bu bilgisayarda yenisini belirleyin.",

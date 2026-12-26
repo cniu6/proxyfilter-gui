@@ -108,7 +108,12 @@ fn apply(
     wanted.ports = app.web_form.ports.text(cx);
     wanted.addresses = app.web_form.addresses.text(cx);
     wanted.adapters = app.web_form.adapters.clone();
-    wanted.entry = app.web_form.access.entry(cx);
+    // An untouched or emptied field keeps the saved path, so that flipping the
+    // switch never moves the address.
+    let typed = app.web_form.access.entry(cx);
+    if !typed.is_empty() {
+        wanted.entry = typed;
+    }
     match renew {
         Renew::Nothing => {}
         Renew::Token => wanted.token.clear(),
@@ -128,8 +133,8 @@ fn apply(
             app.web_form.saving = false;
             match result {
                 Ok(status) => {
-                    // An empty port field is saved as the default, an empty
-                    // entry path as a random one.
+                    // An empty port field is saved as the default, and a
+                    // console without an entry path gets a random one.
                     let saved = app.core.web_settings();
                     app.web_form.ports.set_text(saved.ports, window, cx);
                     let entry = if status.entry.is_empty() {

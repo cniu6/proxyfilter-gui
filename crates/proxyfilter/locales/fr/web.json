@@ -39,7 +39,7 @@
   "window_pick_title": "Un navigateur ne peut pas viser des fenêtres",
   "window_pick_detail": "Il ne voit pas les fenêtres des autres programmes. Choisissez parmi les programmes en cours, les connexions ou un dossier.",
   "entry": "Chemin d’accès secret",
-  "entry_summary": "La console ne répond qu’aux adresses qui commencent par lui ; toute autre requête ne reçoit aucune réponse. 8 à 64 lettres, chiffres, - ou _. Vide : au hasard.",
+  "entry_summary": "La console ne répond qu’aux adresses qui commencent par lui ; toute autre requête ne reçoit aucune réponse. 8 à 64 lettres, chiffres, - ou _.",
   "new_entry": "Nouveau chemin",
   "password": "Mot de passe",
   "password_summary": "Les autres appareils se connectent avec. Au moins 8 caractères ; seul un hachage salé est conservé. Oublié ? Définissez-en un nouveau sur cet ordinateur.",

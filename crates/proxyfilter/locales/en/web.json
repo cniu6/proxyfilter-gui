@@ -39,7 +39,7 @@
   "window_pick_title": "A browser cannot point at windows",
   "window_pick_detail": "It cannot see other programs' windows. Choose from the running programs, the connections or a folder.",
   "entry": "Secret entry path",
-  "entry_summary": "The console answers only addresses that start with it; any other request gets no response at all. 8 to 64 letters, digits, - or _. Leave empty for a random one.",
+  "entry_summary": "The console answers only addresses that start with it; any other request gets no response at all. 8 to 64 letters, digits, - or _.",
   "new_entry": "New entry path",
   "password": "Password",
   "password_summary": "Other devices sign in with it. At least 8 characters; only a salted hash is stored. Forgot it? Set a new one on this computer.",

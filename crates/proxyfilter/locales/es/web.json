@@ -39,7 +39,7 @@
   "window_pick_title": "El navegador no puede señalar ventanas",
   "window_pick_detail": "No ve las ventanas de otros programas. Elija entre los programas en ejecución, las conexiones o una carpeta.",
   "entry": "Ruta de acceso secreta",
-  "entry_summary": "La consola solo responde a direcciones que empiezan por ella; cualquier otra petición no recibe ninguna respuesta. De 8 a 64 letras, cifras, - o _. Vacía: una al azar.",
+  "entry_summary": "La consola solo responde a direcciones que empiezan por ella; cualquier otra petición no recibe ninguna respuesta. De 8 a 64 letras, cifras, - o _.",
   "new_entry": "Nueva ruta",
   "password": "Contraseña",
   "password_summary": "Con ella entran otros dispositivos. Mínimo 8 caracteres; solo se guarda un hash con sal. ¿La olvidó? Ponga una nueva en este equipo.",

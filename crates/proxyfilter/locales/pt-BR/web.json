@@ -39,7 +39,7 @@
   "window_pick_title": "O navegador não consegue apontar janelas",
   "window_pick_detail": "Ele não vê as janelas de outros programas. Escolha entre os programas em execução, as conexões ou uma pasta.",
   "entry": "Caminho de entrada secreto",
-  "entry_summary": "O console só responde a endereços que começam com ele; qualquer outra requisição não recebe resposta alguma. De 8 a 64 letras, números, - ou _. Vazio: aleatório.",
+  "entry_summary": "O console só responde a endereços que começam com ele; qualquer outra requisição não recebe resposta alguma. De 8 a 64 letras, números, - ou _.",
   "new_entry": "Novo caminho",
   "password": "Senha",
   "password_summary": "Outros dispositivos entram com ela. Pelo menos 8 caracteres; só um hash com sal é guardado. Esqueceu? Defina outra neste computador.",
