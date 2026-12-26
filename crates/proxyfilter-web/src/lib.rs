@@ -24,5 +24,17 @@ mod remote;
 mod service;
 mod system;
 mod tray;
+mod web;
 
 pub(crate) const VERSION: &str = env!("PF_DISPLAY_VERSION");
+
+/// The canvas fills the browser window, so there is nothing to place.
+pub(crate) fn main_window_options(
+    prefs: &ui::prefs::UiPrefs,
+    _: &gpui_kit::App,
+) -> gpui_kit::WindowOptions {
+    gpui_kit::WindowOptions {
+        window_background: ui::appearance::window_background(prefs.backdrop),
+        ..gpui_kit::component::TitleBar::window_options()
+    }
+}

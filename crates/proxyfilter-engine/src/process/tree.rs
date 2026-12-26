@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 /// One process with its parent. `path` is empty when the owner may not be
 /// inspected; `parent` is 0 when unknown.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub struct ProcessNode {
     pub pid: u32,
     pub parent: u32,
@@ -14,7 +15,8 @@ pub struct ProcessNode {
 }
 
 /// How a process relates to the one it was found from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub enum FamilyRole {
     /// The process the search started from.
     Origin,
@@ -25,7 +27,8 @@ pub enum FamilyRole {
 }
 
 /// One process of a family, in parent-before-child order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub struct FamilyMember {
     pub node: ProcessNode,
     pub role: FamilyRole,

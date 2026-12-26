@@ -51,6 +51,10 @@ pub mod wfp;
 pub mod wifi;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod windivert_engine;
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub use web::{answer_with, dns, independent_nic, Ask};
 
 use anyhow::Result;
 use arc_swap::ArcSwap;
@@ -61,29 +65,47 @@ use proxyfilter_core::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub use connections::{
-    list_system_connections, ConnectionTable, SocketState, SystemConnection, MAX_CONNECTIONS,
-};
+pub use connections::{ConnectionTable, SocketState, SystemConnection, MAX_CONNECTIONS};
+#[cfg(not(target_arch = "wasm32"))]
+pub use connections::list_system_connections;
+#[cfg(target_arch = "wasm32")]
+pub use web::list_system_connections;
 #[cfg(not(target_arch = "wasm32"))]
 pub use loop_guard::{LoopGuard, OutboundFiveTuple};
 #[cfg(not(target_arch = "wasm32"))]
 pub use nic::{bind_tcp_interface, bind_udp_interface};
-pub use nic::{
-    is_foreign_adapter_id, list_system_interfaces, resolve_interface, try_list_system_interfaces,
-};
+pub use nic::{is_foreign_adapter_id, resolve_interface};
+#[cfg(not(target_arch = "wasm32"))]
+pub use nic::{list_system_interfaces, try_list_system_interfaces};
+#[cfg(target_arch = "wasm32")]
+pub use web::{list_system_interfaces, try_list_system_interfaces};
 pub use os_compat::{
-    assess_engine, can_run_as_root, driver_arch_dir, install_script, locate_runtime_binary,
-    missing_dependencies, probe_host, run_install, terminal_command, Dependency, EngineReadiness,
-    HostEnvironment, InstallError, PackageManager, ReadinessLevel,
+    driver_arch_dir, locate_runtime_binary, Dependency, EngineReadiness, HostEnvironment,
+    InstallError, PackageManager, ReadinessLevel,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use os_compat::{
+    assess_engine, can_run_as_root, install_script, missing_dependencies, probe_host, run_install,
+    terminal_command,
+};
+#[cfg(target_arch = "wasm32")]
+pub use web::{
+    assess_engine, can_run_as_root, install_script, missing_dependencies, probe_host, run_install,
+    terminal_command,
 };
 pub use platform::is_process_elevated;
 pub use process::{
     build_app_snapshot, capture_app_snapshot, current_process_rss_kb, family_of, known_proxy_cores,
-    list_process_nodes, list_running_processes, lookup_process, lookup_tcp_owner, lookup_tcp_peer,
-    lookup_udp_owner, AppPortEntry, AppProcessSnapshot, FamilyMember, FamilyRole, ProcessNode,
-    RunningProcessInfo,
+    lookup_tcp_owner, lookup_tcp_peer, lookup_udp_owner, AppPortEntry, AppProcessSnapshot,
+    FamilyMember, FamilyRole, ProcessNode, RunningProcessInfo,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use process::{list_process_nodes, list_running_processes, lookup_process};
+#[cfg(target_arch = "wasm32")]
+pub use web::{list_process_nodes, list_running_processes, lookup_process};
 pub use registry::EngineDescriptor;
+#[cfg(target_arch = "wasm32")]
+pub use web::EngineRegistry;
 #[cfg(not(target_arch = "wasm32"))]
 pub use registry::EngineRegistry;
 #[cfg(not(target_arch = "wasm32"))]
@@ -93,6 +115,15 @@ pub use system_proxy::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use upstream::basic_token;
+
+/// A fixed word such as a backend's name. Named so that serde does not try to
+/// borrow it from the answer the web console's page reads it from.
+pub type Word = &'static str;
+
+/// The words come from a fixed set, so keeping each one read back is bounded.
+pub(crate) fn leaked<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Word, D::Error> {
+    <String as Deserialize>::deserialize(source).map(|text| &*text.leak())
+}
 
 /// Capabilities of this build for each registered routing engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]

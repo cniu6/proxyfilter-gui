@@ -16,10 +16,12 @@ mod tests;
 pub type EngineFactory = Box<dyn Fn() -> Arc<dyn TrafficEngine> + Send + Sync>;
 
 /// Current build capabilities for a single registered routing mode.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub struct EngineDescriptor {
     pub mode: EngineMode,
-    pub name: &'static str,
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "crate::leaked"))]
+    pub name: crate::Word,
     pub stage: ImplementationStage,
     pub capabilities: EngineCapabilities,
 }

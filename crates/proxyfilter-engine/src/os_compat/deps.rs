@@ -5,7 +5,8 @@
 use super::{find_in_path, HostEnvironment};
 
 /// Something an engine needs that this system does not have yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub enum Dependency {
     Iproute2,
     Nftables,
@@ -23,7 +24,8 @@ impl Dependency {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub enum PackageManager {
     Apt,
     Dnf,
@@ -128,7 +130,8 @@ pub fn can_run_as_root(elevated: bool) -> bool {
     elevated || find_in_path("pkexec").is_some()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub enum InstallError {
     /// The authorization prompt was closed or refused; nothing ran.
     Denied,

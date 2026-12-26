@@ -14,15 +14,10 @@ pub struct BackendCapabilities {
     pub connect_saved: bool,
     pub disconnect: bool,
     /// A fixed name; the web console's page keeps what the server sends.
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "leaked"))]
-    pub backend: &'static str,
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "crate::leaked"))]
+    pub backend: crate::Word,
 }
 
-#[cfg(target_arch = "wasm32")]
-fn leaked<'de, D: serde::Deserializer<'de>>(source: D) -> Result<&'static str, D::Error> {
-    use serde::Deserialize as _;
-    String::deserialize(source).map(|text| &*text.leak())
-}
 
 /// A real platform WLAN implementation. No method takes a password or creates
 /// a new profile: `connect_saved` only reconnects an existing saved network.
