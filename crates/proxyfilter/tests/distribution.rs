@@ -34,7 +34,10 @@ fn version_and_help_flags_do_not_create_a_data_directory_or_start_a_listener() {
 #[test]
 fn windows_packaging_ships_the_guide_and_removes_only_its_own_copy() {
     let setup = include_str!("../../../installer/ProxyFilterGUI.nsi");
-    assert!(setup.contains(r#"File "..\agent-readme.md""#));
+    // The guide arrives with whichever payload is installed; both builds stage it.
+    assert!(setup.contains(r#"File /r "${${DEFINE}}\*.*""#));
+    let win7 = include_str!("../../../installer/build-win7.sh");
+    assert!(win7.contains(r#"cp "$root/agent-readme.md""#));
     assert!(setup.contains(r#"Delete "$INSTDIR\agent-readme.md""#));
     let build = include_str!("../../../installer/build.ps1");
     assert!(build.contains("agent-readme.md"));
@@ -193,10 +196,16 @@ fn windows_installer_checks_itself_the_system_and_speaks_every_language() {
     let nsis = include_str!("../../../installer/ProxyFilterGUI.nsi");
     // A damaged download must stop, even when /NCRC is passed.
     assert!(nsis.contains("CRCCheck force"));
-    // The window needs Windows 10 1703; older systems are told why.
-    assert!(nsis.contains("!define MIN_BUILD 15063"));
-    assert!(nsis.contains("${IfNot} ${AtLeastBuild} ${MIN_BUILD}"));
-    assert!(nsis.contains("${IfNot} ${RunningX64}"));
+    // The window needs Windows 10 1803; older systems are told why.
+    assert!(nsis.contains("!define GUI_MIN_BUILD 17134"));
+    // Windows 7 and later install something; the installer picks what runs.
+    assert!(nsis.contains("${IfNot} ${AtLeastBuild} 7600"));
+    for payload in ["gui-x64", "gui-arm64", "cli-x64", "cli-x86"] {
+        assert!(
+            nsis.contains(&format!("!insertmacro InstallPayload \"{payload}\"")),
+            "{payload} is never installed"
+        );
+    }
     assert!(nsis.contains("!insertmacro MUI_LANGDLL_DISPLAY"));
     assert!(nsis.contains("!insertmacro MUI_UNGETLANGUAGE"));
     let languages = nsis.matches("!insertmacro MUI_LANGUAGE ").count();
@@ -215,7 +224,7 @@ fn windows_installer_checks_itself_the_system_and_speaks_every_language() {
 }
 
 #[test]
-fn windows7_packages_are_built_checked_and_released_as_command_line_only() {
+fn windows7_command_line_is_checked_and_ships_inside_the_one_installer() {
     let build = include_str!("../../../installer/build-win7.sh");
     assert!(build.contains("--no-default-features"));
     assert!(build.contains("x86_64-win7-windows-gnu"));
@@ -229,10 +238,18 @@ fn windows7_packages_are_built_checked_and_released_as_command_line_only() {
     ] {
         assert!(check.contains(newer), "missing {newer}");
     }
-    let workflow = include_str!("../../../.github/workflows/ci.yml");
-    for arch in ["x64", "x86"] {
-        let asset = format!("ProxyFilterGUI-$v-windows7-{arch}-cli-portable.zip");
-        assert!(workflow.contains(&asset), "release list misses {asset}");
+    let setup = include_str!("../../../installer/build-setup.sh");
+    for package in [
+        "windows-x64-portable.zip",
+        "windows-arm64-portable.zip",
+        "windows7-$arch-cli-portable",
+    ] {
+        assert!(setup.contains(package), "installer misses {package}");
     }
-    assert!(workflow.contains("needs: [release, release-windows7, release-unix]"));
+    let workflow = include_str!("../../../.github/workflows/ci.yml");
+    // One Windows installer is published, not one per architecture.
+    assert!(workflow.contains("ProxyFilterGUI-$v-windows-setup.exe"));
+    assert!(!workflow.contains("windows-$arch-setup.exe"));
+    assert!(workflow.contains("needs: [release, release-windows7]"));
+    assert!(workflow.contains("needs: [release-windows-setup, release-unix]"));
 }

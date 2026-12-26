@@ -30,7 +30,10 @@ impl Target {
         };
         let base = format!("ProxyFilterGUI-{version}-{}-{arch}", self.os);
         Some(match (self.os, self.kind) {
-            ("windows", Kind::Installer) => format!("{base}-setup.exe"),
+            // One Windows installer serves every system and architecture.
+            ("windows", Kind::Installer) => {
+                format!("ProxyFilterGUI-{version}-windows-setup.exe")
+            }
             ("windows", Kind::Portable) => format!("{base}-portable.exe"),
             ("linux", Kind::Installer) if self.rpm => format!("{base}.rpm"),
             ("linux", Kind::Installer) => format!("{base}.deb"),

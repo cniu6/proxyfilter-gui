@@ -61,7 +61,8 @@ mkdir -p "$dir"
 cp "$exe" "$dir/proxyfilter.exe"
 cp "$root/agent-readme.md" "$dir/agent-readme.md"
 cp "$root/LICENSE" "$dir/LICENSE.txt"
-cp "$here/README-windows7.txt" "$dir/README-windows7.txt"
+# CRLF: Windows 7 Notepad does not break lines on LF alone.
+sed 's/\r$//; s/$/\r/' "$here/README-windows7.txt" > "$dir/README-windows7.txt"
 if [ "$skip_drivers" -eq 0 ]; then
     mkdir -p "$dir/drivers/$driver_arch"
     for file in wintun.dll WinDivert.dll "$sys"; do

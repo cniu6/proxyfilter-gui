@@ -134,13 +134,11 @@ jobs:
           cache-key: release-win
           extra-key: ${{ matrix.arch }}
           save-cache: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-      - name: Package Windows ${{ matrix.arch }} installer and portable copy
+      - name: Package Windows ${{ matrix.arch }} portable copy
         shell: pwsh
         run: |
-          choco install nsis -y --no-progress
-          if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed' }
           $env:RUSTUP_TOOLCHAIN = 'stable'
-          ./installer/build.ps1 -Arch ${{ matrix.arch }}
+          ./installer/build.ps1 -Arch ${{ matrix.arch }} -PortableOnly
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: proxyfilter-windows-${{ matrix.arch }}
@@ -149,7 +147,6 @@ jobs:
           path: |
             dist/ProxyFilterGUI-*-windows-${{ matrix.arch }}-portable.exe
             dist/ProxyFilterGUI-*-windows-${{ matrix.arch }}-portable.zip
-            dist/ProxyFilterGUI-*-windows-${{ matrix.arch }}-setup.exe
             LICENSE
           if-no-files-found: error
 
@@ -187,9 +184,44 @@ jobs:
         run: bash installer/build-win7.sh --arch ${{ matrix.arch }} --drivers dist/drivers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: proxyfilter-windows7-${{ matrix.arch }}
+          # Input for the Windows installer, not a download of its own: the
+          # name keeps it out of the release files (proxyfilter-*).
+          name: windows7-cli-${{ matrix.arch }}
           path: |
             dist/ProxyFilterGUI-*-windows7-${{ matrix.arch }}-cli-portable.zip
+            LICENSE
+          if-no-files-found: error
+
+  # One installer for every Windows computer, made from the four packages above.
+  release-windows-setup:
+    name: Package the Windows installer
+    needs: [release, release-windows7]
+    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: payloads
+          pattern: proxyfilter-windows-*
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: payloads
+          pattern: windows7-cli-*
+          merge-multiple: true
+      - name: Build the installer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis unzip
+          bash installer/build-setup.sh --packages payloads --out dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proxyfilter-windows-setup
+          path: |
+            dist/ProxyFilterGUI-*-windows-setup.exe
             LICENSE
           if-no-files-found: error
 
@@ -267,7 +299,7 @@ jobs:
 
   checksums:
     name: SHA256SUMS
-    needs: [release, release-windows7, release-unix]
+    needs: [release-windows-setup, release-unix]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
     steps:
@@ -286,16 +318,15 @@ jobs:
         run: |
           mkdir dist
           find artifacts -type f -name 'ProxyFilterGUI-*' -exec mv -t dist {} +
-      - name: Require exactly the expected 26 packages
+      - name: Require exactly the expected 23 packages
         working-directory: dist
         run: |
           source ../src/installer/unix/version.sh
           proxyfilter_versions ../src/Cargo.toml
           v=$PF_DISPLAY_VERSION
-          expected=("ProxyFilterGUI-$v-windows7-x64-cli-portable.zip"
-            "ProxyFilterGUI-$v-windows7-x86-cli-portable.zip")
+          expected=("ProxyFilterGUI-$v-windows-setup.exe")
           for arch in x64 arm64; do
-            expected+=("ProxyFilterGUI-$v-windows-$arch-setup.exe" "ProxyFilterGUI-$v-windows-$arch-portable.zip"
+            expected+=("ProxyFilterGUI-$v-windows-$arch-portable.zip"
               "ProxyFilterGUI-$v-windows-$arch-portable.exe"
               "ProxyFilterGUI-$v-linux-$arch.deb" "ProxyFilterGUI-$v-linux-$arch.rpm"
               "ProxyFilterGUI-$v-linux-$arch.AppImage" "ProxyFilterGUI-$v-linux-$arch-portable.tar.gz"
@@ -346,7 +377,7 @@ jobs:
           find artifacts -type f \( -name 'ProxyFilterGUI-*' -o -name SHA256SUMS.txt -o -name agent-readme.md \) \
             -exec mv -t dist {} +
           cd dist
-          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 26 ]
+          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 23 ]
           sha256sum -c --strict SHA256SUMS.txt
       - name: Check the tag matches the workspace version
         env:

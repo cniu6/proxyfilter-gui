@@ -474,7 +474,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | 触发 | 检查 | 结果 |
 | --- | --- | --- |
 | 手动 `test`（默认） | 三平台无窗口和引擎特性。Windows 桌面格式、Clippy、工作区测试与版本核对。Ubuntu 22.04 x64、24.04 ARM64、macOS 15 Apple Silicon / Intel 原生桌面验证，以及 `dataplane`（Ubuntu 24.04 网络命名空间实测） | 不打包，无制品 |
-| 手动 `build` | 先执行相同检查，全部通过才打包六个目标 | 本次运行的 **Artifacts** 里有六个目标各自的制品和 `proxyfilter-sha256sums`，另有两个 Windows 7 命令行便携包，共 26 个安装版和便携版文件，清单见 [Unix 桌面打包](UNIX_PACKAGING.md#六个目标一起打包)。汇总时核对文件清单 |
+| 手动 `build` | 先执行相同检查，全部通过才打包六个目标 | 本次运行的 **Artifacts** 里有六个目标各自的制品和 `proxyfilter-sha256sums`，Windows 只有一个安装版，共 23 个安装版和便携版文件，清单见 [Unix 桌面打包](UNIX_PACKAGING.md#六个目标一起打包)。汇总时核对文件清单 |
 | 推送 `v*` 标签 | 与 `build` 相同 | 另外由 `draft-release` 任务把全部文件上传到同名草稿 Release。标签必须等于 `v` 加 `Cargo.toml` 的产品版本，否则失败 |
 
 只有 `draft-release` 任务有 `contents: write`，它只创建草稿，不发布、不设为最新版。维护者在 GitHub 上核对草稿后手动发布，应用内更新才能看到。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
@@ -1044,3 +1044,11 @@ cargo run --locked --release -p proxyfilter-engine --example engine_bench
 - **命令行版试跑**（Wine 的 Windows 7 模式，x64）：切换引擎、加阻断规则、导出配置、无窗口监听、HTTP 与 SOCKS5 转发、阻断返回 403、`status`、按时退出，均正常。x86 只跑了 `--version` 与 `--help`。
 - **安装包**（Wine，内装的是命令行版程序）：静默安装、旧安装包覆盖升级（默认和自定义目录）、静默卸载保留配置；Windows 7、8.1、32 位下拒绝安装且退出码为 2；改一个字节或截断后弹出完整性错误，带 `/NCRC` 也不安装；中文环境的语言选择与欢迎页。
 - **未覆盖**：真实 Windows 7/8.1/10/11、ARM64 上的系统检查、WinDivert/Wintun/WFP 在旧系统上的加载与拦截、x86 转发、`release-windows7` 工作流任务（尚未运行）、MSVC 构建出的安装包。
+
+### 合并成一个 Windows 安装包（同日）
+
+- 图形版最低版本改为 Windows 10 1803：`gpui_renderer_d3d11` 创建的是 `IDXGIFactory6`，微软文档标明需要 1803。此前按 1703 写的门槛偏低。
+- `build-setup.sh` 用四个便携 ZIP 合成一个 `windows-setup.exe`。本机验证时，图形版位置用无图形程序代替。
+- Wine：Windows 7、8.1、32 位 Windows 7 装命令行版；Windows 10 装图形版；先按 Windows 7 装、再按 Windows 10 覆盖安装后不留命令行版说明文件；XP 拒绝且退出码 2；命令行版提示点取消不写任何文件；静默卸载无残留；损坏的安装包带 `/NCRC` 也不安装。
+- **未覆盖**：真实图形版程序装进合并包、ARM64、`release-windows-setup` 工作流任务（尚未运行）。
+

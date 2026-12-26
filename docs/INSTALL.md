@@ -11,18 +11,20 @@
 | 系统 | 怎么看 | 选哪个 |
 | --- | --- | --- |
 | macOS | 左上角苹果菜单 → 关于本机。写“芯片 Apple M…”是 Apple Silicon；写“处理器 Intel…”是 Intel | Apple Silicon 选 `macos-arm64`，Intel 选 `macos-x64` |
-| Windows | 设置 → 系统 → 系统信息 → 系统类型 | “基于 x64”选 `windows-x64`，“基于 ARM”选 `windows-arm64` |
+| Windows | 不用看 | 只有一个安装包 `windows-setup.exe`，会自己识别。免安装版才要选：“基于 x64”选 `windows-x64`，“基于 ARM”选 `windows-arm64`（设置 → 系统 → 系统信息 → 系统类型） |
 | Linux | 终端执行 `uname -m` | `x86_64` 选 `linux-x64`，`aarch64` 选 `linux-arm64` |
 
 ### 系统要求与旧电脑
 
-| 电脑 | 能用什么 |
-| --- | --- |
-| Windows 10 1703 及以后、Windows 11（64 位） | 图形界面版：`windows-x64` 或 `windows-arm64` |
-| Windows 7 SP1、8、8.1（64 位或 32 位） | 只有命令行版：`windows7-x64-cli-portable.zip` 或 `windows7-x86-cli-portable.zip`，没有图形窗口 |
-| 32 位的 Windows 10 | 只有命令行版 `windows7-x86-cli-portable.zip` |
+同一个 `windows-setup.exe` 装在任何 Windows 7 及以后的电脑上，按系统自动决定装什么：
 
-图形界面依赖 Windows 10 1703 才有的系统组件（如 `IDWriteFactory5`、`icuuc.dll`），所以旧系统装不了；安装程序会直接提示原因。命令行版的用法见压缩包里的 `README-windows7.txt`。它只检查过导入表、在 Wine 里试跑过，**还没有在真实的 Windows 7 / 8.1 上验证**。Windows 7 需要 SP1 和 SHA-2 签名更新（KB4474419），否则驱动可能加载不了。
+| 电脑 | 装上的是 |
+| --- | --- |
+| Windows 10 1803 及以后、Windows 11（x64 或 ARM64） | 图形界面版 |
+| Windows 7 SP1、8、8.1、更早的 Windows 10、32 位 Windows | 命令行版：代理功能在，没有图形窗口。开始菜单里打开的是命令提示符 |
+| Windows XP、Vista | 装不了，会提示 |
+
+图形界面依赖 Windows 10 1803 才有的系统组件（`IDXGIFactory6`）。命令行版的用法见安装目录里的 `README-windows7.txt`。它只检查过导入表、在 Wine 里试跑过，**还没有在真实的 Windows 7 / 8.1 上验证**。Windows 7 需要 SP1 和 SHA-2 签名更新（KB4474419），否则驱动可能加载不了。
 
 显卡需要 Direct3D 10.1 或更高；Windows 10 上没有合适显卡时系统一般会改用软件渲染（按代码判断，未实机验证）。
 
@@ -58,7 +60,7 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 
 ### Windows
 
-- **安装版** `-setup.exe`：双击安装，按当前用户安装，不需要管理员。首次安装会让你选语言（14 种，含简体和繁体中文）。
+- **安装版** `windows-setup.exe`：双击安装，按当前用户安装，不需要管理员。首次安装会让你选语言（14 种，含简体和繁体中文）。
 - **免安装版** `-portable.zip`：解压后运行 `proxyfilter.exe`。
 - 未签名时 SmartScreen 会提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”。
 
@@ -82,18 +84,20 @@ Releases are on [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/relea
 | System | How to check | Download |
 | --- | --- | --- |
 | macOS | Apple menu → About This Mac. "Chip Apple M…" is Apple Silicon; "Processor Intel…" is Intel | `macos-arm64` for Apple Silicon, `macos-x64` for Intel |
-| Windows | Settings → System → About → System type | `windows-x64` for "x64-based", `windows-arm64` for "ARM-based" |
+| Windows | No need | There is one installer, `windows-setup.exe`, and it detects the system. Only the portable copies differ: `windows-x64` for "x64-based", `windows-arm64` for "ARM-based" (Settings → System → About → System type) |
 | Linux | Run `uname -m` | `linux-x64` for `x86_64`, `linux-arm64` for `aarch64` |
 
 ### System requirements and old computers
 
-| Computer | What runs |
-| --- | --- |
-| Windows 10 1703 or later, Windows 11 (64-bit) | The graphical app: `windows-x64` or `windows-arm64` |
-| Windows 7 SP1, 8, 8.1 (64-bit or 32-bit) | Command line only: `windows7-x64-cli-portable.zip` or `windows7-x86-cli-portable.zip`, with no window |
-| 32-bit Windows 10 | Command line only: `windows7-x86-cli-portable.zip` |
+The same `windows-setup.exe` runs on any Windows 7 or later computer and picks what to install:
 
-The window depends on system components that arrived in Windows 10 1703 (such as `IDWriteFactory5` and `icuuc.dll`), so the installer refuses older systems and says why. See `README-windows7.txt` inside the command-line package. It has passed an import-table check and a trial run under Wine; **it has not been verified on a real Windows 7 or 8.1 computer**. Windows 7 needs SP1 and the SHA-2 signing update (KB4474419), or the drivers may not load.
+| Computer | What is installed |
+| --- | --- |
+| Windows 10 1803 or later, Windows 11 (x64 or ARM64) | The graphical app |
+| Windows 7 SP1, 8, 8.1, older Windows 10, 32-bit Windows | The command-line version: same proxy core, no window. The Start menu entry opens a command prompt |
+| Windows XP, Vista | Nothing; the installer says why |
+
+The window depends on a system component that arrived in Windows 10 1803 (`IDXGIFactory6`). See `README-windows7.txt` in the install folder for the command line. It has passed an import-table check and a trial run under Wine; **it has not been verified on a real Windows 7 or 8.1 computer**. Windows 7 needs SP1 and the SHA-2 signing update (KB4474419), or the drivers may not load.
 
 The window needs a GPU with Direct3D 10.1 or later; on Windows 10 without one, the system should fall back to software rendering (read from the code, not tested on hardware).
 
@@ -129,7 +133,7 @@ If the `.pkg` itself is blocked, use Open Anyway in Privacy & Security the same 
 
 ### Windows
 
-- **Installer** `-setup.exe`: installs for the current user, no administrator rights needed. The first run asks for a language (14, including Simplified and Traditional Chinese).
+- **Installer** `windows-setup.exe`: installs for the current user, no administrator rights needed. The first run asks for a language (14, including Simplified and Traditional Chinese).
 - **Portable** `-portable.zip`: unzip and run `proxyfilter.exe`.
 - While unsigned, SmartScreen shows "Windows protected your PC"; click More info → Run anyway.
 
