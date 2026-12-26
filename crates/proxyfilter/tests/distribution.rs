@@ -77,6 +77,13 @@ fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
     }
     // Packaging never talks to Releases; only the tag-only draft job does.
     assert!(!build.contains("gh release"));
+    // Windows offers one download: the installer. Its parts are neither
+    // published nor left on the run page.
+    assert!(!build.contains("name: proxyfilter-windows-${{"));
+    assert!(!build.contains("windows-$arch-portable"));
+    assert!(build.contains("name: windows-part-${{ matrix.arch }}"));
+    assert!(build.contains("name: windows-part-win7-${{ matrix.arch }}"));
+    assert!(build.contains(r#"startswith("windows-part-")"#));
 }
 
 #[test]

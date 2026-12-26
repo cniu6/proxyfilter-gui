@@ -11,7 +11,7 @@
 | 系统 | 怎么看 | 选哪个 |
 | --- | --- | --- |
 | macOS | 左上角苹果菜单 → 关于本机。写“芯片 Apple M…”是 Apple Silicon；写“处理器 Intel…”是 Intel | Apple Silicon 选 `macos-arm64`，Intel 选 `macos-x64` |
-| Windows | 不用看 | 只有一个安装包 `windows-setup.exe`，会自己识别。免安装版才要选：“基于 x64”选 `windows-x64`，“基于 ARM”选 `windows-arm64`（设置 → 系统 → 系统信息 → 系统类型） |
+| Windows | 不用看 | 只有一个下载 `windows-setup.exe`，会自己识别 |
 | Linux | 终端执行 `uname -m` | `x86_64` 选 `linux-x64`，`aarch64` 选 `linux-arm64` |
 
 ### 系统要求与旧电脑
@@ -21,10 +21,10 @@
 | 电脑 | 装上的是 |
 | --- | --- |
 | Windows 10 1803 及以后、Windows 11（x64 或 ARM64） | 图形界面版 |
-| Windows 7 SP1、8、8.1、更早的 Windows 10、32 位 Windows | 命令行版：代理功能在，没有图形窗口。开始菜单里打开的是命令提示符 |
+| Windows 7 SP1、8、8.1、更早的 Windows 10、32 位 Windows | 网页界面版：同一套界面，在 Chrome 或 Edge 的独立窗口里打开 |
 | Windows XP、Vista | 装不了，会提示 |
 
-图形界面依赖 Windows 10 1803 才有的系统组件（`IDXGIFactory6`）。命令行版的用法见安装目录里的 `README-windows7.txt`。它只检查过导入表、在 Wine 里试跑过，**还没有在真实的 Windows 7 / 8.1 上验证**。Windows 7 需要 SP1 和 SHA-2 签名更新（KB4474419），否则驱动可能加载不了。
+原生窗口依赖 Windows 10 1803 才有的系统组件（`IDXGIFactory6`），更早的系统自动改用网页界面版。需要先装 Chrome 或 Edge（Windows 7、8.1 最高到 109 版）。说明见安装目录里的 `README-windows7.txt`。它检查过导入表，并在 Wine 的 Windows 7 模式下用 Chromium 109 试过界面；**还没有在真实的 Windows 7、8.1 电脑上验证过**。Windows 7 需要 SP1 和 SHA-2 签名更新（KB4474419），否则驱动可能无法加载。
 
 显卡需要 Direct3D 10.1 或更高；Windows 10 上没有合适显卡时系统一般会改用软件渲染（按代码判断，未实机验证）。
 
@@ -61,7 +61,6 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 ### Windows
 
 - **安装版** `windows-setup.exe`：双击安装，按当前用户安装，不需要管理员。首次安装会让你选语言（14 种，含简体和繁体中文）。
-- **免安装版** `-portable.zip`：解压后运行 `proxyfilter.exe`。
 - 未签名时 SmartScreen 会提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”。
 
 ### Linux
@@ -84,7 +83,7 @@ Releases are on [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/relea
 | System | How to check | Download |
 | --- | --- | --- |
 | macOS | Apple menu → About This Mac. "Chip Apple M…" is Apple Silicon; "Processor Intel…" is Intel | `macos-arm64` for Apple Silicon, `macos-x64` for Intel |
-| Windows | No need | There is one installer, `windows-setup.exe`, and it detects the system. Only the portable copies differ: `windows-x64` for "x64-based", `windows-arm64` for "ARM-based" (Settings → System → About → System type) |
+| Windows | No need | There is one download, `windows-setup.exe`; it detects the system |
 | Linux | Run `uname -m` | `linux-x64` for `x86_64`, `linux-arm64` for `aarch64` |
 
 ### System requirements and old computers
@@ -94,10 +93,10 @@ The same `windows-setup.exe` runs on any Windows 7 or later computer and picks w
 | Computer | What is installed |
 | --- | --- |
 | Windows 10 1803 or later, Windows 11 (x64 or ARM64) | The graphical app |
-| Windows 7 SP1, 8, 8.1, older Windows 10, 32-bit Windows | The command-line version: same proxy core, no window. The Start menu entry opens a command prompt |
+| Windows 7 SP1, 8, 8.1, older Windows 10, 32-bit Windows | The web interface: the same screens, opened in a Chrome or Edge window of their own |
 | Windows XP, Vista | Nothing; the installer says why |
 
-The window depends on a system component that arrived in Windows 10 1803 (`IDXGIFactory6`). See `README-windows7.txt` in the install folder for the command line. It has passed an import-table check and a trial run under Wine; **it has not been verified on a real Windows 7 or 8.1 computer**. Windows 7 needs SP1 and the SHA-2 signing update (KB4474419), or the drivers may not load.
+The native window depends on a system component that arrived in Windows 10 1803 (`IDXGIFactory6`), so older systems get the web interface instead. It needs Chrome or Edge (109 is the last for Windows 7 and 8.1). See `README-windows7.txt` in the install folder. It has passed an import-table check, and the interface has been tried with Chromium 109 under Wine in Windows 7 mode; **it has not been verified on a real Windows 7 or 8.1 computer**. Windows 7 needs SP1 and the SHA-2 signing update (KB4474419), or the drivers may not load.
 
 The window needs a GPU with Direct3D 10.1 or later; on Windows 10 without one, the system should fall back to software rendering (read from the code, not tested on hardware).
 
@@ -134,7 +133,6 @@ If the `.pkg` itself is blocked, use Open Anyway in Privacy & Security the same 
 ### Windows
 
 - **Installer** `windows-setup.exe`: installs for the current user, no administrator rights needed. The first run asks for a language (14, including Simplified and Traditional Chinese).
-- **Portable** `-portable.zip`: unzip and run `proxyfilter.exe`.
 - While unsigned, SmartScreen shows "Windows protected your PC"; click More info → Run anyway.
 
 ### Linux

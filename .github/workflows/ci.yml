@@ -174,7 +174,8 @@ jobs:
           ./installer/build.ps1 -Arch ${{ matrix.arch }} -PortableOnly
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: proxyfilter-windows-${{ matrix.arch }}
+          # Input for the Windows installer, removed once it is built.
+          name: windows-part-${{ matrix.arch }}
           # LICENSE ships beside the binaries: the MIT permission notice must
           # accompany copies of the software.
           path: |
@@ -222,9 +223,9 @@ jobs:
         run: bash installer/build-win7.sh --arch ${{ matrix.arch }} --drivers dist/drivers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # Input for the Windows installer, not a download of its own: the
-          # name keeps it out of the release files (proxyfilter-*).
-          name: windows7-web-${{ matrix.arch }}
+          # Input for the Windows installer, removed once it is built. Only
+          # names starting with proxyfilter- are published.
+          name: windows-part-win7-${{ matrix.arch }}
           path: |
             dist/ProxyFilterGUI-*-windows7-${{ matrix.arch }}-web-portable.zip
             LICENSE
@@ -243,12 +244,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: payloads
-          pattern: proxyfilter-windows-*
-          merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: payloads
-          pattern: windows7-web-*
+          pattern: windows-part-*
           merge-multiple: true
       - name: Build the installer
         run: |
@@ -257,7 +253,8 @@ jobs:
           bash installer/build-setup.sh --packages payloads --out dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: proxyfilter-windows-setup
+          # The one Windows download.
+          name: proxyfilter-windows
           path: |
             dist/ProxyFilterGUI-*-windows-setup.exe
             LICENSE
@@ -345,6 +342,10 @@ jobs:
     needs: [release-windows-setup, release-unix]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Only to remove this run's intermediate artifacts, in the last step.
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -361,7 +362,7 @@ jobs:
         run: |
           mkdir dist
           find artifacts -type f -name 'ProxyFilterGUI-*' -exec mv -t dist {} +
-      - name: Require exactly the expected 23 packages
+      - name: Require exactly the expected 19 packages
         working-directory: dist
         run: |
           source ../src/installer/unix/version.sh
@@ -369,9 +370,7 @@ jobs:
           v=$PF_DISPLAY_VERSION
           expected=("ProxyFilterGUI-$v-windows-setup.exe")
           for arch in x64 arm64; do
-            expected+=("ProxyFilterGUI-$v-windows-$arch-portable.zip"
-              "ProxyFilterGUI-$v-windows-$arch-portable.exe"
-              "ProxyFilterGUI-$v-linux-$arch.deb" "ProxyFilterGUI-$v-linux-$arch.rpm"
+            expected+=("ProxyFilterGUI-$v-linux-$arch.deb" "ProxyFilterGUI-$v-linux-$arch.rpm"
               "ProxyFilterGUI-$v-linux-$arch.AppImage" "ProxyFilterGUI-$v-linux-$arch-portable.tar.gz"
               "ProxyFilterGUI-$v-linux-$arch-portable"
               "ProxyFilterGUI-$v-macos-$arch.pkg" "ProxyFilterGUI-$v-macos-$arch.dmg"
@@ -395,6 +394,17 @@ jobs:
             dist/SHA256SUMS.txt
             dist/agent-readme.md
           if-no-files-found: error
+      # The run page then offers one Windows download, not the parts it was
+      # made from.
+      - name: Remove the intermediate artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name == "web-bundle" or (.name | startswith("windows-part-"))) | .id' |
+            while read -r id; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            done
 
   # Only a pushed v* tag gets here. The Release stays a draft: nothing is
   # public and the in-app updater ignores it until a maintainer publishes it.
@@ -420,7 +430,7 @@ jobs:
           find artifacts -type f \( -name 'ProxyFilterGUI-*' -o -name SHA256SUMS.txt -o -name agent-readme.md \) \
             -exec mv -t dist {} +
           cd dist
-          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 23 ]
+          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 19 ]
           sha256sum -c --strict SHA256SUMS.txt
       - name: Check the tag matches the workspace version
         env:

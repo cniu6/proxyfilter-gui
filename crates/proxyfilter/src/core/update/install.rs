@@ -14,7 +14,8 @@ pub(super) fn target() -> Result<Target, Fault> {
     Ok(Target {
         os: env::consts::OS,
         arch: env::consts::ARCH,
-        kind: if installed {
+        // Windows publishes only the installer, so every copy updates with it.
+        kind: if installed || cfg!(windows) {
             Kind::Installer
         } else {
             Kind::Portable

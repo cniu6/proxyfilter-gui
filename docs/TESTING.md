@@ -474,7 +474,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | 触发 | 检查 | 结果 |
 | --- | --- | --- |
 | 手动 `test`（默认） | 三平台无窗口和引擎特性。Windows 桌面格式、Clippy、工作区测试与版本核对。Ubuntu 22.04 x64、24.04 ARM64、macOS 15 Apple Silicon / Intel 原生桌面验证，以及 `dataplane`（Ubuntu 24.04 网络命名空间实测） | 不打包，无制品 |
-| 手动 `build` | 先执行相同检查，全部通过才打包六个目标 | 本次运行的 **Artifacts** 里有六个目标各自的制品和 `proxyfilter-sha256sums`，Windows 只有一个安装版，共 23 个安装版和便携版文件，清单见 [Unix 桌面打包](UNIX_PACKAGING.md#六个目标一起打包)。汇总时核对文件清单 |
+| 手动 `build` | 先执行相同检查，全部通过才打包六个目标 | 本次运行的 **Artifacts** 里 Windows 只有一个 `proxyfilter-windows`（内含通用安装包），macOS、Linux 各按架构一个，另有 `proxyfilter-sha256sums`；共 19 个安装版和便携版文件，清单见 [Unix 桌面打包](UNIX_PACKAGING.md#六个目标一起打包)。汇总时核对文件清单 |
 | 推送 `v*` 标签 | 与 `build` 相同 | 另外由 `draft-release` 任务把全部文件上传到同名草稿 Release。标签必须等于 `v` 加 `Cargo.toml` 的产品版本，否则失败 |
 
 只有 `draft-release` 任务有 `contents: write`，它只创建草稿，不发布、不设为最新版。维护者在 GitHub 上核对草稿后手动发布，应用内更新才能看到。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。

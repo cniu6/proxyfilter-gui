@@ -15,12 +15,13 @@ packages=
 out=$root/dist
 while [ $# -gt 0 ]; do
     case $1 in
-        --packages) packages=$2; shift 2 ;;
-        --out) out=$2; shift 2 ;;
+        --packages) [ $# -ge 2 ] || { echo "missing value for $1" >&2; exit 2; }; packages=$2; shift 2 ;;
+        --out) [ $# -ge 2 ] || { echo "missing value for $1" >&2; exit 2; }; out=$2; shift 2 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
 [ -n "$packages" ] || { echo "pass --packages <folder with the four portable ZIPs>" >&2; exit 2; }
+[ -d "$packages" ] || { echo "missing directory: $packages" >&2; exit 2; }
 proxyfilter_versions "$root/Cargo.toml"
 version=$PF_DISPLAY_VERSION
 
@@ -30,7 +31,7 @@ trap 'rm -rf "$stage"' EXIT
 # unpack <zip name> <payload name> <folder inside the zip, or .>
 unpack() {
     local zip
-    zip=$(find "$packages" -type f -name "$1" | head -n 1)
+    zip=$(find "$packages" -type f -name "$1" -print -quit)
     [ -n "$zip" ] || { echo "missing $1 under $packages" >&2; exit 1; }
     mkdir "$stage/$2"
     unzip -q "$zip" -d "$stage/$2"
