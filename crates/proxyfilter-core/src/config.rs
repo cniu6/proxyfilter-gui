@@ -25,7 +25,8 @@ mod validate;
 
 pub(crate) use native::{decode_json, decode_toml};
 use serde::{Deserialize, Serialize};
-pub(crate) use storage::{atomic_write, open_regular_file};
+pub use storage::atomic_write;
+pub(crate) use storage::open_regular_file;
 pub use storage::{
     give_to_folder_owner, Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES,
 };

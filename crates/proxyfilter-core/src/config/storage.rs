@@ -124,7 +124,9 @@ pub fn give_to_folder_owner(file: &fs::File, folder: &Path) {
 #[cfg(not(unix))]
 pub fn give_to_folder_owner(_: &fs::File, _: &Path) {}
 
-pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+/// Replace `path` with `bytes` through a synced temporary file next to it, so a
+/// failure leaves the old content. Refuses to write through a symbolic link.
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

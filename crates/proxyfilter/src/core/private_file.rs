@@ -2,7 +2,8 @@
 
 use std::fs::File;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Restrict an open regular file handle so only the current user (plus OS
 /// administrators / SYSTEM on Windows) can read or modify it.
@@ -155,38 +156,84 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
             }
         }
     }
+    let existing = match std::fs::metadata(path) {
+        Ok(meta) => Some(meta),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err),
+    };
+    // A terminal or pipe named as the target keeps its own mode.
+    if existing.as_ref().is_some_and(|meta| !meta.is_file()) {
+        let mut target = std::fs::OpenOptions::new().write(true).open(path)?;
+        return target.write_all(bytes);
+    }
+    // An older export must be ours to change; lock it down before replacing it.
+    if existing.is_some() {
+        restrict_file_owner_only(&private_options().open(path)?)?;
+    }
+    let (staged, mut file) = create_beside(path)?;
+    let written = restrict_file_owner_only(&file)
+        .and_then(|()| file.write_all(bytes))
+        .and_then(|()| {
+            keep_owner(&file, existing.as_ref());
+            file.sync_all()
+        });
+    drop(file);
+    let result = written.and_then(|()| std::fs::rename(&staged, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    result
+}
+
+/// Options for a file whose access rights are about to be narrowed.
+fn private_options() -> std::fs::OpenOptions {
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(false);
+    options.write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
     #[cfg(windows)]
-    let mut file = {
+    {
         use std::os::windows::fs::OpenOptionsExt;
         const GENERIC_WRITE_WITH_DAC: u32 = 0x4000_0000 | 0x0004_0000;
-        let mut with_dac = options.clone();
-        with_dac.access_mode(GENERIC_WRITE_WITH_DAC);
-        match with_dac.open(path) {
-            Ok(file) => file,
-            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => options.open(path)?,
+        options.access_mode(GENERIC_WRITE_WITH_DAC);
+    }
+    options
+}
+
+/// A new, empty file next to `path`, so that renaming it over `path` is atomic.
+fn create_beside(path: &Path) -> io::Result<(PathBuf, File)> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?
+        .to_string_lossy();
+    for _ in 0..64 {
+        let staged = path.with_file_name(format!(
+            ".{name}.{}-{}.tmp",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        match private_options().create_new(true).open(&staged) {
+            Ok(file) => return Ok((staged, file)),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(err) => return Err(err),
         }
-    };
-    #[cfg(not(windows))]
-    let mut file = options.open(path)?;
-    // A terminal or pipe named as the target keeps its own mode; regular files
-    // must be locked down to owner-only BEFORE truncating or writing any secret.
-    if file.metadata()?.is_file() {
-        restrict_file_owner_only(&file)?;
-        file.set_len(0)?;
     }
-    file.write_all(bytes)?;
-    if file.metadata().is_ok_and(|m| m.is_file()) {
-        file.sync_all()?;
+    Err(io::Error::from(io::ErrorKind::AlreadyExists))
+}
+
+/// A replaced export stays with whoever owned it, also when root writes it.
+fn keep_owner(file: &File, previous: Option<&std::fs::Metadata>) {
+    #[cfg(unix)]
+    if let Some(previous) = previous {
+        use std::os::unix::fs::{fchown, MetadataExt};
+        let _ = fchown(file, Some(previous.uid()), Some(previous.gid()));
     }
-    Ok(())
+    #[cfg(not(unix))]
+    let _ = (file, previous);
 }
 
 #[cfg(all(test, unix))]

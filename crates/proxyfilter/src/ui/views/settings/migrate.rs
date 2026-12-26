@@ -10,7 +10,9 @@ use crate::ui::{fakeip_inputs, prefs::UiPrefs, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex, Disableable};
 use gpui_kit::*;
-use proxyfilter_core::{decode_bundle, summarize_bundle, ConfigBundle, MAX_BUNDLE_BYTES};
+use proxyfilter_core::{
+    decode_bundle, summarize_bundle, BundleSummary, ConfigBundle, MAX_BUNDLE_BYTES,
+};
 
 pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let buttons = h_flex()
@@ -121,13 +123,16 @@ fn pick(window: &mut Window, cx: &mut Context<ProxyFilterApp>) {
     .detach();
 }
 
-/// The text of the confirmation: counts and what starts listening, never
+/// The text of the confirmation: counts and security-critical settings, never
 /// addresses of nodes or credentials.
 pub(in crate::ui) fn review(app: &ProxyFilterApp) -> String {
     let Some(bundle) = app.pending_bundle.as_deref() else {
         return String::new();
     };
-    let summary = summarize_bundle(bundle);
+    format_review(&summarize_bundle(bundle))
+}
+
+fn format_review(summary: &BundleSummary) -> String {
     let mut lines = vec![
         tr::all_confirm_body(
             summary.nodes,
@@ -136,8 +141,56 @@ pub(in crate::ui) fn review(app: &ProxyFilterApp) -> String {
             summary.rules,
             summary.profiles,
         ),
-        tr::all_confirm_listen(summary.listen, summary.ports),
+        tr::all_confirm_engine(summary.active_engine.short_name()),
     ];
+    if summary.tun_ipv6 {
+        lines.push(tr::all_confirm_tun_ipv6().to_owned());
+    }
+    lines.push(tr::all_confirm_listen(&summary.listen, summary.ports));
+    let non_loopback = summary.non_loopback_ports + usize::from(summary.non_loopback_listen);
+    if non_loopback > 0 {
+        lines.push(tr::all_confirm_nonloopback(non_loopback));
+    }
+    let auth_state = if summary.mixed_auth {
+        tr::all_confirm_on()
+    } else {
+        tr::all_confirm_off()
+    };
+    if summary.ports > 0 {
+        lines.push(tr::all_confirm_auth_with_ports(
+            auth_state,
+            summary.auth_ports,
+            summary.ports,
+        ));
+    } else {
+        lines.push(tr::all_confirm_auth(auth_state));
+    }
+    let mut dns_parts = Vec::new();
+    if summary.dns_enabled {
+        dns_parts.push(tr::all_confirm_dns_server());
+    }
+    if summary.dns_app_lookups {
+        dns_parts.push(tr::all_confirm_dns_app_lookups());
+    }
+    if summary.dns_doh_only {
+        dns_parts.push(tr::all_confirm_dns_doh_only());
+    } else if summary.dns_doh {
+        dns_parts.push(tr::all_confirm_dns_doh());
+    }
+    if summary.dns_custom_upstreams {
+        dns_parts.push(tr::all_confirm_dns_custom_upstreams());
+    }
+    if !dns_parts.is_empty() {
+        lines.push(tr::all_confirm_dns(dns_parts.join(" / ")));
+    }
+    if summary.tls_skip_verify_nodes > 0 {
+        lines.push(tr::all_confirm_tls_skip_verify(
+            summary.tls_skip_verify_nodes,
+        ));
+    }
+    if summary.loop_detection_disabled {
+        lines.push(tr::all_confirm_loop_detection_off().to_owned());
+    }
     if summary.auto_start {
         lines.push(tr::all_confirm_autostart().to_owned());
     }

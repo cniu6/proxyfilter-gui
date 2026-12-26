@@ -220,7 +220,8 @@ mod logon {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(path, entry)
+        proxyfilter_core::config::atomic_write(&path, entry.as_bytes())
+            .map_err(std::io::Error::other)
     }
 
     #[cfg(not(any(unix, windows)))]

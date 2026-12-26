@@ -187,6 +187,18 @@ fn check_parent(dir: &Path) -> io::Result<()> {
             "socket parent directory is writable by others",
         ));
     }
+    // Further up, a folder anyone may write without the sticky bit lets them
+    // rename ours away. Group-writable folders stay allowed: with user-private
+    // groups (umask 002) they are ordinary.
+    for ancestor in fs::canonicalize(dir)?.ancestors().skip(1) {
+        let mode = fs::metadata(ancestor)?.mode();
+        if mode & 0o002 != 0 && mode & 0o1000 == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "socket ancestor directory is writable by others",
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -593,6 +605,20 @@ mod tests {
             call(&t.endpoint, &Request::Ping, WAIT),
             Err(ClientError::Unreachable)
         ));
+    }
+
+    #[test]
+    fn a_world_writable_ancestor_is_refused_and_a_group_writable_one_is_not() {
+        let t = test_endpoint();
+        let outer = t.dir.path().join("outer");
+        let inner = outer.join("inner");
+        fs::create_dir_all(&inner).unwrap();
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&outer, fs::Permissions::from_mode(0o777)).unwrap();
+        let err = check_parent(&inner).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        fs::set_permissions(&outer, fs::Permissions::from_mode(0o775)).unwrap();
+        check_parent(&inner).unwrap();
     }
 
     #[test]

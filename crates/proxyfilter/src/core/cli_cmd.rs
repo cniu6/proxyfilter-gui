@@ -2370,7 +2370,10 @@ fn cmd_config(data_dir: &Path, action: ConfigAction) -> Result<Value> {
             let _ = store.save_preferences(&bundle.preferences);
             if !bundle.ui_prefs.is_empty() {
                 std::fs::create_dir_all(data_dir)?;
-                let _ = std::fs::write(data_dir.join("ui_prefs.toml"), bundle.ui_prefs.as_bytes());
+                let _ = proxyfilter_core::config::atomic_write(
+                    &data_dir.join("ui_prefs.toml"),
+                    bundle.ui_prefs.as_bytes(),
+                );
             }
             let (reloaded, reload_error) = try_ipc_reload(data_dir);
             Ok(json!({
