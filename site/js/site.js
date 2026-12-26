@@ -4,12 +4,8 @@
   const $ = (s, scope) => (scope || document).querySelector(s);
   const $$ = (s, scope) => [...(scope || document).querySelectorAll(s)];
   const html = document.documentElement;
-  const en = () => html.lang.startsWith('en');
-  // {name} 占位符由 vars 填入，方便整句翻译。
-  const L = (zh, english, vars) => {
-    const text = en() ? english : zh;
-    return vars ? text.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)) : text;
-  };
+  const I18N = window.PFI18N;
+  const L = I18N.t;
   const still = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const store = {
@@ -38,6 +34,7 @@
     $('[data-theme-icon]').setAttribute('href', `#i-${{ system: 'monitor', light: 'sun', dark: 'moon' }[mode]}`);
     $('[data-theme-cycle]').title = L('主题：{mode}', 'Theme: {mode}', { mode: { system: L('跟随系统', 'system'), light: L('浅色', 'light'), dark: L('深色', 'dark') }[mode] });
     $$('#theme-seg button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode));
+    applyAccent();
     applyShot();
     emit('pf:theme');
   }
@@ -51,22 +48,7 @@
   $('#theme-seg').addEventListener('click', (e) => e.target.dataset.mode && setTheme(e.target.dataset.mode));
 
   /* ───── 语言 ───── */
-  const translated = $$('[data-en]');
-  translated.forEach((n) => (n.dataset.zh = n.innerHTML));
-  const labelled = $$('[data-en-aria]');
-  labelled.forEach((n) => (n.dataset.zhAria = n.getAttribute('aria-label')));
-  function setLang(next) {
-    html.lang = next === 'en' ? 'en' : 'zh-CN';
-    store.set('pf-lang', next);
-    translated.forEach((n) => (n.innerHTML = en() ? n.dataset.en : n.dataset.zh));
-    labelled.forEach((n) => n.setAttribute('aria-label', en() ? n.dataset.enAria : n.dataset.zhAria));
-    document.title = L('ProxyFilterGUI · 决定每个程序的流量从哪里出去', "ProxyFilterGUI · Decide where every program's traffic goes");
-    $('[data-lang-toggle]').textContent = L('English', '中文');
-    renderDynamic();
-    applyTheme();
-    emit('pf:lang');
-  }
-  $('[data-lang-toggle]').addEventListener('click', () => setLang(en() ? 'zh' : 'en'));
+  I18N.menu($('.lang'));
 
   /* ───── 复制 ───── */
   async function copy(text, button) {
@@ -165,8 +147,8 @@
   let os = 'windows';
   function renderEngines() {
     const key = { windows: 'w', linux: 'l', macos: 'd' }[os];
-    $('#engine-table').innerHTML = `<thead><tr><th>${L('模式', 'Mode')}</th><th>${L('需要什么', 'Requirements')}</th><th>${L('状态', 'Status')}</th></tr></thead><tbody>${ENGINE_ROWS.filter((r) => r[0].includes(key))
-      .map((r) => `<tr><th>${L(r[1], r[2])}</th><td class="dim">${L(r[3], r[4])}</td><td>${r[5] === 'ok' ? `<span class="tag ok">${L('已实装', 'Implemented')}</span>` : `<span class="tag warn">${L('实验', 'Experimental')}</span>`}</td></tr>`)
+    $('#engine-table').innerHTML = `<thead><tr><th scope="col">${L('模式', 'Mode')}</th><th scope="col">${L('需要什么', 'Requirements')}</th><th scope="col">${L('状态', 'Status')}</th></tr></thead><tbody>${ENGINE_ROWS.filter((r) => r[0].includes(key))
+      .map((r) => `<tr><th scope="row">${L(r[1], r[2])}</th><td class="req">${L(r[3], r[4])}</td><td>${r[5] === 'ok' ? `<span class="tag ok">${L('已实装', 'Implemented')}</span>` : `<span class="tag warn">${L('实验', 'Experimental')}</span>`}</td></tr>`)
       .join('')}</tbody>`;
     $$('#os-seg button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.os === os));
   }
@@ -178,9 +160,9 @@
 
   /* ───── 网卡叠加 ───── */
   const NICS = [
-    { zh: '有线网卡', en: 'Ethernet', mbps: 300, on: true, color: 'var(--primary)' },
-    { zh: '无线网络', en: 'Wi-Fi', mbps: 180, on: true, color: 'var(--teal)' },
-    { zh: '手机热点', en: 'Phone hotspot', mbps: 60, on: false, color: 'var(--violet)' },
+    { zh: '有线网卡', en: 'Ethernet', mbps: 300, on: true, color: 'var(--accent)' },
+    { zh: '无线网络', en: 'Wi-Fi', mbps: 180, on: true, color: 'var(--series-net)' },
+    { zh: '手机热点', en: 'Phone hotspot', mbps: 60, on: false, color: 'var(--series-io)' },
   ];
   function renderNics() {
     const max = NICS.reduce((a, n) => a + n.mbps, 0);
@@ -198,14 +180,25 @@
   });
 
   /* ───── 强调色 ───── */
-  const ACCENTS = [
+  var ACCENTS = [
     ['蓝', 'Blue', '#0067c0', '#4cc2ff'],
     ['橙', 'Orange', '#b8470a', '#ffa46b'],
     ['红', 'Red', '#b4232c', '#ff8f85'],
     ['绿', 'Green', '#0b7a55', '#5fd7ab'],
     ['紫', 'Purple', '#6246ea', '#b4a6ff'],
   ];
-  let accent = 0;
+  var accent = 0;
+  function applyAccent() {
+    if (!accent) {
+      html.style.removeProperty('--accent');
+      html.style.removeProperty('--accent-dark');
+      html.style.removeProperty('--accent-text');
+      return;
+    }
+    html.style.setProperty('--accent', ACCENTS[accent][html.dataset.theme === 'dark' ? 3 : 2]);
+    html.style.setProperty('--accent-dark', ACCENTS[accent][3]);
+    html.style.setProperty('--accent-text', ACCENTS[accent][html.dataset.theme === 'dark' ? 3 : 2]);
+  }
   function renderSwatches() {
     $('#swatches').innerHTML = ACCENTS.map((a, i) => `<button type="button" data-accent="${i}" style="background:${a[2]}" aria-pressed="${i === accent}" aria-label="${L(a[0], a[1])}" title="${L(a[0], a[1])}"></button>`).join('');
   }
@@ -213,63 +206,16 @@
     const i = e.target.dataset.accent;
     if (i === undefined) return;
     accent = +i;
-    html.style.setProperty('--accent', ACCENTS[accent][2]);
-    html.style.setProperty('--accent-dark', ACCENTS[accent][3]);
+    applyAccent();
     renderSwatches();
     $(`[data-accent="${i}"]`).focus();
-  });
-
-  /* ───── 命令行对话 ───── */
-  const ASKS = [
-    {
-      q: ['api.github.com 走哪条规则？', 'Which rule does api.github.com hit?'],
-      calls: [['proxyfilter rules test --domain api.github.com --process devtool', '{"ok":true,"rule_id":"rule-6","rule_name":"dev-tools","action":{"Proxy":"auto"},"eval_ns":1420}']],
-      a: ['它命中 dev-tools 这条规则，走 auto 代理组。', 'It matches the dev-tools rule and goes through the auto group.'],
-    },
-    {
-      q: ['让 chrome 走香港节点', 'Send chrome through Hong Kong'],
-      calls: [
-        ['proxyfilter proxies list', '{"ok":true,"proxies":[{"id":"hk","name":"HK 01","has_auth":true}]}'],
-        ['proxyfilter rules add --action proxy:hk --process chrome.exe', '{"ok":true,"rule":{"name":"chrome.exe","action":{"Proxy":"hk"}},"reloaded":true}'],
-      ],
-      a: ['已添加规则并热重载。节点密码没有出现在任何输出里。', 'Rule added and reloaded. The node password never appeared in the output.'],
-    },
-    {
-      q: ['现在引擎开着吗？', 'Is the engine running?'],
-      calls: [['proxyfilter status', '{"ok":true,"running":true,"engine":"Tun","listen_addr":"127.0.0.1:8765","rules_count":8}']],
-      a: ['开着：TUN 模式，本机端口 127.0.0.1:8765，共 8 条规则。', 'Yes: TUN mode, local port 127.0.0.1:8765, 8 rules.'],
-    },
-  ];
-  let ask = 0;
-  let termTimers = [];
-  function renderTerm(animate) {
-    const item = ASKS[ask];
-    termTimers.forEach(clearTimeout);
-    termTimers = [];
-    const parts = [
-      `<div class="ask">${esc(L(...item.q))}</div>`,
-      ...item.calls.map(([cmd, out]) => `<div class="call">$ ${esc(cmd)}<span class="out">${esc(out)}</span></div>`),
-      `<p class="answer">${esc(L(...item.a))}</p>`,
-    ];
-    const box = $('#term');
-    const plain = !animate || still();
-    box.innerHTML = plain ? parts.join('') : parts[0];
-    if (!plain) parts.slice(1).forEach((p, i) => termTimers.push(setTimeout(() => box.insertAdjacentHTML('beforeend', p), 450 * (i + 1))));
-    $('#asks').innerHTML = ASKS.map((a, i) => `<button type="button" class="chip" data-ask="${i}" aria-pressed="${i === ask}">${esc(L(...a.q))}</button>`).join('');
-  }
-  $('#asks').addEventListener('click', (e) => {
-    const i = e.target.dataset.ask;
-    if (i === undefined) return;
-    ask = +i;
-    renderTerm(true);
-    $(`[data-ask="${i}"]`).focus();
   });
 
   /* ───── 构建命令 ───── */
   const CLONE = 'git clone https://github.com/cniu6/proxyfilter-gui.git\ncd proxyfilter-gui\ncargo build --locked --release -p proxyfilter';
   let build = 'windows';
   function block(id, text) {
-    return `<div class="code"><pre id="${id}">${esc(text)}</pre><button type="button" class="btn sm" data-copy="${id}">${L('复制', 'Copy')}</button></div>`;
+    return `<div class="code"><pre id="${id}">${esc(text)}</pre><button type="button" class="copy-btn" data-copy="${id}">${L('复制', 'Copy')}</button></div>`;
   }
   function renderBuild() {
     let body = '';
@@ -425,7 +371,7 @@
   }
 
   /* ───── 分流写法说明 ───── */
-  const tb = (head, rows) => `<div class="table-card"><table class="cmp"><thead><tr>${head.map((h) => `<th>${L(...h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => (i ? `<td>${c}</td>` : `<th>${c}</th>`)).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const tb = (head, rows) => `<div class="table-scroll"><table><thead><tr>${head.map((h) => `<th>${L(...h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => (i ? `<td>${c}</td>` : `<th>${c}</th>`)).join('')}</tr>`).join('')}</tbody></table></div>`;
   const ul = (items) => `<ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>`;
   const c = (t) => `<code>${t}</code>`;
   const GUIDES = {
@@ -488,7 +434,7 @@
   };
   let guide = 'order';
   function renderGuide() {
-    $('#guide').innerHTML = GUIDES[guide]() + `<p class="note"><a href="${DOC}docs/ENGINES_AND_ROUTING.md" target="_blank" rel="noopener">${L('完整边界说明（仓库文档）→', 'Full details in the repository docs →')}</a></p>`;
+    $('#guide').innerHTML = GUIDES[guide]() + `<p class="note"><a href="docs.html#ENGINES_AND_ROUTING">${L('完整边界说明（仓库文档）→', 'Full details in the repository docs →')}</a></p>`;
     $$('#guide-seg button').forEach((b) => b.setAttribute('aria-selected', b.dataset.guide === guide));
   }
   $('#guide-seg').addEventListener('click', (e) => {
@@ -499,32 +445,29 @@
   });
 
   /* ───── 搜索面板（Ctrl K） ───── */
-  const DOC = 'https://github.com/cniu6/proxyfilter-gui/blob/main/';
   const entries = () => [
     ...[
       ['#demo-section', '界面演示', 'Interactive demo'],
       ['#routing', '分流与路径试算', 'Routing and rule test'],
       ['#engines', '接管方式（TUN、WinDivert、eBPF…）', 'Capture engines (TUN, WinDivert, eBPF…)'],
-      ['#features', '网卡叠加、代理端口、小工具', 'Adapters, proxy ports, tools'],
-      ['#cli', '命令行与 AI Agent', 'CLI and agents'],
+      ['#features', '网卡叠加、代理端口、命令行、小工具', 'Adapters, proxy ports, command line, tools'],
       ['#shots', '实拍界面', 'Screenshots'],
-      ['#updates', '最近更新', 'Recent changes'],
       ['#build', '从源码构建', 'Build from source'],
     ].map((x) => ({ href: x[0], text: L(x[1], x[2]), kind: L('本页', 'Page') })),
-    ...$$('#faq details').map((d, i) => {
+    ...$$('.faq details').map((d, i) => {
       d.id = d.id || `faq-${i}`;
       return { href: `#${d.id}`, text: $('summary', d).textContent, kind: L('常见问题', 'FAQ'), body: d.textContent };
     }),
     ...[
-      ['docs/INDEX.md', '文档总索引', 'Documentation index'],
-      ['docs/INSTALL.md', '下载与安装', 'Download and install'],
-      ['docs/ENGINES_AND_ROUTING.md', '引擎与分流', 'Engines and routing'],
-      ['docs/RULES_PAGE.md', '规则页与配置档案', 'Rules page and profiles'],
-      ['docs/PROXY_PORTS.md', '代理端口', 'Proxy ports'],
-      ['docs/QUICK_TOOLS.md', '小工具', 'Quick tools'],
-      ['docs/ARCHITECTURE.md', '架构', 'Architecture'],
-      ['agent-readme.md', 'Agent 调用指南', 'Agent guide'],
-    ].map((x) => ({ href: DOC + x[0], text: L(x[1], x[2]), kind: L('文档', 'Docs'), out: true })),
+      ['INDEX', '文档总索引', 'Documentation index'],
+      ['INSTALL', '下载与安装', 'Download and install'],
+      ['ENGINES_AND_ROUTING', '引擎与分流', 'Engines and routing'],
+      ['RULES_PAGE', '规则页与配置档案', 'Rules page and profiles'],
+      ['PROXY_PORTS', '代理端口', 'Proxy ports'],
+      ['QUICK_TOOLS', '小工具', 'Quick tools'],
+      ['ARCHITECTURE', '架构', 'Architecture'],
+      ['agent-readme', 'Agent 调用指南', 'Agent guide'],
+    ].map((x) => ({ href: `docs.html#${x[0]}`, text: L(x[1], x[2]), kind: L('文档', 'Docs') })),
   ];
   let palette = null;
   let returnTo = null;
@@ -550,7 +493,7 @@
       const q = input.value.trim().toLowerCase();
       shown = all.filter((e) => !q || `${e.text} ${e.body || ''}`.toLowerCase().includes(q));
       on = Math.min(on, Math.max(0, shown.length - 1));
-      ul.innerHTML = shown.map((e, i) => `<li><a class="${i === on ? 'on' : ''}" href="${esc(e.href)}"${e.out ? ' target="_blank" rel="noopener"' : ''}><span>${esc(e.text)}</span><small>${e.kind}</small></a></li>`).join('') || `<li class="none">${L('没有匹配的内容', 'Nothing found')}</li>`;
+      ul.innerHTML = shown.map((e, i) => `<li><a class="${i === on ? 'on' : ''}" href="${esc(e.href)}"><span>${esc(e.text)}</span><small>${e.kind}</small></a></li>`).join('') || `<li class="none">${L('没有匹配的内容', 'Nothing found')}</li>`;
       $('a.on', ul)?.scrollIntoView?.({ block: 'nearest' });
     };
     input.addEventListener('input', () => {
@@ -590,21 +533,11 @@
     }
   });
 
-  /* ───── 滚动、悬停动效 ───── */
-  const TOOLS = [['按程序分流', 'Rules per program'], ['按域名分流', 'Rules by domain'], ['按 IP 网段分流', 'Rules by IP range'], ['代理组', 'Proxy groups'], ['代理链', 'Proxy chains'], ['TUN 接管', 'TUN capture'], ['WinDivert', 'WinDivert'], ['eBPF', 'eBPF'], ['nftables', 'nftables'], ['FakeIP DNS', 'FakeIP DNS'], ['多网卡叠加', 'Multiple adapters'], ['连接记录', 'Connection log'], ['流量图表', 'Traffic charts'], ['命令行', 'CLI'], ['规则导入导出', 'Import and export']];
-  function renderMarquee() {
-    const items = TOOLS.map((t) => `<span>${esc(L(...t))}</span>`).join('');
-    $('#marquee').innerHTML = `<div class="marquee-track">${items}${items}</div>`;
-  }
-  const nav = $('.nav');
-  const sections = $$('.nav-links a').map((a) => [a, $(a.getAttribute('href'))]);
+  /* ───── 滚动、悬停动效（样式见 base.css） ───── */
+  const sections = $$('.nav a[href^="#"]').map((a) => [a, $(a.getAttribute('href'))]);
   let ticking = false;
   function onScroll() {
     ticking = false;
-    const y = window.scrollY || 0;
-    const room = html.scrollHeight - window.innerHeight;
-    nav.classList.toggle('scrolled', y > 10);
-    $('#progress').style.transform = `scaleX(${room > 0 ? Math.min(1, y / room) : 0})`;
     const current = sections.filter(([, s]) => s.getBoundingClientRect().top < window.innerHeight * 0.45).pop();
     sections.forEach(([a]) => a.classList.toggle('on', a === current?.[0]));
   }
@@ -617,18 +550,20 @@
     },
     { passive: true },
   );
-  // 光斑跟着指针走。
-  document.addEventListener(
-    'pointermove',
-    (e) => {
-      const card = e.target.closest?.('.card.hover');
-      if (!card) return;
-      const r = card.getBoundingClientRect();
-      card.style.setProperty('--mx', `${e.clientX - r.left}px`);
-      card.style.setProperty('--my', `${e.clientY - r.top}px`);
-    },
-    { passive: true },
-  );
+  // 卡片上的柔光跟着指针走。
+  $$('[data-spotlight]').forEach((card) => {
+    card.addEventListener(
+      'pointermove',
+      (e) => {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty('--x', `${e.clientX - r.left}px`);
+        card.style.setProperty('--y', `${e.clientY - r.top}px`);
+        card.style.setProperty('--lit', '1');
+      },
+      { passive: true },
+    );
+    card.addEventListener('pointerleave', () => card.style.setProperty('--lit', '0'));
+  });
   function countUp(el) {
     const end = +el.dataset.count;
     const t0 = performance.now();
@@ -641,22 +576,24 @@
   }
   if (window.IntersectionObserver) {
     if (!still()) {
-      html.classList.add('js');
-      const seen = new IntersectionObserver(
-        (list) =>
-          list.forEach((x) => {
-            if (!x.isIntersecting) return;
-            x.target.classList.add('in');
-            seen.unobserve(x.target);
-            $$('[data-count]', x.target).forEach(countUp);
-          }),
-        { rootMargin: '0px 0px -8% 0px' },
+      const counted = new IntersectionObserver((list) =>
+        list.forEach((x) => {
+          if (!x.isIntersecting) return;
+          counted.unobserve(x.target);
+          $$('[data-count]', x.target).forEach(countUp);
+        }),
       );
-      $$('.reveal').forEach((n) => seen.observe(n));
+      $$('.stats').forEach((n) => counted.observe(n));
     }
     // 轮播滚出屏幕时不空转。
     new IntersectionObserver((list) => hold('offscreen', !list[0].isIntersecting), { threshold: 0.25 }).observe(carousel);
   }
+
+  // 手机菜单：点了链接或点到外面就收起。
+  const menu = $('.menu');
+  document.addEventListener('click', (e) => {
+    if (menu.open && (!menu.contains(e.target) || e.target.closest('a'))) menu.open = false;
+  });
 
   /* ───── 启动 ───── */
   function renderDynamic() {
@@ -664,15 +601,19 @@
     renderEngines();
     renderNics();
     renderSwatches();
-    renderTerm(false);
     renderBuild();
     renderThumbs();
     renderPlay();
     renderGuide();
-    renderMarquee();
   }
-  window.PFSite = { theme: () => mode, setTheme, setLang, copy: (text) => copy(text) };
-  const wanted = store.get('pf-lang') || ((navigator.language || 'zh').toLowerCase().startsWith('zh') ? 'zh' : 'en');
-  setLang(wanted);
+  window.PFSite = { theme: () => mode, setTheme, setLang: (code) => I18N.set(code, true), copy: (text) => copy(text) };
+  document.addEventListener('pf:lang', () => {
+    closePalette();
+    renderDynamic();
+    applyTheme();
+  });
+  renderDynamic();
+  applyTheme();
   onScroll();
+  I18N.set(I18N.detect(), false);
 })();

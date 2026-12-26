@@ -7,7 +7,10 @@ name: Pages
     branches: [main]
     paths:
       - 'site/**'
-      - 'docs/screenshots/**'
+      - 'docs/**'
+      - 'crates/proxyfilter/locales/**'
+      - 'README.md'
+      - 'agent-readme.md'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
