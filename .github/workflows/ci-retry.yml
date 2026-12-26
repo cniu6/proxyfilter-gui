@@ -1,57 +1,71 @@
-# Retry transient macOS failures in ProxyFilterGUI once (run_attempt == 1).
+# Retry transient macOS failures in ProxyFilterGUI and PR Full Check once (run_attempt == 1).
 # Mirrors baocode-dev/baocode's release-retry.yml, tightened to inspect failed
-# job logs so deterministic compile/test errors never waste a second runner run.
-# Ready for future Apple CloudKit / stapler / notarization flakes as well.
+# job logs and check-run annotations so deterministic compile/test errors or
+# manual cancellations never waste a second runner run.
+# Ready for hosted runner acquisition timeouts and Apple CloudKit / stapler / notarization flakes.
 name: CI Retry (macOS transient)
 
 'on':
   # zizmor: ignore[dangerous-triggers] Never checks out code or downloads artifacts;
-  # restricts to same-repo ProxyFilterGUI runs and only calls `gh run rerun --failed`.
+  # restricts to same-repo workflow runs and only calls `gh run rerun`.
   workflow_run:
-    workflows: [ProxyFilterGUI]
+    workflows: [ProxyFilterGUI, PR Full Check]
     types: [completed]
 
-permissions:
-  actions: write
+permissions: {}
 
 jobs:
   retry:
     name: Retry transient macOS failure once
     if: >-
-      github.event.workflow_run.conclusion == 'failure' &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'cancelled') &&
       github.event.workflow_run.run_attempt == 1 &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       RUN: ${{ github.event.workflow_run.id }}
     steps:
-      - name: Check whether all failed jobs are transient macOS errors
+      - name: Check whether all unsuccessful jobs are transient macOS errors
         run: |
           mapfile -t failed_json < <(gh run view "$RUN" --json jobs \
-            --jq '.jobs[] | select(.conclusion == "failure") | @base64')
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | @base64')
           if [ "${#failed_json[@]}" -eq 0 ]; then
-            echo "No failed jobs found."
+            echo "No unsuccessful jobs found."
             exit 0
           fi
+          retry_ids=()
           for row in "${failed_json[@]}"; do
             name=$(base64 -d <<< "$row" | jq -r '.name')
             id=$(base64 -d <<< "$row" | jq -r '.databaseId')
-            echo "Checking failed job: $name ($id)"
+            echo "Checking unsuccessful job: $name ($id)"
             case "$name" in
-              "Headless (macos-"*|"Native desktop (macos-"*|"Package macos-"*) ;;
+              "Headless (macos-"*|"Full Headless (macos-"*|"Native desktop (macos-"*|"Full desktop (macos-"*|"Package macos-"*) ;;
               *)
-                echo "Non-macOS job failed ($name); leaving run as failed."
+                echo "Non-macOS job unsuccessful ($name); leaving run as-is."
                 exit 0
                 ;;
             esac
             log=$(gh run view "$RUN" --job "$id" --log-failed 2>/dev/null || true)
-            if ! grep -qiE 'MetalToolchain|downloadComponent|Could not resolve|Connection reset|timed out|HTTP 50[234]|runner lost communication|CloudKit|stapler|Error 68|NSURLErrorDomain' <<< "$log"; then
+            notes=$(gh api "repos/$GH_REPO/check-runs/$id/annotations" --jq '.[].message' 2>/dev/null || true)
+            combined="$log"$'\n'"$notes"
+            if ! grep -qiE 'not acquired by Runner|MetalToolchain|downloadComponent|Could not resolve|Connection reset|timed out|HTTP 50[234]|runner lost communication|CloudKit|stapler|Error 68|NSURLErrorDomain' <<< "$combined"; then
               echo "Failure in $name does not match known transient macOS patterns; skipping retry."
               exit 0
             fi
+            retry_ids+=("$id")
           done
-          gh run rerun "$RUN" --failed
-          echo "::notice::ProxyFilterGUI run $RUN: retried failed macOS job(s) once for transient error."
+          if ! gh run rerun "$RUN" --failed; then
+            if [ "${#retry_ids[@]}" -eq 1 ]; then
+              gh run rerun "$RUN" --job "${retry_ids[0]}"
+            else
+              gh run rerun "$RUN"
+            fi
+          fi
+          echo "::notice::Workflow run $RUN: retried transient macOS job(s) once."

@@ -139,6 +139,7 @@ pub(crate) fn open_folder(path: &Path) -> io::Result<()> {
 
 /// Outcome of attempting to request OS location access for Wi-Fi scanning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) enum LocationAccessOutcome {
     Granted,
     #[cfg_attr(windows, allow(dead_code))]

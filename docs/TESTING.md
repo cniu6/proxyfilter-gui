@@ -512,7 +512,7 @@ PR 检查分为轻、重两个只读工作流（均 `contents: read`，不构建
 
 3. **辅助工作流（共享复合动作与安全/稳定性守卫，所有第三方 Action 均锁定 40 位 commit SHA）**：
    - **[setup-rust-cached](../.github/actions/setup-rust-cached/action.yml)**：统一安装 Rust stable、`Swatinem/rust-cache` 缓存和可选 `cargo-nextest`；`ci.yml` 的 `v*` 标签运行仅恢复 `main` 缓存而不保存新缓存（避免浪费上传时间）。
-   - **[CI Retry](../.github/workflows/ci-retry.yml)**：监听 `ProxyFilterGUI` 完成事件，仅在 `run_attempt == 1` 且全部失败任务均为 macOS 任务、失败日志匹配已知瞬时故障（如 `MetalToolchain` 下载失败、网络超时、50x、未来 `CloudKit`/`stapler` 掉线等）时自动 `gh run rerun --failed` 一次；编译或测试失败不重试。
+   - **[CI Retry](../.github/workflows/ci-retry.yml)**：监听 `ProxyFilterGUI` 与 `PR Full Check` 完成事件，仅在 `run_attempt == 1` 且全部未通过任务均为 macOS 任务、失败日志或检查注释匹配已知瞬时故障（如托管 Runner 排队未分配 `not acquired by Runner`、`MetalToolchain` 下载失败、网络超时、50x、未来 `CloudKit`/`stapler` 掉线等）时自动重跑一次；编译/测试失败或手动取消均不重试。
    - **[Security](../.github/workflows/security.yml)**：基于公开仓库免费的 GitHub Advanced Security，按改动路径与频率分层触发（忽略文档/图片；`zizmor` 和 `CodeQL (actions)` 仅在 `.github/**` 变更、每周定时或手动时运行；`dependency-review` 仅在 PR 改动 `Cargo.toml`/`Cargo.lock` 时运行；`CodeQL (rust, build-mode: none)` 仅在 `push main`、每周定时、手动或带 `run-ci` 标签的非草稿 PR 上运行；`gitleaks` 在 PR、`push main` 与手动时扫描提交）。
 
 维护提示：
