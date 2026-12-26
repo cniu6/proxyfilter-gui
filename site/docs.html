@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文档 · ProxyFilterGUI</title>
+<meta name="description" content="ProxyFilterGUI 的项目文档。">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="assets/logo.png">
+<script>
+  // 先定主题，避免打开时闪一下白底。
+  try {
+    var m = localStorage.getItem('pf-theme') || 'system';
+    document.documentElement.dataset.theme = m === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : m;
+  } catch (e) {}
+</script>
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/docs.css">
+</head>
+<body>
+<a class="skip" href="#doc" data-en="Skip to content">跳到正文</a>
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18-3-3.500-3-14.500 0-18z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.500-3.500"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.500 1.500M17.500 17.500 19 19M19 5l-1.500 1.500M6.500 17.500 5 19"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.500A8 8 0 0 1 9.500 4a8 8 0 1 0 10.500 10.500z"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <symbol id="i-github" viewBox="0 0 24 24"><path d="M9 19c-4 1.500-4-2-6-2.500M15 21v-3.500c0-1 .100-1.400-.500-2 2.800-.300 5.500-1.400 5.500-6a4.600 4.600 0 0 0-1.300-3.200 4.200 4.200 0 0 0-.100-3.200s-1.100-.300-3.500 1.300a12 12 0 0 0-6.200 0C6.500 2.800 5.400 3.100 5.400 3.100a4.200 4.200 0 0 0-.100 3.200A4.600 4.600 0 0 0 4 9.500c0 4.600 2.700 5.700 5.500 6-.6.600-.6 1.200-.5 2V21"/></symbol>
+</svg>
+
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="" width="24" height="24"><span>ProxyFilterGUI</span></a>
+    <nav class="nav" aria-label="主导航" data-en-aria="Main navigation">
+      <a href="index.html#demo-section" data-en="Demo">演示</a>
+      <a href="index.html#routing" data-en="Routing">分流</a>
+      <a href="index.html#engines" data-en="Engines">接管方式</a>
+      <a href="index.html#features" data-en="Features">功能</a>
+      <a class="on" href="docs.html" aria-current="page" data-en="Docs">文档</a>
+      <a href="index.html#faq" data-en="FAQ">常见问题</a>
+    </nav>
+    <div class="tools">
+      <button type="button" class="tool" data-open-search aria-label="搜索" data-en-aria="Search"><svg class="ico"><use href="#i-search"/></svg><kbd>Ctrl K</kbd></button>
+      <a class="tool" href="https://github.com/cniu6/proxyfilter-gui" target="_blank" rel="noopener" aria-label="GitHub"><svg class="ico"><use href="#i-github"/></svg></a>
+      <button type="button" class="tool" data-theme-cycle aria-label="切换主题" data-en-aria="Change theme"><svg class="ico"><use data-theme-icon href="#i-monitor"/></svg></button>
+      <div class="lang"><button type="button" class="tool" aria-label="语言" data-en-aria="Language"><svg class="ico"><use href="#i-globe"/></svg><span class="label" data-lang-name>简体中文</span></button></div>
+      <a class="btn primary small" href="index.html#build" data-en="Build">构建</a>
+      <details class="menu">
+        <summary aria-label="菜单" data-en-aria="Menu"><svg class="ico"><use href="#i-list"/></svg></summary>
+        <div class="sheet">
+          <a href="index.html#demo-section" data-en="Demo">演示</a>
+          <a href="index.html#routing" data-en="Routing">分流</a>
+          <a href="index.html#engines" data-en="Engines">接管方式</a>
+          <a href="index.html#features" data-en="Features">功能</a>
+          <a href="index.html#build" data-en="Build">构建</a>
+          <a href="docs.html" data-en="Docs">文档</a>
+          <a href="index.html#faq" data-en="FAQ">常见问题</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main class="docs" id="main">
+  <details class="docs-side" id="side">
+    <summary><span data-en="Documents">文档目录</span> · <span id="side-now"></span></summary>
+    <div>
+      <input type="search" id="doc-search" aria-label="搜索文档" data-en-aria="Search docs" autocomplete="off">
+      <nav id="side-list" aria-label="文档目录" data-en-aria="Documents"></nav>
+      <div class="docs-results" id="doc-results" hidden></div>
+    </div>
+  </details>
+  <div class="docs-main">
+    <p class="doc-note" id="doc-note" hidden></p>
+    <article class="doc-body" id="doc"></article>
+    <noscript><p class="note" data-en="Reading documents here needs JavaScript.">在这里看文档需要开启 JavaScript。</p></noscript>
+    <nav class="doc-foot" id="doc-foot" aria-label="前后篇" data-en-aria="Previous and next"></nav>
+    <p><a class="more" id="doc-source" href="https://github.com/cniu6/proxyfilter-gui/tree/main/docs" target="_blank" rel="noopener" data-en="View on GitHub">在 GitHub 看原文</a></p>
+  </div>
+  <aside class="docs-toc" id="toc" aria-label="本页目录" data-en-aria="On this page"></aside>
+</main>
+
+<script src="i18n/app-zh-CN.js"></script>
+<script src="i18n/app-en.js"></script>
+<script src="js/i18n.js"></script>
+<script src="js/md.js"></script>
+<script src="js/docs.js"></script>
+</body>
+</html>

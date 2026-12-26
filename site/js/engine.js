@@ -77,12 +77,28 @@
     });
   }
 
-  function ruleMatches(rule, conn) {
+  // 返回第一个不满足的字段；全部满足时返回 null。
+  function mismatch(rule, conn) {
     const procs = list(rule.procs);
-    if (procs.length && !processMatches(procs, conn.proc)) return false;
-    if (!hostMatches(rule.hosts, conn)) return false;
-    if (!portMatches(rule.ports, conn.port)) return false;
-    return !rule.proto || rule.proto === 'any' || rule.proto === conn.proto;
+    if (procs.length && !processMatches(procs, conn.proc)) return 'proc';
+    if (!hostMatches(rule.hosts, conn)) return 'host';
+    if (!portMatches(rule.ports, conn.port)) return 'port';
+    return !rule.proto || rule.proto === 'any' || rule.proto === conn.proto ? null : 'proto';
+  }
+
+  const ruleMatches = (rule, conn) => mismatch(rule, conn) === null;
+
+  // 逐条记录匹配过程：'hit' 命中、'disabled' 停用、'after' 前面已命中不再检查，其余是没满足的字段。
+  function explain(rules, conn) {
+    let done = false;
+    return rules.map((rule) => {
+      if (done) return 'after';
+      if (!rule.enabled) return 'disabled';
+      const why = mismatch(rule, conn);
+      if (why) return why;
+      done = true;
+      return 'hit';
+    });
   }
 
   function match(rules, defaultAction, conn) {
@@ -94,6 +110,21 @@
   }
 
   // net = { nodes:{id:{up,udp}}, groups:{id:{mode,members,selected}}, chains:{id:{hops}}, nics:{id:{up}} }
+  // 代理组选成员：手动用指定的，自动最快挑延迟最低的，故障转移按顺序取第一个可用的。
+  function pickMember(group, net, conn) {
+    if (group.mode === 'manual') return group.selected;
+    const up = group.members.filter((m) => net.nodes[m] && net.nodes[m].up);
+    // 负载均衡和随机：按目标把连接分到各个可用成员上，演示里结果固定。
+    if (group.mode === 'lb' || group.mode === 'random') {
+      let h = group.mode === 'random' ? 7 : 0;
+      for (const c of conn ? `${conn.host}:${conn.port}` : '') h = (h * 31 + c.charCodeAt(0)) >>> 0;
+      return up[h % (up.length || 1)];
+    }
+    if (group.mode !== 'fastest') return up[0];
+    const ms = (m) => (net.nodes[m].ms == null ? Infinity : net.nodes[m].ms);
+    return up.slice().sort((a, b) => ms(a) - ms(b))[0];
+  }
+
   function resolve(action, net, conn, policy) {
     const [kind, id] = String(action).split(':');
     const out = { kind, id, path: [], ok: true, reason: '' };
@@ -121,7 +152,7 @@
     if (kind === 'group') {
       const group = net.groups[id];
       if (!group) return fail('missing');
-      nodeId = group.mode === 'manual' ? group.selected : group.members.find((m) => net.nodes[m] && net.nodes[m].up);
+      nodeId = pickMember(group, net, conn);
       if (!nodeId) return fail('node-down');
     }
     const node = net.nodes[nodeId];
@@ -132,5 +163,5 @@
     return out;
   }
 
-  return { match, resolve, ruleMatches, hostMatches, portMatches, processMatches, list };
+  return { match, resolve, pickMember, explain, ruleMatches, hostMatches, portMatches, processMatches, list };
 });
