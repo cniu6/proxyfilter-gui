@@ -3,50 +3,14 @@
 //! The file holds the access token, so only its owner may read it. It is not
 //! part of a profile: importing one never opens or moves this port.
 
+pub(crate) use super::types::{Invalid, WebSettings, DEFAULT_PORT};
 use proxyfilter_core::NetworkInterfaceInfo;
-use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 
-pub(crate) const DEFAULT_PORT: u16 = 8815;
 /// More sockets than this is a typo, not a setup.
 const MAX_LISTENERS: usize = 32;
 const FILE: &str = "web.json";
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct WebSettings {
-    /// Off until the user turns it on.
-    pub enabled: bool,
-    /// Ports as typed, separated by commas.
-    pub ports: String,
-    /// IP or `IP:port` entries as typed, separated by commas.
-    pub addresses: String,
-    /// Ids of the adapters whose own addresses are listened on as well.
-    pub adapters: Vec<String>,
-    /// Secret a browser has to present. Made when the console is first enabled.
-    pub token: String,
-}
-
-impl Default for WebSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            ports: DEFAULT_PORT.to_string(),
-            addresses: String::new(),
-            adapters: Vec::new(),
-            token: String::new(),
-        }
-    }
-}
-
-/// The entry the user has to correct.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Invalid {
-    Port(String),
-    Address(String),
-    TooMany,
-}
 
 /// Sockets to open, and saved adapters that have no usable address right now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

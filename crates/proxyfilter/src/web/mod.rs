@@ -8,19 +8,21 @@ mod auth;
 pub(crate) mod cli;
 mod server;
 pub(crate) mod settings;
+mod types;
 
 use crate::core::UnifiedCore;
 use parking_lot::Mutex;
 use proxyfilter_core::ipc::{Request, RunMode};
 use proxyfilter_core::NetworkInterfaceInfo;
 use serde_json::Value;
-use settings::{Invalid, Plan, WebSettings};
-#[cfg(any(feature = "desktop", test))]
-use std::net::SocketAddr;
+use settings::{Plan, WebSettings};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
+pub(crate) use types::WebError;
+#[cfg(any(feature = "desktop", test))]
+pub(crate) use types::WebStatus;
 
 /// How often the saved file is read again, for changes made by `proxyfilter web`.
 const FILE_CHECK: Duration = Duration::from_secs(3);
@@ -30,45 +32,6 @@ const CARD_CHECK_EVERY: u32 = 10;
 /// What a signed-in browser may ask. `None` is an unknown method.
 pub(crate) trait Api: Send + Sync + 'static {
     fn call(&self, method: &str, params: Value) -> Option<Value>;
-}
-
-/// The console as it is now, for the settings page.
-#[cfg(any(feature = "desktop", test))]
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct WebStatus {
-    pub listening: Vec<SocketAddr>,
-    /// Sockets that could not be opened, with the system's reason.
-    pub failed: Vec<(SocketAddr, String)>,
-    /// Chosen network cards that have no usable address right now.
-    pub missing_adapters: Vec<String>,
-    /// Another machine can reach the console.
-    pub exposed: bool,
-}
-
-#[cfg(any(feature = "desktop", test))]
-impl WebStatus {
-    /// Address a browser on this machine opens.
-    pub(crate) fn local_url(&self) -> Option<String> {
-        let local = self
-            .listening
-            .iter()
-            .find(|addr| addr.ip().is_loopback())
-            .or_else(|| {
-                self.listening
-                    .iter()
-                    .find(|addr| addr.ip().is_unspecified())
-            })?;
-        Some(format!("http://127.0.0.1:{}/", local.port()))
-    }
-}
-
-#[derive(Debug)]
-// The command line build reports a failure without showing its parts.
-#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
-pub(crate) enum WebError {
-    Invalid(Invalid),
-    Save(std::io::Error),
-    Start(std::io::Error),
 }
 
 /// The open sockets and the signed-in browsers, owned by the core.
@@ -114,7 +77,7 @@ impl State {
         sessions.set_token(&self.settings.token);
         if self.settings.enabled && !closed.load(Ordering::Acquire) {
             let server = server::Server::start(&plan.listen, sessions.clone(), api)
-                .map_err(WebError::Start)?;
+                .map_err(|error| WebError::Start(error.to_string()))?;
             for addr in &server.listening {
                 tracing::info!(%addr, "web console listening");
             }
@@ -158,10 +121,11 @@ impl WebControl {
     ) -> Result<WebStatus, WebError> {
         let plan = settings::plan(&settings, &adapters(&settings)).map_err(WebError::Invalid)?;
         if settings.enabled && settings.token.is_empty() {
-            settings.token = auth::random_secret().map_err(WebError::Start)?;
+            settings.token =
+                auth::random_secret().map_err(|error| WebError::Start(error.to_string()))?;
         }
         let mut state = self.state.lock();
-        settings::save(data_dir, &settings).map_err(WebError::Save)?;
+        settings::save(data_dir, &settings).map_err(|error| WebError::Save(error.to_string()))?;
         state.settings = settings;
         state.open(plan, &self.sessions, &self.closed, api)?;
         Ok(state.status())
@@ -169,7 +133,8 @@ impl WebControl {
 
     /// Open the console as last saved. A file that cannot be read leaves it off.
     pub(crate) fn restore(&self, data_dir: &Path, api: Arc<dyn Api>) -> Result<(), WebError> {
-        let settings = settings::load(data_dir).map_err(WebError::Save)?;
+        let settings =
+            settings::load(data_dir).map_err(|error| WebError::Save(error.to_string()))?;
         let plan = settings::plan(&settings, &adapters(&settings)).map_err(WebError::Invalid)?;
         let mut state = self.state.lock();
         state.settings = settings;
@@ -292,6 +257,7 @@ impl UnifiedCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use settings::Invalid;
 
     struct Nothing;
 
