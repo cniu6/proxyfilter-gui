@@ -60,7 +60,7 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 
 ### Windows
 
-- **安装版** `windows-setup.exe`：双击安装，按当前用户安装，不需要管理员。首次安装会让你选语言（14 种，含简体和繁体中文）。
+- **安装版** `windows-setup.exe`：双击安装，按当前用户安装，不需要管理员。首次安装会弹出语言选择框（14 种，含简体和繁体中文），默认选中系统语言，可以改；升级时沿用上次的选择。
 - 未签名时 SmartScreen 会提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”。
 
 ### Linux
@@ -132,7 +132,7 @@ If the `.pkg` itself is blocked, use Open Anyway in Privacy & Security the same 
 
 ### Windows
 
-- **Installer** `windows-setup.exe`: installs for the current user, no administrator rights needed. The first run asks for a language (14, including Simplified and Traditional Chinese).
+- **Installer** `windows-setup.exe`: installs for the current user, no administrator rights needed. The first run asks for a language (14, including Simplified and Traditional Chinese) with the system language preselected; upgrades keep your choice.
 - While unsigned, SmartScreen shows "Windows protected your PC"; click More info → Run anyway.
 
 ### Linux
