@@ -60,14 +60,39 @@ impl std::fmt::Display for JsonExit {
 
 impl std::error::Error for JsonExit {}
 
+#[derive(Debug)]
+struct RemoteIpcError {
+    code: String,
+    problem: Problem,
+}
+
+impl std::fmt::Display for RemoteIpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.problem, f)
+    }
+}
+
+impl std::error::Error for RemoteIpcError {}
+
+fn is_valid_pf_code(code: &str) -> bool {
+    code.len() == 6 && code.starts_with("PF") && code[2..].bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Print a compact JSON error line to stderr and return a `JsonExit` error.
 pub(crate) fn json_exit(error: &anyhow::Error) -> anyhow::Error {
-    let problem = Problem::from_error(error);
-    let code = problem.code();
+    let (code, message) = if let Some(remote) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<RemoteIpcError>())
+    {
+        (remote.code.as_str(), remote.problem.to_string())
+    } else {
+        let problem = Problem::from_error(error);
+        (problem.code(), problem.to_string())
+    };
     let payload = json!({
         "ok": false,
         "code": code,
-        "error": problem.to_string(),
+        "error": message,
     });
     eprintln!("{payload}");
     JsonExit(ipc::exit_status(code)).into()
@@ -354,6 +379,12 @@ fn take_global_data_dir(
     iter: &mut std::vec::IntoIter<OsString>,
     data_dir: &mut Option<PathBuf>,
 ) -> Result<bool> {
+    if let Some(val) = flag.strip_prefix("--data-dir=") {
+        ensure!(data_dir.is_none(), DUPLICATE_DIR);
+        ensure!(!val.is_empty() && !val.starts_with('-'), MISSING_DIR);
+        *data_dir = Some(PathBuf::from(val));
+        return Ok(true);
+    }
     if flag != "--data-dir" {
         return Ok(false);
     }
@@ -590,7 +621,7 @@ pub(crate) fn parse_command(
         _ => bail!(UNKNOWN),
     };
     let data_dir_given = data_dir.is_some();
-    let data_dir = data_dir.unwrap_or_else(super::cli::default_data_dir);
+    let data_dir = data_dir.unwrap_or_else(super::cli::existing_data_dir);
     Ok(CliCommand {
         data_dir,
         data_dir_given,
@@ -1121,8 +1152,32 @@ fn open_store_non_interactive(data_dir: &Path) -> Result<(PersistenceStore, bool
 
 fn load_config(data_dir: &Path) -> Result<(PersistenceStore, proxyfilter_core::AppConfig, bool)> {
     let (store, encrypted) = open_store(data_dir)?;
-    let cfg = store.load_or_default()?;
+    let cfg = store
+        .load_or_default()
+        .map_err(|e| super::notices::classify(e, super::notices::CONFIG_READ))?;
     Ok((store, cfg, encrypted))
+}
+
+fn save_config_checked(store: &PersistenceStore, cfg: &proxyfilter_core::AppConfig) -> Result<()> {
+    store
+        .save_config(cfg)
+        .map_err(|e| super::notices::classify(e, super::notices::SAVE))
+}
+
+fn sync_active_profile_offline(
+    data_dir: &Path,
+    store: &PersistenceStore,
+    cfg: &proxyfilter_core::AppConfig,
+) {
+    if let Some(active) = cfg.active_profile.as_deref() {
+        let lib = ProfileLibrary::with_session_key(data_dir, store.session_key());
+        let name = lib
+            .list()
+            .ok()
+            .and_then(|items| items.into_iter().find(|p| p.id == active).map(|p| p.name))
+            .unwrap_or_else(|| active.to_owned());
+        let _ = lib.sync(active, &cfg.routing_profile(&name));
+    }
 }
 
 fn try_ipc_reload(data_dir: &Path) -> (bool, Option<String>) {
@@ -1135,7 +1190,17 @@ fn try_ipc_reload(data_dir: &Path) -> (bool, Option<String>) {
 }
 
 fn ipc_failure_to_err(f: Failure) -> anyhow::Error {
-    anyhow::Error::new(f.problem())
+    let problem = f.problem();
+    if let Failure::Remote { ref code, .. } = f {
+        if is_valid_pf_code(code) {
+            return anyhow::Error::new(RemoteIpcError {
+                code: code.clone(),
+                problem,
+            })
+            .context(problem);
+        }
+    }
+    anyhow::Error::new(problem)
 }
 
 fn unique_id(prefix: &str, existing: impl Fn(&str) -> bool) -> String {
@@ -1169,8 +1234,8 @@ fn resolve_index<'a>(
         .collect();
     match matches.as_slice() {
         [idx] => Ok(*idx),
-        [] => bail!("no matching entry found"),
-        _ => bail!("ambiguous name; specify the id instead"),
+        [] => Err(anyhow!("no matching entry found").context(UNKNOWN)),
+        _ => Err(anyhow!("ambiguous name; specify the id instead").context(UNKNOWN)),
     }
 }
 
@@ -1359,10 +1424,14 @@ fn cmd_engine(data_dir: &Path, action: EngineAction) -> Result<Value> {
                 Err(other) => return Err(ipc_failure_to_err(other)),
                 Ok(_) => return Err(anyhow!(Problem::new(tr::unknown_option, codes::PROTOCOL))),
             }
+            let target = EngineRegistry::with_defaults()
+                .try_create(engine)
+                .context(super::notices::ENGINE_UNKNOWN)?;
+            ensure!(target.stage().runnable(), super::notices::UNSUPPORTED);
             let (store, mut cfg, _) = load_config(data_dir)?;
             cfg.active_engine = engine;
             cfg.validate()?;
-            store.save_config(&cfg)?;
+            save_config_checked(&store, &cfg)?;
             Ok(json!({
                 "ok": true,
                 "source": "disk",
@@ -1412,8 +1481,11 @@ fn cmd_rules(data_dir: &Path, action: RulesAction) -> Result<Value> {
             };
             cfg.rules.push(rule.clone());
             cfg.validate()?;
-            store.save_config(&cfg)?;
+            save_config_checked(&store, &cfg)?;
             let (reloaded, reload_error) = try_ipc_reload(data_dir);
+            if !reloaded {
+                sync_active_profile_offline(data_dir, &store, &cfg);
+            }
             Ok(json!({
                 "ok": true,
                 "rule": rule,
@@ -1430,8 +1502,11 @@ fn cmd_rules(data_dir: &Path, action: RulesAction) -> Result<Value> {
             )?;
             let removed = cfg.rules.remove(idx);
             cfg.validate()?;
-            store.save_config(&cfg)?;
+            save_config_checked(&store, &cfg)?;
             let (reloaded, reload_error) = try_ipc_reload(data_dir);
+            if !reloaded {
+                sync_active_profile_offline(data_dir, &store, &cfg);
+            }
             Ok(json!({
                 "ok": true,
                 "removed_id": removed.id,
@@ -1485,24 +1560,32 @@ fn read_secret_file(path: &Path) -> Result<Zeroizing<String>> {
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(path)
-            .context("failed to open password file")?
+            .map_err(|e| anyhow::Error::new(e).context(super::notices::DATA_ACCESS))?
     };
     #[cfg(not(unix))]
     let file = {
         let meta = path
             .symlink_metadata()
-            .context("failed to inspect password file")?;
-        ensure!(meta.is_file(), "password file must be a regular file");
-        std::fs::File::open(path).context("failed to open password file")?
+            .map_err(|e| anyhow::Error::new(e).context(super::notices::DATA_ACCESS))?;
+        ensure!(
+            !meta.file_type().is_symlink() && meta.is_file(),
+            super::notices::DATA_ACCESS
+        );
+        std::fs::File::open(path)
+            .map_err(|e| anyhow::Error::new(e).context(super::notices::DATA_ACCESS))?
     };
-    let meta = file.metadata().context("failed to stat password file")?;
-    ensure!(meta.is_file(), "password file must be a regular file");
+    let meta = file
+        .metadata()
+        .map_err(|e| anyhow::Error::new(e).context(super::notices::DATA_ACCESS))?;
+    ensure!(meta.is_file(), super::notices::DATA_ACCESS);
     let mut raw = Zeroizing::new(Vec::new());
     file.take((MAX_CREDENTIAL_BYTES + 3) as u64)
         .read_to_end(&mut raw)
-        .context("failed to read password file")?;
-    let mut text =
-        Zeroizing::new(String::from_utf8(raw.to_vec()).context("password file must be UTF-8")?);
+        .map_err(|e| anyhow::Error::new(e).context(super::notices::DATA_ACCESS))?;
+    let utf8 = std::str::from_utf8(&raw)
+        .map_err(|e| anyhow::Error::new(e).context(proxyfilter_core::issue::Issue::Credentials))?;
+    let mut text = Zeroizing::new(utf8.to_owned());
+    drop(raw);
     if text.ends_with('\n') {
         text.pop();
         if text.ends_with('\r') {
@@ -1511,7 +1594,7 @@ fn read_secret_file(path: &Path) -> Result<Zeroizing<String>> {
     }
     ensure!(
         !text.is_empty() && text.len() <= MAX_CREDENTIAL_BYTES,
-        "password length is invalid"
+        proxyfilter_core::issue::Issue::Credentials
     );
     Ok(text)
 }
@@ -1526,12 +1609,12 @@ fn cmd_proxies(data_dir: &Path, action: ProxiesAction) -> Result<Value> {
         })),
         ProxiesAction::Add(args) => {
             let password = if let Some(var) = args.password_env {
-                let val = Zeroizing::new(
-                    std::env::var(&var).map_err(|_| anyhow!("password env var is not set"))?,
-                );
+                let val = Zeroizing::new(std::env::var(&var).map_err(|_| {
+                    anyhow::Error::new(proxyfilter_core::issue::Issue::Credentials)
+                })?);
                 ensure!(
                     !val.is_empty() && val.len() <= MAX_CREDENTIAL_BYTES,
-                    "password length is invalid"
+                    proxyfilter_core::issue::Issue::Credentials
                 );
                 Some(val)
             } else if let Some(path) = args.password_file {
@@ -1564,8 +1647,11 @@ fn cmd_proxies(data_dir: &Path, action: ProxiesAction) -> Result<Value> {
             let summary = redact_proxy(&node);
             cfg.proxies.push(node);
             cfg.validate()?;
-            store.save_config(&cfg)?;
+            save_config_checked(&store, &cfg)?;
             let (reloaded, reload_error) = try_ipc_reload(data_dir);
+            if !reloaded {
+                sync_active_profile_offline(data_dir, &store, &cfg);
+            }
             Ok(json!({
                 "ok": true,
                 "proxy": summary,
@@ -1580,8 +1666,11 @@ fn cmd_proxies(data_dir: &Path, action: ProxiesAction) -> Result<Value> {
             )?;
             let removed = cfg.proxies.remove(idx);
             cfg.validate()?;
-            store.save_config(&cfg)?;
+            save_config_checked(&store, &cfg)?;
             let (reloaded, reload_error) = try_ipc_reload(data_dir);
+            if !reloaded {
+                sync_active_profile_offline(data_dir, &store, &cfg);
+            }
             Ok(json!({
                 "ok": true,
                 "removed_id": removed.id,
@@ -1645,7 +1734,7 @@ fn cmd_ports(data_dir: &Path, action: PortsAction) -> Result<Value> {
             let summary = redact_port(&port);
             cfg.proxy_ports.push(port);
             cfg.validate()?;
-            store.save_config(&cfg)?;
+            save_config_checked(&store, &cfg)?;
             let (reloaded, reload_error) = try_ipc_reload(data_dir);
             Ok(json!({
                 "ok": true,
@@ -1665,7 +1754,7 @@ fn cmd_ports(data_dir: &Path, action: PortsAction) -> Result<Value> {
             )?;
             let removed = cfg.proxy_ports.remove(idx);
             cfg.validate()?;
-            store.save_config(&cfg)?;
+            save_config_checked(&store, &cfg)?;
             let (reloaded, reload_error) = try_ipc_reload(data_dir);
             Ok(json!({
                 "ok": true,
@@ -1691,8 +1780,11 @@ fn set_rule_enabled(
     cfg.rules[idx].enabled = enabled;
     let rule = cfg.rules[idx].clone();
     cfg.validate()?;
-    store.save_config(cfg)?;
+    save_config_checked(store, cfg)?;
     let (reloaded, reload_error) = try_ipc_reload(data_dir);
+    if !reloaded {
+        sync_active_profile_offline(data_dir, store, cfg);
+    }
     Ok(json!({
         "ok": true,
         "rule": rule,
@@ -1717,7 +1809,7 @@ fn set_port_enabled(
     cfg.proxy_ports[idx].enabled = enabled;
     let summary = redact_port(&cfg.proxy_ports[idx]);
     cfg.validate()?;
-    store.save_config(cfg)?;
+    save_config_checked(store, cfg)?;
     let (reloaded, reload_error) = try_ipc_reload(data_dir);
     Ok(json!({
         "ok": true,
@@ -1779,39 +1871,67 @@ fn cmd_profiles(data_dir: &Path, action: ProfilesAction) -> Result<Value> {
             }))
         }
         ProfilesAction::Switch(q) => {
-            if let Ok(Reply::Profiles { profiles, .. }) =
-                ipc::send(data_dir, &Request::ListProfiles, ipc::QUERY_TIMEOUT)
-            {
-                let idx = resolve_index(
-                    &q,
-                    profiles.iter().map(|p| (p.id.as_str(), p.name.as_str())),
-                )?;
-                let id = profiles[idx].id.clone();
-                let name = profiles[idx].name.clone();
-                ipc::send(
-                    data_dir,
-                    &Request::SwitchProfile { id: id.clone() },
-                    ipc::CONTROL_TIMEOUT,
-                )
-                .map_err(ipc_failure_to_err)?;
-                return Ok(json!({
-                    "ok": true,
-                    "source": "ipc",
-                    "active": id,
-                    "name": name,
-                }));
+            match ipc::send(data_dir, &Request::ListProfiles, ipc::QUERY_TIMEOUT) {
+                Ok(Reply::Profiles { profiles, .. }) => {
+                    let idx = resolve_index(
+                        &q,
+                        profiles.iter().map(|p| (p.id.as_str(), p.name.as_str())),
+                    )?;
+                    let id = profiles[idx].id.clone();
+                    let name = profiles[idx].name.clone();
+                    ipc::send(
+                        data_dir,
+                        &Request::SwitchProfile { id: id.clone() },
+                        ipc::CONTROL_TIMEOUT,
+                    )
+                    .map_err(ipc_failure_to_err)?;
+                    return Ok(json!({
+                        "ok": true,
+                        "source": "ipc",
+                        "active": id,
+                        "name": name,
+                    }));
+                }
+                Err(Failure::Transport(proxyfilter_engine::ipc::ClientError::Unreachable)) => {}
+                Err(other) => return Err(ipc_failure_to_err(other)),
+                Ok(_) => return Err(anyhow!(Problem::new(tr::unknown_option, codes::PROTOCOL))),
             }
             let (store, cfg, _) = load_config(data_dir)?;
             let lib = ProfileLibrary::with_session_key(data_dir, store.session_key());
-            let list = lib.list()?;
+            let list = lib
+                .list()
+                .map_err(|e| super::notices::classify(e, super::notices::DATA_ACCESS))?;
             let idx = resolve_index(&q, list.iter().map(|p| (p.id.as_str(), p.name.as_str())))?;
             let target = &list[idx];
-            ensure!(target.error.is_none(), "profile is damaged or unreadable");
-            let profile = lib.load(&target.id)?;
+            let profile = lib
+                .load(&target.id)
+                .map_err(|e| super::notices::classify(e, super::notices::CONFIG_INVALID))?;
+            if let Some(current_id) = cfg.active_profile.as_deref() {
+                if current_id != target.id {
+                    if list.iter().any(|p| p.id == current_id) {
+                        let name = list
+                            .iter()
+                            .find(|p| p.id == current_id)
+                            .map(|p| p.name.clone())
+                            .unwrap_or_else(|| current_id.to_owned());
+                        lib.sync(current_id, &cfg.routing_profile(&name))
+                            .map_err(|e| {
+                                super::notices::classify(e, super::notices::PROFILE_SYNC)
+                            })?;
+                    } else if super::profiles::has_unarchived_routing(&cfg) {
+                        super::profiles::create_backup(&lib, &cfg).map_err(|e| {
+                            super::notices::classify(e, super::notices::PROFILE_BACKUP)
+                        })?;
+                    }
+                }
+            } else if super::profiles::has_unarchived_routing(&cfg) {
+                super::profiles::create_backup(&lib, &cfg)
+                    .map_err(|e| super::notices::classify(e, super::notices::PROFILE_BACKUP))?;
+            }
             let mut next = cfg.with_routing(&profile);
             next.active_profile = Some(target.id.clone());
             next.validate()?;
-            store.save_config(&next)?;
+            save_config_checked(&store, &next)?;
             Ok(json!({
                 "ok": true,
                 "source": "disk",
@@ -1823,9 +1943,11 @@ fn cmd_profiles(data_dir: &Path, action: ProfilesAction) -> Result<Value> {
             let (store, mut cfg, _) = load_config(data_dir)?;
             let lib = ProfileLibrary::with_session_key(data_dir, store.session_key());
             let profile = cfg.routing_profile(&name);
-            let id = lib.create(&name, &profile)?;
+            let id = lib
+                .create(&name, &profile)
+                .map_err(|e| super::notices::classify(e, super::notices::SAVE))?;
             cfg.active_profile = Some(id.clone());
-            if let Err(err) = store.save_config(&cfg) {
+            if let Err(err) = save_config_checked(&store, &cfg) {
                 let _ = lib.delete(&id);
                 return Err(err);
             }
@@ -1841,14 +1963,23 @@ fn cmd_profiles(data_dir: &Path, action: ProfilesAction) -> Result<Value> {
         ProfilesAction::Delete(q) => {
             let (store, cfg, _) = load_config(data_dir)?;
             let lib = ProfileLibrary::with_session_key(data_dir, store.session_key());
-            let list = lib.list()?;
+            let list = lib
+                .list()
+                .map_err(|e| super::notices::classify(e, super::notices::DATA_ACCESS))?;
             let idx = resolve_index(&q, list.iter().map(|p| (p.id.as_str(), p.name.as_str())))?;
             let id = list[idx].id.clone();
+            if let Ok(report) = ipc::status(data_dir, Duration::from_millis(500)) {
+                ensure!(
+                    report.active_profile.as_deref() != Some(id.as_str()),
+                    super::notices::PROFILE_ACTIVE
+                );
+            }
             ensure!(
                 cfg.active_profile.as_deref() != Some(id.as_str()),
-                "cannot delete the active profile; switch to another profile first"
+                super::notices::PROFILE_ACTIVE
             );
-            lib.delete(&id)?;
+            lib.delete(&id)
+                .map_err(|e| super::notices::classify(e, super::notices::PROFILE_CLEANUP))?;
             Ok(json!({
                 "ok": true,
                 "removed_id": id,
@@ -2091,14 +2222,42 @@ fn cmd_tools(action: ToolsAction) -> Result<Value> {
 }
 
 fn read_bounded_utf8(path: &Path, max_bytes: usize) -> Result<String> {
-    let meta = path.symlink_metadata().context("cannot stat input file")?;
-    ensure!(meta.is_file(), "input path must be a regular file");
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|e| anyhow::Error::new(e).context(super::notices::DATA_ACCESS))?
+    };
+    #[cfg(not(unix))]
+    let file = {
+        let meta = path
+            .symlink_metadata()
+            .map_err(|e| anyhow::Error::new(e).context(super::notices::DATA_ACCESS))?;
+        ensure!(
+            !meta.file_type().is_symlink() && meta.is_file(),
+            super::notices::DATA_ACCESS
+        );
+        std::fs::File::open(path)
+            .map_err(|e| anyhow::Error::new(e).context(super::notices::DATA_ACCESS))?
+    };
+    let meta = file
+        .metadata()
+        .map_err(|e| anyhow::Error::new(e).context(super::notices::DATA_ACCESS))?;
+    ensure!(meta.is_file(), super::notices::DATA_ACCESS);
     let mut buf = Vec::new();
-    std::fs::File::open(path)?
-        .take(max_bytes as u64 + 1)
-        .read_to_end(&mut buf)?;
-    ensure!(buf.len() <= max_bytes, "input file exceeds size limit");
-    String::from_utf8(buf).context("input file must be valid UTF-8")
+    file.take(max_bytes as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| anyhow::Error::new(e).context(super::notices::DATA_ACCESS))?;
+    ensure!(
+        buf.len() <= max_bytes,
+        proxyfilter_core::issue::Issue::ProfileSize
+    );
+    String::from_utf8(buf).map_err(|e| {
+        anyhow::Error::new(e).context(Problem::new(crate::i18n::problem::corrupt, "PF3000"))
+    })
 }
 
 fn cmd_config(data_dir: &Path, action: ConfigAction) -> Result<Value> {
@@ -2159,9 +2318,11 @@ fn cmd_config(data_dir: &Path, action: ConfigAction) -> Result<Value> {
             })?;
             let bytes = text.len();
             if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent)?;
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| anyhow::Error::new(e).context(super::notices::SAVE))?;
             }
-            crate::core::write_private(&path, text.as_bytes())?;
+            crate::core::write_private(&path, text.as_bytes())
+                .map_err(|e| anyhow::Error::new(e).context(super::notices::SAVE))?;
             Ok(json!({
                 "ok": true,
                 "path": path.to_string_lossy(),
@@ -2180,9 +2341,11 @@ fn cmd_config(data_dir: &Path, action: ConfigAction) -> Result<Value> {
             let mut cfg = bundle.config;
             let applied = (|| -> Result<()> {
                 for entry in &bundle.profiles {
-                    ensure!(names.len() < MAX_PROFILES, "profile limit reached");
+                    ensure!(names.len() < MAX_PROFILES, super::notices::PROFILE_LIMIT);
                     let name = free_profile_name(&entry.profile.name, &names);
-                    let id = lib.create(&name, &entry.profile)?;
+                    let id = lib
+                        .create(&name, &entry.profile)
+                        .map_err(|e| super::notices::classify(e, super::notices::SAVE))?;
                     names.push(name);
                     created.push(id.clone());
                     if entry.active {
@@ -2190,7 +2353,7 @@ fn cmd_config(data_dir: &Path, action: ConfigAction) -> Result<Value> {
                     }
                 }
                 cfg.validate()?;
-                store.save_config(&cfg)?;
+                save_config_checked(&store, &cfg)?;
                 Ok(())
             })();
             if let Err(err) = applied {
@@ -2236,9 +2399,15 @@ fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
             false
         }
     };
+    let load_scripts = |dir: &Path| {
+        load_config(dir).map_err(|e| super::notices::classify(e, super::notices::CONFIG_READ))
+    };
+    let save_scripts = |dir: &Path, cfg: &startup_scripts::StartupScriptsConfig| {
+        save_config(dir, cfg).map_err(|e| super::notices::classify(e, super::notices::SAVE))
+    };
     match action {
         ScriptsAction::Status => {
-            let cfg = load_config(data_dir)?;
+            let cfg = load_scripts(data_dir)?;
             Ok(json!({
                 "ok": true,
                 "enabled": cfg.enabled,
@@ -2251,7 +2420,7 @@ fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
             }))
         }
         ScriptsAction::List => {
-            let cfg = load_config(data_dir)?;
+            let cfg = load_scripts(data_dir)?;
             let items: Vec<Value> = cfg
                 .items
                 .iter()
@@ -2276,7 +2445,7 @@ fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
             }))
         }
         ScriptsAction::Enable(target) => {
-            let mut cfg = load_config(data_dir)?;
+            let mut cfg = load_scripts(data_dir)?;
             if let Some(query) = target {
                 let idx = resolve_index(
                     &query,
@@ -2285,16 +2454,16 @@ fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
                 cfg.items[idx].enabled = true;
                 let id = cfg.items[idx].id.clone();
                 let name = cfg.items[idx].name.clone();
-                save_config(data_dir, &cfg)?;
+                save_scripts(data_dir, &cfg)?;
                 Ok(json!({ "ok": true, "id": id, "name": name, "enabled": true }))
             } else {
                 cfg.enabled = true;
-                save_config(data_dir, &cfg)?;
+                save_scripts(data_dir, &cfg)?;
                 Ok(json!({ "ok": true, "enabled": true }))
             }
         }
         ScriptsAction::Disable(target) => {
-            let mut cfg = load_config(data_dir)?;
+            let mut cfg = load_scripts(data_dir)?;
             if let Some(query) = target {
                 let idx = resolve_index(
                     &query,
@@ -2303,19 +2472,19 @@ fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
                 cfg.items[idx].enabled = false;
                 let id = cfg.items[idx].id.clone();
                 let name = cfg.items[idx].name.clone();
-                save_config(data_dir, &cfg)?;
+                save_scripts(data_dir, &cfg)?;
                 Ok(json!({ "ok": true, "id": id, "name": name, "enabled": false }))
             } else {
                 cfg.enabled = false;
-                save_config(data_dir, &cfg)?;
+                save_scripts(data_dir, &cfg)?;
                 Ok(json!({ "ok": true, "enabled": false }))
             }
         }
         ScriptsAction::Add(args) => {
-            let mut cfg = load_config(data_dir)?;
+            let mut cfg = load_scripts(data_dir)?;
             ensure!(
                 cfg.items.len() < MAX_SCRIPTS,
-                "too many startup scripts (max {MAX_SCRIPTS})"
+                super::notices::CONFIG_INVALID
             );
             let content = if let Some(body) = args.content {
                 body
@@ -2335,11 +2504,12 @@ fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
                 timeout_secs: args.timeout_secs,
             };
             clamp_script(&mut script);
-            validate_script(&script)?;
+            validate_script(&script)
+                .map_err(|e| super::notices::classify(e, super::notices::CONFIG_INVALID))?;
             let id = script.id.clone();
             let name = script.name.clone();
             cfg.items.push(script);
-            save_config(data_dir, &cfg)?;
+            save_scripts(data_dir, &cfg)?;
             Ok(json!({
                 "ok": true,
                 "id": id,
@@ -2348,13 +2518,13 @@ fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
             }))
         }
         ScriptsAction::Remove(query) => {
-            let mut cfg = load_config(data_dir)?;
+            let mut cfg = load_scripts(data_dir)?;
             let idx = resolve_index(
                 &query,
                 cfg.items.iter().map(|s| (s.id.as_str(), s.name.as_str())),
             )?;
             let removed = cfg.items.remove(idx);
-            save_config(data_dir, &cfg)?;
+            save_scripts(data_dir, &cfg)?;
             Ok(json!({
                 "ok": true,
                 "id": removed.id,
@@ -2363,7 +2533,7 @@ fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
             }))
         }
         ScriptsAction::Run(query) => {
-            let cfg = load_config(data_dir)?;
+            let cfg = load_scripts(data_dir)?;
             let idx = resolve_index(
                 &query,
                 cfg.items.iter().map(|s| (s.id.as_str(), s.name.as_str())),
@@ -2515,5 +2685,86 @@ mod tests {
             .map(OsString::from),
         )
         .is_err());
+    }
+
+    #[test]
+    fn offline_rule_and_proxy_edits_sync_active_profile_and_preserve_on_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |sub: &str, args: &[&str]| {
+            let cmd = parse_command(
+                sub,
+                args.iter().map(OsString::from).collect(),
+                Some(dir.path().to_path_buf()),
+            )
+            .unwrap();
+            match cmd.action {
+                CliAction::Profiles(a) => cmd_profiles(&cmd.data_dir, a),
+                CliAction::Rules(a) => cmd_rules(&cmd.data_dir, a),
+                CliAction::Proxies(a) => cmd_proxies(&cmd.data_dir, a),
+                CliAction::Engine(a) => cmd_engine(&cmd.data_dir, a),
+                _ => unreachable!(),
+            }
+        };
+
+        run("profiles", &["create", "work"]).unwrap();
+        run(
+            "proxies",
+            &[
+                "add",
+                "--name",
+                "hk1",
+                "--protocol",
+                "socks5",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "1080",
+            ],
+        )
+        .unwrap();
+        run(
+            "rules",
+            &["add", "--domain", "example.com", "--action", "block"],
+        )
+        .unwrap();
+
+        // Create and switch to a clean second profile, then switch back to `work`.
+        let store = PersistenceStore::new(dir.path());
+        let lib = ProfileLibrary::with_session_key(dir.path(), store.session_key());
+        let home_id = lib
+            .create(
+                "home",
+                &proxyfilter_core::AppConfig::default().routing_profile("home"),
+            )
+            .unwrap();
+        run("profiles", &["switch", &home_id]).unwrap();
+        assert!(store.load_or_default().unwrap().rules.is_empty());
+
+        run("profiles", &["switch", "work"]).unwrap();
+        let restored = store.load_or_default().unwrap();
+        assert_eq!(restored.proxies.len(), 1);
+        assert_eq!(restored.rules.len(), 1);
+        assert_eq!(restored.rules[0].domains, vec!["example.com"]);
+    }
+
+    #[test]
+    fn offline_engine_mode_and_profile_errors_report_typed_pf_codes() {
+        let dir = tempfile::tempdir().unwrap();
+        let unavailable = if cfg!(target_os = "macos") {
+            "nft"
+        } else {
+            "pf"
+        };
+        let err = cmd_engine(
+            dir.path(),
+            EngineAction::Mode(parse_engine_mode(unavailable).unwrap()),
+        )
+        .unwrap_err();
+        assert_eq!(Problem::from_error(&err).code(), "PF1026");
+
+        cmd_profiles(dir.path(), ProfilesAction::Create("active-prof".into())).unwrap();
+        let del_err =
+            cmd_profiles(dir.path(), ProfilesAction::Delete("active-prof".into())).unwrap_err();
+        assert_eq!(Problem::from_error(&del_err).code(), "PF1032");
     }
 }

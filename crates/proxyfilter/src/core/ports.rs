@@ -301,6 +301,14 @@ impl Plan {
 
     pub(super) fn rollback(&self) -> Result<()> {
         let mut result = Ok(());
+        for candidate in self.next.values().flat_map(|e| &e.workers) {
+            let is_reused = self
+                .reused()
+                .any(|(_, next)| Arc::ptr_eq(&next.engine, &candidate.engine));
+            if !is_reused {
+                let _ = candidate.engine.stop();
+            }
+        }
         for (old, _) in self.reused() {
             if let Err(error) = old.engine.replace_context(old.context.clone()) {
                 result = Err(error.context(notices::RESTART));

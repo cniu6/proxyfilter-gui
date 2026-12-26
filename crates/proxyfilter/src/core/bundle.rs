@@ -66,7 +66,7 @@ impl UnifiedCore {
                     let id = match same {
                         Some(id) => id,
                         None => {
-                            ensure!(names.len() < MAX_PROFILES, "档案数量已达上限");
+                            ensure!(names.len() < MAX_PROFILES, super::notices::PROFILE_LIMIT);
                             let name = free_name(&entry.profile.name, &names);
                             let id = state.profiles.create(&name, &entry.profile)?;
                             names.push(name);
@@ -92,9 +92,9 @@ impl UnifiedCore {
     }
 }
 
-/// `name`, or `name (2)` and so on until nothing else is called that.
+/// `name`, or `name (2)` and so on until nothing else is called that (case-insensitive).
 fn free_name(name: &str, taken: &[String]) -> String {
-    if !taken.iter().any(|other| other == name) {
+    if !taken.iter().any(|other| other.eq_ignore_ascii_case(name)) {
         return name.to_owned();
     }
     (2..)
@@ -103,7 +103,11 @@ fn free_name(name: &str, taken: &[String]) -> String {
             let room = MAX_PROFILE_NAME_CHARS.saturating_sub(suffix.chars().count());
             format!("{}{suffix}", name.chars().take(room).collect::<String>())
         })
-        .find(|candidate| !taken.contains(candidate))
+        .find(|candidate| {
+            !taken
+                .iter()
+                .any(|other| other.eq_ignore_ascii_case(candidate))
+        })
         .unwrap_or_else(|| name.to_owned())
 }
 

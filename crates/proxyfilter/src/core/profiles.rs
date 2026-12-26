@@ -254,6 +254,16 @@ fn parse_canonical_or_config_toml(
     Ok(imported.profile)
 }
 
+pub(super) fn has_unarchived_routing(cur: &AppConfig) -> bool {
+    !cur.proxies.is_empty()
+        || !cur.proxy_groups.is_empty()
+        || !cur.proxy_chains.is_empty()
+        || !cur.rules.is_empty()
+        || cur.default_action != RuleAction::Direct
+        || !cur.default_rule_enabled
+        || cur.default_rule_priority.is_some()
+}
+
 impl Lifecycle {
     /// Before something replaces the live routing wholesale, keep what would
     /// otherwise be lost: the active profile's file, or a dated backup.
@@ -266,11 +276,7 @@ impl Lifecycle {
                     .sync(active, &cur.routing_profile(active))
                     .context(notices::PROFILE_BACKUP)?;
             }
-        } else if !cur.proxies.is_empty()
-            || !cur.proxy_groups.is_empty()
-            || !cur.rules.is_empty()
-            || cur.default_action != RuleAction::Direct
-        {
+        } else if has_unarchived_routing(&cur) {
             create_backup(&self.profiles, &cur)?;
         }
         Ok(())
@@ -297,11 +303,7 @@ impl Lifecycle {
             self.profiles
                 .sync(&active, &cur.routing_profile(&active))
                 .context(notices::PROFILE_BACKUP)?;
-        } else if !cur.proxies.is_empty()
-            || !cur.proxy_groups.is_empty()
-            || !cur.rules.is_empty()
-            || cur.default_action != RuleAction::Direct
-        {
+        } else if has_unarchived_routing(&cur) {
             backup_name = Some(create_backup(&self.profiles, &cur)?.1);
         }
         let mut candidate = cur.with_routing(&target);
@@ -313,7 +315,7 @@ impl Lifecycle {
 
 /// Archive never-saved routing under a timestamped name, suffixing a sequence
 /// number on collision. Returns `(id, name)` of the created profile.
-fn create_backup(library: &ProfileLibrary, cur: &AppConfig) -> Result<(String, String)> {
+pub(super) fn create_backup(library: &ProfileLibrary, cur: &AppConfig) -> Result<(String, String)> {
     let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
     let base = crate::i18n::runtime::backup_name(stamp);
     for seq in 1..=proxyfilter_core::MAX_PROFILES {

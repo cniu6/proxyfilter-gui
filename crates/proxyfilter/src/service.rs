@@ -198,6 +198,31 @@ pub(crate) fn launch_daemon_plist(exe: &Path, data_dir: &Path) -> String {
     )
 }
 
+/// Refuse any path whose leaf or existing ancestor directory is a symbolic link
+/// or mount-point junction (`FileType::is_symlink` inspects reparse tags on
+/// Windows so OneDrive Cloud Filter / Dedup files are not falsely rejected).
+#[cfg(any(windows, unix, test))]
+fn ensure_no_symlink_ancestors(path: &Path) -> Result<(), ServiceError> {
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut checked_any = false;
+    for part in abs.ancestors() {
+        match std::fs::symlink_metadata(part) {
+            Ok(meta) => {
+                checked_any = true;
+                if meta.file_type().is_symlink() {
+                    return Err(ServiceError::UnsafePath);
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(ServiceError::Io(err)),
+        }
+    }
+    if !checked_any {
+        return Err(ServiceError::Io(io::Error::from(io::ErrorKind::NotFound)));
+    }
+    Ok(())
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn shell_single_quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
@@ -258,11 +283,7 @@ mod unix_common {
     }
 
     pub(super) fn ensure_not_symlink(path: &Path) -> Result<(), ServiceError> {
-        let meta = std::fs::symlink_metadata(path).map_err(ServiceError::Io)?;
-        if meta.file_type().is_symlink() {
-            return Err(ServiceError::UnsafePath);
-        }
-        Ok(())
+        super::ensure_no_symlink_ancestors(path)
     }
 
     pub(super) fn write_atomic_0644(path: &Path, content: &str) -> Result<(), ServiceError> {
@@ -306,6 +327,9 @@ mod unix_common {
         timeout: Duration,
         capture_stdout: bool,
     ) -> io::Result<(ExitStatus, String)> {
+        const MAX_STDOUT_BYTES: usize = 64 * 1024;
+        const STDOUT_DRAIN_GRACE: Duration = Duration::from_millis(250);
+
         cmd.stdin(Stdio::null());
         cmd.stderr(Stdio::null());
         if capture_stdout {
@@ -314,13 +338,28 @@ mod unix_common {
             cmd.stdout(Stdio::null());
         }
         let mut child = cmd.spawn()?;
-        let stdout_handle = if capture_stdout {
+        let stdout_rx = if capture_stdout {
             child.stdout.take().map(|mut pipe| {
+                let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    let mut buf = Vec::new();
-                    let _ = pipe.read_to_end(&mut buf);
-                    String::from_utf8_lossy(&buf).into_owned()
-                })
+                    let mut kept = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    loop {
+                        match pipe.read(&mut chunk) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                if kept.len() < MAX_STDOUT_BYTES {
+                                    let take = n.min(MAX_STDOUT_BYTES - kept.len());
+                                    kept.extend_from_slice(&chunk[..take]);
+                                }
+                            }
+                            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
+                        }
+                    }
+                    let _ = tx.send(String::from_utf8_lossy(&kept).into_owned());
+                });
+                rx
             })
         } else {
             None
@@ -332,8 +371,8 @@ mod unix_common {
                 None if Instant::now() >= deadline => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    if let Some(handle) = stdout_handle {
-                        let _ = handle.join();
+                    if let Some(rx) = stdout_rx {
+                        let _ = rx.recv_timeout(STDOUT_DRAIN_GRACE);
                     }
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
@@ -343,8 +382,8 @@ mod unix_common {
                 None => std::thread::sleep(Duration::from_millis(20)),
             }
         };
-        let stdout = stdout_handle
-            .and_then(|h| h.join().ok())
+        let stdout = stdout_rx
+            .and_then(|rx| rx.recv_timeout(STDOUT_DRAIN_GRACE).ok())
             .unwrap_or_default();
         Ok((status, stdout))
     }
@@ -523,18 +562,10 @@ mod imp {
         cfg.dwStartType == SERVICE_AUTO_START
     }
 
-    /// Refuse a program or data path that is a symbolic link or junction, so
-    /// the SYSTEM service cannot be pointed somewhere else by swapping a link.
-    /// Ordinary per-user folders are accepted as the source: the program is
-    /// copied where only administrators can replace it.
+    /// Refuse a program or data path when it or any ancestor is a symbolic link
+    /// or junction, while allowing cloud-synced / deduplicated user folders.
     fn ensure_not_reparse_point(path: &Path) -> Result<(), ServiceError> {
-        use std::os::windows::fs::MetadataExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        let meta = std::fs::symlink_metadata(path).map_err(ServiceError::Io)?;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(ServiceError::UnsafePath);
-        }
-        Ok(())
+        super::ensure_no_symlink_ancestors(path)
     }
 
     pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
@@ -544,9 +575,6 @@ mod imp {
         }
         let exe = std::env::current_exe().map_err(ServiceError::Io)?;
         ensure_not_reparse_point(&exe)?;
-        if let Some(parent) = exe.parent() {
-            ensure_not_reparse_point(parent)?;
-        }
         ensure_not_reparse_point(data_dir)?;
         // Fails here without administrator rights, before anything is copied.
         let scm = open_manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
@@ -606,6 +634,35 @@ mod imp {
     }
 
     pub(crate) fn install_and_start(data_dir: &Path) -> Result<(), ServiceError> {
+        if is_encrypted_profile(data_dir) {
+            return Err(ServiceError::EncryptedProfile);
+        }
+        let exe = std::env::current_exe().map_err(ServiceError::Io)?;
+        ensure_not_reparse_point(&exe)?;
+        ensure_not_reparse_point(data_dir)?;
+        let _scm = open_manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
+        if matches!(
+            query_status(),
+            ServiceState::Running | ServiceState::Pending
+        ) {
+            const ERROR_SERVICE_NOT_ACTIVE: i32 = 1062;
+            match stop() {
+                Ok(()) => {}
+                Err(ServiceError::Io(err))
+                    if err.raw_os_error() == Some(ERROR_SERVICE_NOT_ACTIVE) => {}
+                Err(err) => return Err(err),
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while query_status() != ServiceState::Stopped {
+                if std::time::Instant::now() >= deadline {
+                    return Err(ServiceError::Io(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "timed out waiting for service to stop before update",
+                    )));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
         install(data_dir)?;
         start()
     }
@@ -889,7 +946,11 @@ mod imp {
         timeout: Duration,
         capture: bool,
     ) -> io::Result<(std::process::ExitStatus, String)> {
-        let mut cmd = Command::new("systemctl");
+        let bin = ["/usr/bin/systemctl", "/bin/systemctl"]
+            .into_iter()
+            .find(|p| Path::new(p).is_file())
+            .unwrap_or("systemctl");
+        let mut cmd = Command::new(bin);
         cmd.args(args);
         run_bounded(cmd, timeout, capture)
     }
@@ -952,6 +1013,19 @@ mod imp {
 
     pub(crate) fn install_and_start(data_dir: &Path) -> Result<(), ServiceError> {
         install(data_dir)?;
+        if matches!(
+            query_status(),
+            ServiceState::Running | ServiceState::Pending
+        ) {
+            let (status, _) = systemctl(&["restart", SYSTEMD_UNIT_NAME], ACTION_TIMEOUT, false)
+                .map_err(ServiceError::Io)?;
+            if !status.success() {
+                return Err(ServiceError::Io(io::Error::other(
+                    "systemctl restart failed",
+                )));
+            }
+            return Ok(());
+        }
         start()
     }
 
@@ -1047,7 +1121,12 @@ mod imp {
         timeout: Duration,
         capture: bool,
     ) -> io::Result<(std::process::ExitStatus, String)> {
-        let mut cmd = Command::new("launchctl");
+        let bin = if Path::new("/bin/launchctl").is_file() {
+            "/bin/launchctl"
+        } else {
+            "launchctl"
+        };
+        let mut cmd = Command::new(bin);
         cmd.args(args);
         run_bounded(cmd, timeout, capture)
     }
@@ -1290,5 +1369,37 @@ mod tests {
             "sudo '/opt/it'\\''s/proxyfilter' --install-boot-service '/var/lib/pf'"
         );
         assert_eq!(shell_single_quote("it's"), "'it'\\''s'");
+    }
+
+    #[test]
+    fn symlink_ancestor_guard_accepts_regular_dirs_and_rejects_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let cfg = real.join("config.toml");
+        std::fs::write(&cfg, "").unwrap();
+        assert!(ensure_no_symlink_ancestors(&cfg).is_ok());
+
+        let link = tmp.path().join("linked");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(&link)
+                .arg(&real)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        assert!(matches!(
+            ensure_no_symlink_ancestors(&link.join("config.toml")),
+            Err(ServiceError::UnsafePath)
+        ));
+        #[cfg(windows)]
+        let _ = std::fs::remove_dir(&link);
     }
 }

@@ -65,16 +65,40 @@ fn program_files() -> Option<PathBuf> {
     path
 }
 
+#[cfg_attr(not(any(unix, test)), allow(dead_code))]
+fn unix_entry_is_admin_only(uid: u32, gid: u32, mode: u32, is_macos: bool) -> bool {
+    uid == 0 && (mode & 0o002 == 0) && (mode & 0o020 == 0 || gid == 0 || (is_macos && gid == 80))
+}
+
 /// Whether changing `path` takes administrator or root rights: on Unix, it and
-/// every folder above it belong to root and nobody else may write them.
+/// every folder above it (both before and after resolving symlinks) belong to
+/// root and nobody without root/admin rights may write them.
 #[cfg(unix)]
 pub(crate) fn admin_only(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
+    let is_macos = cfg!(target_os = "macos");
+    let Ok(abs) = std::path::absolute(path) else {
+        return false;
+    };
+    let check_part = |part: &Path| -> bool {
+        fs::symlink_metadata(part).is_ok_and(|m| {
+            if m.file_type().is_symlink() {
+                m.uid() == 0
+            } else {
+                unix_entry_is_admin_only(m.uid(), m.gid(), m.mode(), is_macos)
+            }
+        })
+    };
+    if !abs.ancestors().all(check_part) {
+        return false;
+    }
     let Ok(real) = fs::canonicalize(path) else {
         return false;
     };
-    real.ancestors()
-        .all(|part| fs::symlink_metadata(part).is_ok_and(|m| m.uid() == 0 && m.mode() & 0o022 == 0))
+    real.ancestors().all(|part| {
+        fs::symlink_metadata(part)
+            .is_ok_and(|m| unix_entry_is_admin_only(m.uid(), m.gid(), m.mode(), is_macos))
+    })
 }
 
 /// Whether changing `path` takes administrator rights: it is under Program Files.
@@ -137,37 +161,64 @@ pub(super) fn program(source: &Path) -> Result<PathBuf, ServiceError> {
 }
 
 /// Copy `source` over `target` through a new file, so a running copy is never
-/// written into.
+/// written into. Rolls back the moved-aside previous binary if the final
+/// rename fails.
 fn replace(source: &Path, target: &Path) -> io::Result<()> {
-    let new = target.with_extension("new");
+    replace_with_rename(source, target, cfg!(windows), |from, to| {
+        fs::rename(from, to)
+    })
+}
+
+fn replace_with_rename(
+    source: &Path,
+    target: &Path,
+    move_aside_existing: bool,
+    mut rename_fn: impl FnMut(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let new = target.with_extension(format!("new-{}-{nanos}", std::process::id()));
     let _ = fs::remove_file(&new);
     fs::copy(source, &new)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755))?;
+        if let Err(err) = fs::set_permissions(&new, fs::Permissions::from_mode(0o755)) {
+            let _ = fs::remove_file(&new);
+            return Err(err);
+        }
     }
     // Windows refuses to replace a running program but lets it be renamed.
-    #[cfg(windows)]
-    if target.exists() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
+    let moved_old = if move_aside_existing && target.exists() {
         let old = target.with_extension(format!("old-{nanos}"));
-        fs::rename(target, &old)?;
+        if let Err(err) = rename_fn(target, &old) {
+            let _ = fs::remove_file(&new);
+            return Err(err);
+        }
+        Some(old)
+    } else {
+        None
+    };
+    if let Err(err) = rename_fn(&new, target) {
+        if let Some(old) = &moved_old {
+            let _ = rename_fn(old, target);
+        }
+        let _ = fs::remove_file(&new);
+        return Err(err);
     }
-    fs::rename(&new, target)?;
     // Earlier copies that were still running can be removed by now.
-    #[cfg(windows)]
-    if let Some(entries) = target.parent().and_then(|dir| fs::read_dir(dir).ok()) {
-        for entry in entries.flatten() {
-            let old = entry
-                .path()
-                .extension()
-                .is_some_and(|ext| ext.to_string_lossy().starts_with("old-"));
-            if old {
-                let _ = fs::remove_file(entry.path());
+    if move_aside_existing {
+        if let Some(entries) = target.parent().and_then(|dir| fs::read_dir(dir).ok()) {
+            for entry in entries.flatten() {
+                let old = entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext.to_string_lossy().starts_with("old-"));
+                if old {
+                    let _ = fs::remove_file(entry.path());
+                }
             }
         }
     }
@@ -226,7 +277,10 @@ pub(super) fn apply(data_dir: &Path, source: &Path, program: &Path) -> Result<()
     let scripts = startup_scripts::load_config(data_dir).map_err(invalid)?;
     startup_scripts::save_config(&dir, &scripts).map_err(invalid)?;
     #[cfg(windows)]
-    restrict(&dir.join(CONFIG_FILE)).map_err(ServiceError::Io)?;
+    if let Err(err) = restrict(&dir.join(CONFIG_FILE)) {
+        let _ = fs::remove_file(dir.join(CONFIG_FILE));
+        return Err(ServiceError::Io(err));
+    }
     fs::write(dir.join(STAMP_FILE), stamp).map_err(ServiceError::Io)
 }
 
@@ -345,6 +399,50 @@ mod tests {
         fs::write(startup_scripts::config_path(&dir), "enabled = true\n").unwrap();
         assert!(is_behind(&in_place, &dir, &exe));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failed_second_rename_restores_previous_program_copy_and_cleans_staging() {
+        let dir = tempfile_dir("rollback-replace");
+        let source = dir.join("source");
+        let target = dir.join(PROGRAM);
+        fs::write(&source, "candidate").unwrap();
+        fs::write(&target, "original").unwrap();
+
+        let mut calls = 0usize;
+        let err = replace_with_rename(&source, &target, true, |from, to| {
+            calls += 1;
+            if calls == 2 {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "locked"));
+            }
+            fs::rename(from, to)
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "original");
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".new-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "leftover staging files: {leftovers:?}"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unix_admin_only_accepts_macos_admin_group_and_rejects_world_or_staff_write() {
+        assert!(unix_entry_is_admin_only(0, 0, 0o755, false));
+        assert!(unix_entry_is_admin_only(0, 0, 0o775, false));
+        // macOS `/Applications` and `/Library/Application Support` are `root:admin` (gid 80) 0775.
+        assert!(unix_entry_is_admin_only(0, 80, 0o775, true));
+        assert!(!unix_entry_is_admin_only(0, 80, 0o775, false));
+        // `staff` (gid 20) group-write or world-write or non-root owner is never admin-only.
+        assert!(!unix_entry_is_admin_only(0, 20, 0o775, true));
+        assert!(!unix_entry_is_admin_only(0, 0, 0o777, true));
+        assert!(!unix_entry_is_admin_only(1000, 0, 0o755, false));
     }
 
     #[cfg(unix)]

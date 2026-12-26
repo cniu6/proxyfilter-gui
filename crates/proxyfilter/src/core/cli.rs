@@ -9,18 +9,37 @@ use std::time::Duration;
 
 const NEED_DIR: Problem = Problem::new(tr::missing_dir, "PF1102");
 
+fn split_data_dir_eq(arg: &OsString) -> Option<&str> {
+    arg.to_str()?.strip_prefix("--data-dir=")
+}
+
 /// Read only preferences. No default location, lock, journal or profile is opened here.
 pub(crate) fn explicit_language(args: &[OsString]) -> Option<Language> {
-    let mut flags = args
-        .iter()
-        .enumerate()
-        .filter(|(_, flag)| *flag == "--data-dir");
-    let (index, _) = flags.next()?;
-    let path = args.get(index + 1)?;
-    if flags.next().is_some() || path.is_empty() || path.to_string_lossy().starts_with('-') {
-        return None;
+    let mut found: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--data-dir" {
+            if found.is_some() {
+                return None;
+            }
+            let path = args.get(i + 1)?;
+            if path.is_empty() || path.to_string_lossy().starts_with('-') {
+                return None;
+            }
+            found = Some(PathBuf::from(path));
+            i += 2;
+        } else if let Some(val) = split_data_dir_eq(&args[i]) {
+            if found.is_some() || val.is_empty() || val.starts_with('-') {
+                return None;
+            }
+            found = Some(PathBuf::from(val));
+            i += 1;
+        } else {
+            i += 1;
+        }
     }
-    let (prefs, _) = PersistenceStore::new(path)
+    let path = found?;
+    let (prefs, _) = PersistenceStore::new(&path)
         .load_preferences_with_warning()
         .ok()?;
     Some(prefs.language)
@@ -108,6 +127,10 @@ fn find_subcommand(args: &[OsString]) -> Option<(usize, String)> {
                 i += 2;
                 continue;
             }
+            eq if eq.starts_with("--data-dir=") => {
+                i += 1;
+                continue;
+            }
             "--headless" | "--minimized" | "--service" | "--ipc-status" => {
                 i += 1;
                 continue;
@@ -144,6 +167,15 @@ impl Options {
                             NEED_DIR
                         );
                         data_dir = Some(PathBuf::from(path));
+                    }
+                    Some(eq) if eq.starts_with("--data-dir=") => {
+                        ensure!(
+                            data_dir.is_none(),
+                            Problem::new(tr::duplicate_dir, "PF1101")
+                        );
+                        let val = &eq["--data-dir=".len()..];
+                        ensure!(!val.is_empty() && !val.starts_with('-'), NEED_DIR);
+                        data_dir = Some(PathBuf::from(val));
                     }
                     _ => bail!(Problem::new(tr::unknown_option, "PF1105")),
                 }
@@ -199,6 +231,15 @@ impl Options {
                         NEED_DIR
                     );
                     data_dir = Some(PathBuf::from(path));
+                }
+                Some(eq) if eq.starts_with("--data-dir=") => {
+                    ensure!(
+                        data_dir.is_none(),
+                        Problem::new(tr::duplicate_dir, "PF1101")
+                    );
+                    let val = &eq["--data-dir=".len()..];
+                    ensure!(!val.is_empty() && !val.starts_with('-'), NEED_DIR);
+                    data_dir = Some(PathBuf::from(val));
                 }
                 Some("--run-for") => {
                     ensure!(
@@ -546,6 +587,30 @@ mod tests {
                 .map(OsString::from),
         );
         assert!(dup.is_err());
+    }
+
+    #[test]
+    fn subcommand_and_language_accept_equals_data_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("preferences.toml"), "language = 'en'").unwrap();
+        let eq_flag = format!("--data-dir={}", dir.path().display());
+
+        let lang_args = vec![OsString::from(&eq_flag), OsString::from("status")];
+        assert_eq!(explicit_language(&lang_args), Some(Language::En));
+        assert!(is_subcommand_invocation(&lang_args));
+
+        for argv in [
+            vec![eq_flag.clone(), "status".into()],
+            vec!["status".into(), eq_flag.clone()],
+        ] {
+            let parsed = Options::parse(argv.into_iter().map(OsString::from)).unwrap();
+            let Invocation::Command(cmd) = parsed else {
+                panic!("expected subcommand");
+            };
+            assert!(cmd.data_dir_given);
+            assert_eq!(cmd.data_dir, dir.path());
+        }
+        assert!(Options::parse(["--data-dir=", "status"].into_iter().map(OsString::from)).is_err());
     }
 }
 

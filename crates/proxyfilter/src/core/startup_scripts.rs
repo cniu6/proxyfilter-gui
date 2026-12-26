@@ -270,15 +270,38 @@ pub(crate) fn validate_config(cfg: &StartupScriptsConfig) -> Result<()> {
 
 pub(crate) fn load_config(data_dir: &Path) -> Result<StartupScriptsConfig> {
     let path = config_path(data_dir);
-    let file = match File::open(&path) {
-        Ok(file) => file,
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return Ok(StartupScriptsConfig::default());
         }
         Err(err) => {
-            return Err(err).with_context(|| format!("failed to open {}", path.display()));
+            return Err(err).with_context(|| format!("failed to stat {}", path.display()));
         }
     };
+    ensure!(
+        !meta.file_type().is_symlink(),
+        "refusing to read symlink startup scripts config: {}",
+        path.display()
+    );
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&path)
+            .with_context(|| format!("failed to open {}", path.display()))?
+    };
+    #[cfg(not(unix))]
+    let file = File::open(&path).with_context(|| format!("failed to open {}", path.display()))?;
+    ensure!(
+        file.metadata()
+            .with_context(|| format!("failed to inspect {}", path.display()))?
+            .is_file(),
+        "startup scripts config must be a regular file: {}",
+        path.display()
+    );
     let mut buf = Vec::new();
     file.take(MAX_CONFIG_BYTES as u64 + 1)
         .read_to_end(&mut buf)
@@ -490,8 +513,22 @@ fn create_unique_private_file(dir: &Path, prefix: &str, ext: &str) -> Result<(Pa
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const GENERIC_WRITE_WITH_DAC: u32 = 0x4000_0000 | 0x0004_0000;
+            opts.access_mode(GENERIC_WRITE_WITH_DAC);
+        }
         match opts.open(&path) {
-            Ok(file) => return Ok((path, file)),
+            Ok(file) => {
+                if let Err(err) = super::private_file::restrict_file_owner_only(&file) {
+                    drop(file);
+                    let _ = fs::remove_file(&path);
+                    return Err(err)
+                        .with_context(|| format!("failed to secure {}", path.display()));
+                }
+                return Ok((path, file));
+            }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) => {
                 return Err(err).with_context(|| format!("failed to create {}", path.display()));
@@ -499,6 +536,76 @@ fn create_unique_private_file(dir: &Path, prefix: &str, ext: &str) -> Result<(Pa
         }
     }
     bail!("failed to allocate unique temp file in {}", dir.display())
+}
+
+#[cfg(windows)]
+fn windows_system32_dir() -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let mut buf = vec![0u16; 260];
+    // SAFETY: `buf` is a writable UTF-16 buffer of `buf.len()` `u16` elements.
+    let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 {
+        return None;
+    }
+    if len >= buf.len() {
+        buf.resize(len + 1, 0);
+        let retry = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        if retry == 0 || retry >= buf.len() {
+            return None;
+        }
+        buf.truncate(retry);
+    } else {
+        buf.truncate(len);
+    }
+    Some(PathBuf::from(OsString::from_wide(&buf)))
+}
+
+#[cfg(windows)]
+struct ScriptJob(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl ScriptJob {
+    fn attach(child: &std::process::Child) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use std::ptr::null;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+
+        // SAFETY: creates an unnamed job object without KILL_ON_JOB_CLOSE so
+        // normal completion leaves background tasks alone, while timeouts can
+        // terminate the entire spawned tree explicitly.
+        unsafe {
+            let job = CreateJobObjectW(null(), null());
+            if job.is_null() {
+                return None;
+            }
+            if AssignProcessToJobObject(job, child.as_raw_handle() as _) == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            Some(Self(job))
+        }
+    }
+
+    fn terminate(&self) {
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        unsafe {
+            let _ = TerminateJobObject(self.0, 1);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ScriptJob {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
 }
 
 fn error_result(script_id: &str, start: Instant, msg: String) -> ScriptRunResult {
@@ -519,7 +626,19 @@ fn build_command(shell: ScriptShell, script_path: &Path) -> Result<Command> {
     let mut cmd = match effective {
         ScriptShell::PowerShell => {
             #[cfg(windows)]
-            let mut c = Command::new("powershell.exe");
+            let mut c = {
+                let exe = windows_system32_dir()
+                    .and_then(|sys| {
+                        let v1 = sys.join(r"WindowsPowerShell\v1.0\powershell.exe");
+                        if v1.is_file() {
+                            return Some(v1);
+                        }
+                        let direct = sys.join("powershell.exe");
+                        direct.is_file().then_some(direct)
+                    })
+                    .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+                Command::new(exe)
+            };
             #[cfg(not(windows))]
             let mut c = Command::new("pwsh");
             c.arg("-NoProfile")
@@ -536,8 +655,23 @@ fn build_command(shell: ScriptShell, script_path: &Path) -> Result<Command> {
         ScriptShell::Cmd => {
             #[cfg(windows)]
             {
-                let mut c = Command::new("cmd.exe");
-                c.arg("/D").arg("/C").arg(script_path);
+                use std::os::windows::process::CommandExt;
+                let s = script_path
+                    .to_str()
+                    .context("temp script path is not valid UTF-8")?;
+                ensure!(
+                    !s.contains(['"', '\r', '\n', '\0']),
+                    "unsafe characters in temp script path"
+                );
+                let exe = windows_system32_dir()
+                    .map(|sys| sys.join("cmd.exe"))
+                    .filter(|p| p.is_file())
+                    .unwrap_or_else(|| PathBuf::from("cmd.exe"));
+                let mut c = Command::new(exe);
+                c.arg("/D")
+                    .arg("/S")
+                    .arg("/C")
+                    .raw_arg(format!("\"\"{s}\"\""));
                 c
             }
             #[cfg(not(windows))]
@@ -566,6 +700,11 @@ fn build_command(shell: ScriptShell, script_path: &Path) -> Result<Command> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -620,6 +759,10 @@ fn spawn_capped_reader<R: Read + Send + 'static>(mut reader: R) -> CappedOutput 
 /// Run one startup script synchronously using a unique owner-only temp file
 /// and direct interpreter invocation (never shell-concatenating script content).
 pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
+    run_script_in_dir(script, &std::env::temp_dir())
+}
+
+fn run_script_in_dir(script: &StartupScript, temp_root: &Path) -> ScriptRunResult {
     let start = Instant::now();
     let timeout_secs = script
         .timeout_secs
@@ -633,7 +776,7 @@ pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
     }
     let effective = script.shell.effective();
     let (tmp_path, mut tmp_file) =
-        match create_unique_private_file(&std::env::temp_dir(), "pf-run-", effective.extension()) {
+        match create_unique_private_file(temp_root, "pf-run-", effective.extension()) {
             Ok(pair) => pair,
             Err(err) => return error_result(&script.id, start, err.to_string()),
         };
@@ -684,6 +827,8 @@ pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
             return error_result(&script.id, start, format!("failed to spawn script: {err}"))
         }
     };
+    #[cfg(windows)]
+    let job = ScriptJob::attach(&child);
 
     let stdout_handle = child.stdout.take().map(spawn_capped_reader);
     let stderr_handle = child.stderr.take().map(spawn_capped_reader);
@@ -692,6 +837,21 @@ pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
     let mut timed_out = false;
     let mut exit_code = None;
     let mut wait_err = None;
+
+    let kill_tree = |child: &mut std::process::Child| {
+        #[cfg(unix)]
+        if let Ok(pgid) = i32::try_from(child.id()) {
+            unsafe {
+                let _ = libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+        #[cfg(windows)]
+        if let Some(ref job) = job {
+            job.terminate();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    };
 
     loop {
         match child.try_wait() {
@@ -702,16 +862,14 @@ pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
             Ok(None) => {
                 if Instant::now() >= deadline {
                     timed_out = true;
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_tree(&mut child);
                     break;
                 }
                 thread::sleep(Duration::from_millis(25));
             }
             Err(err) => {
                 wait_err = Some(format!("failed waiting for script: {err}"));
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(&mut child);
                 break;
             }
         }
@@ -823,14 +981,13 @@ fn strip_comment(line: &str) -> &str {
     line
 }
 
-fn decode_basic_string(raw: &str) -> Result<String> {
-    let inner = raw
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .context("invalid TOML basic string")?;
+fn decode_basic_inner(inner: &str, multiline: bool) -> Result<String> {
     let mut out = String::with_capacity(inner.len());
-    let mut chars = inner.chars();
+    let mut chars = inner.chars().peekable();
     while let Some(ch) = chars.next() {
+        if !multiline {
+            ensure!(ch != '"', "unescaped quote in TOML basic string");
+        }
         if ch != '\\' {
             out.push(ch);
             continue;
@@ -855,10 +1012,36 @@ fn decode_basic_string(raw: &str) -> Result<String> {
                 let code = u32::from_str_radix(&hex, 16).context("invalid \\U escape")?;
                 out.push(char::from_u32(code).context("invalid unicode scalar")?);
             }
+            ws @ (' ' | '\t' | '\n' | '\r') if multiline => {
+                let mut saw_newline = ws == '\n';
+                if ws == '\r' && chars.peek() == Some(&'\n') {
+                    let _ = chars.next();
+                    saw_newline = true;
+                }
+                while let Some(&next) = chars.peek() {
+                    if matches!(next, ' ' | '\t' | '\n' | '\r') {
+                        if next == '\n' {
+                            saw_newline = true;
+                        }
+                        let _ = chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                ensure!(saw_newline, "invalid line-ending backslash in TOML string");
+            }
             other => bail!("unsupported escape \\{other} in TOML string"),
         }
     }
     Ok(out)
+}
+
+fn decode_basic_string(raw: &str) -> Result<String> {
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .context("invalid TOML basic string")?;
+    decode_basic_inner(inner, false)
 }
 
 fn decode_string_value(raw: &str) -> Result<String> {
@@ -869,10 +1052,59 @@ fn decode_string_value(raw: &str) -> Result<String> {
         .strip_prefix('\'')
         .and_then(|s| s.strip_suffix('\''))
     {
+        ensure!(
+            !lit.contains('\''),
+            "unescaped single quote in TOML literal string"
+        );
         Ok(lit.to_owned())
     } else {
         bail!("expected quoted TOML string")
     }
+}
+
+/// Locate a closing `"""` or `'''` in `line`, allowing 1 or 2 adjacent quote
+/// characters immediately before the 3-quote delimiter per TOML v1.0.
+fn find_multiline_close(line: &str, quote: u8) -> Result<Option<(usize, usize)>> {
+    let bytes = line.as_bytes();
+    let mut idx = 0;
+    let mut escaped = false;
+    while idx < bytes.len() {
+        let b = bytes[idx];
+        if quote == b'"' && escaped {
+            escaped = false;
+            idx += 1;
+            continue;
+        }
+        if quote == b'"' && b == b'\\' {
+            escaped = true;
+            idx += 1;
+            continue;
+        }
+        if b == quote {
+            let mut run = 1;
+            while idx + run < bytes.len() && bytes[idx + run] == quote {
+                run += 1;
+            }
+            if run >= 3 {
+                ensure!(
+                    run <= 5,
+                    "too many consecutive quotes in multiline TOML string"
+                );
+                let extra = run - 3;
+                let body_end = idx + extra;
+                let after_close = body_end + 3;
+                ensure!(
+                    strip_comment(&line[after_close..]).trim().is_empty(),
+                    "unexpected trailing tokens after multiline TOML string"
+                );
+                return Ok(Some((body_end, after_close)));
+            }
+            idx += run;
+            continue;
+        }
+        idx += 1;
+    }
+    Ok(None)
 }
 
 fn decode_bool(raw: &str) -> Result<bool> {
@@ -917,47 +1149,81 @@ fn decode_toml(input: &str) -> Result<StartupScriptsConfig> {
 
         // Support multiline literal or basic strings if edited manually by user.
         let owned_val;
-        let val_str = if let Some(rest) = val_raw.strip_prefix("\"\"\"") {
-            if let Some(single) = rest.strip_suffix("\"\"\"") {
-                let s = single.strip_prefix('\n').unwrap_or(single);
-                owned_val = decode_basic_string(&format!("\"{s}\""))?;
+        let is_multiline;
+        let val_str = if val_raw.starts_with("\"\"\"") {
+            is_multiline = true;
+            let raw_after_open = lines[i - 1]
+                .split_once('=')
+                .map(|(_, rhs)| rhs.trim_start())
+                .and_then(|rhs| rhs.strip_prefix("\"\"\""))
+                .unwrap_or("");
+            if let Some((body_end, _)) = find_multiline_close(raw_after_open, b'"')? {
+                owned_val = decode_basic_inner(&raw_after_open[..body_end], true)?;
                 owned_val.as_str()
             } else {
-                let mut acc = String::from(rest.strip_prefix('\n').unwrap_or(rest));
+                let mut acc = String::new();
+                let mut has_line = false;
+                if !raw_after_open.is_empty() {
+                    acc.push_str(raw_after_open);
+                    has_line = true;
+                }
                 let mut closed = false;
                 while i < lines.len() {
                     let line = lines[i];
                     i += 1;
-                    if let Some(pos) = line.find("\"\"\"") {
-                        acc.push('\n');
-                        acc.push_str(&line[..pos]);
+                    if let Some((body_end, _)) = find_multiline_close(line, b'"')? {
+                        if has_line {
+                            acc.push('\n');
+                        }
+                        acc.push_str(&line[..body_end]);
                         closed = true;
                         break;
                     }
-                    acc.push('\n');
+                    if has_line {
+                        acc.push('\n');
+                    } else {
+                        has_line = true;
+                    }
                     acc.push_str(line);
                 }
                 ensure!(closed, "unterminated multiline TOML basic string");
-                owned_val = decode_basic_string(&format!("\"{acc}\""))?;
+                owned_val = decode_basic_inner(&acc, true)?;
                 owned_val.as_str()
             }
-        } else if let Some(rest) = val_raw.strip_prefix("'''") {
-            if let Some(single) = rest.strip_suffix("'''") {
-                owned_val = single.strip_prefix('\n').unwrap_or(single).to_owned();
+        } else if val_raw.starts_with("'''") {
+            is_multiline = true;
+            let raw_after_open = lines[i - 1]
+                .split_once('=')
+                .map(|(_, rhs)| rhs.trim_start())
+                .and_then(|rhs| rhs.strip_prefix("'''"))
+                .unwrap_or("");
+            if let Some((body_end, _)) = find_multiline_close(raw_after_open, b'\'')? {
+                owned_val = raw_after_open[..body_end].to_owned();
                 owned_val.as_str()
             } else {
-                let mut acc = String::from(rest.strip_prefix('\n').unwrap_or(rest));
+                let mut acc = String::new();
+                let mut has_line = false;
+                if !raw_after_open.is_empty() {
+                    acc.push_str(raw_after_open);
+                    has_line = true;
+                }
                 let mut closed = false;
                 while i < lines.len() {
                     let line = lines[i];
                     i += 1;
-                    if let Some(pos) = line.find("'''") {
-                        acc.push('\n');
-                        acc.push_str(&line[..pos]);
+                    if let Some((body_end, _)) = find_multiline_close(line, b'\'')? {
+                        if has_line {
+                            acc.push('\n');
+                        }
+                        acc.push_str(&line[..body_end]);
                         closed = true;
                         break;
                     }
-                    acc.push('\n');
+                    if has_line {
+                        acc.push('\n');
+                    } else {
+                        has_line = true;
+                    }
                     acc.push_str(line);
                 }
                 ensure!(closed, "unterminated multiline TOML literal string");
@@ -965,10 +1231,10 @@ fn decode_toml(input: &str) -> Result<StartupScriptsConfig> {
                 owned_val.as_str()
             }
         } else {
+            is_multiline = false;
             val_raw
         };
 
-        let is_multiline = val_raw.starts_with("\"\"\"") || val_raw.starts_with("'''");
         let parsed_string = || -> Result<String> {
             if is_multiline {
                 Ok(val_str.to_owned())
@@ -1192,5 +1458,72 @@ timeout_secs = 0
             assert!(path.exists());
         }
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn multiline_strings_preserve_shebangs_and_reject_malformed_quotes() {
+        let dir = tempfile::tempdir().unwrap();
+        let manual = r#"
+enabled = true
+
+[[items]]
+id = "ml-lit"
+name = "Literal Shebang"
+shell = "sh"
+content = '''
+#!/bin/sh
+echo "hello" # keep comment inside script
+'''
+
+[[items]]
+id = "ml-basic"
+name = "Basic Multiline"
+shell = "bash"
+content = """
+echo "quoted"
+echo "line2"""" # trailing comment
+"#;
+        fs::write(config_path(dir.path()), manual).unwrap();
+        let expected: StartupScriptsConfig = toml::from_str(manual).unwrap();
+        let loaded = load_config(dir.path()).unwrap();
+        assert_eq!(loaded, expected);
+        assert!(loaded.items[0].content.starts_with("#!/bin/sh\n"));
+
+        for bad in [
+            "enabled = true\n[[items]]\nid = \"s1\"\nname = \"foo\" \"bar\"\ncontent = \"ok\"\n",
+            "enabled = true\n[[items]]\nid = \"s1\"\nname = 'foo' 'bar'\ncontent = \"ok\"\n",
+        ] {
+            assert!(decode_toml(bad).is_err(), "expected error for: {bad}");
+        }
+    }
+
+    #[test]
+    fn script_in_temp_dir_with_metacharacters_executes_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        let tricky = dir.path().join("pf (a & b)");
+        fs::create_dir_all(&tricky).unwrap();
+        let script = StartupScript {
+            id: "meta".into(),
+            name: "meta".into(),
+            enabled: true,
+            shell: if cfg!(windows) {
+                ScriptShell::Cmd
+            } else {
+                ScriptShell::Sh
+            },
+            content: if cfg!(windows) {
+                "@echo off\r\necho safe-path-ok".into()
+            } else {
+                "echo safe-path-ok".into()
+            },
+            working_dir: None,
+            delay_secs: 0,
+            timeout_secs: 10,
+        };
+        let res = run_script_in_dir(&script, &tricky);
+        assert!(!res.timed_out);
+        assert!(res.error.is_none(), "{res:?}");
+        assert_eq!(res.exit_code, Some(0));
+        assert!(res.stdout.contains("safe-path-ok"), "stdout={}", res.stdout);
     }
 }
