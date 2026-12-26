@@ -86,30 +86,6 @@ jobs:
       - run: ./installer/build.ps1 -CheckOnly
         shell: pwsh
 
-  unix-desktop:
-    name: Native desktop (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            glibc: '2.35'
-          - os: ubuntu-24.04-arm
-            glibc: '2.39'
-          - os: macos-15
-            glibc: ''
-          - os: macos-15-intel
-            glibc: ''
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/check-unix-desktop
-        env:
-          PF_MAX_GLIBC: ${{ matrix.glibc }}
-
   # The web console's page: the window's interface compiled for a browser,
   # built once and carried into every package.
   web-bundle:
@@ -136,6 +112,30 @@ jobs:
           name: web-bundle
           path: dist/web/*.gz
           if-no-files-found: error
+
+  unix-desktop:
+    name: Native desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            glibc: '2.35'
+          - os: ubuntu-24.04-arm
+            glibc: '2.39'
+          - os: macos-15
+            glibc: ''
+          - os: macos-15-intel
+            glibc: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check-unix-desktop
+        env:
+          PF_MAX_GLIBC: ${{ matrix.glibc }}
 
   # Nothing below signs, notarizes or publishes. Each job leaves its files as
   # a workflow artifact; the checksums job lists them all in SHA256SUMS.txt.

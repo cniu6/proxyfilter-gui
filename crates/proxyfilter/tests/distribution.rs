@@ -137,7 +137,7 @@ fn native_unix_checks_do_not_package_or_publish_anything() {
     }
     assert!(unix.contains("./.github/actions/check-unix-desktop"));
     assert!(!unix.contains("upload-artifact"));
-    assert!(release.contains("needs: [portable, dataplane, desktop, unix-desktop]"));
+    assert!(release.contains("needs: [portable, dataplane, desktop, unix-desktop, web-bundle]"));
     let action = include_str!("../../../.github/actions/check-unix-desktop/action.yml");
     assert!(action.contains("bash scripts/check-unix-desktop.sh --release"));
     assert!(!action.contains("upload-artifact"));
@@ -224,12 +224,15 @@ fn windows_installer_checks_itself_the_system_and_speaks_every_language() {
 }
 
 #[test]
-fn windows7_command_line_is_checked_and_ships_inside_the_one_installer() {
+fn windows7_build_is_checked_and_ships_inside_the_one_installer() {
     let build = include_str!("../../../installer/build-win7.sh");
     assert!(build.contains("--no-default-features"));
     assert!(build.contains("x86_64-win7-windows-gnu"));
     assert!(build.contains("i686-win7-windows-gnu"));
     assert!(build.contains("check-win7-imports.sh"));
+    // Old Windows shows the interface in a browser, so the page goes along.
+    assert!(build.contains("--features web-shell"));
+    assert!(build.contains("PF_WEB_BUNDLE"));
     let check = include_str!("../../../installer/check-win7-imports.sh");
     for newer in [
         "ProcessPrng",
@@ -242,7 +245,7 @@ fn windows7_command_line_is_checked_and_ships_inside_the_one_installer() {
     for package in [
         "windows-x64-portable.zip",
         "windows-arm64-portable.zip",
-        "windows7-$arch-cli-portable",
+        "windows7-$arch-web-portable",
     ] {
         assert!(setup.contains(package), "installer misses {package}");
     }
