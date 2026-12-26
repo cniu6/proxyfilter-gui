@@ -207,6 +207,10 @@ pub(super) fn addresses_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
     )
 }
 
+fn loopback_only(card: &NetworkInterfaceInfo) -> bool {
+    !card.ipv4.is_empty() && card.ipv4.iter().all(|ip| ip.starts_with("127."))
+}
+
 pub(super) fn adapters_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let chosen = &app.web_form.adapters;
     let cards = app.web_form.cards.as_deref().unwrap_or_default();
@@ -217,7 +221,8 @@ pub(super) fn adapters_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
         .map(|id| (id.clone(), id.clone()));
     let shown = cards
         .iter()
-        .filter(|card| card.is_up || chosen.contains(&card.id))
+        // This computer is always listened on, so its loopback is no choice.
+        .filter(|card| (card.is_up && !loopback_only(card)) || chosen.contains(&card.id))
         .map(|card| {
             let name = if card.friendly_name.is_empty() {
                 &card.name
@@ -327,7 +332,7 @@ pub(super) fn actions_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
     setting_icon_row(
         AssetIcon::KeyRound,
         tr::token(),
-        tr::login_title(),
+        tr::token_summary(),
         buttons,
         cx,
     )

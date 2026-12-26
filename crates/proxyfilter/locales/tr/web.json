@@ -28,5 +28,6 @@
   "login_wait": "Çok fazla hatalı deneme. Bir dakika bekleyin.",
   "login_done": "Oturum açıldı.",
   "login_out": "Oturumu kapat",
-  "invalid_settings": "Web konsolu ayarları geçerli değil."
+  "invalid_settings": "Web konsolu ayarları geçerli değil.",
+  "token_summary": "Açtıktan sonra oturum bağlantısını veya anahtarı buradan kopyalayın."
 }

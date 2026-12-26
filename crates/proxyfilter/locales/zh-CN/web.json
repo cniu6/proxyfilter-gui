@@ -28,5 +28,6 @@
   "login_wait": "错误次数过多，请一分钟后再试。",
   "login_done": "已登录。",
   "login_out": "退出登录",
-  "invalid_settings": "网页控制台的设置无效。"
+  "invalid_settings": "网页控制台的设置无效。",
+  "token_summary": "开启后在这里复制登录链接或口令。"
 }

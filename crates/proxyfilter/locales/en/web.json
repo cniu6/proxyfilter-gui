@@ -28,5 +28,6 @@
   "login_wait": "Too many wrong tries. Wait a minute.",
   "login_done": "Signed in.",
   "login_out": "Sign out",
-  "invalid_settings": "The web console settings are not valid."
+  "invalid_settings": "The web console settings are not valid.",
+  "token_summary": "Once on, copy the sign-in link or the token from here."
 }

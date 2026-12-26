@@ -28,5 +28,6 @@
   "login_wait": "Trop d’essais erronés. Patientez une minute.",
   "login_done": "Connecté.",
   "login_out": "Se déconnecter",
-  "invalid_settings": "Les réglages de la console web ne sont pas valides."
+  "invalid_settings": "Les réglages de la console web ne sont pas valides.",
+  "token_summary": "Une fois activée, copiez ici le lien de connexion ou le jeton."
 }

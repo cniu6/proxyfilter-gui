@@ -28,5 +28,6 @@
   "login_wait": "Muitas tentativas erradas. Aguarde um minuto.",
   "login_done": "Sessão iniciada.",
   "login_out": "Sair",
-  "invalid_settings": "As configurações do console web não são válidas."
+  "invalid_settings": "As configurações do console web não são válidas.",
+  "token_summary": "Com o console ativado, copie aqui o link de acesso ou o token."
 }

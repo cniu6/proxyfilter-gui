@@ -28,5 +28,6 @@
   "login_wait": "Zu viele Fehlversuche. Bitte eine Minute warten.",
   "login_done": "Angemeldet.",
   "login_out": "Abmelden",
-  "invalid_settings": "Die Einstellungen der Webkonsole sind ungültig."
+  "invalid_settings": "Die Einstellungen der Webkonsole sind ungültig.",
+  "token_summary": "Nach dem Einschalten hier den Anmeldelink oder das Token kopieren."
 }

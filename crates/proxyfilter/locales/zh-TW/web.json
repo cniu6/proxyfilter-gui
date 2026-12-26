@@ -28,5 +28,6 @@
   "login_wait": "錯誤次數過多，請一分鐘後再試。",
   "login_done": "已登入。",
   "login_out": "登出",
-  "invalid_settings": "網頁主控台的設定無效。"
+  "invalid_settings": "網頁主控台的設定無效。",
+  "token_summary": "開啟後在這裡複製登入連結或權杖。"
 }

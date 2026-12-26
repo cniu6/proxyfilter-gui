@@ -360,7 +360,7 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
             ),
             Row::new(
                 web_tr::token(),
-                web_tr::login_title(),
+                web_tr::token_summary(),
                 web::actions_row(app, cx),
             ),
         ],

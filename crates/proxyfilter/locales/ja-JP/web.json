@@ -28,5 +28,6 @@
   "login_wait": "失敗が多すぎます。1 分待ってください。",
   "login_done": "ログインしました。",
   "login_out": "ログアウト",
-  "invalid_settings": "Web コンソールの設定が正しくありません。"
+  "invalid_settings": "Web コンソールの設定が正しくありません。",
+  "token_summary": "オンにすると、ここからログインリンクやトークンをコピーできます。"
 }

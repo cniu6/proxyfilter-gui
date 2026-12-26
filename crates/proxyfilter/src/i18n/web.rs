@@ -12,6 +12,7 @@ crate::i18n::catalog! {
     adapters_summary;
     apply;
     token;
+    token_summary;
     copy_link;
     open;
     new_token;
