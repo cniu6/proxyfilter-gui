@@ -9,6 +9,7 @@
   "graphics_error_body_text": "그래픽 API를 초기화할 수 없습니다: {api}. GPU가 없는 VPS({os})나 제한된 RDP 세션에서는 --headless 또는 --service로 실행하거나, 디스플레이 드라이버와 원격 데스크톱 설정을 확인하세요.",
   "service_no_duration": "--run-for는 --service와 함께 사용할 수 없습니다.",
   "unknown_option": "알 수 없는 옵션입니다. --help로 지원되는 옵션을 확인하세요.",
+  "service_install_failed": "부팅 서비스를 설치할 수 없습니다. 관리자 권한으로 실행하고, 지원되는 시스템인지와 설정이 암호화되지 않았는지 확인하세요.",
   "startup_title": "ProxyFilterGUI를 시작할 수 없습니다",
   "startup_advice": "데이터 디렉터리, 프로필, 사용량 파일을 확인하세요. 다른 인스턴스를 닫고 다시 시도하세요.",
   "startup_advice_running": "열려 있는 창이나 트레이 아이콘을 사용하세요. 둘 다 보이지 않으면 이전 프로세스를 종료한 뒤 다시 시도하세요.",

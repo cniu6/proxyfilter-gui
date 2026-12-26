@@ -10,6 +10,8 @@ crate::i18n::catalog! {
     boot_desktop_only_detail;
     boot_disabled_badge;
     boot_disabled_detail;
+    boot_apply_hint;
+    boot_apply;
     privilege_windows;
     privilege_macos;
     privilege_linux;

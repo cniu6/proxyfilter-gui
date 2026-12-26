@@ -8,6 +8,8 @@
   "boot_desktop_only_detail": "当前仅开启了桌面登录自启，脚本会在登录后运行。启用开机服务后可在登录前运行。",
   "boot_disabled_badge": "自启动未开启",
   "boot_disabled_detail": "请先开启开机服务或桌面自启动，否则脚本不会在启动时自动运行。",
+  "boot_apply_hint": "开机服务运行的是管理员应用过的副本。脚本或程序有改动，尚未应用到开机服务。",
+  "boot_apply": "应用到开机服务",
   "privilege_windows": "Windows：注册系统 SCM 服务（登录前运行，安装时需要管理员权限）。",
   "privilege_macos": "macOS：安装 launchd LaunchDaemon（登录前运行，需要管理员权限）。",
   "privilege_linux": "Linux：安装 systemd 系统单元（登录前运行，需要 Polkit 提权授权）。",

@@ -9,6 +9,7 @@
   "graphics_error_body_text": "无法初始化 {api}。若在无 GPU 的 {os} VPS 或受限 RDP 会话中运行，请改用 --headless 或 --service 模式，或检查显卡驱动与远程桌面设置。",
   "service_no_duration": "--service 模式下不能同时指定 --run-for。",
   "unknown_option": "未知参数，请用 --help 查看支持的选项。",
+  "service_install_failed": "无法安装开机服务。请用管理员权限运行，并确认系统支持、配置未加密。",
   "startup_title": "无法启动 ProxyFilterGUI",
   "startup_advice": "请检查数据目录、配置与用量账本，确认没有其他实例占用后再重试。",
   "startup_advice_running": "请切换到已打开的窗口或托盘图标；都找不到时，结束旧进程后重试。",

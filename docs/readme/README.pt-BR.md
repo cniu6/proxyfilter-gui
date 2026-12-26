@@ -195,7 +195,7 @@ Referência completa: [guia para agentes](../../agent-readme.md).
 
 - As configurações ficam em `%LOCALAPPDATA%\ProxyFilterGUI` (Windows), `~/.local/share/proxyfiltergui` (Linux) ou `~/Library/Application Support/ProxyFilterGUI` (macOS). Mude com `--data-dir`.
 - A configuração guarda senhas dos nós; dá para ativar a criptografia em Configurações. Arquivos de migração exportados são texto puro.
-- Os binários não são assinados. Se a busca por atualização não alcançar o GitHub, ela passa para espelhos de terceiros embutidos e obtém deles também a versão e a soma de verificação. Para evitar, digite `direct` ou seu proxy no campo de proxy da atualização.
+- Os binários não são assinados. A versão e a soma de verificação são lidas apenas do GitHub, diretamente ou pelo seu proxy. Se o download direto falhar, são usados espelhos de terceiros embutidos, e o arquivo continua sendo conferido com a soma do GitHub. Para evitar espelhos, digite `direct` ou seu proxy no campo de proxy da atualização.
 
 ## Situação
 

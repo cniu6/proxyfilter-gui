@@ -7,9 +7,21 @@
 //! All write actions strictly require OS administrator / root permissions and never
 //! bypass access controls or tamper with Winlogon hijack keys. Standard users can
 //! still inspect service state and copy an administrator install command.
+//!
+//! The service runs with full rights, so it runs only a program and startup
+//! scripts that take those rights to change (see `protected`).
 use std::io;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
+
+mod protected;
+#[cfg(feature = "desktop")]
+pub(crate) use protected::pending as pending_changes;
+pub(crate) use protected::{admin_only, dir as protected_dir};
+
+/// The hidden command behind the copied administrator command line.
+#[cfg(any(unix, test))]
+const INSTALL_FLAG: &str = "--install-boot-service";
 
 #[cfg(windows)]
 pub(crate) const SERVICE_NAME: &str = "ProxyFilterService";
@@ -201,28 +213,28 @@ fn shell_single_quote(text: &str) -> String {
     out
 }
 
-#[cfg(any(target_os = "linux", test))]
-fn linux_manual_install_command(exe: &Path, data_dir: &Path) -> String {
-    let unit = systemd_unit_text(exe, data_dir);
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn manual_command(program: &Path, data_dir: &Path) -> String {
     format!(
-        "printf '%s' {} | sudo tee {} >/dev/null && sudo systemctl daemon-reload && sudo systemctl enable --now {}",
-        shell_single_quote(&unit),
-        SYSTEMD_UNIT_PATH,
-        SYSTEMD_UNIT_NAME,
+        "sudo {} {INSTALL_FLAG} {}",
+        shell_single_quote(&program.to_string_lossy()),
+        shell_single_quote(&data_dir.to_string_lossy()),
     )
 }
 
-#[cfg(any(target_os = "macos", test))]
-fn macos_manual_install_command(exe: &Path, data_dir: &Path) -> String {
-    let plist = launch_daemon_plist(exe, data_dir);
-    format!(
-        "printf '%s' {} | sudo tee {} >/dev/null && sudo chown root:wheel {} && sudo chmod 644 {} && sudo launchctl bootstrap system {}",
-        shell_single_quote(&plist),
-        LAUNCHD_PLIST_PATH,
-        LAUNCHD_PLIST_PATH,
-        LAUNCHD_PLIST_PATH,
-        LAUNCHD_PLIST_PATH,
-    )
+/// `--install-boot-service <data folder>`: install and start as root.
+#[cfg(unix)]
+pub(crate) fn run_install_command(args: &[std::ffi::OsString]) -> Option<anyhow::Result<()>> {
+    let [flag, data_dir] = args else { return None };
+    if flag.to_str()? != INSTALL_FLAG {
+        return None;
+    }
+    let installed = std::path::absolute(data_dir)
+        .map_err(ServiceError::Io)
+        .and_then(|dir| install_and_start(&dir));
+    Some(installed.map_err(|_| {
+        crate::problem::Problem::new(crate::i18n::cli::service_install_failed, "PF5304").into()
+    }))
 }
 
 #[cfg(unix)]
@@ -373,8 +385,8 @@ mod unix_common {
 #[cfg(windows)]
 mod imp {
     use super::{
-        is_encrypted_profile, service_command, ServiceError, ServiceState, SERVICE_DISPLAY,
-        SERVICE_NAME,
+        is_encrypted_profile, protected, service_command, ServiceError, ServiceState,
+        SERVICE_DISPLAY, SERVICE_NAME,
     };
     use crate::core::UnifiedCore;
     use std::io;
@@ -513,8 +525,8 @@ mod imp {
 
     /// Refuse a program or data path that is a symbolic link or junction, so
     /// the SYSTEM service cannot be pointed somewhere else by swapping a link.
-    /// Ordinary per-user folders are accepted: the service is installed from
-    /// the default per-user install by an administrator who chose to.
+    /// Ordinary per-user folders are accepted as the source: the program is
+    /// copied where only administrators can replace it.
     fn ensure_not_reparse_point(path: &Path) -> Result<(), ServiceError> {
         use std::os::windows::fs::MetadataExt;
         use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
@@ -536,8 +548,11 @@ mod imp {
             ensure_not_reparse_point(parent)?;
         }
         ensure_not_reparse_point(data_dir)?;
+        // Fails here without administrator rights, before anything is copied.
         let scm = open_manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
-        let command = wide(&service_command(&exe, data_dir));
+        let program = protected::program(&exe)?;
+        protected::apply(data_dir, &exe, &program)?;
+        let command = wide(&service_command(&program, data_dir));
         let name = wide(SERVICE_NAME);
         let display = wide(SERVICE_DISPLAY);
         // If already registered, update its executable path, data_dir, start type, and recovery policy.
@@ -684,6 +699,7 @@ mod imp {
         if unsafe { DeleteService(svc.0) } == 0 {
             return Err(last_error());
         }
+        protected::remove();
         Ok(())
     }
 
@@ -852,7 +868,7 @@ mod imp {
         write_atomic_0644,
     };
     use super::{
-        is_encrypted_profile, linux_manual_install_command, systemd_unit_text, ServiceError,
+        is_encrypted_profile, manual_command, protected, systemd_unit_text, ServiceError,
         ServiceState, SYSTEMD_UNIT_NAME, SYSTEMD_UNIT_PATH, SYSTEMD_WANTS_LINK,
     };
     use std::io;
@@ -913,7 +929,9 @@ mod imp {
         let exe = std::env::current_exe().map_err(ServiceError::Io)?;
         ensure_not_symlink(&exe)?;
         ensure_not_symlink(data_dir)?;
-        let unit = systemd_unit_text(&exe, data_dir);
+        let program = protected::program(&exe)?;
+        protected::apply(data_dir, &exe, &program)?;
+        let unit = systemd_unit_text(&program, data_dir);
         write_atomic_0644(Path::new(SYSTEMD_UNIT_PATH), &unit)?;
         let (reload_status, _) =
             systemctl(&["daemon-reload"], ACTION_TIMEOUT, false).map_err(ServiceError::Io)?;
@@ -980,12 +998,21 @@ mod imp {
         if has_systemd() {
             let _ = systemctl(&["daemon-reload"], ACTION_TIMEOUT, false);
         }
+        protected::remove();
         Ok(())
     }
 
     pub(crate) fn manual_install_command(data_dir: &Path) -> Option<String> {
         let exe = std::env::current_exe().ok()?;
-        Some(linux_manual_install_command(&exe, data_dir))
+        // Root cannot read inside this user's AppImage mount: run the image.
+        #[cfg(feature = "desktop")]
+        let exe = crate::core::update::install::appimage_file(
+            &exe,
+            std::env::var_os("APPIMAGE"),
+            std::env::var_os("APPDIR"),
+        )
+        .unwrap_or(exe);
+        Some(manual_command(&exe, data_dir))
     }
 
     pub(crate) fn run_dispatcher(
@@ -1003,7 +1030,7 @@ mod imp {
         write_atomic_0644,
     };
     use super::{
-        is_encrypted_profile, launch_daemon_plist, macos_manual_install_command, ServiceError,
+        is_encrypted_profile, launch_daemon_plist, manual_command, protected, ServiceError,
         ServiceState, LAUNCHD_LABEL, LAUNCHD_PLIST_PATH,
     };
     use std::io;
@@ -1064,7 +1091,9 @@ mod imp {
         let exe = std::env::current_exe().map_err(ServiceError::Io)?;
         ensure_not_symlink(&exe)?;
         ensure_not_symlink(data_dir)?;
-        let plist = launch_daemon_plist(&exe, data_dir);
+        let program = protected::program(&exe)?;
+        protected::apply(data_dir, &exe, &program)?;
+        let plist = launch_daemon_plist(&program, data_dir);
         write_atomic_0644(Path::new(LAUNCHD_PLIST_PATH), &plist)?;
         Ok(())
     }
@@ -1115,15 +1144,17 @@ mod imp {
         let target = service_target();
         let _ = launchctl(&["bootout", &target], ACTION_TIMEOUT, false);
         match std::fs::remove_file(LAUNCHD_PLIST_PATH) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(ServiceError::Io(err)),
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(ServiceError::Io(err)),
         }
+        protected::remove();
+        Ok(())
     }
 
     pub(crate) fn manual_install_command(data_dir: &Path) -> Option<String> {
         let exe = std::env::current_exe().ok()?;
-        Some(macos_manual_install_command(&exe, data_dir))
+        Some(manual_command(&exe, data_dir))
     }
 
     pub(crate) fn run_dispatcher(
@@ -1249,20 +1280,15 @@ mod tests {
     }
 
     #[test]
-    fn manual_commands_quote_single_quotes_safely() {
-        let exe = PathBuf::from("/opt/it's/proxyfilter");
-        let dir = PathBuf::from("/var/lib/pf");
-        let linux = linux_manual_install_command(&exe, &dir);
-        assert!(linux.contains("sudo tee /etc/systemd/system/proxyfilter.service"));
-        assert!(linux.contains("systemctl enable --now proxyfilter.service"));
-        assert!(linux.contains("it'\\''s"));
-
-        let macos = macos_manual_install_command(&exe, &dir);
-        assert!(macos.contains("sudo tee /Library/LaunchDaemons/com.proxyfiltergui.daemon.plist"));
-        assert!(macos.contains("sudo launchctl bootstrap system"));
-        // Plist XML-escapes apostrophes before POSIX single-quoting wraps the payload.
-        assert!(macos.contains("it&apos;s"));
-        assert!(!macos.contains("it's"));
+    fn manual_command_quotes_single_quotes_safely() {
+        let command = manual_command(
+            &PathBuf::from("/opt/it's/proxyfilter"),
+            &PathBuf::from("/var/lib/pf"),
+        );
+        assert_eq!(
+            command,
+            "sudo '/opt/it'\\''s/proxyfilter' --install-boot-service '/var/lib/pf'"
+        );
         assert_eq!(shell_single_quote("it's"), "'it'\\''s'");
     }
 }

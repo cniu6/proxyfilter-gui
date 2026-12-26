@@ -195,7 +195,7 @@ Tam başvuru: [aracı kılavuzu](../../agent-readme.md).
 
 - Ayarlar `%LOCALAPPDATA%\ProxyFilterGUI` (Windows), `~/.local/share/proxyfiltergui` (Linux) veya `~/Library/Application Support/ProxyFilterGUI` (macOS) altındadır. `--data-dir` ile değiştirilir.
 - Yapılandırma düğüm parolalarını içerir; Ayarlar'dan şifreleme açılabilir. Dışa aktarılan taşıma dosyaları düz metindir.
-- Paketler imzasızdır. Güncelleme denetimi GitHub'a doğrudan ulaşamazsa yerleşik üçüncü taraf yansılara geçer; sürüm bilgisini ve sağlama toplamını da yansıdan alır. İstemiyorsanız güncelleme sayfasındaki proxy kutusuna `direct` veya kendi proxy'nizi yazın.
+- Paketler imzasızdır. Sürüm bilgisi ve sağlama toplamı yalnızca GitHub'dan, doğrudan veya proxy'niz üzerinden okunur. Paket doğrudan indirilemezse yerleşik üçüncü taraf yansılar kullanılır ve dosya yine GitHub'ın sağlama toplamıyla denetlenir. Yansı istemiyorsanız güncelleme sayfasındaki proxy kutusuna `direct` veya kendi proxy'nizi yazın.
 
 ## Durum
 

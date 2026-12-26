@@ -435,11 +435,16 @@ fn start_sampler(
 /// another instance holds the directory, or it cannot be written.
 fn lock_directory(dir: &Path) -> Result<File> {
     fs::create_dir_all(dir).context(notices::DATA_ACCESS)?;
-    let file = File::options()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
+    let mut options = File::options();
+    options.create(true).truncate(false).read(true).write(true);
+    // The boot service takes this lock as root in a user's folder; a link there
+    // must not choose where the file gets created.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options
         .open(dir.join(".proxyfilter.lock"))
         .context(notices::DATA_ACCESS)?;
     match file.try_lock() {

@@ -26,6 +26,8 @@ crate::i18n::catalog! {
     headless_required;
     service_no_duration;
     unknown_option;
+    #[cfg_attr(windows, allow(dead_code))]
+    service_install_failed;
     #[cfg(feature = "desktop")]
     startup_title;
     #[cfg(feature = "desktop")]

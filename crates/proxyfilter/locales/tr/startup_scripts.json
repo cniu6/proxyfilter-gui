@@ -8,6 +8,8 @@
   "boot_desktop_only_detail": "Yalnızca masaüstü otomatik başlatma açık; betikler oturum açtıktan sonra çalışır. Öncesinde çalışması için başlangıç servisini açın.",
   "boot_disabled_badge": "Otomatik başlatma kapalı",
   "boot_disabled_detail": "Başlangıç servisi veya masaüstü otomatik başlatma açılana kadar betikler otomatik çalışmaz.",
+  "boot_apply_hint": "Önyükleme hizmeti, bir yöneticinin uyguladığı kopyaları çalıştırır. Betikler veya program değişti ve henüz uygulanmadı.",
+  "boot_apply": "Hizmete uygula",
   "privilege_windows": "Windows: bir sistem SCM servisi kurar (oturum açmadan önce çalışır; kurulum için yönetici yetkisi gerekir).",
   "privilege_macos": "macOS: bir launchd LaunchDaemon kurar (oturum açmadan önce root olarak çalışır; yönetici yetkisi gerekir).",
   "privilege_linux": "Linux: bir systemd sistem birimi kurar (oturum açmadan önce çalışır; Polkit yetkisi gerekir).",

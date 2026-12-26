@@ -549,6 +549,30 @@ fn unsafe_mirrors_are_rejected_without_weakening_forward_proxy_loopback() {
 }
 
 #[test]
+fn version_and_digest_are_never_read_from_a_mirror() {
+    for input in [
+        "",
+        "auto",
+        "direct",
+        "https://gh-proxy.com/",
+        "https://gh-proxy.com/, https://ghproxy.net/",
+    ] {
+        let spec = transport::parse_route(input).unwrap();
+        assert_eq!(
+            transport::metadata_candidates(&spec),
+            vec![transport::Candidate::Direct],
+            "{input}"
+        );
+    }
+    let spec = transport::parse_route("http://127.0.0.1:7890").unwrap();
+    let routes: Vec<_> = transport::metadata_candidates(&spec)
+        .iter()
+        .map(|c| c.route())
+        .collect();
+    assert_eq!(routes, vec![UpdateRoute::Proxy]);
+}
+
+#[test]
 fn candidates_respect_mode_gitclone_filter_and_session_winning_route() {
     let api_url = format!("{}/latest", transport::API_URL_FOR_TEST);
     let asset_url = "https://github.com/cniu6/proxyfilter-gui/releases/download/v1.10.0/app.exe";

@@ -8,6 +8,8 @@
   "boot_desktop_only_detail": "El inicio automático de escritorio está activo; los scripts se ejecutan tras iniciar sesión. Activa el servicio de arranque para ejecutarlos antes.",
   "boot_disabled_badge": "Inicio automático desactivado",
   "boot_disabled_detail": "Los scripts no se ejecutarán automáticamente hasta activar el servicio de arranque o el inicio de escritorio.",
+  "boot_apply_hint": "El servicio de arranque ejecuta copias aplicadas por un administrador. Los scripts o el programa han cambiado y aún no se han aplicado.",
+  "boot_apply": "Aplicar al servicio",
   "privilege_windows": "Windows: instala un servicio SCM del sistema (se ejecuta antes de iniciar sesión; requiere privilegios de administrador).",
   "privilege_macos": "macOS: instala un LaunchDaemon de launchd (se ejecuta como root antes de iniciar sesión; requiere administrador).",
   "privilege_linux": "Linux: instala una unidad de sistema systemd (se ejecuta antes de iniciar sesión; requiere autorización Polkit).",

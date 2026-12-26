@@ -13,6 +13,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +28,8 @@ pub(crate) const MIN_TIMEOUT_SECS: u16 = 1;
 pub(crate) const MAX_TIMEOUT_SECS: u16 = 600;
 pub(crate) const DEFAULT_TIMEOUT_SECS: u16 = 30;
 pub(crate) const MAX_OUTPUT_BYTES: usize = 16 * 1024;
+/// How long to keep reading after a script ends.
+const PIPE_GRACE: Duration = Duration::from_secs(1);
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -366,10 +369,43 @@ fn check_autostart_enabled() -> bool {
     }
 }
 
+/// The folder whose script list this launch may run. The boot service reads the
+/// copy an administrator applied. Any other launch with full rights runs a list
+/// only if changing it takes those rights too.
+fn script_dir(
+    data_dir: &Path,
+    protected: Option<PathBuf>,
+    from_service: bool,
+    elevated: bool,
+    admin_only: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    if from_service {
+        return protected;
+    }
+    if elevated && !admin_only(&config_path(data_dir)) {
+        return None;
+    }
+    Some(data_dir.to_path_buf())
+}
+
 /// Called during startup (either from the boot service or desktop launch).
 /// Returns immediately if disabled, autostart is off, or there are no enabled scripts.
 pub(crate) fn spawn_boot_scripts(data_dir: PathBuf, from_service: bool) {
-    let cfg = match load_config(&data_dir) {
+    let Some(source) = script_dir(
+        &data_dir,
+        crate::service::protected_dir(),
+        from_service,
+        proxyfilter_engine::is_process_elevated(),
+        crate::service::admin_only,
+    ) else {
+        if config_path(&data_dir).exists() {
+            tracing::warn!(
+                "startup scripts skipped: the list can be changed without administrator rights"
+            );
+        }
+        return;
+    };
+    let cfg = match load_config(&source) {
         Ok(cfg) => cfg,
         Err(err) => {
             tracing::warn!(%err, "failed to load startup scripts configuration");
@@ -538,14 +574,33 @@ fn build_command(shell: ScriptShell, script_path: &Path) -> Result<Command> {
     Ok(cmd)
 }
 
-fn spawn_capped_reader<R: Read + Send + 'static>(mut reader: R) -> thread::JoinHandle<String> {
+struct CappedOutput {
+    kept: Arc<Mutex<Vec<u8>>>,
+    done: mpsc::Receiver<()>,
+}
+
+impl CappedOutput {
+    /// What the script wrote. A program it left running holds the pipe open, so
+    /// wait only until `deadline`; the reader keeps draining for that program.
+    fn collect(self, deadline: Instant) -> String {
+        let _ = self
+            .done
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        String::from_utf8_lossy(&self.kept.lock()).into_owned()
+    }
+}
+
+fn spawn_capped_reader<R: Read + Send + 'static>(mut reader: R) -> CappedOutput {
+    let kept = Arc::new(Mutex::new(Vec::with_capacity(4096)));
+    let (finished, done) = mpsc::channel();
+    let sink = Arc::clone(&kept);
     thread::spawn(move || {
-        let mut kept = Vec::with_capacity(4096);
         let mut buf = [0u8; 4096];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
+                    let mut kept = sink.lock();
                     if kept.len() < MAX_OUTPUT_BYTES {
                         let remain = MAX_OUTPUT_BYTES - kept.len();
                         let take = n.min(remain);
@@ -557,8 +612,9 @@ fn spawn_capped_reader<R: Read + Send + 'static>(mut reader: R) -> thread::JoinH
                 Err(_) => break,
             }
         }
-        String::from_utf8_lossy(&kept).into_owned()
-    })
+        let _ = finished.send(());
+    });
+    CappedOutput { kept, done }
 }
 
 /// Run one startup script synchronously using a unique owner-only temp file
@@ -661,11 +717,12 @@ pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
         }
     }
 
+    let grace = Instant::now() + PIPE_GRACE;
     let stdout = stdout_handle
-        .and_then(|h| h.join().ok())
+        .map(|out| out.collect(grace))
         .unwrap_or_default();
     let stderr = stderr_handle
-        .and_then(|h| h.join().ok())
+        .map(|out| out.collect(grace))
         .unwrap_or_default();
 
     ScriptRunResult {
@@ -1032,6 +1089,37 @@ timeout_secs = 0
         let clamped = load_config(dir.path()).unwrap();
         assert_eq!(clamped.items[0].delay_secs, MAX_DELAY_SECS);
         assert_eq!(clamped.items[0].timeout_secs, MIN_TIMEOUT_SECS);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_left_running_does_not_hold_up_the_next_script() {
+        let script = StartupScript {
+            content: "sleep 20 &\necho started".into(),
+            shell: ScriptShell::Sh,
+            ..StartupScript::new_draft("background".into())
+        };
+        let start = Instant::now();
+        let res = run_script_blocking(&script);
+        assert!(start.elapsed() < Duration::from_secs(10), "{res:?}");
+        assert!(!res.timed_out);
+        assert_eq!(res.exit_code, Some(0));
+        assert!(res.stdout.contains("started"));
+    }
+
+    #[test]
+    fn a_launch_with_full_rights_runs_only_a_protected_list() {
+        let data = Path::new("/home/user/data");
+        let protected = Some(PathBuf::from("/opt/protected"));
+        let run = |from_service, elevated, admin: bool| {
+            script_dir(data, protected.clone(), from_service, elevated, |_| admin)
+        };
+        // The service never reads the user's own folder.
+        assert_eq!(run(true, true, false), protected);
+        assert_eq!(run(true, true, true), protected);
+        assert_eq!(run(false, true, false), None);
+        assert_eq!(run(false, true, true), Some(data.to_path_buf()));
+        assert_eq!(run(false, false, false), Some(data.to_path_buf()));
     }
 
     #[test]

@@ -8,6 +8,8 @@
   "boot_desktop_only_detail": "Le démarrage bureau est actif : les scripts s'exécutent après votre connexion. Activez le service de démarrage pour les lancer avant.",
   "boot_disabled_badge": "Démarrage désactivé",
   "boot_disabled_detail": "Les scripts ne s'exécuteront pas automatiquement tant que le service de démarrage ou le démarrage bureau n'est pas activé.",
+  "boot_apply_hint": "Le service de démarrage exécute des copies appliquées par un administrateur. Vos scripts ou le programme ont changé et ne sont pas encore appliqués.",
+  "boot_apply": "Appliquer au service",
   "privilege_windows": "Windows : installe un service SCM système (s'exécute avant la connexion ; droits administrateur requis).",
   "privilege_macos": "macOS : installe un LaunchDaemon launchd (s'exécute en root avant la connexion ; droits administrateur requis).",
   "privilege_linux": "Linux : installe une unité système systemd (s'exécute avant la connexion ; autorisation Polkit requise).",

@@ -161,6 +161,53 @@ fn boot_status_card(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> D
         )
         .child(hint(detail_text, cx))
         .child(hint(platform_privilege_note(), cx))
+        .when(
+            boot_on && crate::service::pending_changes(&app.core.data_dir),
+            |this| this.child(pending_row(app, cx)),
+        )
+}
+
+/// The service runs the copies made at install; offer to make them again.
+fn pending_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+    let theme = cx.theme();
+    // Windows asks for administrator rights itself; elsewhere a standard
+    // session copies the command.
+    let command = (!cfg!(windows) && !app.elevated)
+        .then(|| crate::service::manual_install_command(&app.core.data_dir))
+        .flatten();
+    let action = match command {
+        Some(command) => Button::new("startup-scripts-copy-apply")
+            .icon(AssetIcon::Copy)
+            .text_label(crate::i18n::settings::service_copy_command())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                this.message(crate::i18n::settings::service_command_copied());
+                cx.notify();
+            })),
+        None => Button::new("startup-scripts-apply")
+            .icon(AssetIcon::ShieldCheck)
+            .text_label(tr::boot_apply())
+            .disabled(app.service_pending)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.enable_boot_service(window, cx);
+            })),
+    };
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(200.))
+                .text_size(CAPTION)
+                .text_color(theme.warning)
+                .child(prose(tr::boot_apply_hint())),
+        )
+        .child(action)
 }
 
 fn master_switch_card(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {

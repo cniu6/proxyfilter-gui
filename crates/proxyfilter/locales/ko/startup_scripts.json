@@ -8,6 +8,8 @@
   "boot_desktop_only_detail": "데스크톱 자동 시작만 켜져 있어 로그인 후에 실행됩니다. 로그인 전에 실행하려면 부팅 서비스를 활성화하세요.",
   "boot_disabled_badge": "자동 시작 꺼짐",
   "boot_disabled_detail": "부팅 서비스 또는 데스크톱 자동 시작을 켜기 전에는 스크립트가 자동으로 실행되지 않습니다.",
+  "boot_apply_hint": "부팅 서비스는 관리자가 적용한 사본을 실행합니다. 변경된 스크립트 또는 프로그램이 아직 적용되지 않았습니다.",
+  "boot_apply": "부팅 서비스에 적용",
   "privilege_windows": "Windows: 시스템 SCM 서비스를 설치합니다(로그인 전 실행, 설치 시 관리자 권한 필요).",
   "privilege_macos": "macOS: launchd LaunchDaemon을 설치합니다(로그인 전 root로 실행, 관리자 권한 필요).",
   "privilege_linux": "Linux: systemd 시스템 유닛을 설치합니다(로그인 전 실행, Polkit 권한 필요).",

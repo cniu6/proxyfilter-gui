@@ -58,6 +58,10 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
     if let Some(result) = crate::core::strict_mode::run_command(&args) {
         return result;
     }
+    #[cfg(unix)]
+    if let Some(result) = service::run_install_command(&args) {
+        return result;
+    }
     if let Some(done) = crate::core::exit_guard::run_hidden_command(&args) {
         // Cleanup runs of this executable print nothing and open no window.
         if done {

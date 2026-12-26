@@ -9,6 +9,7 @@
   "graphics_error_body_text": "Impossible d’initialiser {api}. Sur un VPS {os} sans GPU ou dans une session RDP restreinte, lancez avec --headless ou --service, ou vérifiez les pilotes graphiques et les réglages du Bureau à distance.",
   "service_no_duration": "--run-for ne peut pas être combiné avec --service.",
   "unknown_option": "Option inconnue. Utilisez --help pour voir les options disponibles.",
+  "service_install_failed": "Impossible d’installer le service de démarrage. Lancez avec les droits administrateur, sur un système pris en charge, avec une configuration non chiffrée.",
   "startup_title": "Impossible de démarrer ProxyFilterGUI",
   "startup_advice": "Vérifiez le répertoire de données, le profil et le fichier d’utilisation. Fermez toute autre instance avant de réessayer.",
   "startup_advice_running": "Utilisez la fenêtre ouverte ou son icône dans la zone de notification. Si aucune n’apparaît, arrêtez l’ancien processus puis réessayez.",

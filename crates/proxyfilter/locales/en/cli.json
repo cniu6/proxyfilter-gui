@@ -9,6 +9,7 @@
   "graphics_error_body_text": "Could not initialize {api}. On a GPU-less {os} VPS or restricted RDP session, run with --headless or --service instead, or check display drivers and Remote Desktop settings.",
   "service_no_duration": "--run-for cannot be combined with --service.",
   "unknown_option": "Unknown option. Use --help to see supported options.",
+  "service_install_failed": "Could not install the boot service. Run with administrator rights, on a supported system, with an unencrypted configuration.",
   "startup_title": "ProxyFilterGUI could not start",
   "startup_advice": "Check the data directory, profile and usage file. Close any other instance before retrying.",
   "startup_advice_running": "Use the open window or its tray icon. If neither shows, end the old process and retry.",
