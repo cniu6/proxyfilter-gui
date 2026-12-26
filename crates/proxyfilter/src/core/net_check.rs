@@ -1,11 +1,12 @@
 //! One-shot checks behind the quick tools: a system DNS lookup and a bare TCP
 //! connect. Each runs only when the user asks, sends no payload and keeps no
 //! record. The caller owns the result, so nothing here outlives the task.
+pub(crate) use super::shared::{parse_host_port, Reached, Resolved, DEFAULT_CHECK_TARGET};
 use super::UnifiedCore;
 use crate::{i18n::runtime as tr, problem::Problem};
 use anyhow::Result;
 use proxyfilter_engine::LoopGuard;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::{lookup_host, TcpSocket};
@@ -16,46 +17,6 @@ use tokio::time::timeout;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// Addresses tried or listed for one name.
 const MAX_ADDRESSES: usize = 16;
-/// Default direct TCP reachability target (no payload, bare connect).
-pub(crate) const DEFAULT_CHECK_TARGET: &str = "baidu.com:80";
-
-/// Parse `host:port` or `[ipv6]:port`, rejecting port 0, control characters,
-/// any whitespace, empty hosts, and inputs longer than 256 bytes.
-pub(crate) fn parse_host_port(raw: &str) -> Option<(String, u16)> {
-    if raw.is_empty() || raw.len() > 256 {
-        return None;
-    }
-    if raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return None;
-    }
-    let parse_port = |s: &str| -> Option<u16> {
-        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| s.parse::<u16>().ok())?
-            .filter(|&p| p > 0)
-    };
-    if let Some(inner) = raw.strip_prefix('[') {
-        let (host, tail) = inner.split_once(']')?;
-        let ip = host.parse::<std::net::Ipv6Addr>().ok()?;
-        let port = parse_port(tail.strip_prefix(':')?)?;
-        return Some((ip.to_string(), port));
-    }
-    let (host, port_str) = raw.rsplit_once(':')?;
-    if host.is_empty() || host.contains(':') {
-        return None;
-    }
-    let valid_host = host.trim_end_matches('.').split('.').all(|label| {
-        !label.is_empty()
-            && label.len() <= 63
-            && label
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
-    });
-    if !valid_host {
-        return None;
-    }
-    let port = parse_port(port_str)?;
-    Some((host.to_owned(), port))
-}
 
 /// Blocking direct TCP reachability check reusing [`reach`] with a 5 s timeout
 /// and [`LoopGuard`]. Intended for background worker threads such as Wi-Fi
@@ -70,20 +31,6 @@ pub(crate) fn probe_tcp_blocking(target: &str, guard: &LoopGuard) -> Result<u32,
     rt.block_on(reach(&host, port, guard))
         .map(|r| r.ms)
         .map_err(|_| ())
-}
-
-/// Addresses the system resolver returned, in its order and without repeats.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Resolved {
-    pub ips: Vec<IpAddr>,
-    pub ms: u32,
-}
-
-/// The address that accepted the connection and how long that took.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Reached {
-    pub ip: IpAddr,
-    pub ms: u32,
 }
 
 impl UnifiedCore {

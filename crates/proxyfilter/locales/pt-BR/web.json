@@ -29,5 +29,6 @@
   "login_done": "Sessão iniciada.",
   "login_out": "Sair",
   "invalid_settings": "As configurações do console web não são válidas.",
-  "token_summary": "Com o console ativado, copie aqui o link de acesso ou o token."
+  "token_summary": "Com o console ativado, copie aqui o link de acesso ou o token.",
+  "unreachable": "O programa não respondeu. Verifique se ele ainda está em execução."
 }

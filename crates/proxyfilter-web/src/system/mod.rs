@@ -1,0 +1,120 @@
+//! What the desktop window asks of the operating system, answered for a page.
+//! Window handling belongs to the browser, so those calls do nothing; facts
+//! about the computer come from the server.
+
+use crate::remote;
+use serde_json::json;
+use std::io;
+use std::path::Path;
+
+#[path = "../../../proxyfilter/src/system/diagnostics.rs"]
+mod diagnostics;
+pub(crate) use diagnostics::{format_diagnostics, DiagnosticReport};
+pub(crate) mod portal;
+pub(crate) mod programs;
+pub(crate) mod reveal;
+pub(crate) mod window_pick;
+
+fn failed(error: anyhow::Error) -> io::Error {
+    io::Error::other(error.to_string())
+}
+
+fn on_server(method: &str, params: serde_json::Value) -> io::Result<()> {
+    remote::call(method, params).map_err(failed)
+}
+
+pub(crate) fn activate_window(_: &gpui_kit::Window, _: Option<&str>) {}
+pub(crate) fn activate_app() {}
+
+pub(crate) fn autostart_enabled() -> bool {
+    remote::get("autostart_enabled", json!(null))
+}
+
+pub(crate) fn set_autostart(enabled: bool, _: &Path) -> io::Result<()> {
+    on_server("set_autostart", json!(enabled))
+}
+
+pub(crate) fn is_elevated() -> bool {
+    crate::core::host().elevated
+}
+
+pub(crate) fn supports_memory_trim() -> bool {
+    crate::core::host().memory_trim
+}
+
+pub(crate) fn trim_working_set() {}
+
+pub(crate) fn hwnd_of(_: &gpui_kit::Window) -> Option<isize> {
+    None
+}
+pub(crate) fn hide_hwnd(_: isize) {}
+pub(crate) fn show_hwnd(_: isize) {}
+pub(crate) fn set_window_above(_: isize, _: bool) {}
+pub(crate) fn is_wayland_window(_: &gpui_kit::Window) -> bool {
+    false
+}
+pub(crate) fn drop_x11_wm_frame(_: &gpui_kit::Window) -> bool {
+    true
+}
+pub(crate) fn restore_placement(_: &gpui_kit::Window, _: gpui_kit::WindowBounds) {}
+pub(crate) fn set_window_skip_taskbar(_: isize, _: bool) {}
+pub(crate) fn is_window_hidden_or_minimized(_: &gpui_kit::Window) -> bool {
+    web_sys::window()
+        .and_then(|window| window.document())
+        .is_some_and(|document| document.hidden())
+}
+
+/// Folders open on the computer that runs the program.
+pub(crate) fn open_folder(path: &Path) -> io::Result<()> {
+    on_server("open_folder", json!(path))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, Default)]
+pub(crate) enum LocationAccessOutcome {
+    Granted,
+    Prompted,
+    SystemLocationOff,
+    AppLocationOff,
+    DesktopAppLocationOff,
+    DeniedOpenSettings,
+    #[default]
+    Unsupported,
+}
+
+pub(crate) fn location_blocker() -> Option<LocationAccessOutcome> {
+    remote::get("location_blocker", json!(null))
+}
+
+pub(crate) fn request_location_access() -> LocationAccessOutcome {
+    remote::get("request_location_access", json!(null))
+}
+
+pub(crate) fn open_location_privacy() -> io::Result<()> {
+    on_server("open_location_privacy", json!(null))
+}
+
+/// Open an `https://` page in a new tab.
+pub(crate) fn open_url(url: &str) -> io::Result<()> {
+    if !url.starts_with("https://") {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    new_tab(url)
+}
+
+pub(crate) fn open_local_url(url: &str) -> io::Result<()> {
+    if !url.starts_with("http://127.0.0.1:") {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    new_tab(url)
+}
+
+fn new_tab(url: &str) -> io::Result<()> {
+    web_sys::window()
+        .and_then(|window| {
+            window
+                .open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer")
+                .ok()
+        })
+        .map(|_| ())
+        .ok_or_else(|| io::ErrorKind::Other.into())
+}

@@ -29,5 +29,6 @@
   "login_done": "已登录。",
   "login_out": "退出登录",
   "invalid_settings": "网页控制台的设置无效。",
-  "token_summary": "开启后在这里复制登录链接或口令。"
+  "token_summary": "开启后在这里复制登录链接或口令。",
+  "unreachable": "程序没有响应，请确认它仍在运行。"
 }

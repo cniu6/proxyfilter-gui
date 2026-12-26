@@ -29,5 +29,6 @@
   "login_done": "Sesión iniciada.",
   "login_out": "Cerrar sesión",
   "invalid_settings": "Los ajustes de la consola web no son válidos.",
-  "token_summary": "Con la consola activada, copia aquí el enlace de acceso o el token."
+  "token_summary": "Con la consola activada, copia aquí el enlace de acceso o el token.",
+  "unreachable": "El programa no responde. Comprueba que siga en marcha."
 }

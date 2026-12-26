@@ -1,4 +1,8 @@
+#[cfg(not(target_arch = "wasm32"))]
 use crate::redirect::{specs, RedirectEngine};
+#[cfg(target_arch = "wasm32")]
+use crate::EngineCapabilities;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{direct_nic, mixed, tun, wfp, windivert_engine, EngineCapabilities, TrafficEngine};
 use proxyfilter_core::{EngineMode, ImplementationStage};
 use std::collections::HashMap;
@@ -7,6 +11,7 @@ use std::sync::Arc;
 #[cfg(test)]
 mod tests;
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A constructor must return the same engine mode as its registration key.
 pub type EngineFactory = Box<dyn Fn() -> Arc<dyn TrafficEngine> + Send + Sync>;
 
@@ -19,6 +24,7 @@ pub struct EngineDescriptor {
     pub capabilities: EngineCapabilities,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Pluggable engine registry enabling non-breaking engine additions/replacements
 /// without sprawling `match EngineMode` blocks across UI or core callers.
 pub struct EngineRegistry {
@@ -26,12 +32,14 @@ pub struct EngineRegistry {
     factories: HashMap<EngineMode, EngineFactory>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for EngineRegistry {
     fn default() -> Self {
         Self::with_defaults()
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl EngineRegistry {
     /// An empty registry has no implicit default engine.
     pub fn empty() -> Self {

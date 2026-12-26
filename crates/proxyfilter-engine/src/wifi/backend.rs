@@ -4,14 +4,24 @@
 //! so nothing sensitive or platform-specific escapes to the view layer.
 
 use super::model::{ActionOutcome, AdapterSnapshot, UnavailableReason, WifiSnapshot};
+use serde::Serialize;
 
 /// Capabilities declared by the compiled backend, for honest UI labelling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub struct BackendCapabilities {
     pub list: bool,
     pub connect_saved: bool,
     pub disconnect: bool,
+    /// A fixed name; the web console's page keeps what the server sends.
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "leaked"))]
     pub backend: &'static str,
+}
+
+#[cfg(target_arch = "wasm32")]
+fn leaked<'de, D: serde::Deserializer<'de>>(source: D) -> Result<&'static str, D::Error> {
+    use serde::Deserialize as _;
+    String::deserialize(source).map(|text| &*text.leak())
 }
 
 /// A real platform WLAN implementation. No method takes a password or creates

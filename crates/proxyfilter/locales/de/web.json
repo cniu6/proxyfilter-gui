@@ -29,5 +29,6 @@
   "login_done": "Angemeldet.",
   "login_out": "Abmelden",
   "invalid_settings": "Die Einstellungen der Webkonsole sind ungültig.",
-  "token_summary": "Nach dem Einschalten hier den Anmeldelink oder das Token kopieren."
+  "token_summary": "Nach dem Einschalten hier den Anmeldelink oder das Token kopieren.",
+  "unreachable": "Das Programm antwortet nicht. Läuft es noch?"
 }

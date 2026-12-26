@@ -17,6 +17,9 @@ mod node_draft;
 mod palette;
 pub(crate) mod prefs;
 mod profiles_cache;
+// Forwards to a background instance over the local control channel; the web
+// console's page has no such channel.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod remote;
 pub(crate) mod render_env;
 mod rule_draft;

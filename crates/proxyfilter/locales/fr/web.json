@@ -29,5 +29,6 @@
   "login_done": "Connecté.",
   "login_out": "Se déconnecter",
   "invalid_settings": "Les réglages de la console web ne sont pas valides.",
-  "token_summary": "Une fois activée, copiez ici le lien de connexion ou le jeton."
+  "token_summary": "Une fois activée, copiez ici le lien de connexion ou le jeton.",
+  "unreachable": "Le programme ne répond pas. Vérifiez qu’il est toujours lancé."
 }

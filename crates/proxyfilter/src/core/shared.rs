@@ -1,0 +1,627 @@
+//! Types the window shows that the web console also sends to its page. The
+//! server writes them and the page, built from these same definitions, reads
+//! them back, so the two cannot drift apart.
+// The command line build sends these and shows none of them.
+#![cfg_attr(not(feature = "desktop"), allow(dead_code))]
+
+use crate::problem::Problem;
+use anyhow::{ensure, Result};
+use proxyfilter_core::{AppConfig, EngineMode};
+use proxyfilter_engine::wifi::{
+    ActionOutcome, BackendCapabilities, UnavailableReason, DEFAULT_POLL_SECS,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// A word from a fixed set in the server, kept for as long as the page lives.
+#[cfg(target_arch = "wasm32")]
+fn leaked<'de, D: serde::Deserializer<'de>>(source: D) -> Result<&'static str, D::Error> {
+    use serde::Deserialize as _;
+    String::deserialize(source).map(|text| &*text.leak())
+}
+
+// --- commands ---
+
+/// A whole profile or an explicit lifecycle action.
+pub enum AppCommand {
+    Apply(Box<AppConfig>),
+    Switch(EngineMode),
+    Start,
+    Stop,
+}
+
+/// Nonblocking UI status, including accepted work still waiting for a blocking thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub enum CommandState {
+    Idle,
+    Applying,
+    Switching,
+    Starting,
+    Stopping,
+    Closing,
+}
+
+impl AppCommand {
+    pub(crate) fn state(&self) -> CommandState {
+        match self {
+            Self::Apply(_) => CommandState::Applying,
+            Self::Switch(_) => CommandState::Switching,
+            Self::Start => CommandState::Starting,
+            Self::Stop => CommandState::Stopping,
+        }
+    }
+}
+
+// --- strict mode ---
+
+/// What the settings page shows.
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+#[derive(serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct StrictStatus {
+    pub supported: bool,
+    pub on: bool,
+    /// Traffic is currently let through because we are routing it.
+    pub routing: bool,
+}
+
+// --- one-shot checks ---
+
+/// What the engine page shows next to the Test button.
+#[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) enum ExitCheck {
+    Running,
+    Found { ip: IpAddr, ms: u32 },
+    Failed(Problem),
+}
+
+/// Default direct TCP reachability target (no payload, bare connect).
+pub(crate) const DEFAULT_CHECK_TARGET: &str = "baidu.com:80";
+
+/// Parse `host:port` or `[ipv6]:port`, rejecting port 0, control characters,
+/// any whitespace, empty hosts, and inputs longer than 256 bytes.
+pub(crate) fn parse_host_port(raw: &str) -> Option<(String, u16)> {
+    if raw.is_empty() || raw.len() > 256 {
+        return None;
+    }
+    if raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let parse_port = |s: &str| -> Option<u16> {
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<u16>().ok())?
+            .filter(|&p| p > 0)
+    };
+    if let Some(inner) = raw.strip_prefix('[') {
+        let (host, tail) = inner.split_once(']')?;
+        let ip = host.parse::<std::net::Ipv6Addr>().ok()?;
+        let port = parse_port(tail.strip_prefix(':')?)?;
+        return Some((ip.to_string(), port));
+    }
+    let (host, port_str) = raw.rsplit_once(':')?;
+    if host.is_empty() || host.contains(':') {
+        return None;
+    }
+    let valid_host = host.trim_end_matches('.').split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && label
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+    });
+    if !valid_host {
+        return None;
+    }
+    let port = parse_port(port_str)?;
+    Some((host.to_owned(), port))
+}
+
+/// Addresses the system resolver returned, in its order and without repeats.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct Resolved {
+    pub ips: Vec<IpAddr>,
+    pub ms: u32,
+}
+
+/// The address that accepted the connection and how long that took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct Reached {
+    pub ip: IpAddr,
+    pub ms: u32,
+}
+
+/// Only one meter is attached to a flow, alongside the shared accounting guard.
+#[derive(Default, Clone, Copy)]
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+#[derive(serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct PortStats {
+    pub running: bool,
+    pub active: u64,
+    pub up_bytes: u64,
+    pub down_bytes: u64,
+    pub up_bps: u64,
+    pub down_bps: u64,
+}
+
+// --- Wi-Fi ---
+
+/// Latest direct TCP connectivity probe state shown to the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub enum ConnectivityState {
+    Idle,
+    Checking,
+    Reachable(u32),
+    Unreachable(u8),
+}
+
+/// Runtime status reported to the view. Errors are stable reason codes, never
+/// raw OS strings, command output, profile names or paths.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub struct WifiStatus {
+    pub enabled: bool,
+    pub poll_secs: u16,
+    pub check_connectivity: bool,
+    pub check_target: String,
+    pub connectivity: ConnectivityState,
+    pub pending: bool,
+    /// Per-adapter in-flight action target: `Some(net_id)` when connecting to a
+    /// saved profile, `None` when disconnecting that adapter.
+    pub pending_targets: HashMap<String, Option<String>>,
+    pub last_outcome: Option<ActionOutcome>,
+    pub last_error: Option<UnavailableReason>,
+    pub capabilities: BackendCapabilities,
+}
+
+/// Persisted settings. `enabled` defaults to false; absent/corrupt files yield
+/// defaults in memory without ever overwriting the original on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WifiConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_poll")]
+    pub poll_secs: u16,
+    #[serde(default = "default_check_connectivity")]
+    pub check_connectivity: bool,
+    #[serde(default = "default_check_target")]
+    pub check_target: String,
+    /// Per adapter key (opaque adapter id) -> ordered saved-network ids. Index
+    /// order is priority: earlier entries are preferred.
+    #[serde(default)]
+    pub adapters: Vec<AdapterPreference>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdapterPreference {
+    pub id: String,
+    pub networks: Vec<String>,
+}
+
+pub(crate) fn default_poll() -> u16 {
+    DEFAULT_POLL_SECS
+}
+
+pub(crate) fn default_check_connectivity() -> bool {
+    true
+}
+
+pub(crate) fn default_check_target() -> String {
+    DEFAULT_CHECK_TARGET.to_owned()
+}
+
+impl Default for WifiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            poll_secs: DEFAULT_POLL_SECS,
+            check_connectivity: default_check_connectivity(),
+            check_target: default_check_target(),
+            adapters: Vec::new(),
+        }
+    }
+}
+
+/// Stable save failures; the UI maps these to localized text, never to raw IO.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub enum SaveError {
+    UnsafePath,
+    Encode,
+    Io,
+}
+
+// --- IP lookup ---
+
+/// A two-letter ISO 3166-1 alpha-2 code, used only to derive a display flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct CountryCode([u8; 2]);
+
+impl CountryCode {
+    /// Accept the upper-case code and the common lower-case form; reject names,
+    /// longer strings and non-ASCII text from third-party responses.
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let mut bytes = [0u8; 2];
+        let trimmed = raw.trim();
+        if trimmed.len() != 2 || !trimmed.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return None;
+        }
+        bytes.copy_from_slice(trimmed.as_bytes());
+        bytes.make_ascii_uppercase();
+        Some(Self(bytes))
+    }
+
+    /// Unicode regional-indicator pair for an ISO alpha-2 code.
+    pub(crate) fn flag(self) -> String {
+        self.0
+            .iter()
+            .map(|b| char::from_u32(0x1F1E6 + u32::from(*b - b'A')).unwrap_or('\u{FFFD}'))
+            .collect()
+    }
+}
+
+/// Attribution fields rendered by the view in the current language.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct Attribution {
+    pub(crate) country_code: Option<CountryCode>,
+    pub(crate) country: Option<String>,
+    pub(crate) region: Option<String>,
+    pub(crate) city: Option<String>,
+    pub(crate) isp: Option<String>,
+    pub(crate) asn: Option<String>,
+    /// One of the fixed [`GEO_PROVIDERS`] names, not network input.
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "leaked"))]
+    pub(crate) provider: &'static str,
+}
+
+/// A manual lookup that completed against a third-party service.
+#[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct Lookup {
+    pub(crate) ip: IpAddr,
+    pub(crate) attribution: Attribution,
+}
+
+/// Long-lived state of the manual lookup. Structured so a language switch
+/// re-renders without repeating the request.
+#[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) enum LookupState {
+    Idle,
+    Running,
+    Found(Lookup),
+    /// Locally recognized private, loopback or reserved address: no request was made.
+    Local(IpAddr),
+    Failed(Problem),
+}
+
+/// The two independent public-address checks.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct OwnIps {
+    pub(crate) v4: Option<IpAddr>,
+    pub(crate) v6: Option<IpAddr>,
+    pub(crate) running: bool,
+    pub(crate) failed_v4: Option<Problem>,
+    pub(crate) failed_v6: Option<Problem>,
+}
+
+/// Echo results observed through the selected upstream, separate from its server IPs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct NodeIps {
+    pub(crate) v4: Option<Ipv4Addr>,
+    pub(crate) v6: Option<Ipv6Addr>,
+    pub(crate) running: bool,
+    pub(crate) failed: bool,
+}
+
+// --- startup scripts ---
+
+pub(crate) const MAX_SCRIPTS: usize = 32;
+
+pub(crate) const MAX_SCRIPT_CONTENT_BYTES: usize = 64 * 1024;
+
+pub(crate) const MAX_SCRIPT_NAME_CHARS: usize = 128;
+
+pub(crate) const MAX_SCRIPT_ID_CHARS: usize = 64;
+
+pub(crate) const MAX_DELAY_SECS: u16 = 300;
+
+pub(crate) const MIN_TIMEOUT_SECS: u16 = 1;
+
+pub(crate) const MAX_TIMEOUT_SECS: u16 = 600;
+
+pub(crate) const DEFAULT_TIMEOUT_SECS: u16 = 30;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ScriptShell {
+    #[default]
+    Auto,
+    #[serde(rename = "powershell")]
+    PowerShell,
+    Cmd,
+    Sh,
+    Bash,
+}
+
+impl ScriptShell {
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Auto,
+        Self::PowerShell,
+        Self::Cmd,
+        Self::Sh,
+        Self::Bash,
+    ];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::PowerShell => "powershell",
+            Self::Cmd => "cmd",
+            Self::Sh => "sh",
+            Self::Bash => "bash",
+        }
+    }
+
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "powershell" | "ps1" | "pwsh" => Some(Self::PowerShell),
+            "cmd" | "bat" | "batch" => Some(Self::Cmd),
+            "sh" => Some(Self::Sh),
+            "bash" => Some(Self::Bash),
+            _ => None,
+        }
+    }
+
+    /// Resolve `Auto` to the platform default interpreter.
+    pub(crate) fn effective(self) -> Self {
+        match self {
+            Self::Auto => {
+                if cfg!(windows) {
+                    Self::PowerShell
+                } else {
+                    Self::Sh
+                }
+            }
+            other => other,
+        }
+    }
+
+    pub(crate) fn extension(self) -> &'static str {
+        match self.effective() {
+            Self::PowerShell => ".ps1",
+            Self::Cmd => ".cmd",
+            Self::Sh | Self::Bash | Self::Auto => ".sh",
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_timeout() -> u16 {
+    DEFAULT_TIMEOUT_SECS
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StartupScript {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub shell: ScriptShell,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub working_dir: Option<String>,
+    #[serde(default)]
+    pub delay_secs: u16,
+    #[serde(default = "default_timeout")]
+    pub timeout_secs: u16,
+}
+
+impl StartupScript {
+    pub(crate) fn new_draft(id: String) -> Self {
+        Self {
+            id,
+            name: String::new(),
+            enabled: true,
+            shell: ScriptShell::Auto,
+            content: String::new(),
+            working_dir: None,
+            delay_secs: 0,
+            timeout_secs: DEFAULT_TIMEOUT_SECS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StartupScriptsConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub items: Vec<StartupScript>,
+}
+
+impl Default for StartupScriptsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            items: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ScriptRunResult {
+    pub script_id: String,
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub duration_ms: u64,
+    pub stdout: String,
+    pub stderr: String,
+    pub error: Option<String>,
+    pub ran_at_epoch_ms: u64,
+}
+
+pub(crate) fn clamp_script(script: &mut StartupScript) {
+    script.delay_secs = script.delay_secs.min(MAX_DELAY_SECS);
+    script.timeout_secs = script
+        .timeout_secs
+        .clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS);
+    if let Some(dir) = script.working_dir.as_mut() {
+        let trimmed = dir.trim().to_owned();
+        if trimmed.is_empty() {
+            script.working_dir = None;
+        } else {
+            *dir = trimmed;
+        }
+    }
+}
+
+pub(crate) fn validate_script(script: &StartupScript) -> Result<()> {
+    let id = script.id.trim();
+    ensure!(!id.is_empty(), "script id cannot be empty");
+    ensure!(
+        id.chars().count() <= MAX_SCRIPT_ID_CHARS,
+        "script id exceeds maximum length ({MAX_SCRIPT_ID_CHARS})"
+    );
+    ensure!(
+        id.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')),
+        "script id may only contain ASCII letters, digits, '-', '_', or '.'"
+    );
+    let name = script.name.trim();
+    ensure!(!name.is_empty(), "script name cannot be empty");
+    ensure!(
+        name.chars().count() <= MAX_SCRIPT_NAME_CHARS,
+        "script name exceeds maximum length ({MAX_SCRIPT_NAME_CHARS})"
+    );
+    ensure!(
+        script.content.len() <= MAX_SCRIPT_CONTENT_BYTES,
+        "script content exceeds maximum size ({MAX_SCRIPT_CONTENT_BYTES} bytes)"
+    );
+    ensure!(
+        script.delay_secs <= MAX_DELAY_SECS,
+        "script delay_secs must be in 0..={MAX_DELAY_SECS}"
+    );
+    ensure!(
+        (MIN_TIMEOUT_SECS..=MAX_TIMEOUT_SECS).contains(&script.timeout_secs),
+        "script timeout_secs must be in {MIN_TIMEOUT_SECS}..={MAX_TIMEOUT_SECS}"
+    );
+    if let Some(dir) = script.working_dir.as_deref() {
+        let trimmed = dir.trim();
+        ensure!(
+            !trimmed.contains('\0') && trimmed.len() <= 4096,
+            "invalid working directory"
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_config(cfg: &StartupScriptsConfig) -> Result<()> {
+    ensure!(
+        cfg.items.len() <= MAX_SCRIPTS,
+        "too many startup scripts (max {MAX_SCRIPTS})"
+    );
+    let mut seen = std::collections::HashSet::with_capacity(cfg.items.len());
+    for script in &cfg.items {
+        validate_script(script)?;
+        ensure!(
+            seen.insert(script.id.as_str()),
+            "duplicate startup script id: {}",
+            script.id
+        );
+    }
+    Ok(())
+}
+
+// --- updates ---
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) enum Kind {
+    Installer,
+    Portable,
+}
+
+/// The only information the UI or the journal sees when a worker fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) enum Fault {
+    Proxy,
+    Network,
+    RateLimit,
+    Metadata,
+    InvalidAsset,
+    Storage,
+    Elevated,
+    Install,
+}
+
+impl Fault {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Proxy => "PF5401",
+            Self::Network => "PF5402",
+            Self::RateLimit => "PF5403",
+            Self::Metadata => "PF5404",
+            Self::InvalidAsset => "PF5405",
+            Self::Storage => "PF5406",
+            Self::Elevated => "PF5407",
+            Self::Install => "PF5408",
+        }
+    }
+}
+
+/// The route that actually served an update check or download.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) enum UpdateRoute {
+    Direct,
+    Proxy,
+    Mirror(String),
+}
+
+#[derive(serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) enum Check {
+    Unpublished,
+    Current(String),
+    Available(Release),
+}
+
+#[derive(serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct Release {
+    pub(crate) version: String,
+    pub(crate) notes: String,
+    pub(crate) asset: Option<Asset>,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct Asset {
+    pub(crate) kind: Kind,
+    pub(crate) size: u64,
+    pub(crate) name: String,
+    pub(crate) url: String,
+    pub(crate) digest: String,
+}

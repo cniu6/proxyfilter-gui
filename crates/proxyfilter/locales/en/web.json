@@ -29,5 +29,6 @@
   "login_done": "Signed in.",
   "login_out": "Sign out",
   "invalid_settings": "The web console settings are not valid.",
-  "token_summary": "Once on, copy the sign-in link or the token from here."
+  "token_summary": "Once on, copy the sign-in link or the token from here.",
+  "unreachable": "The program did not answer. Check that it is still running."
 }

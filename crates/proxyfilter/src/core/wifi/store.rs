@@ -3,65 +3,16 @@
 //! never enter the routing config or an imported profile. A failed write is a
 //! real error -- callers never report "saved" unless this returned Ok.
 
-use crate::core::net_check::{parse_host_port, DEFAULT_CHECK_TARGET};
-use proxyfilter_engine::wifi::{Candidate, DEFAULT_POLL_SECS, MAX_POLL_SECS, MIN_POLL_SECS};
-use serde::{Deserialize, Serialize};
+use crate::core::net_check::parse_host_port;
+use crate::core::shared::default_check_target;
+pub use crate::core::shared::{AdapterPreference, SaveError, WifiConfig};
+use proxyfilter_engine::wifi::{Candidate, MAX_POLL_SECS, MIN_POLL_SECS};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const FILE_NAME: &str = "wifi.toml";
 const MAX_BYTES: u64 = 256 * 1024;
-
-/// Persisted settings. `enabled` defaults to false; absent/corrupt files yield
-/// defaults in memory without ever overwriting the original on disk.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WifiConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default = "default_poll")]
-    pub poll_secs: u16,
-    #[serde(default = "default_check_connectivity")]
-    pub check_connectivity: bool,
-    #[serde(default = "default_check_target")]
-    pub check_target: String,
-    /// Per adapter key (opaque adapter id) -> ordered saved-network ids. Index
-    /// order is priority: earlier entries are preferred.
-    #[serde(default)]
-    pub adapters: Vec<AdapterPreference>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AdapterPreference {
-    pub id: String,
-    pub networks: Vec<String>,
-}
-
-fn default_poll() -> u16 {
-    DEFAULT_POLL_SECS
-}
-
-fn default_check_connectivity() -> bool {
-    true
-}
-
-fn default_check_target() -> String {
-    DEFAULT_CHECK_TARGET.to_owned()
-}
-
-impl Default for WifiConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            poll_secs: DEFAULT_POLL_SECS,
-            check_connectivity: default_check_connectivity(),
-            check_target: default_check_target(),
-            adapters: Vec::new(),
-        }
-    }
-}
 
 impl WifiConfig {
     /// Clamp schema-range values read from disk or set by the UI. Invalid ids
@@ -220,17 +171,11 @@ impl WifiStore {
     }
 }
 
-/// Stable save failures; the UI maps these to localized text, never to raw IO.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SaveError {
-    UnsafePath,
-    Encode,
-    Io,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::net_check::DEFAULT_CHECK_TARGET;
+    use proxyfilter_engine::wifi::DEFAULT_POLL_SECS;
 
     #[test]
     fn defaults_are_disabled_with_30s_poll() {

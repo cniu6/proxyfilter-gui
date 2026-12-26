@@ -29,5 +29,6 @@
   "login_done": "已登入。",
   "login_out": "登出",
   "invalid_settings": "網頁主控台的設定無效。",
-  "token_summary": "開啟後在這裡複製登入連結或權杖。"
+  "token_summary": "開啟後在這裡複製登入連結或權杖。",
+  "unreachable": "程式沒有回應，請確認它仍在執行。"
 }

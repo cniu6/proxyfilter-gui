@@ -10,6 +10,7 @@
 //! request; this module records it as pending and requires a subsequent
 //! snapshot showing the target SSID before treating it as connected.
 
+pub use super::shared::{ConnectivityState, WifiStatus};
 mod planner;
 mod store;
 
@@ -22,8 +23,7 @@ use crate::core::net_check::{parse_host_port, probe_tcp_blocking};
 use parking_lot::Mutex;
 pub use proxyfilter_engine::wifi::ActionOutcome;
 use proxyfilter_engine::wifi::{
-    disconnect, reconnect, snapshot, AdapterState, BackendCapabilities, UnavailableReason,
-    WifiBackend, WifiSnapshot,
+    disconnect, reconnect, snapshot, AdapterState, UnavailableReason, WifiBackend, WifiSnapshot,
 };
 use proxyfilter_engine::LoopGuard;
 use std::collections::HashMap;
@@ -46,33 +46,6 @@ impl ConnectivityProbe for NetCheckProbe {
     fn probe(&self, target: &str) -> Result<u32, ()> {
         probe_tcp_blocking(target, &self.guard)
     }
-}
-
-/// Latest direct TCP connectivity probe state shown to the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConnectivityState {
-    Idle,
-    Checking,
-    Reachable(u32),
-    Unreachable(u8),
-}
-
-/// Runtime status reported to the view. Errors are stable reason codes, never
-/// raw OS strings, command output, profile names or paths.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WifiStatus {
-    pub enabled: bool,
-    pub poll_secs: u16,
-    pub check_connectivity: bool,
-    pub check_target: String,
-    pub connectivity: ConnectivityState,
-    pub pending: bool,
-    /// Per-adapter in-flight action target: `Some(net_id)` when connecting to a
-    /// saved profile, `None` when disconnecting that adapter.
-    pub pending_targets: HashMap<String, Option<String>>,
-    pub last_outcome: Option<ActionOutcome>,
-    pub last_error: Option<UnavailableReason>,
-    pub capabilities: BackendCapabilities,
 }
 
 #[derive(Default)]

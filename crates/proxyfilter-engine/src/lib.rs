@@ -1,35 +1,55 @@
+#[cfg(not(target_arch = "wasm32"))]
 pub mod chain;
 pub mod connections;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod direct_nic;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod dns;
 #[cfg(windows)]
 mod embedded_drivers;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod failure;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod independent_nic;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ipc;
 #[cfg(target_os = "linux")]
 pub(crate) mod kill_guard;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod latency;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod leftovers;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod limits;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod loop_guard;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mixed;
 pub mod nic;
 pub mod os_compat;
 pub mod platform;
 pub mod process;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod redirect;
 pub mod registry;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod sniff;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod strict;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod system_proxy;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod transparent;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod tun;
 #[cfg(unix)]
 mod unix_command;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod upstream;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod wfp;
 pub mod wifi;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod windivert_engine;
 
 use anyhow::Result;
@@ -44,10 +64,12 @@ use std::sync::Arc;
 pub use connections::{
     list_system_connections, ConnectionTable, SocketState, SystemConnection, MAX_CONNECTIONS,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use loop_guard::{LoopGuard, OutboundFiveTuple};
+#[cfg(not(target_arch = "wasm32"))]
+pub use nic::{bind_tcp_interface, bind_udp_interface};
 pub use nic::{
-    bind_tcp_interface, bind_udp_interface, is_foreign_adapter_id, list_system_interfaces,
-    resolve_interface, try_list_system_interfaces,
+    is_foreign_adapter_id, list_system_interfaces, resolve_interface, try_list_system_interfaces,
 };
 pub use os_compat::{
     assess_engine, can_run_as_root, driver_arch_dir, install_script, locate_runtime_binary,
@@ -61,11 +83,15 @@ pub use process::{
     lookup_udp_owner, AppPortEntry, AppProcessSnapshot, FamilyMember, FamilyRole, ProcessNode,
     RunningProcessInfo,
 };
-pub use registry::{EngineDescriptor, EngineRegistry};
+pub use registry::EngineDescriptor;
+#[cfg(not(target_arch = "wasm32"))]
+pub use registry::EngineRegistry;
+#[cfg(not(target_arch = "wasm32"))]
 pub use system_proxy::{
     SystemProxyManager, SystemProxyRecovery, SystemProxySnapshot, SystemProxyStatus,
     SystemProxyTarget,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use upstream::basic_token;
 
 /// Capabilities of this build for each registered routing engine.
@@ -87,6 +113,7 @@ pub enum EngineStatus {
     Degraded,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Shared policy and services used by an engine instance.
 #[derive(Clone)]
 pub struct EngineContext {
@@ -105,6 +132,7 @@ pub struct EngineContext {
     pub stack: StackOptions,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// What differs when an engine is started next to another one.
 #[derive(Debug, Clone, Default)]
 pub struct StackOptions {
@@ -119,6 +147,7 @@ pub struct StackOptions {
     pub fallback_ports: Vec<u16>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Lifecycle contract for pluggable engines and non-routable placeholders.
 pub trait TrafficEngine: Send + Sync {
     fn mode(&self) -> EngineMode;

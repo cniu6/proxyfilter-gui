@@ -1,0 +1,43 @@
+[package]
+name = "proxyfilter-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The desktop window, compiled for the web console's browser page."
+
+[features]
+default = ["desktop"]
+# The shared sources gate the window behind this name.
+desktop = []
+
+[lib]
+# Built for wasm32 only; elsewhere it is empty.
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+anyhow.workspace = true
+ipnet.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+parking_lot.workspace = true
+arc-swap.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"] }
+# The same interface kit as the desktop window, drawn on a canvas.
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+semver = "1"
+sys-locale = { version = "0.3.2", features = ["js"] }
+tokio = { version = "1.43", default-features = false, features = ["sync", "macros"] }
+getrandom = { version = "0.2", features = ["js"] }
+web-time = "1"
+wasm-bindgen = "=0.2.130"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Document", "Location", "XmlHttpRequest", "Navigator", "Storage"] }
+proxyfilter-core = { path = "../proxyfilter-core" }
+proxyfilter-engine = { path = "../proxyfilter-engine" }

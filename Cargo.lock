@@ -1034,7 +1034,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -5633,6 +5635,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxyfilter-web"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "arc-swap",
+ "chrono",
+ "getrandom 0.2.17",
+ "gpui-kit",
+ "image",
+ "ipnet",
+ "js-sys",
+ "parking_lot",
+ "proxyfilter-core",
+ "proxyfilter-engine",
+ "semver",
+ "serde",
+ "serde_json",
+ "sys-locale",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
+ "zeroize",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6956,7 +6986,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
+ "js-sys",
  "libc",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

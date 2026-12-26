@@ -25,6 +25,8 @@ crate::i18n::catalog! {
     invalid_address(text);
     too_many;
     save_failed;
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    unreachable;
     invalid_settings;
     login_title;
     login_submit;
