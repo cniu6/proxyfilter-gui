@@ -12,104 +12,104 @@ crate::i18n::catalog! {
     err_migration_failed;
     err_service_needs_passphrase_file;
     cli_prompt_passphrase;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     unlock_title;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     unlock_subtitle;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     unlock_passphrase_label;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     unlock_passphrase_placeholder;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     unlock_button;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     unlock_unlocking;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     unlock_show;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     unlock_hide;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     unlock_open_dir;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     unlock_close;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     unlock_safety_note;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     unlock_open_dir_failed;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     section_title;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     row_title;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     row_summary;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     status_encrypted;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     status_unencrypted;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     enable_button;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     change_button;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     disable_button;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     enable_modal_title;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     enable_modal_body;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     change_modal_title;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     change_modal_body;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     disable_modal_title;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     disable_modal_body;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     current_passphrase_label;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     current_passphrase_placeholder;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     new_passphrase_label;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     new_passphrase_placeholder;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     confirm_passphrase_label;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     confirm_passphrase_placeholder;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     weak_hint;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     mismatch_error;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     empty_error;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     too_long_error;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     working;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     cancel;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     confirm_enable;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     confirm_change;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     confirm_disable;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     enabled_toast;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     changed_toast;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     disabled_toast;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     export_warning_title;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     export_warning_body;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     export_warning_confirm;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     copy_warning_title;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     copy_warning_body;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     copy_warning_confirm;
 }

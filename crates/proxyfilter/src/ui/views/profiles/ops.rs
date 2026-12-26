@@ -268,10 +268,10 @@ mod foreign_tests {
         };
         local.action = RuleAction::DirectNic("wlan0".into());
         cfg.rules = vec![on, off, local];
-        let expected = if cfg!(windows) { 0 } else { 3 };
+        let expected = if crate::core::os_is("windows") { 0 } else { 3 };
         assert_eq!(foreign_adapter_refs(&cfg), expected);
         cfg.default_rule_enabled = false;
-        let expected_no_default = if cfg!(windows) { 0 } else { 2 };
+        let expected_no_default = if crate::core::os_is("windows") { 0 } else { 2 };
         assert_eq!(foreign_adapter_refs(&cfg), expected_no_default);
     }
 }

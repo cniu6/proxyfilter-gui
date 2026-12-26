@@ -5,9 +5,13 @@
 //! at boot when the master switch is on AND the app is registered to start with
 //! the system (boot service or desktop sign-in autostart).
 
+pub(crate) use super::shared::{
+    clamp_script, validate_config, validate_script, ScriptRunResult, ScriptShell, StartupScript,
+    StartupScriptsConfig, DEFAULT_TIMEOUT_SECS, MAX_DELAY_SECS, MAX_SCRIPTS,
+    MAX_SCRIPT_CONTENT_BYTES, MAX_TIMEOUT_SECS, MIN_TIMEOUT_SECS,
+};
 use anyhow::{bail, ensure, Context, Result};
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -19,14 +23,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) const CONFIG_FILE: &str = "startup_scripts.toml";
 pub(crate) const MAX_CONFIG_BYTES: usize = 256 * 1024;
-pub(crate) const MAX_SCRIPTS: usize = 32;
-pub(crate) const MAX_SCRIPT_CONTENT_BYTES: usize = 64 * 1024;
-pub(crate) const MAX_SCRIPT_NAME_CHARS: usize = 128;
-pub(crate) const MAX_SCRIPT_ID_CHARS: usize = 64;
-pub(crate) const MAX_DELAY_SECS: u16 = 300;
-pub(crate) const MIN_TIMEOUT_SECS: u16 = 1;
-pub(crate) const MAX_TIMEOUT_SECS: u16 = 600;
-pub(crate) const DEFAULT_TIMEOUT_SECS: u16 = 30;
 pub(crate) const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 /// How long to keep reading after a script ends.
 const PIPE_GRACE: Duration = Duration::from_secs(1);
@@ -37,142 +33,6 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static LAST_RESULTS: Mutex<Vec<ScriptRunResult>> = Mutex::new(Vec::new());
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ScriptShell {
-    #[default]
-    Auto,
-    #[serde(rename = "powershell")]
-    PowerShell,
-    Cmd,
-    Sh,
-    Bash,
-}
-
-impl ScriptShell {
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
-    pub(crate) const ALL: [Self; 5] = [
-        Self::Auto,
-        Self::PowerShell,
-        Self::Cmd,
-        Self::Sh,
-        Self::Bash,
-    ];
-
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::PowerShell => "powershell",
-            Self::Cmd => "cmd",
-            Self::Sh => "sh",
-            Self::Bash => "bash",
-        }
-    }
-
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "auto" => Some(Self::Auto),
-            "powershell" | "ps1" | "pwsh" => Some(Self::PowerShell),
-            "cmd" | "bat" | "batch" => Some(Self::Cmd),
-            "sh" => Some(Self::Sh),
-            "bash" => Some(Self::Bash),
-            _ => None,
-        }
-    }
-
-    /// Resolve `Auto` to the platform default interpreter.
-    pub(crate) fn effective(self) -> Self {
-        match self {
-            Self::Auto => {
-                if cfg!(windows) {
-                    Self::PowerShell
-                } else {
-                    Self::Sh
-                }
-            }
-            other => other,
-        }
-    }
-
-    pub(crate) fn extension(self) -> &'static str {
-        match self.effective() {
-            Self::PowerShell => ".ps1",
-            Self::Cmd => ".cmd",
-            Self::Sh | Self::Bash | Self::Auto => ".sh",
-        }
-    }
-}
-
-fn default_true() -> bool {
-    true
-}
-
-fn default_timeout() -> u16 {
-    DEFAULT_TIMEOUT_SECS
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct StartupScript {
-    pub id: String,
-    pub name: String,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default)]
-    pub shell: ScriptShell,
-    #[serde(default)]
-    pub content: String,
-    #[serde(default)]
-    pub working_dir: Option<String>,
-    #[serde(default)]
-    pub delay_secs: u16,
-    #[serde(default = "default_timeout")]
-    pub timeout_secs: u16,
-}
-
-impl StartupScript {
-    pub(crate) fn new_draft(id: String) -> Self {
-        Self {
-            id,
-            name: String::new(),
-            enabled: true,
-            shell: ScriptShell::Auto,
-            content: String::new(),
-            working_dir: None,
-            delay_secs: 0,
-            timeout_secs: DEFAULT_TIMEOUT_SECS,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct StartupScriptsConfig {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default)]
-    pub items: Vec<StartupScript>,
-}
-
-impl Default for StartupScriptsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            items: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ScriptRunResult {
-    pub script_id: String,
-    pub exit_code: Option<i32>,
-    pub timed_out: bool,
-    pub duration_ms: u64,
-    pub stdout: String,
-    pub stderr: String,
-    pub error: Option<String>,
-    pub ran_at_epoch_ms: u64,
-}
 
 pub(crate) fn config_path(data_dir: &Path) -> PathBuf {
     data_dir.join(CONFIG_FILE)
@@ -194,78 +54,6 @@ pub(crate) fn new_script_id(existing: &[StartupScript]) -> String {
             return id;
         }
     }
-}
-
-pub(crate) fn clamp_script(script: &mut StartupScript) {
-    script.delay_secs = script.delay_secs.min(MAX_DELAY_SECS);
-    script.timeout_secs = script
-        .timeout_secs
-        .clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS);
-    if let Some(dir) = script.working_dir.as_mut() {
-        let trimmed = dir.trim().to_owned();
-        if trimmed.is_empty() {
-            script.working_dir = None;
-        } else {
-            *dir = trimmed;
-        }
-    }
-}
-
-pub(crate) fn validate_script(script: &StartupScript) -> Result<()> {
-    let id = script.id.trim();
-    ensure!(!id.is_empty(), "script id cannot be empty");
-    ensure!(
-        id.chars().count() <= MAX_SCRIPT_ID_CHARS,
-        "script id exceeds maximum length ({MAX_SCRIPT_ID_CHARS})"
-    );
-    ensure!(
-        id.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')),
-        "script id may only contain ASCII letters, digits, '-', '_', or '.'"
-    );
-    let name = script.name.trim();
-    ensure!(!name.is_empty(), "script name cannot be empty");
-    ensure!(
-        name.chars().count() <= MAX_SCRIPT_NAME_CHARS,
-        "script name exceeds maximum length ({MAX_SCRIPT_NAME_CHARS})"
-    );
-    ensure!(
-        script.content.len() <= MAX_SCRIPT_CONTENT_BYTES,
-        "script content exceeds maximum size ({MAX_SCRIPT_CONTENT_BYTES} bytes)"
-    );
-    ensure!(
-        script.delay_secs <= MAX_DELAY_SECS,
-        "script delay_secs must be in 0..={MAX_DELAY_SECS}"
-    );
-    ensure!(
-        (MIN_TIMEOUT_SECS..=MAX_TIMEOUT_SECS).contains(&script.timeout_secs),
-        "script timeout_secs must be in {MIN_TIMEOUT_SECS}..={MAX_TIMEOUT_SECS}"
-    );
-    if let Some(dir) = script.working_dir.as_deref() {
-        let trimmed = dir.trim();
-        ensure!(
-            !trimmed.contains('\0') && trimmed.len() <= 4096,
-            "invalid working directory"
-        );
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_config(cfg: &StartupScriptsConfig) -> Result<()> {
-    ensure!(
-        cfg.items.len() <= MAX_SCRIPTS,
-        "too many startup scripts (max {MAX_SCRIPTS})"
-    );
-    let mut seen = std::collections::HashSet::with_capacity(cfg.items.len());
-    for script in &cfg.items {
-        validate_script(script)?;
-        ensure!(
-            seen.insert(script.id.as_str()),
-            "duplicate startup script id: {}",
-            script.id
-        );
-    }
-    Ok(())
 }
 
 pub(crate) fn load_config(data_dir: &Path) -> Result<StartupScriptsConfig> {

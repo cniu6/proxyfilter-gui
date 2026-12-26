@@ -1,7 +1,8 @@
 <#
   Windows distribution for one architecture: -Arch x64 (default) or arm64.
-  Builds the installer (NSIS), the portable ZIP and the raw portable EXE the
-  in-app updater downloads. Both kinds keep settings in
+  Builds an installer (NSIS) for this architecture, the portable ZIP and the raw
+  portable EXE the in-app updater downloads. The release installer, one file for
+  every system, comes from installer/build-setup.sh. Both kinds keep settings in
   %LOCALAPPDATA%\ProxyFilterGUI; nothing is written beside the executable.
   An x64 host builds arm64 through the aarch64-pc-windows-msvc target.
   -PortableOnly skips NSIS. -CheckOnly verifies the workspace versions only.
@@ -150,31 +151,32 @@ try {
         $archive = Join-Path $out "$base-portable.zip"
         $stagedEntries = @(Get-ChildItem -LiteralPath $stage | ForEach-Object { $_.FullName })
         Compress-Archive -LiteralPath $stagedEntries -DestinationPath $archive -Force
+        # The updater replaces only the executable of a portable copy.
+        $raw = Join-Path $out "$base-portable.exe"
+        Copy-Item -LiteralPath $exe -Destination $raw -Force
+        Copy-Item -LiteralPath $guide -Destination $out -Force
+        $artifacts = @($raw, $archive)
+        if (-not $PortableOnly) {
+            $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+            if (-not $makensis) {
+                foreach ($candidate in "${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:ProgramFiles\NSIS\makensis.exe") {
+                    if (Test-Path $candidate) { $makensis = $candidate; break }
+                }
+            }
+            if (-not $makensis) { throw 'NSIS 3 required for the installer. Use -PortableOnly to build only the ZIP and EXE.' }
+            $setup = Join-Path $out "$base-setup.exe"
+            # One architecture only; installer/build-setup.sh makes the release installer.
+            $payload = @{ x64 = 'GUI_X64'; arm64 = 'GUI_ARM64' }[$Arch]
+            $nsisArgs = @('/INPUTCHARSET', 'UTF8', "/DVERSION=$version", "/DNUMERIC_VERSION=$numeric", "/D$payload=$stage", "/DOUT_FILE=$setup")
+            $nsisArgs += Join-Path $PSScriptRoot 'ProxyFilterGUI.nsi'
+            & $makensis @nsisArgs
+            if ($LASTEXITCODE -ne 0) { throw 'makensis failed' }
+            $artifacts += $setup
+        }
+        Get-FileHash -LiteralPath $artifacts -Algorithm SHA256
     } finally {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     }
-    # The updater replaces only the executable of a portable copy.
-    $raw = Join-Path $out "$base-portable.exe"
-    Copy-Item -LiteralPath $exe -Destination $raw -Force
-    Copy-Item -LiteralPath $guide -Destination $out -Force
-    $artifacts = @($raw, $archive)
-    if (-not $PortableOnly) {
-        $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
-        if (-not $makensis) {
-            foreach ($candidate in "${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:ProgramFiles\NSIS\makensis.exe") {
-                if (Test-Path $candidate) { $makensis = $candidate; break }
-            }
-        }
-        if (-not $makensis) { throw 'NSIS 3 required for the installer. Use -PortableOnly to build only the ZIP and EXE.' }
-        $setup = Join-Path $out "$base-setup.exe"
-        $nsisArgs = @('/INPUTCHARSET', 'UTF8', "/DVERSION=$version", "/DNUMERIC_VERSION=$numeric", "/DARCH=$Arch", "/DEXE_PATH=$exe", "/DOUT_FILE=$setup")
-        if ($licenses.Count) { $nsisArgs += "/DDRIVER_LICENSES=$driverDir" }
-        $nsisArgs += Join-Path $PSScriptRoot 'ProxyFilterGUI.nsi'
-        & $makensis @nsisArgs
-        if ($LASTEXITCODE -ne 0) { throw 'makensis failed' }
-        $artifacts += $setup
-    }
-    Get-FileHash -LiteralPath $artifacts -Algorithm SHA256
 } finally {
     $env:PROXYFILTER_EMBED_DRIVERS = $previous
     if ($null -eq $previousTarget) {

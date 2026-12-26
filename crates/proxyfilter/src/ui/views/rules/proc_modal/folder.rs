@@ -38,6 +38,9 @@ pub(super) struct FolderState {
     failure: Option<Failure>,
     busy: bool,
     cancel: Arc<AtomicBool>,
+    /// The page's chooser while it is open.
+    #[cfg(target_arch = "wasm32")]
+    host: Option<super::host::Browser>,
 }
 
 impl FolderState {
@@ -52,7 +55,14 @@ impl FolderState {
             failure: None,
             busy: false,
             cancel: Arc::default(),
+            #[cfg(target_arch = "wasm32")]
+            host: None,
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn host_mut(&mut self) -> &mut Option<super::host::Browser> {
+        &mut self.host
     }
 
     /// Forget the previous folder and stop a scan that is still running.
@@ -92,9 +102,19 @@ enum Loaded {
     },
 }
 
+/// Whether the choice is a folder to search, not programs themselves.
+fn is_folder(path: &std::path::Path) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    let folder = path.is_dir() && inspect(path).is_none() || !path.exists();
+    // The page cannot look at the disk: what is not a program is searched.
+    #[cfg(target_arch = "wasm32")]
+    let folder = inspect(path).is_none();
+    folder
+}
+
 /// Read chosen paths in the background: one folder is searched, files are
 /// checked one by one. macOS bundles are folders but count as programs.
-fn load(
+pub(super) fn load(
     app: &mut ProxyFilterApp,
     paths: Vec<PathBuf>,
     window: &mut Window,
@@ -108,7 +128,7 @@ fn load(
     let watch = cancel.clone();
     let task = cx.background_executor().spawn(async move {
         if let [folder] = paths.as_slice() {
-            if folder.is_dir() && inspect(folder).is_none() || !folder.exists() {
+            if is_folder(folder) {
                 return Loaded::Folder(folder.clone(), scan(folder, &watch));
             }
         }
@@ -190,7 +210,23 @@ fn typed_path(text: &str, home: Option<PathBuf>) -> Option<PathBuf> {
     Some(PathBuf::from(text))
 }
 
+/// The page's own chooser: the browser's shows the wrong computer.
+#[cfg(target_arch = "wasm32")]
+fn browse(
+    app: &mut ProxyFilterApp,
+    folders: bool,
+    _: &mut Window,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    let Some(modal) = &app.proc_modal else {
+        return;
+    };
+    let typed = typed_path(&modal.folder.path.read(cx).value(), None);
+    super::host::open(app, typed, !folders, cx);
+}
+
 /// The system's own chooser, for one folder or any number of files.
+#[cfg(not(target_arch = "wasm32"))]
 fn browse(
     app: &mut ProxyFilterApp,
     folders: bool,
@@ -352,6 +388,10 @@ pub(super) fn table(
     cx: &Context<ProxyFilterApp>,
 ) -> AnyElement {
     let state = &modal.folder;
+    #[cfg(target_arch = "wasm32")]
+    if let Some(browser) = &state.host {
+        return super::host::view(browser, cx);
+    }
     let count = filtered(modal, query).len();
     let list = if count > 0 {
         let labels = [tr::col_program(), tr::col_path(), tr::col_size()];

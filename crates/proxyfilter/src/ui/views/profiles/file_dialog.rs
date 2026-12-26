@@ -75,7 +75,18 @@ pub(in crate::ui) fn prompt_open_file(
             win32::open_dialog(owner, &filter, "toml")
         })
     }
-    #[cfg(not(windows))]
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (prompt, owner);
+        // Asked now, while the browser still counts this as the user's click.
+        let picked = crate::core::pick_file();
+        cx.background_executor().spawn(async move {
+            picked
+                .await
+                .map_or(DialogOutcome::Cancelled, DialogOutcome::Selected)
+        })
+    }
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
     {
         let _ = owner;
         let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
@@ -112,7 +123,14 @@ pub(in crate::ui) fn prompt_save_toml_file(
             win32::save_dialog(owner, filter, "toml", &default_name)
         })
     }
-    #[cfg(not(windows))]
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (initial_dir, owner);
+        // The browser chooses where downloads go; only the name matters.
+        cx.background_executor()
+            .spawn(async move { DialogOutcome::Selected(default_name.into()) })
+    }
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
     {
         let _ = owner;
         let rx = cx.prompt_for_new_path(&initial_dir, Some(&default_name));
@@ -124,6 +142,26 @@ pub(in crate::ui) fn prompt_save_toml_file(
             }
         })
     }
+}
+
+/// Where to save a new file: `None` when there is no dialog to ask with,
+/// `Some(None)` when the user cancels.
+pub(in crate::ui) fn prompt_new_path(
+    initial_dir: &std::path::Path,
+    name: &str,
+    cx: &App,
+) -> impl std::future::Future<Output = Option<Option<PathBuf>>> {
+    #[cfg(target_arch = "wasm32")]
+    let answer = {
+        let _ = (initial_dir, cx);
+        std::future::ready(Some(Some(PathBuf::from(name))))
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let answer = {
+        let picked = cx.prompt_for_new_path(initial_dir, Some(name));
+        async move { picked.await.ok().and_then(Result::ok) }
+    };
+    answer
 }
 
 #[cfg(windows)]

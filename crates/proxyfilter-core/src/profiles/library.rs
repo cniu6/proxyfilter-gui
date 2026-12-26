@@ -399,8 +399,8 @@ impl ProfileLibrary {
     /// Collision-free ID drawn from the clock; retries advance the counter to
     /// cover same-tick creates, and `try_exists` keeps it honest across restarts.
     fn fresh_id(&self) -> Result<String> {
-        let base = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let base = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
             .unwrap_or_default();
         for offset in 0..64u128 {

@@ -3,12 +3,15 @@ use gpui_kit::{Font, FontFallbacks, FontFeatures, FontStyle, FontWeight};
 use std::sync::Arc;
 
 /// Chinese fallback that matches the platform UI font better than a Japanese default.
-#[cfg(target_os = "linux")]
-const CJK_FALLBACK: &str = "Noto Sans CJK SC";
-#[cfg(target_os = "macos")]
-const CJK_FALLBACK: &str = "PingFang SC";
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-const CJK_FALLBACK: &str = "Microsoft YaHei UI";
+fn cjk_fallback() -> &'static str {
+    if crate::core::os_is("linux") {
+        "Noto Sans CJK SC"
+    } else if crate::core::os_is("macos") {
+        "PingFang SC"
+    } else {
+        "Microsoft YaHei UI"
+    }
+}
 
 /// Windows 11 Segoe UI Variable optical text/display families.
 const VARIABLE_TEXT: &str = "Segoe UI Variable Text";
@@ -23,6 +26,11 @@ const LINUX_FALLBACK: &str = "DejaVu Sans";
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const MACOS_UI: &str = ".SystemUIFont";
 
+#[cfg(target_arch = "wasm32")]
+fn variable_installed() -> bool {
+    crate::core::host().variable_font
+}
+
 #[cfg(windows)]
 fn variable_installed() -> bool {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
@@ -32,7 +40,7 @@ fn variable_installed() -> bool {
         .is_file()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_arch = "wasm32")))]
 fn variable_installed() -> bool {
     false
 }
@@ -52,9 +60,9 @@ fn linux_family(right_to_left: bool) -> &'static str {
 /// Shared font stack for UI copy; digits are tabular in every weight.
 pub(super) fn font() -> Font {
     Font {
-        family: if cfg!(target_os = "linux") {
+        family: if crate::core::os_is("linux") {
             linux_family(crate::i18n::current().is_rtl())
-        } else if cfg!(target_os = "macos") {
+        } else if crate::core::os_is("macos") {
             MACOS_UI
         } else if variable_installed() {
             VARIABLE_TEXT
@@ -63,10 +71,10 @@ pub(super) fn font() -> Font {
         }
         .into(),
         features: FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])),
-        fallbacks: Some(FontFallbacks::from_fonts(if cfg!(target_os = "linux") {
+        fallbacks: Some(FontFallbacks::from_fonts(if crate::core::os_is("linux") {
             vec![
                 LINUX_FALLBACK.to_owned(),
-                CJK_FALLBACK.to_owned(),
+                cjk_fallback().to_owned(),
                 "Noto Sans CJK TC".to_owned(),
                 "Noto Sans CJK JP".to_owned(),
                 "Noto Sans CJK KR".to_owned(),
@@ -74,9 +82,9 @@ pub(super) fn font() -> Font {
                 "Noto Sans Arabic".to_owned(),
                 "WenQuanYi Micro Hei".to_owned(),
             ]
-        } else if cfg!(target_os = "macos") {
+        } else if crate::core::os_is("macos") {
             vec![
-                CJK_FALLBACK.to_owned(),
+                cjk_fallback().to_owned(),
                 "PingFang TC".to_owned(),
                 "Hiragino Sans".to_owned(),
                 "Apple SD Gothic Neo".to_owned(),
@@ -86,7 +94,7 @@ pub(super) fn font() -> Font {
         } else {
             vec![
                 SEGOE_UI.to_owned(),
-                CJK_FALLBACK.to_owned(),
+                cjk_fallback().to_owned(),
                 "Malgun Gothic".to_owned(),
             ]
         })),
@@ -97,9 +105,9 @@ pub(super) fn font() -> Font {
 
 /// Display optical size for large headings and KPI numbers.
 pub(super) fn display_family() -> &'static str {
-    if cfg!(target_os = "linux") {
+    if crate::core::os_is("linux") {
         linux_family(crate::i18n::current().is_rtl())
-    } else if cfg!(target_os = "macos") {
+    } else if crate::core::os_is("macos") {
         MACOS_UI
     } else if variable_installed() {
         VARIABLE_DISPLAY
@@ -110,7 +118,7 @@ pub(super) fn display_family() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{font, CJK_FALLBACK, MACOS_UI, SEGOE_UI, VARIABLE_TEXT};
+    use super::{cjk_fallback, font, MACOS_UI, SEGOE_UI, VARIABLE_TEXT};
 
     #[test]
     fn digits_are_tabular_and_chinese_never_falls_to_a_japanese_font() {
@@ -125,12 +133,12 @@ mod tests {
             .expect("a fallback list")
             .fallback_list()
             .to_vec();
-        assert!(fallbacks.iter().any(|family| family == CJK_FALLBACK));
-        if cfg!(target_os = "linux") {
+        assert!(fallbacks.iter().any(|family| family == cjk_fallback()));
+        if crate::core::os_is("linux") {
             assert!(fallbacks
                 .iter()
                 .any(|family| family == super::LINUX_FALLBACK));
-        } else if cfg!(target_os = "macos") {
+        } else if crate::core::os_is("macos") {
             assert_eq!(fallbacks.first().map(String::as_str), Some("PingFang SC"));
         } else {
             assert!(fallbacks.iter().any(|family| family == SEGOE_UI));
@@ -147,9 +155,9 @@ mod tests {
     #[test]
     fn the_primary_family_is_a_platform_ui_flavour() {
         let family = font().family.to_string();
-        if cfg!(target_os = "linux") {
+        if crate::core::os_is("linux") {
             assert_eq!(family, super::LINUX_UI);
-        } else if cfg!(target_os = "macos") {
+        } else if crate::core::os_is("macos") {
             assert_eq!(family, MACOS_UI);
         } else {
             assert!(family == VARIABLE_TEXT || family == SEGOE_UI, "{family}");

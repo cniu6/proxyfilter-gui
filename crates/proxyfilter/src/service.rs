@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
 mod protected;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) use protected::pending as pending_changes;
 pub(crate) use protected::{admin_only, dir as protected_dir};
 

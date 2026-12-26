@@ -277,7 +277,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     // background service exists.
     let privilege = if app.elevated {
         tr::privilege_admin()
-    } else if cfg!(windows) {
+    } else if crate::core::os_is("windows") {
         tr::privilege_standard()
     } else {
         tr::privilege_standard_user()

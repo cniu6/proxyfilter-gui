@@ -9,7 +9,7 @@ pub(crate) fn help() -> String {
     help_text(AGENT_GUIDE, crate::VERSION)
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) fn graphics_error_body() -> String {
     graphics_error_body_text("DirectX 11", "Windows")
 }
@@ -28,41 +28,41 @@ crate::i18n::catalog! {
     unknown_option;
     #[cfg_attr(windows, allow(dead_code))]
     service_install_failed;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_title;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_advice;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_advice_running;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_advice_access;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_error_label;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_detail_label;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_code_label;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_advice_label;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_safety_note;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_open_dir;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_open_dir_failed;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_copy_diag;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_copied;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     startup_close;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     window_error;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     no_display;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     graphics_error_title;
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     graphics_error_body_text(api, os);
 }

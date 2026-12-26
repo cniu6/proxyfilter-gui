@@ -192,7 +192,7 @@ impl ProxyFilterApp {
         let panel = resizable::dialog(self, SPEC, panel, cx);
 
         let dialog: AnyElement =
-            if self.animations && !cfg!(target_os = "linux") && !cx.reduce_motion() {
+            if self.animations && !crate::core::os_is("linux") && !cx.reduce_motion() {
                 EffectTransition::new(Duration::from_millis(tokens::welcome_enter_ms()))
                     .ease(cubic_bezier(0.1, 0.9, 0.2, 1.))
                     .slide_y(px(16.), px(0.))

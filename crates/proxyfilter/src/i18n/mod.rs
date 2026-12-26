@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
+#[cfg(feature = "console")]
 #[cfg(feature = "desktop")]
 pub(crate) use external::{custom_packs, reload as reload_external};
 
@@ -147,7 +148,7 @@ impl Locale {
 #[cfg(not(test))]
 static ACTIVE_LOCALE: AtomicU8 = AtomicU8::new(Locale::En as u8);
 
-#[cfg(all(feature = "desktop", not(test)))]
+#[cfg(all(feature = "console", not(test)))]
 thread_local! {
     static OVERRIDE_LOCALE: std::cell::Cell<Option<Locale>> = const { std::cell::Cell::new(None) };
 }
@@ -164,7 +165,7 @@ pub(crate) fn current() -> Locale {
     return TEST_LOCALE.get();
     #[cfg(not(test))]
     {
-        #[cfg(feature = "desktop")]
+        #[cfg(feature = "console")]
         if let Some(locale) = OVERRIDE_LOCALE.get() {
             return locale;
         }
@@ -175,11 +176,23 @@ pub(crate) fn current() -> Locale {
     }
 }
 
+/// The language of the computer the program runs on.
+#[cfg(not(target_arch = "wasm32"))]
+fn system_locale() -> Option<String> {
+    sys_locale::get_locale()
+}
+
+/// The web page follows the computer that serves it, not the browser.
+#[cfg(target_arch = "wasm32")]
+fn system_locale() -> Option<String> {
+    crate::core::host().locale
+}
+
 /// Called at startup and on the GPUI thread only after the preference was saved.
 pub(crate) fn activate(preference: Language) -> Locale {
     external::clear_custom();
     let system = if preference == Language::System {
-        sys_locale::get_locale()
+        system_locale()
     } else {
         None
     };
@@ -194,7 +207,7 @@ pub(crate) fn activate(preference: Language) -> Locale {
 }
 
 /// Activate an external runtime JSON pack (falls back key-by-key to `en`).
-#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+#[cfg_attr(not(feature = "console"), allow(dead_code))]
 pub(crate) fn activate_custom(tag: &str, data_dir: Option<&Path>) -> bool {
     external::reload(data_dir);
     let ok = external::activate_custom(tag);
@@ -207,7 +220,7 @@ pub(crate) fn activate_custom(tag: &str, data_dir: Option<&Path>) -> bool {
 
 /// Run `f` with a thread-local built-in locale override without mutating the
 /// process display language. Used by bilingual startup recovery screens and tests.
-#[cfg(any(feature = "desktop", test))]
+#[cfg(any(feature = "console", test))]
 pub(crate) fn with_locale<T>(locale: Locale, f: impl FnOnce() -> T) -> T {
     #[cfg(test)]
     {
@@ -256,162 +269,166 @@ macro_rules! embed_locale_sections {
                 "ipc",
                 include_str!(concat!("../../locales/", $dir, "/ipc.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            (
+                "web",
+                include_str!(concat!("../../locales/", $dir, "/web.json")),
+            ),
+            #[cfg(any(feature = "console", test))]
             (
                 "batch_io",
                 include_str!(concat!("../../locales/", $dir, "/batch_io.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "chains",
                 include_str!(concat!("../../locales/", $dir, "/chains.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "common",
                 include_str!(concat!("../../locales/", $dir, "/common.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "connections",
                 include_str!(concat!("../../locales/", $dir, "/connections.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "directnic",
                 include_str!(concat!("../../locales/", $dir, "/directnic.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "engines",
                 include_str!(concat!("../../locales/", $dir, "/engines.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "nodes",
                 include_str!(concat!("../../locales/", $dir, "/nodes.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "upstream_auth",
                 include_str!(concat!("../../locales/", $dir, "/upstream_auth.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "overview",
                 include_str!(concat!("../../locales/", $dir, "/overview.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "profiles",
                 include_str!(concat!("../../locales/", $dir, "/profiles.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "protection",
                 include_str!(concat!("../../locales/", $dir, "/protection.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "rule_editor",
                 include_str!(concat!("../../locales/", $dir, "/rule_editor.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "rules",
                 include_str!(concat!("../../locales/", $dir, "/rules.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "rules.actions",
                 include_str!(concat!("../../locales/", $dir, "/rules.actions.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "rules.bar",
                 include_str!(concat!("../../locales/", $dir, "/rules.bar.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "rules.editor",
                 include_str!(concat!("../../locales/", $dir, "/rules.editor.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "rules.list",
                 include_str!(concat!("../../locales/", $dir, "/rules.list.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "rules.pickers",
                 include_str!(concat!("../../locales/", $dir, "/rules.pickers.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "rules.programs",
                 include_str!(concat!("../../locales/", $dir, "/rules.programs.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "rules.templates",
                 include_str!(concat!("../../locales/", $dir, "/rules.templates.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "tun_modal",
                 include_str!(concat!("../../locales/", $dir, "/tun_modal.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "wifi",
                 include_str!(concat!("../../locales/", $dir, "/wifi.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "desk",
                 include_str!(concat!("../../locales/", $dir, "/desk.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "tools",
                 include_str!(concat!("../../locales/", $dir, "/tools.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "ip_info",
                 include_str!(concat!("../../locales/", $dir, "/ip_info.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "port_lookup",
                 include_str!(concat!("../../locales/", $dir, "/port_lookup.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "ports",
                 include_str!(concat!("../../locales/", $dir, "/ports.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "settings",
                 include_str!(concat!("../../locales/", $dir, "/settings.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "shell",
                 include_str!(concat!("../../locales/", $dir, "/shell.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "startup_scripts",
                 include_str!(concat!("../../locales/", $dir, "/startup_scripts.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "update",
                 include_str!(concat!("../../locales/", $dir, "/update.json")),
             ),
-            #[cfg(any(feature = "desktop", test))]
+            #[cfg(any(feature = "console", test))]
             (
                 "fakeip",
                 include_str!(concat!("../../locales/", $dir, "/fakeip.json")),
@@ -593,14 +610,14 @@ macro_rules! catalog {
     };
     (@entry $ns:literal, $(#[$meta:meta])* $key:ident) => {
         $(#[$meta])*
-        #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+        #[cfg_attr(not(feature = "console"), allow(dead_code))]
         pub(crate) fn $key() -> &'static str {
             $crate::i18n::lookup(concat!($ns, ".", stringify!($key)))
         }
     };
     (@entry $ns:literal, $(#[$meta:meta])* $key:ident($($arg:ident),+)) => {
         $(#[$meta])*
-        #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+        #[cfg_attr(not(feature = "console"), allow(dead_code))]
         pub(crate) fn $key($($arg: impl ::std::fmt::Display),+) -> String {
             $crate::i18n::format_lookup(
                 concat!($ns, ".", stringify!($key)),
@@ -616,56 +633,57 @@ pub(crate) mod encryption;
 pub(crate) mod ipc;
 pub(crate) mod problem;
 pub(crate) mod runtime;
+pub(crate) mod web;
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod batch_io;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod chains;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod common;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod connections;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod desk;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod directnic;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod engines;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod fakeip;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod ip_info;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod nodes;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod overview;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod port_lookup;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod ports;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod profiles;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod protection;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod rule_editor;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod rules;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod settings;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod shell;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod startup_scripts;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod tools;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod tun_modal;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod update;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod upstream_auth;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod wifi;
 
 #[cfg(test)]

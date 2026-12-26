@@ -95,7 +95,7 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
             cx,
         ))
         .child(priv_badge);
-    if cfg!(windows) {
+    if crate::core::os_is("windows") {
         let wintun = if env.has_wintun() {
             semantic_badge(tr::host_driver_ready("wintun.dll"), theme.success, cx)
         } else {
@@ -117,10 +117,10 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
         badges = badges.child(wintun).child(divert);
     }
 
-    let missing_drivers =
-        cfg!(windows) && (!env.has_wintun() || (env.arch != "aarch64" && !env.has_windivert()));
+    let missing_drivers = crate::core::os_is("windows")
+        && (!env.has_wintun() || (env.arch != "aarch64" && !env.has_windivert()));
     let mut actions = h_flex().items_center().gap_1p5().flex_wrap();
-    if cfg!(windows) && !env.is_elevated {
+    if crate::core::os_is("windows") && !env.is_elevated {
         actions = actions.child(
             Button::new("request-elevation-btn")
                 .primary()

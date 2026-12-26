@@ -415,21 +415,25 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                         .icon(IconName::Copy)
                         .text_label(tr::paste_clipboard())
                         .on_click(cx.listener(|this, _, window, cx| {
-                            let Some(raw) = cx
-                                .read_from_clipboard()
-                                .and_then(|c| c.text())
-                                .filter(|s| !s.trim().is_empty())
-                            else {
-                                this.error(tr::clipboard_empty());
-                                cx.notify();
-                                return;
-                            };
-                            if let Some(m) = &mut this.batch_io {
-                                m.editor
-                                    .update(cx, |ed, cx| ed.replace_all(raw.clone(), window, cx));
-                                m.status = validate_text(m.kind, &raw);
-                            }
-                            cx.notify();
+                            crate::ui::clipboard::paste(
+                                this,
+                                window,
+                                cx,
+                                |this, text, window, cx| {
+                                    let Some(raw) = text.filter(|s| !s.trim().is_empty()) else {
+                                        this.error(tr::clipboard_empty());
+                                        cx.notify();
+                                        return;
+                                    };
+                                    if let Some(m) = &mut this.batch_io {
+                                        m.editor.update(cx, |ed, cx| {
+                                            ed.replace_all(raw.clone(), window, cx)
+                                        });
+                                        m.status = validate_text(m.kind, &raw);
+                                    }
+                                    cx.notify();
+                                },
+                            );
                         })),
                 )
                 .child(

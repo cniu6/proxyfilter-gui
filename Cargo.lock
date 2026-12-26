@@ -1034,7 +1034,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -5539,6 +5541,7 @@ dependencies = [
  "anyhow",
  "arc-swap",
  "chrono",
+ "getrandom 0.2.17",
  "gpui-kit",
  "http-body-util",
  "hyper",
@@ -5569,6 +5572,7 @@ dependencies = [
  "tracing",
  "wayland-client",
  "wayland-protocols",
+ "web-time",
  "webpki-roots",
  "windows 0.61.3",
  "windows-sys 0.61.2",
@@ -5598,6 +5602,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml 0.8.23",
+ "web-time",
  "zeroize",
 ]
 
@@ -5629,6 +5634,32 @@ dependencies = [
  "webpki-roots",
  "windows 0.61.3",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "proxyfilter-web"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "arc-swap",
+ "chrono",
+ "getrandom 0.2.17",
+ "gpui-kit",
+ "image",
+ "ipnet",
+ "js-sys",
+ "parking_lot",
+ "proxyfilter-core",
+ "proxyfilter-engine",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
+ "zeroize",
 ]
 
 [[package]]

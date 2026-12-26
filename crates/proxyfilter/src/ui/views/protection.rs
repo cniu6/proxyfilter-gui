@@ -191,7 +191,7 @@ fn detection(
             |cfg, on| cfg.dns_and_leak.auto_exempt_proxy_cores = on,
             cx,
         ))
-        .when(cfg!(windows), |col| {
+        .when(crate::core::os_is("windows"), |col| {
             col.child(sep()).child(toggle(
                 "sw-dnscache-loop",
                 tr::dnscache_loop(),

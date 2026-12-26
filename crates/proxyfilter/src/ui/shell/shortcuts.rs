@@ -45,7 +45,7 @@ fn chip(name: &'static str, cx: &App) -> AnyElement {
         "ctrl" => Some("Ctrl".to_owned()),
         "ctrl-click" => Some(format!(
             "{}+{}",
-            if cfg!(target_os = "macos") {
+            if crate::core::os_is("macos") {
                 "⌘"
             } else {
                 "Ctrl"
@@ -82,7 +82,7 @@ fn stroke(name: &'static str) -> Option<Keystroke> {
         return Keystroke::parse(name).ok();
     };
     let mut stroke = Keystroke::parse(key).ok()?;
-    if cfg!(target_os = "macos") {
+    if crate::core::os_is("macos") {
         stroke.modifiers.platform = true;
     } else {
         stroke.modifiers.control = true;

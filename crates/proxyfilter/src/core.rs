@@ -1,6 +1,6 @@
 //! Single-process ownership of the listener, configuration and usage journal.
 
-#[cfg(any(feature = "desktop", test))]
+#[cfg(any(feature = "console", test))]
 mod bundle;
 pub(crate) mod cli;
 pub(crate) mod cli_cmd;
@@ -8,13 +8,13 @@ mod commands;
 mod encryption;
 mod exit;
 pub(crate) mod exit_guard;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 mod exit_ip;
 mod health;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod ip_info;
 mod lifecycle;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod net_check;
 mod notices;
 pub(crate) mod passphrase;
@@ -26,22 +26,24 @@ pub(crate) use private_file::write_private;
 mod probes;
 mod profiles;
 mod remote;
-#[cfg(all(windows, feature = "desktop"))]
+#[cfg(all(windows, feature = "console"))]
 mod session_end;
+pub(crate) mod shared;
 mod stack;
 pub(crate) mod startup_scripts;
 pub(crate) mod strict_mode;
 #[cfg(test)]
 mod tests;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod update;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(crate) mod wifi;
 
 use crate::{journal::Journal, problem::Problem};
 use anyhow::{Context, Result};
 use commands::Commands;
 pub use commands::{AppCommand, CommandState};
+#[cfg(feature = "console")]
 #[cfg(feature = "desktop")]
 pub(crate) use exit_ip::ExitCheck;
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
@@ -61,6 +63,42 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 use tokio::time::{interval_at, MissedTickBehavior};
+
+/// Whether the program runs on `name` (`windows`, `linux` or `macos`). The web
+/// page asks the same of the computer that serves it.
+#[cfg_attr(not(feature = "console"), allow(dead_code))]
+pub(crate) fn os_is(name: &str) -> bool {
+    std::env::consts::OS == name
+}
+
+#[cfg_attr(not(feature = "console"), allow(dead_code))]
+pub(crate) fn known_os() -> bool {
+    ["windows", "linux", "macos"].into_iter().any(os_is)
+}
+
+/// The window's own small files beside the profile, such as its preferences.
+/// The web page reads and writes the same ones through the server.
+#[cfg(feature = "desktop")]
+pub(crate) fn read_ui_file(path: &std::path::Path) -> std::io::Result<String> {
+    std::fs::read_to_string(path)
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn write_ui_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    std::fs::write(path, text)
+}
+
+/// Open a file the user picked. The web page reads what its browser handed it.
+#[cfg(feature = "desktop")]
+pub(crate) fn open_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+/// Save where the user picked; the web page hands it to the browser.
+#[cfg(feature = "desktop")]
+pub(crate) fn save_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, bytes)
+}
 
 const MAX_BLOCKING_THREADS: usize = 16;
 
@@ -94,7 +132,7 @@ struct Lifecycle {
     companions: stack::Companions,
     strict: strict_mode::StrictGate,
     system_port: RwLock<Option<String>>,
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     ip_info: Arc<ip_info::IpCache>,
     persistence: Arc<PersistenceStore>,
     session: Arc<Mutex<Option<Session>>>,
@@ -105,7 +143,7 @@ struct Lifecycle {
     /// because the committed config is already live and correct.
     profile_sync_error: RwLock<Option<Problem>>,
     probes: Arc<Probes>,
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     exit_ip: Arc<exit_ip::ExitIp>,
     system_proxy: Arc<SystemProxyManager>,
     #[cfg(test)]
@@ -131,6 +169,8 @@ pub struct UnifiedCore {
     exit: tokio::sync::Notify,
     /// Undoes system changes if this process dies without stopping.
     exit_guard: Option<exit_guard::ExitGuard>,
+    /// The browser console; closed unless the user turned it on.
+    pub(crate) web: crate::web::WebControl,
     runtime: Option<Runtime>,
 }
 
@@ -177,13 +217,13 @@ impl UnifiedCore {
     }
 
     /// Desktop runtime: keeps the listener off on launch unless `auto_start_listener` is enabled.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) fn boot_desktop(data_dir: PathBuf) -> Result<Arc<Self>> {
         Self::boot_desktop_with_passphrase(data_dir, None)
     }
 
     /// Desktop runtime with an optional passphrase to unlock encrypted storage.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) fn boot_desktop_with_passphrase(
         data_dir: PathBuf,
         passphrase: Option<&str>,
@@ -321,7 +361,7 @@ impl UnifiedCore {
             companions: Default::default(),
             strict: Default::default(),
             system_port: RwLock::new(None),
-            #[cfg(feature = "desktop")]
+            #[cfg(feature = "console")]
             ip_info: Arc::default(),
             persistence,
             session: Arc::new(Mutex::new(Some(Session {
@@ -334,7 +374,7 @@ impl UnifiedCore {
             profiles: Arc::new(ProfileLibrary::with_session_key(&data_dir, session_key)),
             profile_sync_error: RwLock::new(None),
             probes: Arc::new(Probes::default()),
-            #[cfg(feature = "desktop")]
+            #[cfg(feature = "console")]
             exit_ip: Arc::default(),
             system_proxy: Arc::clone(&system_proxy),
             #[cfg(test)]
@@ -355,11 +395,15 @@ impl UnifiedCore {
             sampler,
             exit_guard,
             exit: tokio::sync::Notify::new(),
+            web: Default::default(),
             runtime: Some(runtime),
         });
         core.lifecycle.boot_ports();
         if opts.process {
             health::spawn(&core);
+        }
+        if host {
+            crate::web::start(&core);
         }
         // With strict mode on, opening the app is how the network comes back,
         // so routing starts whatever the auto start setting says.
@@ -386,6 +430,12 @@ impl UnifiedCore {
 
     fn runtime(&self) -> &Runtime {
         self.runtime.as_ref().expect("runtime lives until Drop")
+    }
+
+    /// Run one of the core's own tasks to its end, for a caller off the runtime.
+    #[cfg(feature = "console")]
+    pub(crate) fn wait<T>(&self, task: impl std::future::Future<Output = T>) -> T {
+        self.runtime().block_on(task)
     }
 
     /// In-process revision of the last published profile, independent of TCP observations.

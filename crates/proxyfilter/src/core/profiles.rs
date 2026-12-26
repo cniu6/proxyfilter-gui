@@ -267,7 +267,7 @@ pub(super) fn has_unarchived_routing(cur: &AppConfig) -> bool {
 impl Lifecycle {
     /// Before something replaces the live routing wholesale, keep what would
     /// otherwise be lost: the active profile's file, or a dated backup.
-    #[cfg(any(feature = "desktop", test))]
+    #[cfg(any(feature = "console", test))]
     pub(super) fn replace_routing_backup(&self, next: &AppConfig) -> Result<()> {
         let cur = self.config.read().clone();
         if let Some(active) = cur.active_profile.as_deref() {

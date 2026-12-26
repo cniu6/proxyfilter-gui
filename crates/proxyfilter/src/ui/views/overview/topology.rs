@@ -150,7 +150,7 @@ fn inputs(app: &ProxyFilterApp, flows: &[RouteFlowSummary]) -> Vec<FlowIn> {
     let mut rates = app
         .topology_rates
         .borrow_mut()
-        .sample(std::time::Instant::now(), totals)
+        .sample(web_time::Instant::now(), totals)
         .clone();
     let names = crate::ui::views::connections::proxy_names(app);
     let name_of = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_owned());

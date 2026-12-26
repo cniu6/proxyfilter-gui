@@ -1,4 +1,5 @@
 //! Desktop release checks are independent of the traffic engine and its routing policy.
+pub(crate) use super::shared::{Asset, Check, Fault, Kind, Release, UpdateRoute};
 pub(crate) mod install;
 mod release;
 #[cfg(test)]
@@ -9,14 +10,12 @@ use super::UnifiedCore;
 use std::sync::{atomic::AtomicU64, Arc};
 use tokio::task::JoinHandle;
 
+/// What stops a running download.
+#[cfg(feature = "desktop")]
+pub(crate) use tokio::task::AbortHandle as Cancel;
+
 const REPO: &str = env!("CARGO_PKG_REPOSITORY");
 const MAX_ASSET: u64 = 256 * 1024 * 1024;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Installer,
-    Portable,
-}
 
 #[derive(Clone, Copy)]
 struct Target {
@@ -28,63 +27,6 @@ struct Target {
     /// Linux only: this portable copy runs from an AppImage, so an update
     /// replaces that file, not the read-only binary mounted inside it.
     appimage: bool,
-}
-
-/// The only information the UI or the journal sees when a worker fails.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Fault {
-    Proxy,
-    Network,
-    RateLimit,
-    Metadata,
-    InvalidAsset,
-    Storage,
-    Elevated,
-    Install,
-}
-
-impl Fault {
-    pub(crate) fn code(self) -> &'static str {
-        match self {
-            Self::Proxy => "PF5401",
-            Self::Network => "PF5402",
-            Self::RateLimit => "PF5403",
-            Self::Metadata => "PF5404",
-            Self::InvalidAsset => "PF5405",
-            Self::Storage => "PF5406",
-            Self::Elevated => "PF5407",
-            Self::Install => "PF5408",
-        }
-    }
-}
-
-/// The route that actually served an update check or download.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum UpdateRoute {
-    Direct,
-    Proxy,
-    Mirror(String),
-}
-
-pub(crate) enum Check {
-    Unpublished,
-    Current(String),
-    Available(Release),
-}
-
-pub(crate) struct Release {
-    pub(crate) version: String,
-    pub(crate) notes: String,
-    pub(crate) asset: Option<Asset>,
-}
-
-#[derive(Clone)]
-pub(crate) struct Asset {
-    pub(crate) kind: Kind,
-    pub(crate) size: u64,
-    name: String,
-    url: String,
-    digest: String,
 }
 
 /// The private staging directory is removed when a download fails or is discarded.

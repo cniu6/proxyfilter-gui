@@ -19,7 +19,7 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 const WIDTH: Pixels = px(208.);
 const BAR_HEIGHT: Pixels = px(16.);

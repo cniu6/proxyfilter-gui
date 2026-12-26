@@ -52,7 +52,7 @@ pub(in crate::ui) fn save(
 /// Read a picked text file of at most `limit` bytes.
 pub(in crate::ui) fn read_capped(path: &Path, limit: usize) -> anyhow::Result<String> {
     let mut raw = String::new();
-    std::fs::File::open(path)?
+    crate::core::open_file(path)?
         .take(limit as u64 + 1)
         .read_to_string(&mut raw)?;
     if raw.len() > limit {

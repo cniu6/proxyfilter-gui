@@ -16,11 +16,11 @@ pub(super) enum HostOs {
 
 impl HostOs {
     pub(super) fn current() -> Self {
-        if cfg!(windows) {
+        if crate::core::os_is("windows") {
             Self::Windows
-        } else if cfg!(target_os = "linux") {
+        } else if crate::core::os_is("linux") {
             Self::Linux
-        } else if cfg!(target_os = "macos") {
+        } else if crate::core::os_is("macos") {
             Self::MacOs
         } else {
             Self::Other

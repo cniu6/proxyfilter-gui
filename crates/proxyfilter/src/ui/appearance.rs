@@ -64,7 +64,7 @@ pub(crate) fn supports_system_backdrop() -> bool {
 /// support blur/acrylic; build 22000 leaves transparent swapchains unfilled.
 /// macOS supports native `NSVisualEffectView` window blur via GPUI.
 pub(crate) fn supports_acrylic_blur() -> bool {
-    cfg!(target_os = "macos")
+    crate::core::os_is("macos")
         || os_build().is_some_and(|build| (17763..22000).contains(&build) || build >= 22621)
 }
 
@@ -103,7 +103,7 @@ fn resolve_backdrop_for(
             }
         }
         BackdropChoice::Acrylic => {
-            if cfg!(target_os = "macos") && reduce_transparency {
+            if crate::core::os_is("macos") && reduce_transparency {
                 BackdropChoice::Solid
             } else if system_backdrop || acrylic_blur {
                 BackdropChoice::Acrylic
@@ -123,7 +123,7 @@ pub(crate) fn materials_configurable() -> bool {
 /// Platform-appropriate description for the window material row.
 pub(crate) fn backdrop_summary() -> &'static str {
     use crate::i18n::settings as tr;
-    if cfg!(target_os = "macos") {
+    if crate::core::os_is("macos") {
         tr::backdrop_summary_macos()
     } else {
         tr::backdrop_summary()
@@ -141,7 +141,7 @@ pub(crate) fn backdrop_options(include_mica_alt: bool) -> Vec<(BackdropChoice, &
         }
         out.push((BackdropChoice::Acrylic, tr::backdrop_acrylic()));
     } else if supports_acrylic_blur() {
-        if cfg!(target_os = "macos") {
+        if crate::core::os_is("macos") {
             out[0].1 = shell::theme_auto();
             out.push((BackdropChoice::Acrylic, tr::backdrop_blur()));
         } else {

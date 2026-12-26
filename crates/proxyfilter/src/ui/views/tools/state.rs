@@ -149,9 +149,9 @@ impl ProxyFilterApp {
     }
 
     /// Hand one finished task back to the check that started it.
-    fn deliver<T: 'static>(
+    fn deliver<T: 'static, Lost: 'static>(
         &mut self,
-        task: tokio::task::JoinHandle<Result<T, Problem>>,
+        task: impl std::future::Future<Output = Result<Result<T, Problem>, Lost>> + 'static,
         epoch: u64,
         check: fn(&mut State) -> &mut Check<T>,
         cx: &mut Context<Self>,

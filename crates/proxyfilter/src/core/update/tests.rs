@@ -115,13 +115,13 @@ fn exact_package_and_architecture_are_required() {
             "windows",
             "x86_64",
             "windows-x64-portable.exe",
-            "2.0.0-windows-x64-setup.exe",
+            "2.0.0-windows-setup.exe",
         ),
         (
             "windows",
             "aarch64",
             "windows-arm64-portable.exe",
-            "2.0.0-windows-arm64-setup.exe",
+            "2.0.0-windows-setup.exe",
         ),
         (
             "linux",

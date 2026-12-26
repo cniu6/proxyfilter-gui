@@ -66,11 +66,11 @@ pub(in crate::ui) fn export_csv(
         chrono::Local::now().format("%Y%m%d-%H%M%S")
     );
     let home = std::env::home_dir().unwrap_or_default();
-    let picked = cx.prompt_for_new_path(&home, Some(&name));
+    let picked = crate::ui::views::profiles::file_dialog::prompt_new_path(&home, &name, cx);
     cx.spawn_in(window, async move |weak, cx| {
         let path = match picked.await {
-            Ok(Ok(Some(path))) => path,
-            Ok(Ok(None)) => return,
+            Some(Some(path)) => path,
+            Some(None) => return,
             // No file dialog, as on Linux without a desktop portal.
             _ => {
                 let _ = weak.update(cx, |app, cx| {
@@ -82,7 +82,7 @@ pub(in crate::ui) fn export_csv(
         };
         let saved = cx
             .background_executor()
-            .spawn(async move { std::fs::write(path, text) })
+            .spawn(async move { crate::core::save_file(&path, text.as_bytes()) })
             .await;
         let _ = weak.update(cx, |app, cx| {
             match saved {

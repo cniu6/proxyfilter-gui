@@ -19,7 +19,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 $root = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($OutDir)) {
-    $OutDir = Join-Path $root 'dist\drivers'
+    $OutDir = Join-Path (Join-Path $root 'dist') 'drivers'
 }
 $archOut = Join-Path $OutDir $Arch
 New-Item -ItemType Directory -Force -Path $archOut | Out-Null

@@ -44,6 +44,7 @@ pub(crate) const SUBCOMMANDS: &[&str] = &[
     "tools",
     "scripts",
     "config",
+    "web",
     "encryption",
     "prompt",
 ];
@@ -119,6 +120,7 @@ pub(crate) enum CliAction {
     Tools(ToolsAction),
     Scripts(ScriptsAction),
     Config(ConfigAction),
+    Web(crate::web::cli::WebAction),
     EncryptionStatus,
     Prompt { lang: Option<String> },
 }
@@ -568,6 +570,19 @@ pub(crate) fn parse_command(
             CliAction::Wifi(sub_act)
         }
         "tools" => CliAction::Tools(parse_tools(&mut iter, &mut data_dir)?),
+        "web" => {
+            let mut words = Vec::new();
+            while let Some(arg) = iter.next() {
+                let is_dir = match arg.to_str() {
+                    Some(text) => take_global_data_dir(text, &mut iter, &mut data_dir)?,
+                    None => false,
+                };
+                if !is_dir {
+                    words.push(arg);
+                }
+            }
+            CliAction::Web(crate::web::cli::parse(words).ok_or(UNKNOWN)?)
+        }
         "scripts" => CliAction::Scripts(parse_scripts(&mut iter, &mut data_dir)?),
         "config" => {
             let op = next_value_skip_dir(&mut iter, &mut data_dir)?;
@@ -1079,18 +1094,8 @@ pub(crate) fn current_exe_display() -> String {
         })
 }
 
-/// Build the localized one-click Agent prompt for `locale` embedding `exe`.
-pub(crate) fn agent_prompt_for(locale: Locale, exe: &str) -> String {
-    let template = i18n::lookup_in(locale, "cli.agent_prompt");
-    i18n::render(
-        template,
-        &[
-            ("exe", &exe),
-            ("guide", &"agent-readme.md"),
-            ("env", &crate::core::passphrase::PASSPHRASE_FILE_ENV),
-        ],
-    )
-}
+#[cfg_attr(not(feature = "console"), allow(unused_imports))]
+pub(crate) use super::shared::agent_prompt_for;
 
 /// Execute a parsed CLI subcommand and emit one compact JSON line to stdout.
 pub(crate) fn execute(cmd: CliCommand) -> Result<()> {
@@ -1108,6 +1113,7 @@ pub(crate) fn execute(cmd: CliCommand) -> Result<()> {
         CliAction::Tools(a) => cmd_tools(a)?,
         CliAction::Scripts(a) => cmd_scripts(&cmd.data_dir, a)?,
         CliAction::Config(a) => cmd_config(&cmd.data_dir, a)?,
+        CliAction::Web(a) => crate::web::cli::execute(&cmd.data_dir, a)?,
         CliAction::EncryptionStatus => cmd_encryption_status(&cmd.data_dir)?,
         CliAction::Prompt { lang } => {
             let locale = lang

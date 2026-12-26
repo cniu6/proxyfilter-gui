@@ -68,7 +68,7 @@ fn parse(text: &str) -> Option<(String, Named)> {
         } else if let Some((key, value)) = line.split_once('=').filter(|_| in_entry) {
             let (key, value) = (key.trim(), value.trim());
             if key == "Exec" {
-                exec = crate::ui::app_icons::exec_basename(value);
+                exec = crate::system::icons::exec_basename(value);
             } else if key == "Name" {
                 named.plain = value.to_owned();
             } else if let Some(tag) = key.strip_prefix("Name[").and_then(|k| k.strip_suffix(']')) {
@@ -87,7 +87,7 @@ fn index() -> &'static HashMap<String, Named> {
         const MAX_FILES: usize = 1024;
         const MAX_BYTES: u64 = 64 * 1024;
         let mut map = HashMap::new();
-        let files = crate::ui::app_icons::linux_data_dirs()
+        let files = crate::system::icons::linux_data_dirs()
             .into_iter()
             .filter_map(|dir| std::fs::read_dir(dir.join("applications")).ok())
             .flat_map(|entries| {

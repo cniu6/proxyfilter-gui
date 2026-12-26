@@ -86,6 +86,33 @@ jobs:
       - run: ./installer/build.ps1 -CheckOnly
         shell: pwsh
 
+  # The web console's page: the window's interface compiled for a browser,
+  # built once and carried into every package.
+  web-bundle:
+    name: Build the web interface
+    needs: [portable, dataplane, desktop, unix-desktop]
+    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the browser target and wasm-bindgen
+        run: |
+          rustup target add wasm32-unknown-unknown --toolchain stable
+          cargo +stable install --locked wasm-bindgen-cli --version 0.2.130
+      - name: Build the page
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: bash scripts/build-web.sh "$PWD/dist/web"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Built into the programs, not a download of its own.
+          name: web-bundle
+          path: dist/web/*.gz
+          if-no-files-found: error
+
   unix-desktop:
     name: Native desktop (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -114,7 +141,7 @@ jobs:
   # a workflow artifact; the checksums job lists them all in SHA256SUMS.txt.
   release:
     name: Package Windows ${{ matrix.arch }}
-    needs: [portable, dataplane, desktop, unix-desktop]
+    needs: [portable, dataplane, desktop, unix-desktop, web-bundle]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -129,33 +156,113 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-bundle
+          path: web-bundle
       - uses: ./.github/actions/setup-rust-cached
         with:
           cache-key: release-win
           extra-key: ${{ matrix.arch }}
           save-cache: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-      - name: Package Windows ${{ matrix.arch }} installer and portable copy
+      - name: Package Windows ${{ matrix.arch }} portable copy
         shell: pwsh
+        env:
+          PF_WEB_BUNDLE: ${{ github.workspace }}/web-bundle
         run: |
-          choco install nsis -y --no-progress
-          if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed' }
           $env:RUSTUP_TOOLCHAIN = 'stable'
-          ./installer/build.ps1 -Arch ${{ matrix.arch }}
+          ./installer/build.ps1 -Arch ${{ matrix.arch }} -PortableOnly
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: proxyfilter-windows-${{ matrix.arch }}
+          # Input for the Windows installer, removed once it is built.
+          name: windows-part-${{ matrix.arch }}
           # LICENSE ships beside the binaries: the MIT permission notice must
           # accompany copies of the software.
           path: |
             dist/ProxyFilterGUI-*-windows-${{ matrix.arch }}-portable.exe
             dist/ProxyFilterGUI-*-windows-${{ matrix.arch }}-portable.zip
-            dist/ProxyFilterGUI-*-windows-${{ matrix.arch }}-setup.exe
+            LICENSE
+          if-no-files-found: error
+
+  # Windows 7 SP1 / 8.1: the interface in a browser window, 64- and 32-bit. Tier-3 Rust
+  # targets need a pinned nightly that builds std; MinGW links to msvcrt.dll.
+  release-windows7:
+    name: Package Windows 7 ${{ matrix.arch }}
+    needs: [portable, dataplane, desktop, unix-desktop, web-bundle]
+    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            drivers: amd64
+          - arch: x86
+            drivers: x86
+    env:
+      PROXYFILTER_WIN7_TOOLCHAIN: nightly-2026-12-26
+      PF_WEB_BUNDLE: ${{ github.workspace }}/web-bundle
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-bundle
+          path: web-bundle
+      - name: Install MinGW and the pinned nightly
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mingw-w64 zip
+          rustup toolchain install "$PROXYFILTER_WIN7_TOOLCHAIN" --profile minimal -c rust-src
+      - name: Fetch the verified drivers
+        shell: pwsh
+        run: ./installer/fetch_drivers.ps1 -OutDir "$PWD/dist/drivers" -Arch ${{ matrix.drivers }}
+      - name: Package Windows 7 ${{ matrix.arch }} portable copy
+        run: bash installer/build-win7.sh --arch ${{ matrix.arch }} --drivers dist/drivers
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Input for the Windows installer, removed once it is built. Only
+          # names starting with proxyfilter- are published.
+          name: windows-part-win7-${{ matrix.arch }}
+          path: |
+            dist/ProxyFilterGUI-*-windows7-${{ matrix.arch }}-web-portable.zip
+            LICENSE
+          if-no-files-found: error
+
+  # One installer for every Windows computer, made from the four packages above.
+  release-windows-setup:
+    name: Package the Windows installer
+    needs: [release, release-windows7]
+    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: payloads
+          pattern: windows-part-*
+          merge-multiple: true
+      - name: Build the installer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis unzip
+          bash installer/build-setup.sh --packages payloads --out dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # The one Windows download.
+          name: proxyfilter-windows
+          path: |
+            dist/ProxyFilterGUI-*-windows-setup.exe
             LICENSE
           if-no-files-found: error
 
   release-unix:
     name: Package ${{ matrix.target }}
-    needs: [portable, dataplane, desktop, unix-desktop]
+    needs: [portable, dataplane, desktop, unix-desktop, web-bundle]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -175,6 +282,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-bundle
+          path: web-bundle
       - name: Install Linux build and packaging tools
         if: runner.os == 'Linux'
         run: |
@@ -201,6 +312,7 @@ jobs:
           RUSTUP_TOOLCHAIN: stable
           CARGO_PROFILE_RELEASE_LTO: thin
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+          PF_WEB_BUNDLE: ${{ github.workspace }}/web-bundle
         run: |
           cargo build --locked --release -p proxyfilter --bin proxyfilter
           mkdir -p bin/${{ matrix.target }}
@@ -227,9 +339,13 @@ jobs:
 
   checksums:
     name: SHA256SUMS
-    needs: [release, release-unix]
+    needs: [release-windows-setup, release-unix]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Only to remove this run's intermediate artifacts, in the last step.
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -246,17 +362,15 @@ jobs:
         run: |
           mkdir dist
           find artifacts -type f -name 'ProxyFilterGUI-*' -exec mv -t dist {} +
-      - name: Require exactly the expected 24 packages
+      - name: Require exactly the expected 19 packages
         working-directory: dist
         run: |
           source ../src/installer/unix/version.sh
           proxyfilter_versions ../src/Cargo.toml
           v=$PF_DISPLAY_VERSION
-          expected=()
+          expected=("ProxyFilterGUI-$v-windows-setup.exe")
           for arch in x64 arm64; do
-            expected+=("ProxyFilterGUI-$v-windows-$arch-setup.exe" "ProxyFilterGUI-$v-windows-$arch-portable.zip"
-              "ProxyFilterGUI-$v-windows-$arch-portable.exe"
-              "ProxyFilterGUI-$v-linux-$arch.deb" "ProxyFilterGUI-$v-linux-$arch.rpm"
+            expected+=("ProxyFilterGUI-$v-linux-$arch.deb" "ProxyFilterGUI-$v-linux-$arch.rpm"
               "ProxyFilterGUI-$v-linux-$arch.AppImage" "ProxyFilterGUI-$v-linux-$arch-portable.tar.gz"
               "ProxyFilterGUI-$v-linux-$arch-portable"
               "ProxyFilterGUI-$v-macos-$arch.pkg" "ProxyFilterGUI-$v-macos-$arch.dmg"
@@ -280,6 +394,17 @@ jobs:
             dist/SHA256SUMS.txt
             dist/agent-readme.md
           if-no-files-found: error
+      # The run page then offers one Windows download, not the parts it was
+      # made from.
+      - name: Remove the intermediate artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name == "web-bundle" or (.name | startswith("windows-part-"))) | .id' |
+            while read -r id; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            done
 
   # Only a pushed v* tag gets here. The Release stays a draft: nothing is
   # public and the in-app updater ignores it until a maintainer publishes it.
@@ -305,7 +430,7 @@ jobs:
           find artifacts -type f \( -name 'ProxyFilterGUI-*' -o -name SHA256SUMS.txt -o -name agent-readme.md \) \
             -exec mv -t dist {} +
           cd dist
-          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 24 ]
+          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 19 ]
           sha256sum -c --strict SHA256SUMS.txt
       - name: Check the tag matches the workspace version
         env:

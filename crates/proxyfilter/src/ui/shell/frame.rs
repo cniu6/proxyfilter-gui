@@ -168,6 +168,11 @@ pub(in crate::ui) fn square_frame(window: &Window, cx: &App) -> Option<AnyElemen
 
 impl Chrome {
     pub(in crate::ui) fn for_window(window: &Window) -> Self {
+        // A browser has no frame of ours to report; the page draws the top
+        // row the way the window usually does.
+        if cfg!(target_arch = "wasm32") {
+            return Self::Client;
+        }
         let decorations = window.window_decorations();
         Self::pick(
             Platform::current(),
@@ -206,9 +211,9 @@ enum Platform {
 
 impl Platform {
     fn current() -> Self {
-        if cfg!(target_os = "windows") {
+        if crate::core::os_is("windows") {
             Self::Windows
-        } else if cfg!(target_os = "macos") {
+        } else if crate::core::os_is("macos") {
             Self::MacOs
         } else {
             Self::Linux
@@ -250,6 +255,10 @@ impl Captions {
     };
 
     pub(in crate::ui) fn for_window(window: &Window) -> Self {
+        // The browser has its own close and size buttons.
+        if cfg!(target_arch = "wasm32") {
+            return Self::NONE;
+        }
         let controls = window.window_controls();
         Self::pick(
             Chrome::for_window(window),
@@ -297,7 +306,7 @@ pub(in crate::ui) fn drag_row<V: TitleDrag>(
     if !chrome.owns_title_row() {
         return row;
     }
-    if cfg!(target_os = "windows") {
+    if crate::core::os_is("windows") {
         return row.window_control_area(WindowControlArea::Drag);
     }
     let row = row
@@ -362,7 +371,7 @@ fn caption_action_impl(
         WindowControlArea::Close => crate::i18n::shell::caption_close(),
         WindowControlArea::Drag => return button.window_control_area(area),
     };
-    let native = cfg!(target_os = "windows");
+    let native = crate::core::os_is("windows");
     button
         .window_control_area(area)
         .tab_index(0)

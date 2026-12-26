@@ -1,23 +1,12 @@
 //! Independent Mixed listeners. Updates are staged under the lifecycle transaction,
 //! while rendering and sampling read a lock-free published table.
+pub(crate) use super::shared::PortStats;
 use super::{notices, Lifecycle, UnifiedCore};
 use anyhow::{ensure, Context, Result};
 use arc_swap::ArcSwap;
 use proxyfilter_core::{issue::Issue, telemetry::PortMeter, AppConfig, EngineMode, ProxyPort};
 use proxyfilter_engine::{mixed::PortBinding, EngineContext, EngineStatus, TrafficEngine};
 use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
-
-/// Only one meter is attached to a flow, alongside the shared accounting guard.
-#[derive(Default, Clone, Copy)]
-#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
-pub(crate) struct PortStats {
-    pub running: bool,
-    pub active: u64,
-    pub up_bytes: u64,
-    pub down_bytes: u64,
-    pub up_bps: u64,
-    pub down_bps: u64,
-}
 
 struct Entry {
     config: ProxyPort,
@@ -98,7 +87,7 @@ impl Ports {
 
 impl UnifiedCore {
     /// Number of active independent listeners, excluding the compatibility listener.
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     pub(crate) fn running_ports(&self) -> usize {
         self.lifecycle
             .ports
@@ -109,7 +98,7 @@ impl UnifiedCore {
             .count()
     }
 
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     pub(crate) fn display_status(&self) -> EngineStatus {
         if self.lifecycle.ports.degraded() {
             return EngineStatus::Degraded;
@@ -121,7 +110,7 @@ impl UnifiedCore {
     }
 
     /// Session numbers are keyed by stable ID, independent of list order and names.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) fn port_stats(&self, id: &str) -> PortStats {
         let table = self.lifecycle.ports.0.load();
         let Some(entry) = table.get(id) else {

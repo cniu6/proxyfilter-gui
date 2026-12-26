@@ -110,7 +110,7 @@ pub(in crate::ui) fn rows_ordered(
 }
 
 pub(in crate::ui) fn load_order(data_dir: &Path) -> Vec<String> {
-    let Ok(raw) = std::fs::read_to_string(data_dir.join("profile_order.json")) else {
+    let Ok(raw) = crate::core::read_ui_file(&data_dir.join("profile_order.json")) else {
         return Vec::new();
     };
     serde_json::from_str::<Vec<String>>(&raw)
@@ -123,7 +123,7 @@ pub(in crate::ui) fn load_order(data_dir: &Path) -> Vec<String> {
 
 pub(in crate::ui) fn save_order(data_dir: &Path, order: &[String]) {
     if let Ok(json) = serde_json::to_string(order) {
-        let _ = std::fs::write(data_dir.join("profile_order.json"), json);
+        let _ = crate::core::write_ui_file(&data_dir.join("profile_order.json"), &json);
     }
 }
 

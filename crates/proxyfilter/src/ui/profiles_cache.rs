@@ -6,7 +6,7 @@ use crate::ui::ProxyFilterApp;
 use gpui_kit::*;
 use proxyfilter_core::profiles::ProfileInfo;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// Directory reads run at most once every few seconds; `gen` drops stale
 /// results that finish out of order. A failed read keeps the last good list.

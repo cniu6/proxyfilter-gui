@@ -45,7 +45,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use web_time::Instant;
 
 /// Available flow metadata. The engine never resolves addresses or opens sockets.
 #[derive(Debug, Clone)]
