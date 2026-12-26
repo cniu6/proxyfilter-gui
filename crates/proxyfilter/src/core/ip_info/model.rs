@@ -87,6 +87,8 @@ pub(crate) struct IpCache {
     pub(super) generation: AtomicU64,
     pub(super) worker: OnceLock<(Handle, Arc<proxyfilter_engine::LoopGuard>)>,
     pub(super) providers: Arc<ProviderState>,
+    /// The live log, told about every lookup that fails.
+    pub(super) log: Arc<MemoryLogRing>,
 }
 
 /// Cooldowns are shared by all lookups, including tasks that outlive a node

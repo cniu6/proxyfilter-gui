@@ -234,3 +234,16 @@ fn a_cleanup_notice_can_be_dismissed_and_errors_stay() {
     assert!(core.diagnostic().is_none());
     core.shutdown().unwrap();
 }
+
+#[cfg(feature = "console")]
+#[test]
+fn a_failed_port_check_reaches_the_live_log() {
+    let closed = free_addr();
+    let dir = profile(free_addr());
+    let core = UnifiedCore::boot(dir.path().to_owned()).unwrap();
+    let check = core.check_port("127.0.0.1".into(), closed.port()).unwrap();
+    let problem = core.runtime().block_on(check).unwrap().unwrap_err();
+    let logs = core.telemetry.mem_logs().snapshot(problem.code(), None, 5);
+    assert_eq!(logs.entries[0].level, proxyfilter_core::MemLogLevel::Warn);
+    core.shutdown().unwrap();
+}

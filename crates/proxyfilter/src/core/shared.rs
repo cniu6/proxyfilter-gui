@@ -569,7 +569,8 @@ pub(crate) enum Kind {
 pub(crate) enum Fault {
     Proxy,
     Network,
-    RateLimit,
+    /// With the Unix second the limit ends, when GitHub said so.
+    RateLimit(Option<u64>),
     Metadata,
     InvalidAsset,
     Storage,
@@ -582,7 +583,7 @@ impl Fault {
         match self {
             Self::Proxy => "PF5401",
             Self::Network => "PF5402",
-            Self::RateLimit => "PF5403",
+            Self::RateLimit(_) => "PF5403",
             Self::Metadata => "PF5404",
             Self::InvalidAsset => "PF5405",
             Self::Storage => "PF5406",
@@ -598,7 +599,7 @@ impl Fault {
         let label: fn() -> &'static str = match self {
             Self::Proxy => tr::invalid_proxy,
             Self::Network => tr::network,
-            Self::RateLimit => tr::limit,
+            Self::RateLimit(_) => tr::limit,
             Self::Metadata => tr::metadata,
             Self::InvalidAsset => tr::integrity,
             Self::Storage => tr::storage,
@@ -606,6 +607,28 @@ impl Fault {
             Self::Install => tr::launch,
         };
         crate::problem::Problem::new(label, self.code())
+    }
+
+    /// The sentence shown and logged, with the local time to retry when known.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn message(self) -> String {
+        if let Self::RateLimit(Some(until)) = self {
+            let time = chrono::DateTime::from_timestamp(until as i64, 0);
+            if let Some(time) = time {
+                let local = time.with_timezone(&chrono::Local).format("%H:%M");
+                return crate::i18n::update::limit_until(local);
+            }
+        }
+        self.problem().text().to_owned()
+    }
+
+    /// [`Self::code`], with the end of a limit, as the web console sends it.
+    #[cfg(all(feature = "console", not(target_arch = "wasm32")))]
+    pub(crate) fn wire(self) -> String {
+        match self {
+            Self::RateLimit(Some(until)) => format!("{}@{until}", self.code()),
+            _ => self.code().to_owned(),
+        }
     }
 }
 

@@ -365,7 +365,7 @@ impl UnifiedCore {
             strict: Default::default(),
             system_port: RwLock::new(None),
             #[cfg(feature = "console")]
-            ip_info: Arc::default(),
+            ip_info: Arc::new(ip_info::IpCache::new(Arc::clone(telemetry.mem_logs()))),
             persistence,
             session: Arc::new(Mutex::new(Some(Session {
                 _lock: lock,

@@ -1,11 +1,11 @@
 //! End-to-end TLS for direct GitHub access, explicit CONNECT proxies, and HTTPS mirrors.
 use super::{release, Asset, Check, Download, Fault, Target, UpdateRoute};
-use reqwest::{redirect, Client, Response, StatusCode, Url};
+use reqwest::{header::HeaderMap, redirect, Client, Response, StatusCode, Url};
 use sha2::{Digest, Sha256};
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
 
 const API: &str = "https://api.github.com/repos/cniu6/proxyfilter-gui/releases";
@@ -434,9 +434,25 @@ pub(super) fn client(proxy: &str) -> Result<Client, Fault> {
 fn check_status(response: &Response) -> Result<(), Fault> {
     match response.status() {
         StatusCode::OK => Ok(()),
-        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => Err(Fault::RateLimit),
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let now = now.unwrap_or_default().as_secs();
+            Err(Fault::RateLimit(limit_end(response.headers(), now)))
+        }
         _ => Err(Fault::Network),
     }
+}
+
+/// When GitHub lifts its limit: `retry-after` seconds from now, or the reset
+/// time of a used-up quota. Anything past a day is not believed.
+pub(super) fn limit_end(headers: &HeaderMap, now: u64) -> Option<u64> {
+    let number = |name: &str| headers.get(name)?.to_str().ok()?.parse::<u64>().ok();
+    let end = match number("retry-after") {
+        Some(wait) => now.saturating_add(wait),
+        None if number("x-ratelimit-remaining") == Some(0) => number("x-ratelimit-reset")?,
+        None => return None,
+    };
+    (end > now && end - now <= 86_400).then_some(end)
 }
 
 async fn metadata(

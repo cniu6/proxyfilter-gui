@@ -7,7 +7,7 @@
 //! up in the connection log like any other.
 
 pub(crate) use super::shared::ExitCheck;
-use super::UnifiedCore;
+use super::{notices, UnifiedCore};
 use crate::{i18n::engines as tr, problem::Problem};
 use anyhow::{ensure, Result};
 use parking_lot::RwLock;
@@ -61,6 +61,7 @@ impl UnifiedCore {
             task.abort();
         }
         let weak = Arc::downgrade(&slot);
+        let log = Arc::clone(self.telemetry.mem_logs());
         let task = self.runtime().spawn(async move {
             let started = Instant::now();
             let result = match timeout(TIMEOUT, fetch(local, login)).await {
@@ -75,6 +76,9 @@ impl UnifiedCore {
                 let mut current = slot.0.write();
                 if matches!(&*current, Some((_, State::Running(h))) if h.id() == tokio::task::id())
                 {
+                    if let ExitCheck::Failed(problem) = &result {
+                        notices::check_failed(&log, *problem);
+                    }
                     *current = Some((local, State::Done(result)));
                 }
             }

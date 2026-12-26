@@ -159,18 +159,24 @@ impl Journal {
 
     /// A failure: its code goes to disk, its code and fixed sentence to memory.
     pub(crate) fn report(&self, problem: Problem) {
-        self.publish(MemLogLevel::Error, problem);
+        self.publish(MemLogLevel::Error, problem, problem.text());
+    }
+
+    /// [`Self::report`] with a fuller sentence, such as when to retry.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn report_as(&self, problem: Problem, message: &str) {
+        self.publish(MemLogLevel::Error, problem, message);
     }
 
     /// Like [`Self::report`], for something that was already put right.
     pub(crate) fn notice(&self, problem: Problem) {
-        self.publish(MemLogLevel::Warn, problem);
+        self.publish(MemLogLevel::Warn, problem, problem.text());
     }
 
-    fn publish(&self, level: MemLogLevel, problem: Problem) {
+    fn publish(&self, level: MemLogLevel, problem: Problem, message: &str) {
         self.record(problem.code());
         if let Some(memory) = &self.memory {
-            memory.push_once(level, MemLogCategory::Error, problem.code(), problem.text());
+            memory.push_once(level, MemLogCategory::Error, problem.code(), message);
         }
     }
 

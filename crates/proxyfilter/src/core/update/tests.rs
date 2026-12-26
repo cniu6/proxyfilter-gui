@@ -726,3 +726,23 @@ async fn auto_fallback_tries_next_mirror_and_records_winning_route() {
     assert_eq!(winner, UpdateRoute::Mirror("ghproxy.net".into()));
     assert_eq!(fallback_attempts, 2);
 }
+
+#[test]
+fn a_rate_limit_names_its_end_only_when_github_does() {
+    let end = |pairs: &[(&'static str, &str)]| {
+        let mut headers = reqwest::header::HeaderMap::new();
+        for (name, value) in pairs {
+            headers.insert(*name, value.parse().unwrap());
+        }
+        transport::limit_end(&headers, 1_000)
+    };
+    let spent = ("x-ratelimit-remaining", "0");
+    assert_eq!(end(&[("retry-after", "60")]), Some(1_060));
+    assert_eq!(end(&[spent, ("x-ratelimit-reset", "2800")]), Some(2_800));
+    // A quota with requests left, a past time and an absurd one say nothing.
+    let left = ("x-ratelimit-remaining", "12");
+    assert_eq!(end(&[left, ("x-ratelimit-reset", "2800")]), None);
+    assert_eq!(end(&[spent, ("x-ratelimit-reset", "999")]), None);
+    assert_eq!(end(&[("retry-after", "90000")]), None);
+    assert_eq!(end(&[]), None);
+}

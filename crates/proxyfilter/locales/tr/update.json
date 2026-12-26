@@ -31,6 +31,7 @@
   "invalid_proxy": "direct, auto, geçerli HTTPS yansı URL'leri (kimlik bilgisi veya yerel/özel ana makine olmadan) ya da bir HTTP/HTTPS iletme proxy'si girin.",
   "network": "Denetlemek veya indirmek için GitHub’a ulaşılamadı. Ağınızı kontrol edin ya da bir HTTP/HTTPS vekil sunucusu girip yeniden deneyin.",
   "limit": "GitHub istekleri geçici olarak sınırladı. Daha sonra yeniden deneyin.",
+  "limit_until": "GitHub istekleri geçici olarak sınırladı. {time} sonrasında yeniden deneyin.",
   "metadata": "Sürüm bilgileri doğrulanamadı. Daha sonra yeniden deneyin veya sürümler sayfasına bakın.",
   "integrity": "Dosya eksik, kaynağı beklenmedik veya SHA-256 değeri yok ya da geçersiz. Güncelleme durduruldu. Sürümler sayfasına bakın.",
   "storage": "Dosya güvenle yazılamadı. Boş alanı ve uygulama klasörüne yazma iznini denetleyin.",

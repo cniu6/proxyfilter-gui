@@ -78,9 +78,13 @@ pub(crate) struct Journal(Arc<RwLock<Mirror>>);
 impl Journal {
     /// Both of the server's logs; the next look brings the memory log here.
     pub(crate) fn report(&self, problem: Problem) {
+        self.report_as(problem, problem.text());
+    }
+
+    pub(crate) fn report_as(&self, problem: Problem, message: &str) {
         let code = problem.code();
         remote::then::<()>("record_journal", json!([code]), |_| {});
-        let entry = json!([code, problem.text()]);
+        let entry = json!([code, message]);
         remote::then::<()>("push_memory_log", entry, |_| {});
     }
 

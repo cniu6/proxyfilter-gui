@@ -21,8 +21,7 @@ use gpui_kit::*;
 use std::{sync::atomic::Ordering, time::Duration};
 
 fn fault_text(fault: Fault) -> String {
-    let problem = fault.problem();
-    format!("{} · {}", problem.text(), problem.code())
+    format!("{} · {}", fault.message(), fault.code())
 }
 
 /// Chrome-like multi-color rim around an update surface.

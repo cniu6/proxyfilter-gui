@@ -1,6 +1,8 @@
 //! Stable event identities. Only these codes, never an error chain, go to the journal.
 
 use crate::{i18n::runtime as tr, journal::Journal, problem::Problem};
+#[cfg(feature = "console")]
+use proxyfilter_core::{MemLogCategory, MemLogLevel, MemoryLogRing};
 use std::sync::{Arc, Weak};
 use tracing::{span, Event, Level, Metadata, Subscriber};
 
@@ -88,6 +90,13 @@ impl super::UnifiedCore {
 pub(super) fn classify(error: anyhow::Error, fallback: Problem) -> anyhow::Error {
     let problem = Problem::from_error(&error).or(fallback);
     error.context(problem)
+}
+
+/// A check the user asked for that failed: the live log only, not the disk.
+#[cfg(feature = "console")]
+pub(super) fn check_failed(log: &MemoryLogRing, problem: Problem) {
+    let (level, category) = (MemLogLevel::Warn, MemLogCategory::Error);
+    log.push_once(level, category, problem.code(), problem.text());
 }
 
 pub(super) fn record(journal: &Journal, error: &anyhow::Error) {

@@ -181,6 +181,7 @@ fn failed_exit_never_keeps_an_old_or_local_address() {
     assert_eq!(state.v4, None);
     assert_eq!(state.v6, None);
     assert!(state.failed);
+    assert!(!cache.log.snapshot("PF7008", None, 5).entries.is_empty());
 }
 
 #[test]

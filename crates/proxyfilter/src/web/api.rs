@@ -325,7 +325,7 @@ fn run(
                 Ok((Check::Available(release), _)) => release.asset.clone(),
                 _ => None,
             };
-            value(found.map_err(Fault::code))
+            value(found.map_err(Fault::wire))
         }),
 
         // Questions about this computer.
@@ -690,7 +690,7 @@ fn update(
                             update.ready = Some(download);
                             Ok(route)
                         }
-                        Err(fault) => Err(fault.code()),
+                        Err(fault) => Err(fault.wire()),
                     });
                 }
             }
@@ -711,7 +711,7 @@ fn update(
             let download = page.update.lock().ready.take();
             let download = download.context("nothing to install")?;
             let installed = core.wait(core.install_release(download))?;
-            value(installed.map_err(Fault::code))
+            value(installed.map_err(Fault::wire))
         }),
         _ => return None,
     })

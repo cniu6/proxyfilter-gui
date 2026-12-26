@@ -31,6 +31,7 @@
   "invalid_proxy": "Saisissez direct, auto, des URL de miroirs HTTPS valides (sans identifiants ni hôtes locaux/privés) ou un proxy de transfert HTTP/HTTPS.",
   "network": "Impossible de joindre GitHub pour vérifier ou télécharger. Vérifiez le réseau ou saisissez un proxy HTTP/HTTPS, puis réessayez.",
   "limit": "GitHub limite temporairement les requêtes. Réessayez plus tard.",
+  "limit_until": "GitHub limite temporairement les requêtes. Réessayez après {time}.",
   "metadata": "Impossible de vérifier les informations de version. Réessayez plus tard ou consultez la page des versions.",
   "integrity": "Le fichier est incomplet, sa source est inattendue ou son SHA-256 est absent ou invalide. Mise à jour arrêtée. Consultez la page des versions.",
   "storage": "Impossible d’écrire le fichier en sécurité. Vérifiez l’espace libre et l’accès en écriture au dossier de l’application.",
