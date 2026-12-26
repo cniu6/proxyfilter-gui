@@ -31,6 +31,7 @@
   "invalid_proxy": "Enter direct, auto, valid HTTPS mirror URLs (no credentials or loopback/private hosts), or an HTTP/HTTPS forward proxy.",
   "network": "Could not reach GitHub to check or download. Check your network, or enter an HTTP/HTTPS proxy and try again.",
   "limit": "GitHub has temporarily limited requests. Try again later.",
+  "limit_until": "GitHub has temporarily limited requests. Try again after {time}.",
   "metadata": "Couldn’t verify the release information. Retry later or visit the releases page.",
   "integrity": "The file is incomplete, its source is unexpected or its SHA-256 is missing or invalid. Update stopped. Visit the releases page.",
   "storage": "Couldn’t write the file safely. Check free space and write access to the application folder.",

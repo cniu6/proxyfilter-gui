@@ -168,6 +168,8 @@ struct ProbeContext {
     policy: LiveRules,
     guard: Arc<LoopGuard>,
     runtime: tokio::runtime::Handle,
+    #[cfg(feature = "console")]
+    log: Arc<proxyfilter_core::MemoryLogRing>,
 }
 
 impl UnifiedCore {
@@ -179,6 +181,8 @@ impl UnifiedCore {
             policy: self.rule_engine.clone(),
             guard: Arc::clone(&self.loop_guard),
             runtime: self.runtime().handle().clone(),
+            #[cfg(feature = "console")]
+            log: Arc::clone(self.telemetry.mem_logs()),
         }
     }
 
@@ -366,6 +370,10 @@ async fn probe_task(
         // Keep the job pending until the cache and the routing policy agree.
         // Release the map while compiling, with the session still serializing writers.
         drop(states);
+        #[cfg(feature = "console")]
+        if let Observation::Failed(problem) = message {
+            notices::check_failed(&ctx.log, problem);
+        }
         match target {
             Target::Node { .. } => {
                 if let Some(current) = cfg.proxies.iter_mut().find(|p| p.id == id) {

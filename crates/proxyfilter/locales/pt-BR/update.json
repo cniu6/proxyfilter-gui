@@ -31,6 +31,7 @@
   "invalid_proxy": "Insira direct, auto, URLs de espelhos HTTPS válidas (sem credenciais nem hosts locais/privados) ou um proxy de encaminhamento HTTP/HTTPS.",
   "network": "Não foi possível acessar o GitHub para verificar ou baixar. Verifique a rede ou informe um proxy HTTP/HTTPS e tente novamente.",
   "limit": "O GitHub limitou temporariamente as solicitações. Tente mais tarde.",
+  "limit_until": "O GitHub limitou temporariamente as solicitações. Tente depois das {time}.",
   "metadata": "Não foi possível verificar as informações da versão. Tente mais tarde ou visite a página de versões.",
   "integrity": "O arquivo está incompleto, a origem é inesperada ou o SHA-256 está ausente ou é inválido. A atualização foi interrompida. Visite a página de versões.",
   "storage": "Não foi possível gravar o arquivo com segurança. Verifique o espaço livre e a permissão de gravação na pasta do aplicativo.",

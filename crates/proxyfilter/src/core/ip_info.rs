@@ -17,11 +17,11 @@ use node::exit_through_node;
 use providers::GeoPayload;
 use providers::{fetch_echo, is_local, lookup_attribution};
 
-use super::UnifiedCore;
+use super::{notices, UnifiedCore};
 use crate::{i18n::ip_info as tr, problem::Problem};
 use anyhow::{ensure, Result};
 use parking_lot::Mutex;
-use proxyfilter_core::{AppConfig, ProxyNode, ProxyProtocol};
+use proxyfilter_core::{AppConfig, MemoryLogRing, ProxyNode, ProxyProtocol};
 use serde::Deserialize;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};

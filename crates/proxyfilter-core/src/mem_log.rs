@@ -10,6 +10,8 @@ pub const MAX_MEM_LOG_BYTES: usize = 10 * 1024 * 1024;
 const ENTRY_OVERHEAD_BYTES: usize = 64;
 const MAX_TARGET_BYTES: usize = 128;
 const MAX_MSG_BYTES: usize = 1024;
+/// How long [`MemoryLogRing::push_once`] treats an identical entry as the same event.
+const REPEAT_WINDOW_MS: u64 = 2000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MemLogLevel {
@@ -92,12 +94,36 @@ impl MemoryLogRing {
         target: impl AsRef<str>,
         message: impl AsRef<str>,
     ) {
-        let target = sanitize_bounded(target.as_ref(), MAX_TARGET_BYTES);
+        self.append(level, category, target.as_ref(), message.as_ref(), None);
+    }
+
+    /// [`Self::push`], unless the same entry arrived in the last two seconds:
+    /// one failure is often reported by both the runtime and the window.
+    pub fn push_once(
+        &self,
+        level: MemLogLevel,
+        category: MemLogCategory,
+        target: impl AsRef<str>,
+        message: impl AsRef<str>,
+    ) {
+        let window = Some(REPEAT_WINDOW_MS);
+        self.append(level, category, target.as_ref(), message.as_ref(), window);
+    }
+
+    fn append(
+        &self,
+        level: MemLogLevel,
+        category: MemLogCategory,
+        target: &str,
+        message: &str,
+        repeat_window_ms: Option<u64>,
+    ) {
+        let target = sanitize_bounded(target, MAX_TARGET_BYTES);
         let msg_cap = self
             .max_bytes
             .saturating_sub(ENTRY_OVERHEAD_BYTES + target.len())
             .min(MAX_MSG_BYTES);
-        let message = sanitize_bounded(message.as_ref(), msg_cap);
+        let message = sanitize_bounded(message, msg_cap);
         let entry_bytes = ENTRY_OVERHEAD_BYTES + target.len() + message.len();
         let timestamp_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -105,6 +131,22 @@ impl MemoryLogRing {
             .as_millis() as u64;
 
         let mut inner = self.inner.lock();
+        if let Some(window) = repeat_window_ms {
+            let repeated = inner
+                .entries
+                .iter()
+                .rev()
+                .take_while(|e| timestamp_ms.saturating_sub(e.timestamp_ms) < window)
+                .any(|e| {
+                    e.level == level
+                        && e.category == category
+                        && e.target == target
+                        && e.message == message
+                });
+            if repeated {
+                return;
+            }
+        }
         if !inner.entries.is_empty()
             && inner.used_bytes.saturating_add(entry_bytes) > self.max_bytes
         {
@@ -199,6 +241,21 @@ fn sanitize_bounded(raw: &str, max_bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn push_once_drops_only_an_immediate_repeat() {
+        let ring = MemoryLogRing::default();
+        let (level, category) = (MemLogLevel::Error, MemLogCategory::Error);
+        ring.push_once(level, category, "PF5403", "limited");
+        ring.push_once(level, category, "PF5402", "offline");
+        ring.push_once(level, category, "PF5403", "limited");
+        assert_eq!(ring.snapshot("", None, 10).total_recorded, 2);
+        // An older entry is a new event.
+        ring.inner.lock().entries[0].timestamp_ms -= REPEAT_WINDOW_MS;
+        ring.inner.lock().entries[1].timestamp_ms -= REPEAT_WINDOW_MS;
+        ring.push_once(level, category, "PF5403", "limited");
+        assert_eq!(ring.snapshot("", None, 10).total_recorded, 3);
+    }
 
     #[test]
     fn ring_auto_clears_when_reaching_byte_cap_and_filters_search() {

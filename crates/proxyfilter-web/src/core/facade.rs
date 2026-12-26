@@ -13,8 +13,8 @@ use crate::web::{settings::WebSettings, WebError, WebStatus};
 use anyhow::{anyhow, Result};
 use parking_lot::{RwLock, RwLockReadGuard};
 use proxyfilter_core::{
-    AppConfig, ConfigBundle, EngineMode, MemLogCategory, MemLogLevel, MemoryLogRing,
-    MemoryLogSnapshot, Preferences, ProfileInfo, RoutingProfile, TelemetrySnapshot,
+    AppConfig, ConfigBundle, EngineMode, MemLogCategory, MemoryLogRing, MemoryLogSnapshot,
+    Preferences, ProfileInfo, RoutingProfile, TelemetrySnapshot,
 };
 use proxyfilter_engine::{EngineDescriptor, EngineStatus, LoopGuard};
 use serde::de::DeserializeOwned;
@@ -50,18 +50,6 @@ impl MemLogs {
         self.0.snapshot(query, category, limit)
     }
 
-    pub fn push(
-        &self,
-        level: MemLogLevel,
-        category: MemLogCategory,
-        target: impl AsRef<str>,
-        message: impl AsRef<str>,
-    ) {
-        let (target, message) = (target.as_ref(), message.as_ref());
-        self.0.push(level, category, target, message);
-        remote::then::<()>("push_memory_log", json!([target, message]), |_| {});
-    }
-
     pub fn clear(&self) {
         self.0.clear();
         let _ = remote::call::<()>("clear_memory_logs", Value::Null);
@@ -88,8 +76,16 @@ impl Telemetry {
 pub(crate) struct Journal(Arc<RwLock<Mirror>>);
 
 impl Journal {
-    pub(crate) fn record(&self, code: &str) {
+    /// Both of the server's logs; the next look brings the memory log here.
+    pub(crate) fn report(&self, problem: Problem) {
+        self.report_as(problem, problem.text());
+    }
+
+    pub(crate) fn report_as(&self, problem: Problem, message: &str) {
+        let code = problem.code();
         remote::then::<()>("record_journal", json!([code]), |_| {});
+        let entry = json!([code, message]);
+        remote::then::<()>("push_memory_log", entry, |_| {});
     }
 
     pub(crate) fn available(&self) -> bool {

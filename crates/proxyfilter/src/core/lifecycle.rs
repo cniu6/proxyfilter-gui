@@ -376,7 +376,7 @@ impl Lifecycle {
         match &write_through {
             Some((id, routing)) => {
                 if self.profiles.sync(id, routing).is_err() {
-                    self.journal.record(notices::PROFILE_SYNC.code());
+                    self.journal.report(notices::PROFILE_SYNC);
                     *self.profile_sync_error.write() = Some(notices::PROFILE_SYNC);
                 } else {
                     *self.profile_sync_error.write() = None;

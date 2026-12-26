@@ -312,7 +312,7 @@ impl Plan {
                 .reused()
                 .any(|(o, _)| Arc::ptr_eq(&o.engine, &old.engine));
             if !kept && old.engine.stop().is_err() {
-                lifecycle.journal.record(notices::STOP.code());
+                lifecycle.journal.report(notices::STOP);
             }
         }
         for worker in self.next.values().flat_map(|entry| &entry.workers) {

@@ -32,6 +32,7 @@ crate::i18n::catalog! {
     invalid_proxy;
     network;
     limit;
+    limit_until(time);
     metadata;
     integrity;
     storage;

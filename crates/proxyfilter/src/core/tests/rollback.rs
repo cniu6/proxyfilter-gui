@@ -83,6 +83,13 @@ fn verify_rollback(apply: impl Fn(&UnifiedCore, AppConfig) -> Result<u64>) {
         assert_eq!(core.config.read().default_action, RuleAction::Block);
         assert_eq!(core.rule_engine.version(), version);
         assert_eq!(core.config_revision(), revision);
+        // Settings' live log shows the code and its fixed sentence, not the cause.
+        let logs = core.telemetry.mem_logs();
+        assert!(!logs.snapshot("PF1018", None, 10).entries.is_empty());
+        assert!(logs
+            .snapshot("activation failed", None, 10)
+            .entries
+            .is_empty());
         assert_eq!(core.engine_status(), EngineStatus::Running);
         assert!(TcpListener::bind(primary).is_err());
         assert!(TcpListener::bind(alternate).is_ok());
