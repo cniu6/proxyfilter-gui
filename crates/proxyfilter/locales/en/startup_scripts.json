@@ -8,6 +8,8 @@
   "boot_desktop_only_detail": "Desktop autostart is enabled, so scripts run after you sign in. Enable the boot service to run before sign-in.",
   "boot_disabled_badge": "Autostart off",
   "boot_disabled_detail": "Scripts will not run automatically until you enable the boot service or desktop autostart.",
+  "boot_apply_hint": "The boot service runs copies that an administrator applied. Your scripts or the program have changed and are not applied to it yet.",
+  "boot_apply": "Apply to boot service",
   "privilege_windows": "Windows: installs a system SCM service (runs before sign-in; requires administrator privileges to install).",
   "privilege_macos": "macOS: installs a launchd LaunchDaemon (runs as root before sign-in; requires administrator privileges).",
   "privilege_linux": "Linux: installs a systemd system unit (runs before sign-in; requires Polkit / root authorization).",

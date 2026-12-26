@@ -312,6 +312,16 @@ fn builtin_mirrors() -> Vec<MirrorEndpoint> {
         .collect()
 }
 
+/// The version, size and SHA-256 decide what gets installed, so they come only
+/// from GitHub itself, directly or through the user's forward proxy. Mirrors
+/// carry nothing but the download, which is checked against that digest.
+pub(super) fn metadata_candidates(spec: &UpdateRouteSpec) -> Vec<Candidate> {
+    match spec {
+        UpdateRouteSpec::ForwardProxy(url) => vec![Candidate::ForwardProxy(url.clone())],
+        _ => vec![Candidate::Direct],
+    }
+}
+
 pub(super) fn candidates_for(
     spec: &UpdateRouteSpec,
     target_url: &str,
@@ -524,8 +534,7 @@ async fn fetch_latest_via(
 
 pub(super) async fn latest(proxy: &str, target: Target) -> Result<(Check, UpdateRoute), Fault> {
     let spec = parse_route(proxy)?;
-    let candidates = candidates_for(&spec, &format!("{API}/latest"), None);
-    try_candidates(candidates, false, |candidate, timeouts| {
+    try_candidates(metadata_candidates(&spec), false, |candidate, timeouts| {
         fetch_latest_via(candidate, timeouts, target)
     })
     .await

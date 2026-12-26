@@ -8,6 +8,8 @@
   "boot_desktop_only_detail": "デスクトップ自動起動のみ有効なため、サインイン後に実行されます。サインイン前に実行するには起動サービスを有効にしてください。",
   "boot_disabled_badge": "自動起動オフ",
   "boot_disabled_detail": "起動サービスまたはデスクトップ自動起動を有効にするまでスクリプトは自動実行されません。",
+  "boot_apply_hint": "起動サービスは管理者が適用したコピーを実行します。スクリプトまたはプログラムの変更はまだ適用されていません。",
+  "boot_apply": "起動サービスに適用",
   "privilege_windows": "Windows：システム SCM サービスを登録します（サインイン前に実行、インストールに管理者権限が必要）。",
   "privilege_macos": "macOS：launchd LaunchDaemon をインストールします（サインイン前に実行、管理者権限が必要）。",
   "privilege_linux": "Linux：systemd システムユニットをインストールします（サインイン前に実行、Polkit 認証が必要）。",

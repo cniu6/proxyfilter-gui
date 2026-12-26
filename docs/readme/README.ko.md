@@ -195,7 +195,7 @@ proxyfilter --headless
 
 - 설정 폴더: Windows `%LOCALAPPDATA%\ProxyFilterGUI`, Linux `~/.local/share/proxyfiltergui`, macOS `~/Library/Application Support/ProxyFilterGUI`. `--data-dir`로 바꿀 수 있습니다.
 - 설정에는 노드 비밀번호가 들어 있으며 설정에서 암호화를 켤 수 있습니다. 내보낸 이전 파일은 평문입니다.
-- 설치 파일은 서명되지 않았습니다. 업데이트 확인 시 GitHub 직접 연결이 실패하면 내장된 타사 미러로 자동 전환되며, 버전 정보와 체크섬도 미러에서 받습니다. 원하지 않으면 업데이트 화면의 프록시 칸에 `direct` 또는 자신의 프록시를 입력하세요.
+- 설치 파일은 서명되지 않았습니다. 버전 정보와 체크섬은 GitHub에서만 직접 또는 입력한 프록시를 통해 읽습니다. 패키지 직접 다운로드가 실패하면 내장된 타사 미러를 사용하며, 받은 파일은 여전히 GitHub의 체크섬으로 검증합니다. 미러를 원하지 않으면 업데이트 화면의 프록시 칸에 `direct` 또는 자신의 프록시를 입력하세요.
 
 ## 현재 상태
 

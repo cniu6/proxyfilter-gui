@@ -42,6 +42,26 @@ pub(super) fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>> {
 
 /// No predictable staging path and no delete-before-rename window. On Unix the
 /// temporary file is owner-only; Windows inherits the destination directory ACL.
+/// Give a file just created to the user who owns `folder`. The boot service
+/// runs as root inside a user's data folder, and what it writes there has to
+/// stay readable by that user. Does nothing unless root created the file.
+/// Call it only on a handle that created the file, never on one that opened an
+/// existing name.
+#[cfg(unix)]
+pub fn give_to_folder_owner(file: &fs::File, folder: &Path) {
+    use std::os::unix::fs::{fchown, MetadataExt};
+    let (Ok(made), Ok(owner)) = (file.metadata(), fs::metadata(folder)) else {
+        return;
+    };
+    if made.uid() == 0 && owner.uid() != 0 {
+        let _ = fchown(file, Some(owner.uid()), Some(owner.gid()));
+    }
+}
+
+/// Windows files take their access rights from the folder.
+#[cfg(not(unix))]
+pub fn give_to_folder_owner(_: &fs::File, _: &Path) {}
+
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path
         .parent()
@@ -50,6 +70,7 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::create_dir_all(dir)?;
     ensure!(!path.is_symlink(), "不允许写入符号链接");
     let mut file = NamedTempFile::new_in(dir)?;
+    give_to_folder_owner(file.as_file(), dir);
     file.write_all(bytes)?;
     file.as_file().sync_all()?;
     file.persist(path).map_err(|err| err.error)?;

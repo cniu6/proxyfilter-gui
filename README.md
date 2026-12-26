@@ -195,7 +195,7 @@ proxyfilter --headless
 
 - 配置目录：Windows `%LOCALAPPDATA%\ProxyFilterGUI`，Linux `~/.local/share/proxyfiltergui`，macOS `~/Library/Application Support/ProxyFilterGUI`。可用 `--data-dir` 另指定。
 - 配置里有节点密码，可以在设置里开启加密。导出的迁移包是明文，请妥善保管。
-- 安装包没有签名。检查更新时如果直连 GitHub 失败，会自动改走内置的第三方镜像，版本信息和校验值也从镜像取得。不想经过镜像，在更新页的代理框填 `direct` 或你自己的代理。
+- 安装包没有签名。版本信息和校验值只从 GitHub 读取（直连或经你填的代理）；直连下载安装包失败时会改用内置的第三方镜像，下载结果仍按 GitHub 的校验值核对。不想经过镜像，在更新页的代理框填 `direct` 或你自己的代理。
 
 ## 当前状态
 

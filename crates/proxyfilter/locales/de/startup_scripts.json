@@ -8,6 +8,8 @@
   "boot_desktop_only_detail": "Nur der Desktop-Autostart ist aktiv; Skripte laufen nach der Anmeldung. Aktiviere den Startdienst für Ausführung vor der Anmeldung.",
   "boot_disabled_badge": "Autostart aus",
   "boot_disabled_detail": "Skripte werden erst automatisch ausgeführt, wenn der Startdienst oder Desktop-Autostart aktiviert ist.",
+  "boot_apply_hint": "Der Boot-Dienst führt Kopien aus, die ein Administrator übernommen hat. Geänderte Skripte oder das Programm sind noch nicht übernommen.",
+  "boot_apply": "Auf Boot-Dienst anwenden",
   "privilege_windows": "Windows: registriert einen SCM-Systemdienst (läuft vor der Anmeldung; benötigt Administratorrechte).",
   "privilege_macos": "macOS: installiert einen launchd-LaunchDaemon (läuft als root vor der Anmeldung; benötigt Administratorrechte).",
   "privilege_linux": "Linux: installiert eine systemd-Systemeinheit (läuft vor der Anmeldung; benötigt Polkit-Autorisierung).",

@@ -2161,7 +2161,7 @@ fn cmd_config(data_dir: &Path, action: ConfigAction) -> Result<Value> {
             if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(&path, text.as_bytes())?;
+            crate::core::write_private(&path, text.as_bytes())?;
             Ok(json!({
                 "ok": true,
                 "path": path.to_string_lossy(),

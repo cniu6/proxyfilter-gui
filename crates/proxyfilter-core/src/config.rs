@@ -26,7 +26,9 @@ mod validate;
 pub(crate) use native::{decode_json, decode_toml};
 use serde::{Deserialize, Serialize};
 pub(crate) use storage::atomic_write;
-pub use storage::{Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES};
+pub use storage::{
+    give_to_folder_owner, Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES,
+};
 
 /// Engine a fresh profile starts with. TUN takes over traffic for every app
 /// without opening a local port, so a new install never listens on anything.

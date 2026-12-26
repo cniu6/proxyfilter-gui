@@ -9,6 +9,7 @@
   "graphics_error_body_text": "{api} を初期化できませんでした。GPU なしの {os} VPS や制限付き RDP セッションでは --headless または --service で実行するか、ディスプレイドライバーとリモートデスクトップ設定を確認してください。",
   "service_no_duration": "--run-for と --service は同時に指定できません。",
   "unknown_option": "不明なオプションです。サポートされているオプションは --help で確認してください。",
+  "service_install_failed": "起動サービスをインストールできません。管理者権限で実行し、対応システムと暗号化されていない設定を確認してください。",
   "startup_title": "ProxyFilterGUI を起動できませんでした",
   "startup_advice": "データフォルダー、プロファイル、および使用量ファイルを確認してください。他のインスタンスが実行中の場合は終了してから再試行してください。",
   "startup_advice_running": "開いているウィンドウかトレイアイコンを使うか、古いプロセスを終了して再試行してください。",

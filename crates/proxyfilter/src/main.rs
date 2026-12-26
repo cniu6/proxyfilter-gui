@@ -58,6 +58,10 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
     if let Some(result) = crate::core::strict_mode::run_command(&args) {
         return result;
     }
+    #[cfg(unix)]
+    if let Some(result) = service::run_install_command(&args) {
+        return result;
+    }
     if let Some(done) = crate::core::exit_guard::run_hidden_command(&args) {
         // Cleanup runs of this executable print nothing and open no window.
         if done {
@@ -312,6 +316,11 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
             core.shutdown()?;
         }
         Err(error) => {
+            // A boot service that started first may hold files this user
+            // cannot open; attach to it rather than report them.
+            if let Ok(report) = ipc::status(&boot_data_dir, ipc::QUERY_TIMEOUT) {
+                return desktop_remote(boot_data_dir, report);
+            }
             let detail = error
                 .chain()
                 .find_map(|e| e.downcast_ref::<proxyfilter_core::issue::ConfigDiagnostic>())

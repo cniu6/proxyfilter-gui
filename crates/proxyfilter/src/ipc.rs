@@ -74,14 +74,22 @@ fn try_serve(
     mode: RunMode,
     shutdown: Arc<dyn Fn() + Send + Sync>,
 ) -> std::io::Result<IpcServer> {
-    let endpoint = Endpoint::for_data_dir(&core.data_dir)?;
     let started = Instant::now();
     let weak: Weak<UnifiedCore> = Arc::downgrade(core);
     let handler: Handler = Arc::new(move |request| match weak.upgrade() {
         Some(core) => handle(&core, started, mode, &shutdown, request),
         None => Response::error(codes::COMMAND_FAILED, ErrorKind::Failed),
     });
-    IpcServer::start(endpoint, handler)
+    // The boot service has full rights; the user whose data it serves still
+    // has to be able to reach it from a standard session.
+    if mode == RunMode::Service && proxyfilter_engine::is_process_elevated() {
+        let endpoint = match Endpoint::for_service(&core.data_dir) {
+            Some(endpoint) => endpoint,
+            None => Endpoint::for_data_dir(&core.data_dir)?,
+        };
+        return IpcServer::start_for_owner(endpoint, handler, &core.data_dir);
+    }
+    IpcServer::start(Endpoint::for_data_dir(&core.data_dir)?, handler)
 }
 
 /// Handler used by headless runs: a remote shutdown wakes `wait_for_exit`.
@@ -276,12 +284,17 @@ pub(crate) fn send(
     request: &Request,
     timeout: Duration,
 ) -> Result<Reply, Failure> {
-    let endpoint = Endpoint::for_data_dir(data_dir)
-        .map_err(|_| Failure::Transport(ClientError::Unreachable))?;
-    match call(&endpoint, request, timeout)
-        .map_err(Failure::Transport)?
-        .body
-    {
+    let mut result = match Endpoint::for_data_dir(data_dir) {
+        Ok(endpoint) => call(&endpoint, request, timeout),
+        Err(_) => Err(ClientError::Unreachable),
+    };
+    // A boot service on Linux or macOS listens in a root folder instead.
+    if matches!(result, Err(ClientError::Unreachable)) {
+        if let Some(service) = Endpoint::for_service(data_dir) {
+            result = call(&service, request, timeout);
+        }
+    }
+    match result.map_err(Failure::Transport)?.body {
         ResponseBody::Ok { data } => Ok(data),
         ResponseBody::Error { code, kind } => Err(Failure::Remote { code, kind }),
     }

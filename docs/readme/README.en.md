@@ -195,7 +195,7 @@ Full reference: [agent guide](../../agent-readme.md).
 
 - Settings live in `%LOCALAPPDATA%\ProxyFilterGUI` (Windows), `~/.local/share/proxyfiltergui` (Linux) or `~/Library/Application Support/ProxyFilterGUI` (macOS). Override with `--data-dir`.
 - The configuration holds node passwords; you can turn on encryption in Settings. Exported migration files are plain text.
-- Builds are unsigned. If the update check cannot reach GitHub directly, it switches to built-in third-party mirrors, and takes the version info and checksum from the mirror too. To avoid that, enter `direct` or your own proxy in the update page's proxy box.
+- Builds are unsigned. The version info and checksum are read from GitHub alone, directly or through your proxy. If downloading a package directly fails, built-in third-party mirrors are used and the file is still checked against GitHub's checksum. To avoid mirrors, enter `direct` or your own proxy in the update page's proxy box.
 
 ## Status
 

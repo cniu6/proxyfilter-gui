@@ -8,6 +8,8 @@
   "boot_desktop_only_detail": "A inicialização da área de trabalho está ativa; os scripts rodam após o login. Ative o serviço de inicialização para rodar antes.",
   "boot_disabled_badge": "Inicialização desativada",
   "boot_disabled_detail": "Os scripts não rodarão automaticamente até ativar o serviço de inicialização ou o início automático.",
+  "boot_apply_hint": "O serviço de inicialização executa cópias aplicadas por um administrador. Os scripts ou o programa mudaram e ainda não foram aplicados.",
+  "boot_apply": "Aplicar ao serviço",
   "privilege_windows": "Windows: instala um serviço SCM do sistema (roda antes do login; requer privilégios de administrador).",
   "privilege_macos": "macOS: instala um LaunchDaemon do launchd (roda como root antes do login; requer administrador).",
   "privilege_linux": "Linux: instala uma unidade de sistema systemd (roda antes do login; requer autorização Polkit).",

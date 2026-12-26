@@ -9,6 +9,7 @@
   "graphics_error_body_text": "Não foi possível inicializar {api}. Em um VPS {os} sem GPU ou em uma sessão RDP restrita, use --headless ou --service, ou verifique os drivers de vídeo e as configurações da Área de Trabalho Remota.",
   "service_no_duration": "--run-for não pode ser combinado com --service.",
   "unknown_option": "Opção desconhecida. Use --help para ver as opções disponíveis.",
+  "service_install_failed": "Não foi possível instalar o serviço de inicialização. Execute como administrador, em um sistema compatível e com a configuração sem criptografia.",
   "startup_title": "Não foi possível iniciar o ProxyFilterGUI",
   "startup_advice": "Verifique a pasta de dados, o perfil e o arquivo de uso. Feche qualquer outra instância antes de tentar de novo.",
   "startup_advice_running": "Use a janela aberta ou o ícone na bandeja. Se nenhum aparecer, encerre o processo antigo e tente de novo.",

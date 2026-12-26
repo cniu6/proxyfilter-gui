@@ -195,7 +195,7 @@ Vollständige Referenz: [Agentenleitfaden](../../agent-readme.md).
 
 - Einstellungen liegen in `%LOCALAPPDATA%\ProxyFilterGUI` (Windows), `~/.local/share/proxyfiltergui` (Linux) oder `~/Library/Application Support/ProxyFilterGUI` (macOS). Ändern mit `--data-dir`.
 - Die Konfiguration enthält Knotenpasswörter; Verschlüsselung lässt sich in den Einstellungen aktivieren. Exportierte Umzugsdateien sind Klartext.
-- Die Builds sind unsigniert. Erreicht die Updateprüfung GitHub nicht direkt, wechselt sie zu eingebauten Spiegeln Dritter und bezieht auch Versionsangaben und Prüfsumme von dort. Wer das nicht will, trägt im Proxyfeld der Updateseite `direct` oder einen eigenen Proxy ein.
+- Die Builds sind unsigniert. Versionsangaben und Prüfsumme kommen ausschließlich von GitHub, direkt oder über den eigenen Proxy. Scheitert der direkte Download, werden eingebaute Spiegel Dritter genutzt; die Datei wird weiterhin gegen die Prüfsumme von GitHub geprüft. Wer keine Spiegel will, trägt im Proxyfeld der Updateseite `direct` oder einen eigenen Proxy ein.
 
 ## Stand
 

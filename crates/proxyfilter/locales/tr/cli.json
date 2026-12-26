@@ -9,6 +9,7 @@
   "graphics_error_body_text": "{api} başlatılamadı. GPU'suz bir VPS'te ({os}) veya kısıtlı RDP oturumunda --headless ya da --service ile çalıştırın veya ekran sürücülerini ve Uzak Masaüstü ayarlarını denetleyin.",
   "service_no_duration": "--run-for, --service ile birlikte kullanılamaz.",
   "unknown_option": "Bilinmeyen seçenek. Desteklenen seçenekler için --help kullanın.",
+  "service_install_failed": "Önyükleme hizmeti kurulamadı. Yönetici haklarıyla, desteklenen bir sistemde ve şifrelenmemiş yapılandırmayla çalıştırın.",
   "startup_title": "ProxyFilterGUI başlatılamadı",
   "startup_advice": "Veri dizinini, profili ve kullanım dosyasını denetleyin. Yeniden denemeden önce diğer örnekleri kapatın.",
   "startup_advice_running": "Açık pencereyi veya sistem tepsisi simgesini kullanın. İkisi de görünmüyorsa eski işlemi sonlandırıp yeniden deneyin.",
