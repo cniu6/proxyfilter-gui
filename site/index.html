@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProxyFilterGUI · 决定每个程序的流量从哪里出去</title>
+<meta name="description" content="按程序、域名、IP 分流的桌面代理客户端，支持 Windows、Linux、macOS。Rust 原生，不注入任何进程。网页里可以直接操作界面演示。">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="assets/logo.png">
+<script>
+  // 先定主题，避免打开时闪一下白底。
+  try {
+    var m = localStorage.getItem('pf-theme') || 'system';
+    document.documentElement.dataset.theme = m === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : m;
+  } catch (e) {}
+</script>
+<link rel="stylesheet" href="css/site.css">
+<link rel="stylesheet" href="css/demo.css">
+</head>
+<body>
+<a class="skip" href="#main" data-en="Skip to content">跳到正文</a>
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-gauge" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+  <symbol id="i-split" viewBox="0 0 24 24"><path d="M12 21v-8M12 13 5 6M12 13l7-7M5 11V6h5M14 6h5v5"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18-3-3.500-3-14.500 0-18z"/></symbol>
+  <symbol id="i-port" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M8 7V4M12 7V4M16 7V4M7 19v-3h10v3"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.500 8 8 9 4.500-1 8-4 8-9V6zM9 12l2 2 4-4"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.900 4.900 7 7M17 17l2.100 2.100M19.100 4.900 17 7M7 17l-2.100 2.100"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.500-3.500"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.500 1.500M17.500 17.500 19 19M19 5l-1.500 1.500M6.500 17.500 5 19"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.500A8 8 0 0 1 9.500 4a8 8 0 1 0 10.500 10.500z"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.500"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 5 12 7-12 7z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.500"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M11 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-6M17.500 3.500a2.100 2.100 0 0 1 3 3L12 15l-4 1 1-4z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-github" viewBox="0 0 24 24"><path d="M9 19c-4 1.500-4-2-6-2.500M15 21v-3.500c0-1 .100-1.400-.500-2 2.800-.300 5.500-1.400 5.500-6a4.600 4.600 0 0 0-1.300-3.200 4.200 4.200 0 0 0-.100-3.200s-1.100-.300-3.500 1.300a12 12 0 0 0-6.200 0C6.500 2.800 5.400 3.100 5.400 3.100a4.200 4.200 0 0 0-.100 3.200A4.600 4.600 0 0 0 4 9.500c0 4.600 2.700 5.700 5.500 6-.6.600-.6 1.200-.5 2V21"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+</svg>
+
+<header class="nav">
+  <a class="brand" href="#top"><img src="assets/logo.png" alt=""><span>ProxyFilterGUI</span></a>
+  <nav class="nav-links" aria-label="主导航">
+    <a href="#demo-section" data-en="Demo">演示</a>
+    <a href="#routing" data-en="Routing">分流</a>
+    <a href="#engines" data-en="Engines">接管方式</a>
+    <a href="#cli" data-en="CLI">命令行</a>
+    <a href="#faq" data-en="FAQ">常见问题</a>
+  </nav>
+  <div class="nav-tools">
+    <button type="button" class="btn search-btn" data-open-search aria-label="搜索"><svg class="ico"><use href="#i-search"/></svg><span data-en="Search">搜索本页与文档</span><kbd>Ctrl K</kbd></button>
+    <a class="btn icon gh-btn" href="https://github.com/cniu6/proxyfilter-gui" target="_blank" rel="noopener" aria-label="GitHub"><svg class="ico"><use href="#i-github"/></svg></a>
+    <button type="button" class="btn icon" data-theme-cycle aria-label="切换主题"><svg class="ico"><use data-theme-icon href="#i-monitor"/></svg></button>
+    <button type="button" class="btn" data-lang-toggle>English</button>
+    <a class="btn primary" href="#build" data-en="Build it">从源码构建</a>
+  </div>
+</header>
+
+<main id="main">
+<span id="top"></span>
+
+<section class="hero wrap">
+  <h1><span data-en="Decide where every program's">决定每个程序的</span><span data-en="&nbsp;traffic goes out">流量从哪里出去</span></h1>
+  <div class="hero-badges">
+    <strong><svg class="ico"><use href="#i-split"/></svg><span data-en="Split by program, domain and IP">按程序、域名、IP 分流</span></strong>
+    <span class="sep"></span>
+    <span data-en="One rule table. No per-app proxy settings. No process injection.">一张规则表，不用逐个程序配代理，不注入任何进程</span>
+  </div>
+  <p class="lead" data-en="Your browser goes through Hong Kong, your music through Tokyo, the company network stays direct and ad domains are blocked. ProxyFilterGUI is a native Rust desktop router for exactly that.">浏览器走香港节点，音乐软件走东京节点，公司内网直连，广告域名阻断。ProxyFilterGUI 是做这件事的 Rust 原生桌面分流工具。</p>
+  <div class="hero-cta">
+    <a class="btn primary big" href="#build"><svg class="ico"><use href="#i-download"/></svg><span data-en="Build from source">从源码构建</span></a>
+    <a class="btn big" href="#demo-section" data-en="Try it in the browser">先在网页里点一点</a>
+    <div class="hero-meta">
+      <div data-en="Version 0.01 · in development · no prebuilt installer yet">版本 0.01 · 开发中 · 暂无正式版安装包</div>
+      <div data-en="Windows · Linux · macOS · MIT licensed">Windows · Linux · macOS · MIT 开源</div>
+    </div>
+  </div>
+</section>
+
+<section id="demo-section" class="wrap" aria-labelledby="demo-title">
+  <h2 id="demo-title" class="sr-only" data-en="Interactive demo">界面演示</h2>
+  <div id="demo" class="demo"></div>
+  <noscript><p class="note" data-en="The interactive demo needs JavaScript.">界面演示需要开启 JavaScript。</p></noscript>
+</section>
+
+<section class="wrap">
+  <div class="stats">
+    <div><span data-en="Systems">支持系统</span><b>3</b><small>Windows · Linux · macOS</small></div>
+    <div><span data-en="Capture modes">接管方式</span><b>10</b><small data-en="From a local port to TUN and eBPF">从本地端口到 TUN、eBPF</small></div>
+    <div><span data-en="Node protocols">节点协议</span><b>5</b><small>SOCKS5 · SOCKS4a · HTTP · HTTPS · SS</small></div>
+    <div><span data-en="Interface languages">界面语言</span><b>14</b><small data-en="Follows the system">默认跟随系统</small></div>
+  </div>
+  <p class="statement" data-en="<strong>One table for all your traffic.</strong> Match by program, domain, IP, port and protocol; send it direct, to a node, a group, a chain, a specific adapter, or block it. Changes apply at once, and the connection list shows what happened."><strong>一张规则表管全部流量。</strong>按程序、域名、IP、端口和协议匹配，出口可以是直连、节点、代理组、代理链、指定网卡或阻断。改完立即生效，连接记录里马上看得到。</p>
+</section>
+
+<section id="routing" class="block wrap">
+  <div class="head">
+    <h2 data-en="Routing">分流</h2>
+    <p data-en="Rules run top to bottom and the first match decides the outlet. Try one below: it uses the same rules as the demo window above.">规则自上而下匹配，第一条命中的决定出口。在下面试一条连接，用的就是上面演示窗口里的规则。</p>
+  </div>
+  <div class="card">
+    <form class="try-form" id="try-form">
+      <label class="field"><span data-en="Program">应用程序</span><select name="proc"></select></label>
+      <label class="field"><span data-en="Domain or IP">域名或 IP</span><input name="host" list="try-hosts" value="news.example.com" autocomplete="off"></label>
+      <label class="field"><span data-en="Port">端口</span><input name="port" type="number" min="1" max="65535" value="443"></label>
+      <label class="field"><span data-en="Protocol">协议</span><select name="proto"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
+    </form>
+    <datalist id="try-hosts"></datalist>
+    <div class="route" id="route" aria-hidden="true"></div>
+    <p class="verdict" id="verdict" aria-live="polite"></p>
+  </div>
+  <div class="recipes">
+    <div class="card"><b data-en="Browser always on one node">浏览器固定走某个节点</b><code data-en="program = browser → proxy">程序 = browser → 代理</code><button type="button" class="linklike" data-recipe="web" data-en="Show in the demo ↑">在演示中查看 ↑</button></div>
+    <div class="card"><b data-en="LAN and intranet skip the proxy">局域网和内网不走代理</b><code data-en="host = 192.168.0.0/16 → direct">目标 = 192.168.0.0/16 → 直连</code><button type="button" class="linklike" data-recipe="lan" data-en="Show in the demo ↑">在演示中查看 ↑</button></div>
+    <div class="card"><b data-en="Block ads and trackers">拦掉广告和跟踪</b><code data-en="domain = *.ads.test → block">域名 = *.ads.test → 阻断</code><button type="button" class="linklike" data-recipe="ads" data-en="Show in the demo ↑">在演示中查看 ↑</button></div>
+    <div class="card"><b data-en="Downloads use a second adapter">下载工具走第二张网卡</b><code data-en="program = downloader → NIC">程序 = downloader → 指定网卡</code><button type="button" class="linklike" data-recipe="dl" data-en="Show in the demo ↑">在演示中查看 ↑</button></div>
+  </div>
+</section>
+
+<section id="engines" class="block wrap">
+  <div class="head">
+    <h2 data-en="Capture without touching your apps">不改程序，也能接管</h2>
+    <p data-en="Pick one capture engine; the local proxy port can run alongside it. None of them uses DLL injection or Winsock LSP.">主引擎一次选一个，本地代理端口可以同时开。都不使用 DLL 注入或 Winsock LSP。</p>
+  </div>
+  <div class="center">
+    <div class="seg" id="os-seg" role="group" aria-label="操作系统">
+      <button type="button" data-os="windows" aria-pressed="true">Windows</button>
+      <button type="button" data-os="linux" aria-pressed="false">Linux</button>
+      <button type="button" data-os="macos" aria-pressed="false">macOS</button>
+    </div>
+  </div>
+  <div class="card table-card" style="margin-top:14px">
+    <table class="cmp" id="engine-table"></table>
+    <p class="note" data-en="“Experimental” means the code and unit tests exist but it has not run on real hardware yet. Limits of each mode: docs/ENGINES_AND_ROUTING.md.">“实验”表示代码和单元测试已完成，但还没在该系统的真机上跑过。各模式的边界见 <a href="https://github.com/cniu6/proxyfilter-gui/blob/main/docs/ENGINES_AND_ROUTING.md" target="_blank" rel="noopener">引擎与分流</a>。</p>
+  </div>
+</section>
+
+<section id="features" class="block wrap">
+  <div class="head">
+    <h2 data-en="Built for daily use">日常用得住</h2>
+    <p data-en="See what is going on, spread load across adapters, and clean up properly when something goes wrong.">看得见发生了什么，多张网卡能一起用，出错时能收拾干净。</p>
+  </div>
+  <div class="grid lead-left">
+    <article class="card">
+      <h3 data-en="Stack several adapters">多张网卡叠加</h3>
+      <p data-en="Tick the outlet adapters for a port: connections are spread across them, and a dead one is skipped.">给端口勾选多张出口网卡：连接分摊到各张网卡上，连不上的自动换。点开关看合计带宽。</p>
+      <div class="nics" id="nics"></div>
+      <div class="meter" id="meter"></div>
+      <p class="note" id="meter-note" aria-live="polite"></p>
+      <p class="note" data-en="Numbers are illustrative. Multi-adapter has not been verified on real multi-NIC hardware yet.">数字为示意。多网卡功能还没有在真机上验证。</p>
+    </article>
+    <article class="card">
+      <h3 data-en="Follows the system accent">跟随系统强调色</h3>
+      <p data-en="On Windows the app takes your accent colour. Pick one and watch the demo window change.">Windows 上界面使用系统强调色。选一种颜色，上面的演示窗口跟着变。</p>
+      <div class="swatches" id="swatches" role="group" aria-label="强调色"></div>
+      <p data-en="Light and dark follow the system, or set them by hand.">深浅色跟随系统，也可以手动指定。</p>
+      <div class="seg" id="theme-seg" role="group" aria-label="主题">
+        <button type="button" data-mode="system" data-en="System">跟随系统</button>
+        <button type="button" data-mode="light" data-en="Light">浅色</button>
+        <button type="button" data-mode="dark" data-en="Dark">深色</button>
+      </div>
+    </article>
+  </div>
+  <div class="grid lead-right" style="margin-top:16px">
+    <article class="card">
+      <h3 data-en="Moving in is easy">搬家方便</h3>
+      <p data-en="Import and export rules, or pack the whole configuration to move it to another machine. The pack is plain text, so keep it safe.">规则可以导入导出，整套配置能打包迁移。迁移包是明文，请妥善保管。</p>
+      <div class="chips"><span class="chip">TOML</span><span class="chip">JSON</span><span class="chip">Clash YAML</span><span class="chip">Proxifier PPX</span></div>
+    </article>
+    <article class="card">
+      <h3 data-en="Cleans up after itself">出错能收拾</h3>
+      <p data-en="After a crash or forced kill, the app removes the routes, firewall entries and system proxy it added. Windows also has a strict mode, off by default.">被强制结束或崩溃后，撤销本程序加的路由、防火墙条目和系统代理。Windows 另有默认关闭的严格模式。</p>
+      <div class="pipeline">
+        <div><b data-en="Crash">异常退出</b><br data-en=""><span>kill / crash</span></div><i></i>
+        <div><b data-en="Watcher">看守进程</b><br><span data-en="notices">发现</span></div><i></i>
+        <div><b data-en="Undo">撤销改动</b><br><span data-en="in reverse">按逆序</span></div><i></i>
+        <div><b data-en="Online">网络照常</b><br><span data-en="no leftovers">不留残项</span></div>
+      </div>
+    </article>
+  </div>
+  <div class="grid two" style="margin-top:16px">
+    <article class="card">
+      <h3 data-en="Proxy ports">代理端口</h3>
+      <p data-en="Up to 32 separate HTTP / SOCKS listeners, each with its own node, adapter, password and client allow-list. One click sets it as the system proxy.">最多 32 个独立的 HTTP／SOCKS 入口，各自指定节点、网卡、密码和客户端白名单，可一键设为系统代理。</p>
+      <div class="code"><pre id="port-cmd">curl -x http://127.0.0.1:8765 https://example.com
+curl -x socks5h://127.0.0.1:8765 https://example.com</pre><button type="button" class="btn sm" data-copy="port-cmd" data-en="Copy">复制</button></div>
+    </article>
+    <article class="card">
+      <h3 data-en="Small tools included">顺手的小工具</h3>
+      <p data-en="The things you usually open a terminal for, in one tab each.">排查网络时常要开终端做的事，一个标签一个。</p>
+      <div class="chips"><span class="chip" data-en="Port usage">端口占用</span><span class="chip" data-en="Wi-Fi reconnect">无线网络自动重连</span><span class="chip" data-en="IP info">IP 信息</span><span class="chip" data-en="DNS lookup">域名解析</span><span class="chip" data-en="Port check">端口检测</span><span class="chip" data-en="Startup scripts">自启动脚本</span><span class="chip" data-en="Pre-login service">登录前运行的服务</span></div>
+    </article>
+  </div>
+</section>
+
+<section class="block wrap">
+  <div class="head">
+    <h2 data-en="Compared with a system proxy">和只设系统代理相比</h2>
+    <p data-en="Only the differences are listed.">只列不一样的地方。</p>
+  </div>
+  <div class="card table-card">
+    <table class="cmp">
+      <thead><tr><th scope="col" data-en="Need">需求</th><th scope="col">ProxyFilterGUI</th><th scope="col" data-en="System proxy only">只设系统代理</th></tr></thead>
+      <tbody>
+        <tr><th scope="row" data-en="Different node per program">不同程序走不同节点</th><td><span class="check"></span><span data-en="One rule per program">按程序写规则</span></td><td class="dim" data-en="One proxy for everything that honours it">读取它的程序全走同一个</td></tr>
+        <tr><th scope="row" data-en="Programs that ignore the system proxy">不读系统代理的程序</th><td><span class="check"></span><span data-en="Captured by TUN and other engines">TUN 等引擎照样接管</span></td><td class="dim" data-en="Go direct">直接连出去</td></tr>
+        <tr><th scope="row" data-en="Keep LAN and intranet direct">内网、局域网直连</th><td><span class="check"></span><span data-en="Match by CIDR, range, domain">按网段、范围、域名匹配</span></td><td class="dim" data-en="A simple bypass list">一张简单的绕过列表</td></tr>
+        <tr><th scope="row" data-en="Block a program or domain">阻断某个程序或域名</th><td><span class="check"></span><span data-en="Block is an action">动作里选“阻断”</span></td><td class="dim" data-en="Not possible">做不到</td></tr>
+        <tr><th scope="row" data-en="Node goes down">节点挂了</th><td><span class="check"></span><span data-en="Failover group, or fail; never silently direct">代理组故障转移，或直接失败，不悄悄直连</span></td><td class="dim" data-en="Depends on each program">看各程序自己怎么处理</td></tr>
+        <tr><th scope="row" data-en="Who connected to what">谁连了哪里</th><td><span class="check"></span><span data-en="Live list and per-app totals">实时连接记录和按应用累计</span></td><td class="dim" data-en="Not shown">看不到</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="cli" class="block wrap">
+  <div class="head">
+    <h2 data-en="Command line and AI agents">命令行与 AI Agent</h2>
+    <p data-en="Built-in subcommands print compact JSON with secrets masked. Scripts and agents call them directly; no extra server to run.">内置子命令输出紧凑 JSON，密码自动脱敏。脚本和 AI Agent 直接调用，不需要另开服务。</p>
+  </div>
+  <div class="grid lead-left">
+    <article class="card">
+      <h3 data-en="Ask, and see the commands">问一句，看它跑什么命令</h3>
+      <p data-en="The conversation is a mock-up; the command names are real.">对话是示意，命令名是真的。</p>
+      <div class="term"><header><span data-en="Agent">AI 客户端</span><span class="tag ok">proxyfilter</span></header><div class="term-body" id="term"></div></div>
+      <div class="chips" id="asks" style="margin-top:12px"></div>
+    </article>
+    <article class="card">
+      <h3 data-en="Careful by default">默认就小心</h3>
+      <ul class="facts">
+        <li><b data-en="Masked output">输出脱敏</b><p data-en="Passwords, user names and tokens never appear; you only get has_auth.">密码、用户名、口令不会出现在结果里，只返回 has_auth。</p></li>
+        <li><b data-en="No switch, no server">不用开开关</b><p data-en="The subcommands are always there; no MCP server needed.">子命令内置可用，不需要启动 MCP 服务。</p></li>
+        <li><b data-en="Passwords never on the command line">密码不走命令行参数</b><p data-en="Adding a node takes the password from an environment variable or a file.">添加节点时从环境变量或文件读取密码。</p></li>
+        <li><b data-en="Headless">无窗口运行</b><p data-en="Run it on a server with --headless. Read the guide first: an empty data directory defaults to TUN.">服务器上可用 --headless。先读指南：空配置默认 TUN，会改路由。</p></li>
+      </ul>
+      <p style="margin-top:16px"><a href="https://github.com/cniu6/proxyfilter-gui/blob/main/agent-readme.md" target="_blank" rel="noopener" data-en="Agent guide →">Agent 调用指南 →</a></p>
+    </article>
+  </div>
+</section>
+
+<section id="shots" class="block wrap">
+  <div class="head">
+    <h2 data-en="Real screenshots">实拍界面</h2>
+    <p data-en="Actual windows with demo data. The pictures follow the light or dark theme; click to enlarge.">真实窗口，演示数据。图片跟随深浅色，点开看大图。</p>
+  </div>
+  <div class="center"><div class="seg" id="shot-seg" role="group" aria-label="页面"></div></div>
+  <div class="shot-frame"><button type="button" data-zoom><img id="shot" src="shots/overview-light.png" alt="流量总览" width="1360" height="860" loading="lazy"></button></div>
+  <div class="platforms">
+    <button type="button" data-zoom><img src="shots/platforms/macos-overview.png" alt="macOS 窗口" loading="lazy">macOS</button>
+    <button type="button" data-zoom><img src="shots/platforms/macos-tray.png" alt="macOS 托盘菜单" loading="lazy"><span data-en="macOS tray">macOS 托盘</span></button>
+    <button type="button" data-zoom><img src="shots/platforms/linux-wayland-gnome.png" alt="GNOME Wayland 窗口" loading="lazy">Linux · GNOME Wayland</button>
+    <button type="button" data-zoom><img src="shots/platforms/linux-kde-tray.png" alt="KDE Plasma 托盘" loading="lazy">Linux · KDE Plasma</button>
+  </div>
+</section>
+
+<section id="updates" class="block wrap">
+  <div class="head">
+    <h2 data-en="Actively developed">持续更新</h2>
+    <p data-en="Recent changes merged into main.">最近合进 main 的改动。</p>
+  </div>
+  <ul class="timeline">
+    <li><time datetime="2026-12-25">12-25</time><span class="rail"></span><div class="body"><p data-en="Multiple adapters with combined speed and failover; global DNS and DoH, per-node DNS; pre-login boot services, startup scripts and CLI subcommands.">网卡多选叠加与断线切换；全局 DNS 与 DoH，节点可单独指定 DNS；三端登录前开机服务、启动脚本和命令行子命令。</p><div class="chips"><span class="chip">#76</span><span class="chip">#78</span><span class="chip" data-en="14 languages">14 种语言</span><span class="chip" data-en="UDP routed separately">UDP 独立分流</span><span class="chip" data-en="Engine stacking">引擎叠加</span></div></div></li>
+    <li><time datetime="2026-12-24">12-24</time><span class="rail"></span><div class="body"><p data-en="Moved to GPUI Kit 1.1; charts show clock time with hover readings; memory is released when minimised to tray.">升级到 GPUI Kit 1.1；图表按时钟时间显示并可悬停读数；缩到托盘时释放内存。</p><div class="chips"><span class="chip">#57</span><span class="chip">#59</span><span class="chip">#60</span></div></div></li>
+    <li><time datetime="2026-12-23">12-23</time><span class="rail"></span><div class="body"><p data-en="New interface layout with resizable columns and grouping by program; a program picker; domain rules work without FakeIP.">界面改版：标题栏搜索、可调列宽、按程序分组；选择程序弹窗；域名规则不依赖 FakeIP。</p><div class="chips"><span class="chip">#48</span><span class="chip">#50</span><span class="chip">#53</span></div></div></li>
+    <li><time datetime="2026-12-20">12-20</time><span class="rail"></span><div class="body"><p data-en="Upstream protocols with authentication and TLS, encrypted configuration, FakeIP DNS, IPC; a faster rule index.">上游多协议、认证与 TLS，配置加密，FakeIP DNS，IPC；更快的规则索引。</p><div class="chips"><span class="chip">#24</span><span class="chip">#32</span></div></div></li>
+  </ul>
+  <p class="center"><a href="https://github.com/cniu6/proxyfilter-gui/commits/main" target="_blank" rel="noopener" data-en="Full history on GitHub →">在 GitHub 看完整记录 →</a></p>
+</section>
+
+<section id="build" class="block wrap">
+  <div class="head">
+    <h2 data-en="Build from source">从源码构建</h2>
+    <p data-en="There is no released installer yet. Install the latest stable Rust, then build. Windows needs the MSVC build tools, macOS needs Xcode.">还没有发布正式版安装包。先装最新的 stable Rust；Windows 需要 MSVC 生成工具，macOS 需要 Xcode。</p>
+  </div>
+  <div class="center"><div class="seg" id="build-seg" role="group" aria-label="操作系统">
+    <button type="button" data-build="windows" aria-pressed="true">Windows</button>
+    <button type="button" data-build="linux" aria-pressed="false">Linux</button>
+    <button type="button" data-build="macos" aria-pressed="false">macOS</button>
+  </div></div>
+  <div class="grid lead-left" style="margin-top:14px">
+    <article class="card" id="build-code"></article>
+    <article class="card">
+      <h3 data-en="Three steps to start">三步上手</h3>
+      <ol class="steps">
+        <li data-en="Add your nodes on the Proxies page.">在<b>代理节点</b>页添加你的节点。</li>
+        <li data-en="Add rules on the Rules page. Unmatched traffic goes to the default rule, which is direct.">在<b>分流规则</b>页添加规则。没命中的走默认规则，默认直连。</li>
+        <li data-en="Pick a mode on the Engines page and start it.">在<b>代理分流引擎</b>页选模式，点启动。</li>
+      </ol>
+      <p style="margin-top:14px" data-en="On first launch the engine is stopped: no ports are opened and system proxy, routes and DNS are untouched.">首次打开时引擎是停止的：不开端口，不改系统代理、路由和 DNS。</p>
+      <p><a href="https://github.com/cniu6/proxyfilter-gui/blob/main/docs/INSTALL.md" target="_blank" rel="noopener" data-en="Download and install notes (Chinese / English) →">下载与安装说明 →</a></p>
+    </article>
+  </div>
+</section>
+
+<section class="block wrap">
+  <div class="head">
+    <h2 data-en="Open source">开源</h2>
+    <p data-en="MIT licensed on GitHub. Code, issues and pull requests are all public.">以 MIT 许可在 GitHub 开源，代码、问题和合并记录全部公开。</p>
+  </div>
+  <div class="grid two">
+    <article class="card">
+      <div class="repo-head"><img src="assets/logo.png" alt=""><div><a href="https://github.com/cniu6/proxyfilter-gui" target="_blank" rel="noopener"><b>cniu6 / proxyfilter-gui</b></a><p data-en="Rust native desktop proxy router and traffic splitter">Rust 原生桌面代理分流工具</p></div></div>
+      <div class="chips"><span class="chip">Rust</span><span class="chip">GPUI Kit 1.1</span><span class="chip">smoltcp</span><span class="chip">rustls</span><span class="chip">WinDivert</span><span class="chip">eBPF</span><span class="chip">nftables</span></div>
+      <p style="margin-top:16px"><a class="btn" href="https://github.com/cniu6/proxyfilter-gui" target="_blank" rel="noopener"><svg class="ico"><use href="#i-github"/></svg><span data-en="View on GitHub">在 GitHub 上查看</span></a></p>
+    </article>
+    <article class="card">
+      <h3 data-en="Read and take part">文档与参与</h3>
+      <ul class="link-list">
+        <li><a href="https://github.com/cniu6/proxyfilter-gui/blob/main/docs/INDEX.md" target="_blank" rel="noopener"><span data-en="Documentation index">文档总索引</span><small data-en="Engines, rules page, proxy ports, architecture, testing">引擎、规则页、代理端口、架构、验收</small></a></li>
+        <li><a href="https://github.com/cniu6/proxyfilter-gui/issues" target="_blank" rel="noopener"><span data-en="Issues">问题反馈</span><small data-en="Report a bug or suggest a feature">报告缺陷或提出建议</small></a></li>
+        <li><a href="https://github.com/cniu6/proxyfilter-gui/blob/main/CLAUDE.md" target="_blank" rel="noopener"><span data-en="Contributing">开发规范</span><small data-en="Read before sending a change (Chinese)">提交前请先读</small></a></li>
+        <li><a href="https://github.com/InterceptSuite/ProxyBridge" target="_blank" rel="noopener"><span>ProxyBridge</span><small data-en="Main reference for the transparent engines">透明引擎的主要参考</small></a></li>
+        <li><a href="https://github.com/Ray-lea/Argus" target="_blank" rel="noopener"><span>Argus</span><small data-en="Style reference for the app and this page">界面和本网页的风格参考</small></a></li>
+      </ul>
+    </article>
+  </div>
+</section>
+
+<section id="faq" class="block wrap">
+  <div class="head"><h2 data-en="FAQ">常见问题</h2></div>
+  <div class="faq">
+    <details><summary data-en="Is there an installer to download?">有安装包可以下载吗？</summary><p data-en="Not yet. No release has been published, so build from source for now. Once there is one, docs/INSTALL.md tells you which file to pick.">还没有。目前没有发布过正式版，需要从源码构建。发布后该下载哪个文件，见 docs/INSTALL.md。</p></details>
+    <details><summary data-en="Does it need administrator or root?">需要管理员或 root 权限吗？</summary><p data-en="The local proxy port does not: point your program at 127.0.0.1:8765. TUN and the other capture engines do.">本地代理端口不需要：把程序的代理指向 127.0.0.1:8765 就行。TUN 等接管模式需要。</p></details>
+    <details><summary data-en="Does it inject into other programs?">会往其他程序里注入东西吗？</summary><p data-en="No. Every engine works at the network level; there is no DLL injection and no Winsock LSP.">不会。所有模式都只在网络层面接管，没有 DLL 注入，也没有 Winsock LSP。</p></details>
+    <details><summary data-en="What if the chosen node is unreachable?">指定的节点连不上会怎样？</summary><p data-en="The connection fails. A request that names a proxy, a block or an adapter is never moved to direct because of an error. Use a failover group if you want a standby.">连接直接失败。指定了代理、阻断或网卡的请求，不会因为出错改走直连。想要备用节点就用故障转移代理组。</p></details>
+    <details><summary data-en="What leaves my machine?">哪些数据会发出去？</summary><p data-en="Rules, statistics and logs stay on the machine. The network is used for forwarding itself and for checks such as node latency tests, exit or public IP lookups and update checks. If GitHub is unreachable, the update check switches to built-in third-party mirrors, and version info and checksums then come from the mirror; installers are unsigned. To avoid mirrors, enter direct or your own proxy in the update page's proxy box.">规则、统计和日志留在本机。联网用于转发本身，以及节点测速、出口或公网 IP 查询、检查更新这类检查。直连 GitHub 失败时，检查更新会改走内置的第三方镜像，版本信息和校验值也从镜像取得，而安装包没有签名。不想经过镜像，在更新页的代理框填 direct 或你自己的代理。</p></details>
+    <details><summary data-en="Where is the configuration, and how are passwords stored?">配置在哪里，密码怎么存？</summary><p data-en="Windows %LOCALAPPDATA%\ProxyFilterGUI, Linux ~/.local/share/proxyfiltergui, macOS ~/Library/Application Support/ProxyFilterGUI. The file holds node passwords; turn on encryption in Settings. Exported migration packs are plain text.">Windows 在 %LOCALAPPDATA%\ProxyFilterGUI，Linux 在 ~/.local/share/proxyfiltergui，macOS 在 ~/Library/Application Support/ProxyFilterGUI。配置里有节点密码，可以在设置里开启加密。导出的迁移包是明文。</p></details>
+    <details><summary data-en="Can I bring rules from another tool?">能从别的软件搬规则吗？</summary><p data-en="Yes: Proxifier PPX and Clash YAML import, plus TOML and JSON. Check the imported result before you start the engine.">能。支持导入 Proxifier PPX 和 Clash YAML，以及 TOML、JSON。启动引擎前先核对导入结果。</p></details>
+    <details><summary data-en="What has not been verified yet?">还有哪些没验证过？</summary><p data-en="WinDivert capture on real machines, the macOS system extension and multi-adapter features. Translations other than Simplified Chinese, Traditional Chinese, English and Japanese are machine generated.">WinDivert 实机拦截、macOS 系统扩展和多网卡功能还没有在真机上验证。简体中文、繁體中文、English、日本語之外的译文为机器生成，未经母语者校对。</p></details>
+  </div>
+</section>
+
+<section class="block wrap final">
+  <div class="head">
+    <h2 data-en="Get ProxyFilterGUI">拿到 ProxyFilterGUI</h2>
+    <p data-en="Free and open source.">免费开源。</p>
+  </div>
+  <div class="hero-cta">
+    <a class="btn primary big" href="#build" data-en="Build from source">从源码构建</a>
+    <a class="btn big" href="https://github.com/cniu6/proxyfilter-gui" target="_blank" rel="noopener">GitHub</a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="#top"><img src="assets/logo.png" alt=""><span>ProxyFilterGUI</span></a><div data-en="Decide where every program's traffic goes out.">决定每个程序的流量从哪里出去。</div></div>
+    <div><h2 data-en="Product">产品</h2><a href="#demo-section" data-en="Demo">演示</a><a href="#build" data-en="Build">构建</a><a href="#faq" data-en="FAQ">常见问题</a></div>
+    <div><h2 data-en="Docs">文档</h2><a href="https://github.com/cniu6/proxyfilter-gui/blob/main/docs/INDEX.md" data-en="Index">总索引</a><a href="https://github.com/cniu6/proxyfilter-gui/blob/main/docs/ENGINES_AND_ROUTING.md" data-en="Engines">引擎与分流</a><a href="https://github.com/cniu6/proxyfilter-gui/blob/main/agent-readme.md" data-en="CLI">命令行</a></div>
+    <div><h2 data-en="Project">项目</h2><a href="https://github.com/cniu6/proxyfilter-gui">GitHub</a><a href="https://github.com/cniu6/proxyfilter-gui/issues" data-en="Issues">问题反馈</a><a href="https://github.com/cniu6/proxyfilter-gui/blob/main/LICENSE">MIT</a></div>
+  </div>
+</footer>
+
+<script src="js/engine.js"></script>
+<script src="js/demo.js"></script>
+<script src="js/site.js"></script>
+</body>
+</html>

@@ -8,7 +8,7 @@
 
 ## 窗口布局和两套主题
 
-[窗口外壳](../crates/proxyfilter/src/ui/shell.rs)只构建当前页。左边是固定的[侧栏](../crates/proxyfilter/src/ui/shell/sidebar.rs)，按监控、分流、系统分组，带流量小图；其余照 Argus，从上到下四层，逐项对照见 [Argus 界面对照表](ARGUS_UI_REVIEW.md)：
+[窗口外壳](../crates/proxyfilter/src/ui/shell.rs)只构建当前页。左边是固定的[侧栏](../crates/proxyfilter/src/ui/shell/sidebar.rs)，按监控、分流、系统分组，带流量小图；其余照 Argus，从上到下四层，逐项对照见 [Argus 界面对照表](archive/ARGUS_UI_REVIEW.md)：
 
 1. **标题栏**（48 高，[titlebar.rs](../crates/proxyfilter/src/ui/shell/titlebar.rs)）：左边图标和名称，正中是当前页的搜索框，右边置顶和窗口按钮。没有可搜内容的页不显示搜索框。新页面要能搜，在 `page_search` 里登记自己的输入框，不要在页内另放一个。
 2. **页面栏**（40 高，在侧栏右边、页面顶上，[navbar.rs](../crates/proxyfilter/src/ui/shell/navbar.rs)、[pagebar.rs](../crates/proxyfilter/src/ui/shell/pagebar.rs)）：左边是当前页名称，右边是当前页的工具，顺序固定为视图切换、本页开关、分隔线、暂停、窗口定位、「更多」。不常用的操作进「更多」。
@@ -34,7 +34,7 @@
 | [拖动排序](../crates/proxyfilter/src/ui/widgets/reorder.rs) | 所有有先后顺序的列表共用：`reorder::grip` 六点握把、`reorder::drop_style` 落点线、`reorder::preview_frame` 拖动预览、`reorder::move_item` 取出再插入。编辑器内的短列表直接用 `reorder::attach` 接上拖动。规则见下节“有顺序的列表一律拖动排序” |
 | [详情面板](../crates/proxyfilter/src/ui/widgets/side_panel.rs) | 表格右侧的详情一律用 `side_panel::beside`，几页共用一个宽度，拖左边缘改宽，双击恢复 |
 | [搜索词](../crates/proxyfilter/src/ui/search.rs) | 列表搜索用 `Terms`：用竖线分隔几个词，命中任意一个即可，大小写不敏感 |
-| 主题切换 | `Theme::change` 会恢复库默认值，随后调用 `palette::apply` 统一设置控件颜色、圆角与焦点环。不要每帧改全局主题。Argus 的同类做法与剩余项见[界面风格研究](STYLE_STUDY_AND_REMAINING_WORK.md) |
+| 主题切换 | `Theme::change` 会恢复库默认值，随后调用 `palette::apply` 统一设置控件颜色、圆角与焦点环。不要每帧改全局主题。Argus 的同类做法与剩余项见[界面风格研究](archive/STYLE_STUDY_AND_REMAINING_WORK.md) |
 | 对比度 | 小字对比度测试下限 4.5∶1。区分错误文字、按钮背景和选中态，主操作、危险操作分别核对常态、悬停、按下。静态颜色测试后还要检查实窗焦点、禁用态和遮挡 |
 
 [滚动容器](../crates/proxyfilter/src/ui/shell/scroll.rs)为每个导航目标保存独立的 `ScrollHandle`。首次进入从顶部开始，返回时恢复原位置。单靠内部元素 ID 无法保证 GPUI 跨页恢复。侧栏、正文与提示区分别滚动，采样刷新不能重置位置或输入草稿。

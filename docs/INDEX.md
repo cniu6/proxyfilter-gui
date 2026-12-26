@@ -1,41 +1,63 @@
 # ProxyFilterGUI 文档索引
 
+## 安装和使用
+
 | 想了解什么 | 从这里开始 |
 | --- | --- |
-| 0.01 的修复、实测和待验证项 | [本轮验收](TESTING.md#版本-001-本地验收) · [Linux 实窗](R12_WINDOW_ACCEPTANCE.md#版本-001-实窗) |
-| Linux 上每条规则实际从哪里出去、大量连接时有多快、怎样一条命令复测 | [Linux 数据面实测](TESTING.md#linux-数据面实测) |
 | 首次构建、启动、使用本地代理 | [项目说明](../README.md) |
-| 让 Agent 从帮助发现参数、隔离运行 CLI | [随包使用指南](../agent-readme.md) |
+| macOS Network Extension 打包、签名、公证与首次允许 | [macOS 系统扩展](../macos/NetworkExtension/README.md) |
+| Windows WFP 重定向驱动编译、测试签名与认证签名 | [Windows 重定向驱动](../windows/wfp-redirect/README.md) |
+| 每个系统下载哪个文件、怎么安装、macOS 未签名时怎么打开 | [下载与安装](INSTALL.md) |
 | 键盘与读屏操作、正式版检查、代理、安装与回退 | [更新与无障碍](UPDATES_AND_ACCESSIBILITY.md) |
+| 让 Agent 从帮助发现参数、隔离运行 CLI | [随包使用指南](../agent-readme.md) |
+
+## 功能说明
+
+| 想了解什么 | 从这里开始 |
+| --- | --- |
+| L1–L8 引擎边界、默认 TUN 不开端口、各系统不注入的按程序重定向、Mixed 独立入口、路由规则与进程/网卡归属 | [引擎与分流](ENGINES_AND_ROUTING.md) |
+| 规则页、配置弹窗、选择程序弹窗（窗口定位、子程序、文件夹）、连接/网卡选择器与规则表格 | [规则页与配置档案](RULES_PAGE.md) |
 | 多个代理入口、客户端白名单、监听与出口网卡、系统代理 | [独立代理端口](PROXY_PORTS.md) |
+| 代理链（节点嵌套）：链模型、逐跳握手、测速、界面与导入导出取舍 | [代理链方案](PROXY_CHAIN.md) |
+| 批量刷新、分组、排序、删除及复制 | [节点操作](NODE_BATCH.md) · [规则与连接](TABLE_BATCH.md) |
 | 小工具标签、域名解析与端口检测 | [小工具](QUICK_TOOLS.md) |
 | 哪个程序占用了端口 | [端口占用](PORT_LOOKUP.md) |
 | 多网卡已保存网络、优先级和自动连接 | [无线网络](WIFI.md) |
 | 公网归属、节点服务器地址、双栈出口与缓存 | [IP 信息](IP_INFO.md) |
-| 批量刷新、分组、排序、删除及复制 | [节点操作](NODE_BATCH.md) · [规则与连接](TABLE_BATCH.md) |
 | 系统级 IPv6 分流与路由撤销 | [IPv6 TUN](IPV6_TUN.md) |
-| 每个系统下载哪个文件、怎么安装、macOS 未签名时怎么打开 | [下载与安装](INSTALL.md) |
-| Linux、macOS 的便携档案、更新文件和安装包 | [Unix 桌面打包](UNIX_PACKAGING.md) |
-| 目标用户、交付范围与责任划分 | [需求与分工](REQUIREMENTS.md) |
-| 哪些已做、哪些未做或待实测，下一步由谁验收 | [未完成事项与验收计划](ROADMAP_AND_ISSUES.md) · [长期审计清单](REAL_DEVICE_TESTING.md) |
-| 桌面改版、本地化和诊断怎么做、每批由谁交付 | [第二阶段执行计划](NEXT_PHASE_PLAN.md) |
-| L1–L8 引擎边界、默认 TUN 不开端口、各系统不注入的按程序重定向、Mixed 独立入口、路由规则与进程/网卡归属 | [引擎与分流](ENGINES_AND_ROUTING.md) |
-| 代理链（节点嵌套）：链模型、逐跳握手、测速、界面与导入导出取舍 | [代理链方案](PROXY_CHAIN.md) |
-| macOS Network Extension 打包、签名、公证与首次允许 | [macOS 系统扩展](../macos/NetworkExtension/README.md) |
-| Windows WFP 重定向驱动编译、测试签名与认证签名 | [Windows 重定向驱动](../windows/wfp-redirect/README.md) |
-| L1–L8 全层引擎技术调研、Win7–11/Linux/macOS 兼容矩阵与驱动边界 | [引擎调研与跨系统兼容](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md) |
-| 规则页、配置弹窗、选择程序弹窗（窗口定位、子程序、文件夹）、连接/网卡选择器与规则表格 | [规则页与配置档案](RULES_PAGE.md) |
 | 各项开关在哪些引擎生效、本机代理内核自动绕过、并发连接上限、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
-| 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
-| 新功能在哪一层实现、哪些界面组件可复用 | [开发规范](../CLAUDE.md) · [桌面设计](UI_DESIGN_SYSTEM.md) |
-| 最新 `caaa863` 同步验证、已验基线、如何复测、手动打包并下载 Windows 制品、PR 检查与分支保护 | [构建与验收](TESTING.md#main-caaa863-同步验证与审计收口2026-12-21) |
-| 语言如何选择、文案在哪、错误与崩溃怎样留存 | [本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md) |
 | 磨砂材质、三态主题、三端自绘窗口外框、动效与控件体系 | [外观与主题](APPEARANCE_AND_THEME.md) |
-| 为什么像 Windows 11、Argus 做法与剩余工作 | [界面风格研究与剩余工作](STYLE_STUDY_AND_REMAINING_WORK.md) |
-| 逐项对照 Argus：它怎么做、我们原来怎样、现在怎样、哪些不做 | [Argus 界面对照表](ARGUS_UI_REVIEW.md) |
+| 语言如何选择、文案在哪、错误与崩溃怎样留存 | [本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md) |
 | 内存实测、跨平台开机启动、首次引导、托盘服务与安装包 | [安装、开机启动与内存](INSTALL_STARTUP_AND_MEMORY.md) |
+
+## 开发和打包
+
+| 想了解什么 | 从这里开始 |
+| --- | --- |
+| 新功能在哪一层实现、哪些界面组件可复用 | [开发规范](../CLAUDE.md) · [桌面设计](UI_DESIGN_SYSTEM.md) |
+| 目标用户、交付范围与责任划分 | [需求与分工](REQUIREMENTS.md) |
+| 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
+| Linux、macOS 的便携档案、更新文件和安装包 | [Unix 桌面打包](UNIX_PACKAGING.md) |
+| L1–L8 全层引擎技术调研、Win7–11/Linux/macOS 兼容矩阵与驱动边界 | [引擎调研与跨系统兼容](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md) |
+
+## 测试和验收
+
+| 想了解什么 | 从这里开始 |
+| --- | --- |
+| 0.01 的修复、实测和待验证项 | [本轮验收](TESTING.md#版本-001-本地验收) · [Linux 实窗](R12_WINDOW_ACCEPTANCE.md#版本-001-实窗) |
+| Linux 上每条规则实际从哪里出去、大量连接时有多快、怎样一条命令复测 | [Linux 数据面实测](TESTING.md#linux-数据面实测) |
+| 最新 `caaa863` 同步验证、已验基线、如何复测、手动打包并下载 Windows 制品、PR 检查与分支保护 | [构建与验收](TESTING.md#main-caaa863-同步验证与审计收口2026-12-21) |
 | 双语九页及 Linux/KDE 托盘的实窗结果与本轮修掉的界面问题 | [R12/R13 实窗验收](R12_WINDOW_ACCEPTANCE.md) |
+| 哪些已做、哪些未做或待实测，下一步由谁验收 | [未完成事项与验收计划](ROADMAP_AND_ISSUES.md) · [长期审计清单](REAL_DEVICE_TESTING.md) |
+
+## 调研和历史资料
+
+| 想了解什么 | 从这里开始 |
+| --- | --- |
 | 选型依据、产品差异与用户工单 | [一手资料](REFERENCES.md) |
+| 桌面改版、本地化和诊断怎么做、每批由谁交付 | [第二阶段执行计划](archive/NEXT_PHASE_PLAN.md) |
+| 为什么像 Windows 11、Argus 做法与剩余工作 | [界面风格研究与剩余工作](archive/STYLE_STUDY_AND_REMAINING_WORK.md) |
+| 逐项对照 Argus：它怎么做、我们原来怎样、现在怎样、哪些不做 | [Argus 界面对照表](archive/ARGUS_UI_REVIEW.md) |
 
 ## 代码入口
 
