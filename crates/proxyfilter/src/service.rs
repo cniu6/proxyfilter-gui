@@ -198,9 +198,21 @@ pub(crate) fn launch_daemon_plist(exe: &Path, data_dir: &Path) -> String {
     )
 }
 
+#[cfg(unix)]
+fn is_system_link(meta: &std::fs::Metadata) -> bool {
+    std::os::unix::fs::MetadataExt::uid(meta) == 0
+}
+
+#[cfg(not(unix))]
+fn is_system_link(_: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// Refuse any path whose leaf or existing ancestor directory is a symbolic link
 /// or mount-point junction (`FileType::is_symlink` inspects reparse tags on
 /// Windows so OneDrive Cloud Filter / Dedup files are not falsely rejected).
+/// Above the leaf, a link owned by root is accepted on Unix: nobody else can
+/// repoint it, and macOS keeps `/var`, `/tmp` and `/etc` behind such links.
 #[cfg(any(windows, unix, test))]
 fn ensure_no_symlink_ancestors(path: &Path) -> Result<(), ServiceError> {
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
@@ -209,7 +221,7 @@ fn ensure_no_symlink_ancestors(path: &Path) -> Result<(), ServiceError> {
         match std::fs::symlink_metadata(part) {
             Ok(meta) => {
                 checked_any = true;
-                if meta.file_type().is_symlink() {
+                if meta.file_type().is_symlink() && (part == abs || !is_system_link(&meta)) {
                     return Err(ServiceError::UnsafePath);
                 }
             }
@@ -1395,8 +1407,19 @@ mod tests {
                 .unwrap();
             assert!(status.success());
         }
+        // A link made by root is a system link, so this needs an ordinary user.
+        #[cfg(unix)]
+        let ordinary = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&real).unwrap()) != 0;
+        #[cfg(not(unix))]
+        let ordinary = true;
+        if ordinary {
+            assert!(matches!(
+                ensure_no_symlink_ancestors(&link.join("config.toml")),
+                Err(ServiceError::UnsafePath)
+            ));
+        }
         assert!(matches!(
-            ensure_no_symlink_ancestors(&link.join("config.toml")),
+            ensure_no_symlink_ancestors(&link),
             Err(ServiceError::UnsafePath)
         ));
         #[cfg(windows)]
