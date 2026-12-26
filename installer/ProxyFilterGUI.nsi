@@ -319,18 +319,16 @@ Function .onInit
       System::Call 'kernel32::CloseHandle(p r2)'
     ${EndIf}
   ${EndIf}
-  !insertmacro StopServiceAndWait $WasServiceRunning
   !insertmacro RefuseIfRunning
 FunctionEnd
 
 Function un.onInit
-  ; Stop the background service when elevated before checking for running user instances.
-  !insertmacro StopServiceAndWait $WasServiceRunning
   !insertmacro RefuseIfRunning
 FunctionEnd
 
 Section "$(SEC_CORE)" SecCore
   SectionIn RO
+  !insertmacro StopServiceAndWait $WasServiceRunning
   SetOutPath "$INSTDIR"
   File "/oname=${APP_EXE}" "${EXE_PATH}"
   File "..\agent-readme.md"

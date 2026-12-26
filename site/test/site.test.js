@@ -65,14 +65,17 @@ test('docs.js 路径解析拒绝编码斜杠穿越并只放行白名单截图', 
   assert.equal(docsHelper.mapImageSrc('docs/INSTALL.md', 'screenshots/overview-light.png'), 'shots/overview-light.png');
   assert.equal(docsHelper.mapImageSrc('docs/INSTALL.md', 'screenshots/platforms/macos-overview.png'), 'shots/platforms/macos-overview.png');
   assert.equal(docsHelper.mapImageSrc('README.md', 'crates/proxyfilter/resources/icons/logo-128.png'), 'assets/logo.png');
-  // Percent-encoded slash / dot / backslash traversal attempts must be rejected
+  // Percent-encoded slash / dot / backslash (including double-encoded) traversal attempts must be rejected
   assert.equal(docsHelper.mapImageSrc('docs/INSTALL.md', 'screenshots/x%2f..%2f..%2fsecret.png'), '');
+  assert.equal(docsHelper.mapImageSrc('docs/INSTALL.md', 'screenshots/x%252f..%252f..%252fsecret.png'), '');
   assert.equal(docsHelper.mapImageSrc('docs/INSTALL.md', 'screenshots/%2e%2e%2f%2e%2e%2fsecret.png'), '');
   assert.equal(docsHelper.mapImageSrc('docs/INSTALL.md', 'screenshots/..%5c..%5csecret.png'), '');
   assert.equal(docsHelper.mapImageSrc('docs/INSTALL.md', 'screenshots\\..\\..\\secret.png'), '');
   assert.equal(docsHelper.mapImageSrc('docs/INSTALL.md', 'https://evil.example/a.png'), '');
   assert.throws(() => docsHelper.resolve('docs/INSTALL.md', '%2e%2e%2fsecret.md'));
   assert.throws(() => docsHelper.resolve('docs/INSTALL.md', '..%5csecret.md'));
+  assert.throws(() => docsHelper.resolve('docs/INSTALL.md', '..%255csecret.md'));
+  assert.throws(() => docsHelper.resolve('docs/INSTALL.md', 'x%252f..%252fsecret.md'));
   assert.equal(docsHelper.resolve('docs/INSTALL.md', 'https://example.com/a%2fb').external, 'https://example.com/a%2fb');
 });
 

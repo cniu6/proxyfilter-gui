@@ -14,11 +14,8 @@
     const u = new URL(raw, `https://repo.invalid/${base}`);
     if (u.host !== 'repo.invalid') return { external: u.href, protocol: u.protocol };
     if (raw.split(/[?#]/)[0].includes('\\') || /(?:%2f|%5c)/i.test(u.pathname)) throw new Error('unsafe path');
-    const decodedPath = decode(u.pathname);
-    if (decodedPath.includes('\\')) throw new Error('unsafe path');
-    const norm = new URL(decodedPath, 'https://repo.invalid/');
-    const repo = decode(norm.pathname.slice(1));
-    if (repo.split('/').some((seg) => seg === '..' || seg === '.')) throw new Error('dot segment');
+    const repo = decode(u.pathname.slice(1));
+    if (repo.includes('\\') || /(?:%2f|%5c)/i.test(repo) || /(?:^|\/)\.\.?(?:\/|$)/.test(repo)) throw new Error('unsafe path');
     return { repo, anchor: decode(u.hash.slice(1)) };
   }
   function mapImageSrc(base, rawSrc) {

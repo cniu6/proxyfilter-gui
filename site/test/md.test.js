@@ -34,6 +34,10 @@ test('链接、粗体、中文换行不加空格', () => {
 test('危险协议与属性注入不会逃出 href 或 alt', () => {
   const jsLink = html('[点我](javascript:alert(1))');
   assert.doesNotMatch(jsLink, /javascript:/i);
+  const ctrlJsLink = html('[点我](\x01javascript:alert(1))');
+  assert.doesNotMatch(ctrlJsLink, /javascript:/i);
+  const entityJsLink = html('[点我](&#106;avascript:alert(1))');
+  assert.doesNotMatch(entityJsLink, /href=/i);
   const dataLink = html('[点我](data:text/html,<script>alert(1)</script>)');
   assert.doesNotMatch(dataLink, /href="data:/i);
   const tagInHref = html('[点我](https://example.com/<b title="x" onclick="alert(1)">)');

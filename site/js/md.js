@@ -26,8 +26,13 @@
       return out;
     };
     const unesc = (str) => str.replace(/&(?:quot|lt|gt|amp);/g, (e) => ({ '&quot;': '"', '&lt;': '<', '&gt;': '>', '&amp;': '&' })[e]);
+    const decodeEntities = (str) =>
+      str
+        .replace(/&#(\d+);?/g, (m, d) => String.fromCodePoint(Math.min(+d, 0x10ffff)))
+        .replace(/&#x([0-9a-f]+);?/gi, (m, h) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff)))
+        .replace(/&(colon|tab|newline);?/gi, (m, n) => ({ colon: ':', tab: '\t', newline: '\n' })[n.toLowerCase()]);
     const plainAttr = (str) => unesc(unwrap(str).replace(TAG, ''));
-    const unsafeScheme = (href) => /^\s*(?:javascript|vbscript|data):/i.test(href);
+    const unsafeScheme = (href) => /^(?:javascript|vbscript|data):/i.test(decodeEntities(href).replace(/[\u0000-\u0020]+/g, ''));
     let s = src.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (m, ticks, code) => keep(`<code>${esc(code.replace(/^ (.*) $/, '$1'))}</code>`));
     s = s.replace(/\\([\\`*_{}[\]()#+\-.!|<>~])/g, (m, c) => keep(esc(c)));
     s = s.replace(TAG, (m) => keep(m));
