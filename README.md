@@ -1,13 +1,20 @@
 <div align="center">
+
 <img src="crates/proxyfilter/resources/icons/logo-128.png" width="88" height="88" alt="ProxyFilterGUI" />
+
 # ProxyFilterGUI
+
 ### 决定每个程序的流量从哪里出去
+
 按程序、域名、IP 分流的桌面代理客户端 · Windows / Linux / macOS · Rust 原生 · 不注入任何进程
+
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](#)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
 [![UI](https://img.shields.io/badge/UI-GPUI%20Kit%201.1-6f42c1)](https://gpui-kit.com/)
 [![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+
 **[能做什么](#能做什么) · [快速开始](#快速开始) · [界面](#界面) · [引擎](#引擎) · [命令行](#命令行) · [文档](#文档)**
+
 <p><sub>
   <a href="README.md"><img src="https://flagcdn.com/w20/cn.png" alt="CN" /> <b>简体中文</b></a> ·
   <a href="docs/readme/README.en.md"><img src="https://flagcdn.com/w20/us.png" alt="US" /> English</a> ·
@@ -24,16 +31,22 @@
   <a href="docs/readme/README.uk.md"><img src="https://flagcdn.com/w20/ua.png" alt="UA" /> Українська</a> ·
   <a href="docs/readme/README.ar.md"><img src="https://flagcdn.com/w20/sa.png" alt="SA" /> العربية</a>
 </sub></p>
+
 </div>
+
 <a href="docs/screenshots/overview-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png" /><img src="docs/screenshots/overview-light.png" alt="流量总览" width="100%" /></picture></a>
+
 浏览器走香港节点，音乐软件走东京节点，公司内网直连，广告域名阻断。写在一张规则表里，不用在每个程序里单独配代理。
+
 | 想做的事 | 规则怎么写 |
 | --- | --- |
 | 浏览器固定走某个节点 | 程序 = `chrome.exe` → 代理 |
 | 局域网和内网不走代理 | 目标 = `192.168.0.0/16` → 直连 |
 | 拦掉广告和跟踪 | 域名 = `*.ads.example.com` → 阻断 |
 | 下载工具走第二张网卡 | 程序 = `downloader.exe` → 指定网卡 |
+
 ## 能做什么
+
 | | |
 | :--- | :--- |
 | **分流规则** | 按程序、域名、IP／网段、端口、协议匹配，拖动排序。出口可以是直连、节点、代理组、代理链、指定网卡或阻断，UDP 可单独设置。带命中次数和规则试算。 |
@@ -46,37 +59,54 @@
 | **搬家方便** | 规则支持 TOML、JSON、Clash YAML、Proxifier PPX 导入导出，整套配置可打包迁移。 |
 | **小工具** | 端口占用、无线网络自动重连、IP 信息、域名解析、端口检测、自启动脚本。 |
 | **界面** | 深浅色跟随系统，托盘运行，14 种语言。 |
+
 ## 快速开始
+
 ### 1. 构建程序
+
 目前还没有发布正式版安装包，需要从源码构建。发布后该下载哪个文件，见 [下载与安装](docs/INSTALL.md)。
+
 先装好最新的 stable Rust（`rustup update stable`）。Windows 需要 MSVC 生成工具，macOS 需要 Xcode。
+
 ```bash
 git clone https://github.com/cniu6/proxyfilter-gui.git
 cd proxyfilter-gui
 cargo build --locked --release -p proxyfilter
 ./target/release/proxyfilter        # Windows: .\target\release\proxyfilter.exe
 ```
+
 Windows 上要用 TUN 或 WinDivert，改用打包脚本，它会下载并校验驱动（普通 `cargo build` 不带驱动）：
+
 ```powershell
 powershell -File installer/build.ps1 -Arch x64 -PortableOnly
 ```
+
 <details>
 <summary>Linux 需要的开发库（Debian / Ubuntu）</summary>
+
 ```bash
 sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetype6-dev \
   libsqlite3-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
   libxcb1-dev libxcb-render0-dev libxcb-shm0-dev libvulkan-dev libasound2-dev
 ```
+
 </details>
+
 ### 2. 三步上手
+
 1. **代理节点**页添加你的节点。
 2. **分流规则**页添加规则。没有命中的流量走最后的默认规则，默认直连。
 3. **代理分流引擎**页选模式，点启动。
+
 - **接管所有程序：** 用 TUN，需要管理员或 root 权限，程序里什么都不用设。
 - **不想提权：** 用本地代理端口，把程序的代理指向 `127.0.0.1:8765`，HTTP 和 SOCKS5 都行。
+
 首次打开时引擎是停止的：不开端口，不改系统代理、路由和 DNS。
+
 ## 界面
+
 Linux 实窗，演示数据，2026-12-25 拍摄。图片跟随 GitHub 的深浅色，点开看 2720×1720 原图。
+
 <table>
   <tr>
     <td width="50%" align="center"><a href="docs/screenshots/rules-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/rules-dark.png" /><img src="docs/screenshots/rules-light.png" alt="分流规则" width="100%" /></picture></a><br /><b>分流规则</b></td>
@@ -87,17 +117,27 @@ Linux 实窗，演示数据，2026-12-25 拍摄。图片跟随 GitHub 的深浅�
     <td width="50%" align="center"><a href="docs/screenshots/ports-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ports-dark.png" /><img src="docs/screenshots/ports-light.png" alt="代理端口" width="100%" /></picture></a><br /><b>代理端口</b></td>
   </tr>
 </table>
+
 <details>
 <summary><b>更多页面</b></summary>
+
 #### 代理分流引擎
+
 <a href="docs/screenshots/engines-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/engines-dark.png" /><img src="docs/screenshots/engines-light.png" alt="代理分流引擎" width="100%" /></picture></a>
+
 #### 高级防护
+
 <a href="docs/screenshots/protection-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/protection-dark.png" /><img src="docs/screenshots/protection-light.png" alt="高级防护" width="100%" /></picture></a>
+
 #### 设置
+
 <a href="docs/screenshots/settings-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-dark.png" /><img src="docs/screenshots/settings-light.png" alt="设置" width="100%" /></picture></a>
+
 </details>
+
 <details>
 <summary><b>Windows 和 macOS 的窗口与托盘</b></summary>
+
 <table>
   <tr>
     <td width="50%" align="center"><img src="docs/screenshots/platforms/macos-overview.png" alt="macOS" /><br /><sub>macOS</sub></td>
@@ -108,10 +148,15 @@ Linux 实窗，演示数据，2026-12-25 拍摄。图片跟随 GitHub 的深浅�
     <td width="50%" align="center"><img src="docs/screenshots/platforms/linux-kde-tray.png" alt="Linux · KDE Plasma" /><br /><sub>Linux · KDE Plasma</sub></td>
   </tr>
 </table>
+
 macOS 图来自 GitHub 的 macOS 机器，拍摄于 2026-12-24。更多 Linux 实窗图见 [代理端口](docs/screenshots/platforms/linux-ports-select.png) · [代理端口 (compact)](docs/screenshots/platforms/linux-ports-compact-dark.png) · [代理分流引擎](docs/screenshots/platforms/linux-requirements.png)
+
 </details>
+
 ## 引擎
+
 主引擎一次选一个，本地代理端口和 Windows 防火墙规则可以同时开。都不使用 DLL 注入或 Winsock LSP。
+
 | 模式 | 系统 | 需要什么 |
 | :--- | :--- | :--- |
 | **本地代理端口** | Windows · Linux · macOS | 无需提权 |
@@ -124,9 +169,13 @@ macOS 图来自 GitHub 的 macOS 机器，拍摄于 2026-12-24。更多 Linux �
 | WFP 内核重定向 | Windows | 需要微软签名的驱动，项目不附带 |
 | Windows 防火墙规则 | Windows | 管理员。只能拦截或放行，不能转发 |
 | 指定网卡出站 | Windows · Linux · macOS | 管理员／root |
+
 各模式的边界见 [引擎与分流](docs/ENGINES_AND_ROUTING.md)。
+
 ## 命令行
+
 内置子命令，输出 JSON，密码自动脱敏。脚本和 AI Agent 可直接调用，不需要另开服务。
+
 ```bash
 # 查看运行状态
 proxyfilter status
@@ -139,27 +188,41 @@ proxyfilter rules test --domain api.github.com
 # 不开窗口运行
 proxyfilter --headless
 ```
+
 完整说明见 [Agent 调用指南](agent-readme.md)。
+
 ## 数据与安全
+
 - 配置目录：Windows `%LOCALAPPDATA%\ProxyFilterGUI`，Linux `~/.local/share/proxyfiltergui`，macOS `~/Library/Application Support/ProxyFilterGUI`。可用 `--data-dir` 另指定。
 - 配置里有节点密码，可以在设置里开启加密。导出的迁移包是明文，请妥善保管。
 - 安装包没有签名。检查更新时如果直连 GitHub 失败，会自动改走内置的第三方镜像，版本信息和校验值也从镜像取得。不想经过镜像，在更新页的代理框填 `direct` 或你自己的代理。
+
 ## 当前状态
+
 版本 0.01，仍在开发中。WinDivert 实机拦截、macOS 系统扩展和多网卡功能还没有在真机上验证。简体中文、繁體中文、English、日本語之外的译文为机器生成，未经母语者校对。
+
 ## 文档
+
 [文档总索引](docs/INDEX.md) · [下载与安装](docs/INSTALL.md) · [引擎与分流](docs/ENGINES_AND_ROUTING.md) · [规则页](docs/RULES_PAGE.md) · [代理端口](docs/PROXY_PORTS.md) · [小工具](docs/QUICK_TOOLS.md) · [架构](docs/ARCHITECTURE.md) · [构建与验收](docs/TESTING.md)
+
 ## 参与开发
+
 提交前请先读 [开发规范](CLAUDE.md)，然后跑：
+
 ```bash
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-targets
 ```
+
 ```text
 crates/proxyfilter-core     配置模型、规则引擎、格式交换、统计
 crates/proxyfilter-engine   监听与转发、各系统的引擎
 crates/proxyfilter          桌面界面、命令行、服务
 ```
+
 ## 参考与许可
+
 透明引擎主要参考 [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge)，界面样式参考 [Argus](https://github.com/Ray-lea/Argus)。
+
 [MIT](LICENSE) 许可证。

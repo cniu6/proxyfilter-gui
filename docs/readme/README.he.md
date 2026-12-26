@@ -1,13 +1,20 @@
 <div align="center">
+
 <img src="../../crates/proxyfilter/resources/icons/logo-128.png" width="88" height="88" alt="ProxyFilterGUI" />
+
 # ProxyFilterGUI
+
 ### אתם מחליטים מאיפה יוצאת התעבורה של כל תוכנה
+
 לקוח פרוקסי שולחני שמנתב לפי תוכנה, דומיין ו-IP · ‏Windows / Linux / macOS · ‏Rust מקורי · בלי הזרקה לתהליכים
+
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](#)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
 [![UI](https://img.shields.io/badge/UI-GPUI%20Kit%201.1-6f42c1)](https://gpui-kit.com/)
 [![License](https://img.shields.io/badge/License-MIT-blue)](../../LICENSE)
+
 **[תכונות](#תכונות) · [התחלה מהירה](#התחלה-מהירה) · [צילומי מסך](#צילומי-מסך) · [מנועים](#מנועים) · [שורת הפקודה](#שורת-הפקודה) · [תיעוד](#תיעוד)**
+
 <p><sub>
   <a href="../../README.md"><img src="https://flagcdn.com/w20/cn.png" alt="CN" /> 简体中文</a> ·
   <a href="README.en.md"><img src="https://flagcdn.com/w20/us.png" alt="US" /> English</a> ·
@@ -24,17 +31,24 @@
   <a href="README.uk.md"><img src="https://flagcdn.com/w20/ua.png" alt="UA" /> Українська</a> ·
   <a href="README.ar.md"><img src="https://flagcdn.com/w20/sa.png" alt="SA" /> العربية</a>
 </sub></p>
+
 </div>
+
 <div dir="rtl">
+
 <a href="../screenshots/overview-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/overview-dark.png" /><img src="../screenshots/overview-light.png" alt="סקירת תעבורה" width="100%" /></picture></a>
+
 הדפדפן דרך הונג קונג, המוזיקה דרך טוקיו, רשת המשרד ישירות ודומייני פרסום חסומים. טבלת כללים אחת, בלי להגדיר פרוקסי בכל תוכנה.
+
 | מה רוצים | הכלל |
 | --- | --- |
 | להצמיד את הדפדפן לצומת | תוכנה = `chrome.exe` ← פרוקסי |
 | להשאיר את הרשת המקומית מחוץ לפרוקסי | יעד = `192.168.0.0/16` ← ישיר |
 | לחסום פרסומות ועוקבים | דומיין = `*.ads.example.com` ← חסימה |
 | להוציא מנהל הורדות מכרטיס הרשת השני | תוכנה = `downloader.exe` ← ממשק |
+
 ## תכונות
+
 | | |
 | :--- | :--- |
 | **כללי ניתוב** | לפי תוכנה, דומיין, IP/CIDR, פורט ופרוטוקול; סידור בגרירה. יציאה: ישירה, צומת, קבוצה, שרשרת, ממשק או חסימה, עם בחירה נפרדת ל-UDP. מוני פגיעות ובדיקת כללים. |
@@ -47,43 +61,66 @@
 | **העברה** | ייבוא וייצוא כללים ב-TOML, JSON, Clash YAML או Proxifier PPX; כל ההגדרות בקובץ אחד. |
 | **כלים** | פורטים תפוסים, חיבור מחדש ל-Wi-Fi, מידע IP, שאילתת DNS, בדיקת פורט, סקריפטים בהפעלה. |
 | **ממשק** | ערכה בהירה וכהה לפי המערכת, סמל במגש, 14 שפות. |
+
 ## התחלה מהירה
+
 ### 1. בנייה
+
 עדיין לא פורסמה חבילת התקנה, לכן בונים מקוד המקור. לאחר פרסום, [הורדה והתקנה](../INSTALL.md) מסביר איזה קובץ לקחת.
+
 התקינו Rust stable עדכני (`rustup update stable`). ב-Windows נדרשים כלי MSVC, ב-macOS נדרש Xcode.
+
 <div dir="ltr">
+
 ```bash
 git clone https://github.com/cniu6/proxyfilter-gui.git
 cd proxyfilter-gui
 cargo build --locked --release -p proxyfilter
 ./target/release/proxyfilter        # Windows: .\target\release\proxyfilter.exe
 ```
+
 </div>
+
 כדי להשתמש ב-TUN או WinDivert ב-Windows, השתמשו בסקריפט האריזה שמוריד ומאמת את מנהלי ההתקן (`cargo build` רגיל אינו כולל אותם):
+
 <div dir="ltr">
+
 ```powershell
 powershell -File installer/build.ps1 -Arch x64 -PortableOnly
 ```
+
 </div>
+
 <details>
 <summary>ספריות פיתוח ל-Linux ‏(Debian / Ubuntu)</summary>
+
 <div dir="ltr">
+
 ```bash
 sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetype6-dev \
   libsqlite3-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
   libxcb1-dev libxcb-render0-dev libxcb-shm0-dev libvulkan-dev libasound2-dev
 ```
+
 </div>
+
 </details>
+
 ### 2. שלושה צעדים
+
 1. מוסיפים צומת בעמוד **הצמתים**.
 2. מוסיפים כללים בעמוד **כללי הניתוב**. מה שלא תואם הולך לכלל ברירת המחדל, בתחילה ישיר.
 3. בוחרים מצב בעמוד **המנועים** ומפעילים.
+
 - **כל התוכנות:** ‏TUN. נדרשות הרשאות מנהל או root, ואין צורך בהגדרות בתוכנות.
 - **בלי הרשאות מוגברות:** פורט פרוקסי מקומי, ומכוונים את התוכנות אל `127.0.0.1:8765` ‏(HTTP או SOCKS5).
+
 בהפעלה הראשונה המנוע מושבת: לא נפתח פורט, ופרוקסי המערכת, הנתיבים וה-DNS לא משתנים.
+
 ## צילומי מסך
+
 חלונות Linux אמיתיים (ממשק בסינית מפושטת), נתוני הדגמה, 2026-12-25. התמונות עוקבות אחרי ערכת הצבעים של GitHub; לחיצה פותחת את המקור 2720×1720.
+
 <table>
   <tr>
     <td width="50%" align="center"><a href="../screenshots/rules-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/rules-dark.png" /><img src="../screenshots/rules-light.png" alt="כללי ניתוב" width="100%" /></picture></a><br /><b>כללי ניתוב</b></td>
@@ -94,17 +131,27 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
     <td width="50%" align="center"><a href="../screenshots/ports-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/ports-dark.png" /><img src="../screenshots/ports-light.png" alt="פורטי פרוקסי" width="100%" /></picture></a><br /><b>פורטי פרוקסי</b></td>
   </tr>
 </table>
+
 <details>
 <summary><b>עמודים נוספים</b></summary>
+
 #### מנועים
+
 <a href="../screenshots/engines-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/engines-dark.png" /><img src="../screenshots/engines-light.png" alt="מנועים" width="100%" /></picture></a>
+
 #### הגנה
+
 <a href="../screenshots/protection-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/protection-dark.png" /><img src="../screenshots/protection-light.png" alt="הגנה" width="100%" /></picture></a>
+
 #### הגדרות
+
 <a href="../screenshots/settings-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/settings-dark.png" /><img src="../screenshots/settings-light.png" alt="הגדרות" width="100%" /></picture></a>
+
 </details>
+
 <details>
 <summary><b>חלון ומגש ב-macOS וב-Linux</b></summary>
+
 <table>
   <tr>
     <td width="50%" align="center"><img src="../screenshots/platforms/macos-overview.png" alt="macOS" /><br /><sub>macOS</sub></td>
@@ -115,10 +162,15 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
     <td width="50%" align="center"><img src="../screenshots/platforms/linux-kde-tray.png" alt="Linux · KDE Plasma" /><br /><sub>Linux · KDE Plasma</sub></td>
   </tr>
 </table>
+
 תמונות macOS צולמו במחשב macOS של GitHub ב-2026-12-24. חלונות Linux נוספים: [פורטי פרוקסי](../screenshots/platforms/linux-ports-select.png) · [פורטי פרוקסי (compact)](../screenshots/platforms/linux-ports-compact-dark.png) · [מנועים](../screenshots/platforms/linux-requirements.png)
+
 </details>
+
 ## מנועים
+
 בוחרים מנוע ראשי אחד; פורט הפרוקסי המקומי וכללי חומת האש של Windows יכולים לרוץ לצידו. בלי הזרקת DLL ובלי Winsock LSP.
+
 | מצב | מערכת | דרישות |
 | :--- | :--- | :--- |
 | **פורט פרוקסי מקומי** | Windows · Linux · macOS | ללא הרשאות מוגברות |
@@ -131,10 +183,15 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 | הפניית WFP בליבה | Windows | מנהל התקן חתום Microsoft, לא כלול |
 | כללי חומת אש | Windows | מנהל. חוסם או מתיר, לא מעביר |
 | ממשק יוצא | Windows · Linux · macOS | מנהל/root |
+
 מגבלות כל מצב: [מנועים וניתוב](../ENGINES_AND_ROUTING.md).
+
 ## שורת הפקודה
+
 פקודות המשנה המובנות מדפיסות JSON ומסתירות סיסמאות; סקריפטים וסוכני AI יכולים לקרוא להן ישירות.
+
 <div dir="ltr">
+
 ```bash
 # הצגת מצב
 proxyfilter status
@@ -147,34 +204,55 @@ proxyfilter rules test --domain api.github.com
 # הרצה ללא חלון
 proxyfilter --headless
 ```
+
 </div>
+
 תיעוד מלא: [מדריך לסוכנים](../../agent-readme.md).
+
 ## נתונים ואבטחה
+
 - ההגדרות נמצאות ב-`%LOCALAPPDATA%\ProxyFilterGUI` ‏(Windows), ‏`~/.local/share/proxyfiltergui` ‏(Linux) או `~/Library/Application Support/ProxyFilterGUI` ‏(macOS). אפשר לשנות עם `--data-dir`.
 - בתצורה נשמרות סיסמאות הצמתים; אפשר להפעיל הצפנה בהגדרות. קובצי העברה מיוצאים הם טקסט גלוי.
 - החבילות אינן חתומות. אם בדיקת העדכונים לא מגיעה ישירות ל-GitHub, היא עוברת למראות מובנות של צד שלישי ולוקחת מהן גם את פרטי הגרסה ואת סכום הביקורת. כדי להימנע מכך, הקלידו `direct` או פרוקסי משלכם בשדה הפרוקסי בעמוד העדכון.
+
 ## מצב הפרויקט
+
 גרסה 0.01, בפיתוח. יירוט WinDivert, הרחבת המערכת ל-macOS ותמיכה בכמה כרטיסי רשת לא אומתו על חומרה אמיתית. תרגומים מלבד סינית, אנגלית ויפנית נוצרו במכונה ולא הוגהו.
+
 ## תיעוד
+
 [מפתח](../INDEX.md) · [הורדה והתקנה](../INSTALL.md) · [מנועים וניתוב](../ENGINES_AND_ROUTING.md) · [עמוד הכללים](../RULES_PAGE.md) · [פורטי פרוקסי](../PROXY_PORTS.md) · [כלים](../QUICK_TOOLS.md) · [ארכיטקטורה](../ARCHITECTURE.md) · [בנייה ובדיקות](../TESTING.md)
+
 מסמכי הפרויקט כתובים בעיקר בסינית.
+
 ## תרומה לפרויקט
+
 לפני commit קראו את [כללי הפיתוח](../../CLAUDE.md) והריצו:
+
 <div dir="ltr">
+
 ```bash
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-targets
 ```
+
 </div>
+
 <div dir="ltr">
+
 ```text
 crates/proxyfilter-core     תצורה, מנוע כללים, פורמטים, סטטיסטיקה
 crates/proxyfilter-engine   האזנה, העברה ומנועים לכל מערכת
 crates/proxyfilter          ממשק, CLI, שירות
 ```
+
 </div>
+
 ## קרדיטים ורישיון
+
 המנועים השקופים נבנו בהשראת [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge), והעיצוב בהשראת [Argus](https://github.com/Ray-lea/Argus).
+
 רישיון [MIT](../../LICENSE).
+
 </div>

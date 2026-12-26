@@ -1,13 +1,20 @@
 <div align="center">
+
 <img src="../../crates/proxyfilter/resources/icons/logo-128.png" width="88" height="88" alt="ProxyFilterGUI" />
+
 # ProxyFilterGUI
+
 ### Escolha por onde sai o tráfego de cada programa
+
 Cliente proxy de desktop que roteia por programa, domínio e IP · Windows / Linux / macOS · Rust nativo · sem injeção em processos
+
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](#)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
 [![UI](https://img.shields.io/badge/UI-GPUI%20Kit%201.1-6f42c1)](https://gpui-kit.com/)
 [![License](https://img.shields.io/badge/License-MIT-blue)](../../LICENSE)
+
 **[Recursos](#recursos) · [Início rápido](#início-rápido) · [Capturas](#capturas) · [Motores](#motores) · [Linha de comando](#linha-de-comando) · [Documentação](#documentação)**
+
 <p><sub>
   <a href="../../README.md"><img src="https://flagcdn.com/w20/cn.png" alt="CN" /> 简体中文</a> ·
   <a href="README.en.md"><img src="https://flagcdn.com/w20/us.png" alt="US" /> English</a> ·
@@ -24,16 +31,22 @@ Cliente proxy de desktop que roteia por programa, domínio e IP · Windows / Lin
   <a href="README.uk.md"><img src="https://flagcdn.com/w20/ua.png" alt="UA" /> Українська</a> ·
   <a href="README.ar.md"><img src="https://flagcdn.com/w20/sa.png" alt="SA" /> العربية</a>
 </sub></p>
+
 </div>
+
 <a href="../screenshots/overview-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/overview-dark.png" /><img src="../screenshots/overview-light.png" alt="Visão geral do tráfego" width="100%" /></picture></a>
+
 Navegador por Hong Kong, música por Tóquio, rede do escritório direta e domínios de anúncios bloqueados. Uma tabela de regras, sem configurar proxy em cada programa.
+
 | Você quer | A regra |
 | --- | --- |
 | Fixar o navegador em um nó | programa = `chrome.exe` → proxy |
 | Deixar a LAN fora do proxy | destino = `192.168.0.0/16` → direto |
 | Bloquear anúncios e rastreadores | domínio = `*.ads.example.com` → bloquear |
 | Mandar um gerenciador de downloads pela segunda placa | programa = `downloader.exe` → interface |
+
 ## Recursos
+
 | | |
 | :--- | :--- |
 | **Regras** | Por programa, domínio, IP/CIDR, porta e protocolo; ordem por arrastar. Saída: direta, nó, grupo, cadeia, interface ou bloqueio, com escolha separada para UDP. Contagem de acertos e teste de regras. |
@@ -46,37 +59,54 @@ Navegador por Hong Kong, música por Tóquio, rede do escritório direta e domí
 | **Migração** | Importe e exporte regras em TOML, JSON, Clash YAML ou Proxifier PPX; toda a configuração em um arquivo. |
 | **Ferramentas** | Uso de portas, reconexão Wi-Fi, informações de IP, consulta DNS, teste de porta, scripts de inicialização. |
 | **Interface** | Tema claro e escuro conforme o sistema, ícone na bandeja, 14 idiomas. |
+
 ## Início rápido
+
 ### 1. Compile
+
 Ainda não há instalador publicado, então compile do código. Depois da publicação, [Download e instalação](../INSTALL.md) diz qual arquivo baixar.
+
 Instale o Rust stable mais recente (`rustup update stable`). No Windows são necessárias as ferramentas MSVC; no macOS, o Xcode.
+
 ```bash
 git clone https://github.com/cniu6/proxyfilter-gui.git
 cd proxyfilter-gui
 cargo build --locked --release -p proxyfilter
 ./target/release/proxyfilter        # Windows: .\target\release\proxyfilter.exe
 ```
+
 Para usar TUN ou WinDivert no Windows, use o script de empacotamento, que baixa e verifica os drivers (`cargo build` não os inclui):
+
 ```powershell
 powershell -File installer/build.ps1 -Arch x64 -PortableOnly
 ```
+
 <details>
 <summary>Bibliotecas de desenvolvimento no Linux (Debian / Ubuntu)</summary>
+
 ```bash
 sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetype6-dev \
   libsqlite3-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
   libxcb1-dev libxcb-render0-dev libxcb-shm0-dev libvulkan-dev libasound2-dev
 ```
+
 </details>
+
 ### 2. Três passos
+
 1. Adicione seu nó na página **Nós**.
 2. Adicione regras na página **Regras**. O que não casar segue a regra padrão final, que começa direta.
 3. Escolha um modo na página **Motores** e inicie.
+
 - **Todos os programas:** use TUN. Exige administrador ou root; os programas não precisam de ajuste.
 - **Sem elevação:** use a porta proxy local e aponte os programas para `127.0.0.1:8765` (HTTP ou SOCKS5).
+
 Na primeira abertura o motor está parado: nenhuma porta aberta; proxy do sistema, rotas e DNS intocados.
+
 ## Capturas
+
 Janelas reais no Linux (interface em chinês simplificado) com dados de demonstração, de 2026-12-25. As imagens seguem o tema do GitHub; clique para ver o original 2720×1720.
+
 <table>
   <tr>
     <td width="50%" align="center"><a href="../screenshots/rules-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/rules-dark.png" /><img src="../screenshots/rules-light.png" alt="Regras" width="100%" /></picture></a><br /><b>Regras</b></td>
@@ -87,17 +117,27 @@ Janelas reais no Linux (interface em chinês simplificado) com dados de demonstr
     <td width="50%" align="center"><a href="../screenshots/ports-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/ports-dark.png" /><img src="../screenshots/ports-light.png" alt="Portas proxy" width="100%" /></picture></a><br /><b>Portas proxy</b></td>
   </tr>
 </table>
+
 <details>
 <summary><b>Mais páginas</b></summary>
+
 #### Motores
+
 <a href="../screenshots/engines-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/engines-dark.png" /><img src="../screenshots/engines-light.png" alt="Motores" width="100%" /></picture></a>
+
 #### Proteção
+
 <a href="../screenshots/protection-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/protection-dark.png" /><img src="../screenshots/protection-light.png" alt="Proteção" width="100%" /></picture></a>
+
 #### Configurações
+
 <a href="../screenshots/settings-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/settings-dark.png" /><img src="../screenshots/settings-light.png" alt="Configurações" width="100%" /></picture></a>
+
 </details>
+
 <details>
 <summary><b>Janela e bandeja no macOS e Linux</b></summary>
+
 <table>
   <tr>
     <td width="50%" align="center"><img src="../screenshots/platforms/macos-overview.png" alt="macOS" /><br /><sub>macOS</sub></td>
@@ -108,10 +148,15 @@ Janelas reais no Linux (interface em chinês simplificado) com dados de demonstr
     <td width="50%" align="center"><img src="../screenshots/platforms/linux-kde-tray.png" alt="Linux · KDE Plasma" /><br /><sub>Linux · KDE Plasma</sub></td>
   </tr>
 </table>
+
 As imagens do macOS vêm de uma máquina macOS do GitHub, de 2026-12-24. Mais janelas do Linux: [Portas proxy](../screenshots/platforms/linux-ports-select.png) · [Portas proxy (compact)](../screenshots/platforms/linux-ports-compact-dark.png) · [Motores](../screenshots/platforms/linux-requirements.png)
+
 </details>
+
 ## Motores
+
 Escolha um motor principal; a porta proxy local e as regras de firewall do Windows podem rodar junto. Sem injeção de DLL nem Winsock LSP.
+
 | Modo | Sistema | Requisitos |
 | :--- | :--- | :--- |
 | **Porta proxy local** | Windows · Linux · macOS | Sem elevação |
@@ -124,9 +169,13 @@ Escolha um motor principal; a porta proxy local e as regras de firewall do Windo
 | Redirecionamento WFP no kernel | Windows | Driver assinado pela Microsoft, não incluído |
 | Regras de firewall | Windows | Admin. Bloqueia ou libera, não encaminha |
 | Interface de saída | Windows · Linux · macOS | Admin/root |
+
 Limites de cada modo: [Motores e roteamento](../ENGINES_AND_ROUTING.md).
+
 ## Linha de comando
+
 Os subcomandos embutidos retornam JSON e ocultam senhas; scripts e agentes de IA podem chamá-los direto.
+
 ```bash
 # Ver o estado
 proxyfilter status
@@ -139,28 +188,43 @@ proxyfilter rules test --domain api.github.com
 # Rodar sem janela
 proxyfilter --headless
 ```
+
 Referência completa: [guia para agentes](../../agent-readme.md).
+
 ## Dados e segurança
+
 - As configurações ficam em `%LOCALAPPDATA%\ProxyFilterGUI` (Windows), `~/.local/share/proxyfiltergui` (Linux) ou `~/Library/Application Support/ProxyFilterGUI` (macOS). Mude com `--data-dir`.
 - A configuração guarda senhas dos nós; dá para ativar a criptografia em Configurações. Arquivos de migração exportados são texto puro.
 - Os binários não são assinados. Se a busca por atualização não alcançar o GitHub, ela passa para espelhos de terceiros embutidos e obtém deles também a versão e a soma de verificação. Para evitar, digite `direct` ou seu proxy no campo de proxy da atualização.
+
 ## Situação
+
 Versão 0.01, em desenvolvimento. A interceptação WinDivert, a extensão do macOS e o suporte a várias placas não foram verificados em máquinas reais. Fora chinês, inglês e japonês, as traduções são automáticas e sem revisão.
+
 ## Documentação
+
 [Índice](../INDEX.md) · [Download e instalação](../INSTALL.md) · [Motores e roteamento](../ENGINES_AND_ROUTING.md) · [Página de regras](../RULES_PAGE.md) · [Portas proxy](../PROXY_PORTS.md) · [Ferramentas](../QUICK_TOOLS.md) · [Arquitetura](../ARCHITECTURE.md) · [Compilação e testes](../TESTING.md)
+
 A documentação do projeto é principalmente em chinês.
+
 ## Contribuir
+
 Leia as [regras de desenvolvimento](../../CLAUDE.md) antes de enviar e rode:
+
 ```bash
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-targets
 ```
+
 ```text
 crates/proxyfilter-core     configuração, motor de regras, formatos, estatísticas
 crates/proxyfilter-engine   escuta, encaminhamento, motores por sistema
 crates/proxyfilter          interface, CLI, serviço
 ```
+
 ## Créditos e licença
+
 Os motores transparentes seguem o [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge); o visual, o [Argus](https://github.com/Ray-lea/Argus).
+
 Licença [MIT](../../LICENSE).

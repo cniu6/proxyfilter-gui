@@ -1,13 +1,20 @@
 <div align="center">
+
 <img src="../../crates/proxyfilter/resources/icons/logo-128.png" width="88" height="88" alt="ProxyFilterGUI" />
+
 # ProxyFilterGUI
+
 ### Вирішуйте, куди йде трафік кожної програми
+
 Настільний проксі-клієнт із маршрутизацією за програмою, доменом та IP · Windows / Linux / macOS · нативний Rust · без впровадження в процеси
+
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](#)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
 [![UI](https://img.shields.io/badge/UI-GPUI%20Kit%201.1-6f42c1)](https://gpui-kit.com/)
 [![License](https://img.shields.io/badge/License-MIT-blue)](../../LICENSE)
+
 **[Можливості](#можливості) · [Швидкий старт](#швидкий-старт) · [Знімки екрана](#знімки-екрана) · [Рушії](#рушії) · [Командний рядок](#командний-рядок) · [Документація](#документація)**
+
 <p><sub>
   <a href="../../README.md"><img src="https://flagcdn.com/w20/cn.png" alt="CN" /> 简体中文</a> ·
   <a href="README.en.md"><img src="https://flagcdn.com/w20/us.png" alt="US" /> English</a> ·
@@ -24,16 +31,22 @@
   <a href="README.uk.md"><img src="https://flagcdn.com/w20/ua.png" alt="UA" /> <b>Українська</b></a> ·
   <a href="README.ar.md"><img src="https://flagcdn.com/w20/sa.png" alt="SA" /> العربية</a>
 </sub></p>
+
 </div>
+
 <a href="../screenshots/overview-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/overview-dark.png" /><img src="../screenshots/overview-light.png" alt="Огляд трафіку" width="100%" /></picture></a>
+
 Браузер через Гонконг, музика через Токіо, офісна мережа напряму, рекламні домени заблоковані. Одна таблиця правил замість налаштувань проксі в кожній програмі.
+
 | Завдання | Правило |
 | --- | --- |
 | Закріпити браузер за вузлом | програма = `chrome.exe` → проксі |
 | Локальна мережа без проксі | ціль = `192.168.0.0/16` → напряму |
 | Заблокувати рекламу й трекери | домен = `*.ads.example.com` → блокувати |
 | Завантажувач через другу мережеву карту | програма = `downloader.exe` → інтерфейс |
+
 ## Можливості
+
 | | |
 | :--- | :--- |
 | **Правила** | За програмою, доменом, IP/CIDR, портом і протоколом; порядок перетягуванням. Вихід: напряму, вузол, група, ланцюжок, інтерфейс або блокування, для UDP можна окремо. Лічильники спрацювань і перевірка правил. |
@@ -46,37 +59,54 @@
 | **Перенесення** | Імпорт та експорт правил у TOML, JSON, Clash YAML, Proxifier PPX; усе налаштування в одному файлі. |
 | **Інструменти** | Зайняті порти, перепідключення Wi-Fi, відомості про IP, DNS-запит, перевірка порту, скрипти запуску. |
 | **Інтерфейс** | Світла й темна тема за системою, значок у треї, 14 мов. |
+
 ## Швидкий старт
+
 ### 1. Збирання
+
 Готових інсталяторів ще немає, тож зберіть із сирців. Після випуску потрібний файл підкаже [Завантаження та встановлення](../INSTALL.md).
+
 Встановіть свіжий stable Rust (`rustup update stable`). Для Windows потрібні інструменти MSVC, для macOS потрібен Xcode.
+
 ```bash
 git clone https://github.com/cniu6/proxyfilter-gui.git
 cd proxyfilter-gui
 cargo build --locked --release -p proxyfilter
 ./target/release/proxyfilter        # Windows: .\target\release\proxyfilter.exe
 ```
+
 Для TUN або WinDivert у Windows скористайтеся скриптом пакування: він завантажує та перевіряє драйвери (`cargo build` їх не містить):
+
 ```powershell
 powershell -File installer/build.ps1 -Arch x64 -PortableOnly
 ```
+
 <details>
 <summary>Бібліотеки розробки в Linux (Debian / Ubuntu)</summary>
+
 ```bash
 sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetype6-dev \
   libsqlite3-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
   libxcb1-dev libxcb-render0-dev libxcb-shm0-dev libvulkan-dev libasound2-dev
 ```
+
 </details>
+
 ### 2. Три кроки
+
 1. Додайте вузол на сторінці **Вузли**.
 2. Додайте правила на сторінці **Правила**. Решта трафіку йде за останнім типовим правилом, спочатку напряму.
 3. Виберіть режим на сторінці **Рушії** та запустіть.
+
 - **Усі програми:** TUN. Потрібні права адміністратора або root, програми налаштовувати не треба.
 - **Без підвищення прав:** локальний проксі-порт, у програмах вкажіть `127.0.0.1:8765` (HTTP або SOCKS5).
+
 Під час першого запуску рушій зупинений: порти не відкриваються, системний проксі, маршрути та DNS не змінюються.
+
 ## Знімки екрана
+
 Справжні вікна Linux (інтерфейс спрощеною китайською), демонстраційні дані, 2026-12-25. Зображення слідують темі GitHub; клацання відкриває оригінал 2720×1720.
+
 <table>
   <tr>
     <td width="50%" align="center"><a href="../screenshots/rules-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/rules-dark.png" /><img src="../screenshots/rules-light.png" alt="Правила" width="100%" /></picture></a><br /><b>Правила</b></td>
@@ -87,17 +117,27 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
     <td width="50%" align="center"><a href="../screenshots/ports-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/ports-dark.png" /><img src="../screenshots/ports-light.png" alt="Проксі-порти" width="100%" /></picture></a><br /><b>Проксі-порти</b></td>
   </tr>
 </table>
+
 <details>
 <summary><b>Інші сторінки</b></summary>
+
 #### Рушії
+
 <a href="../screenshots/engines-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/engines-dark.png" /><img src="../screenshots/engines-light.png" alt="Рушії" width="100%" /></picture></a>
+
 #### Захист
+
 <a href="../screenshots/protection-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/protection-dark.png" /><img src="../screenshots/protection-light.png" alt="Захист" width="100%" /></picture></a>
+
 #### Налаштування
+
 <a href="../screenshots/settings-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="../screenshots/settings-dark.png" /><img src="../screenshots/settings-light.png" alt="Налаштування" width="100%" /></picture></a>
+
 </details>
+
 <details>
 <summary><b>Вікно й трей у macOS та Linux</b></summary>
+
 <table>
   <tr>
     <td width="50%" align="center"><img src="../screenshots/platforms/macos-overview.png" alt="macOS" /><br /><sub>macOS</sub></td>
@@ -108,10 +148,15 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
     <td width="50%" align="center"><img src="../screenshots/platforms/linux-kde-tray.png" alt="Linux · KDE Plasma" /><br /><sub>Linux · KDE Plasma</sub></td>
   </tr>
 </table>
+
 Знімки macOS зроблені на машині GitHub 2026-12-24. Ще вікна Linux: [Проксі-порти](../screenshots/platforms/linux-ports-select.png) · [Проксі-порти (compact)](../screenshots/platforms/linux-ports-compact-dark.png) · [Рушії](../screenshots/platforms/linux-requirements.png)
+
 </details>
+
 ## Рушії
+
 Обирається один основний рушій; локальний проксі-порт і правила брандмауера Windows можуть працювати разом із ним. Без впровадження DLL і Winsock LSP.
+
 | Режим | Система | Що потрібно |
 | :--- | :--- | :--- |
 | **Локальний проксі-порт** | Windows · Linux · macOS | Без підвищення прав |
@@ -124,9 +169,13 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 | Перенаправлення WFP у ядрі | Windows | Драйвер із підписом Microsoft, не входить |
 | Правила брандмауера | Windows | Адмін. Лише блокує або дозволяє |
 | Вихідний інтерфейс | Windows · Linux · macOS | Адмін/root |
+
 Обмеження режимів: [Рушії та маршрутизація](../ENGINES_AND_ROUTING.md).
+
 ## Командний рядок
+
 Вбудовані підкоманди виводять JSON і приховують паролі; їх можуть викликати скрипти та ШІ-агенти.
+
 ```bash
 # Показати стан
 proxyfilter status
@@ -139,28 +188,43 @@ proxyfilter rules test --domain api.github.com
 # Запуск без вікна
 proxyfilter --headless
 ```
+
 Повний опис: [посібник для агентів](../../agent-readme.md).
+
 ## Дані та безпека
+
 - Налаштування лежать у `%LOCALAPPDATA%\ProxyFilterGUI` (Windows), `~/.local/share/proxyfiltergui` (Linux) або `~/Library/Application Support/ProxyFilterGUI` (macOS). Змінюється через `--data-dir`.
 - У налаштуваннях зберігаються паролі вузлів; можна ввімкнути шифрування. Експортовані файли перенесення не зашифровані.
 - Збірки не підписані. Якщо перевірка оновлень не дістається GitHub напряму, вона переходить на вбудовані сторонні дзеркала та бере звідти ж відомості про версію й контрольну суму. Щоб цього уникнути, впишіть у поле проксі на сторінці оновлення `direct` або свій проксі.
+
 ## Стан
+
 Версія 0.01, у розробці. Перехоплення WinDivert, розширення macOS і робота з кількома картами не перевірені на реальному обладнанні. Усі переклади, крім китайського, англійського та японського, машинні й не вичитані.
+
 ## Документація
+
 [Покажчик](../INDEX.md) · [Завантаження та встановлення](../INSTALL.md) · [Рушії та маршрутизація](../ENGINES_AND_ROUTING.md) · [Сторінка правил](../RULES_PAGE.md) · [Проксі-порти](../PROXY_PORTS.md) · [Інструменти](../QUICK_TOOLS.md) · [Архітектура](../ARCHITECTURE.md) · [Збирання й тести](../TESTING.md)
+
 Документи проєкту переважно китайською.
+
 ## Участь
+
 Перед комітом прочитайте [правила розробки](../../CLAUDE.md) і виконайте:
+
 ```bash
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-targets
 ```
+
 ```text
 crates/proxyfilter-core     налаштування, рушій правил, формати, статистика
 crates/proxyfilter-engine   прийом і пересилання, рушії для кожної ОС
 crates/proxyfilter          інтерфейс, CLI, служба
 ```
+
 ## Джерела та ліцензія
+
 Прозорі рушії спираються на [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge), оформлення на [Argus](https://github.com/Ray-lea/Argus).
+
 Ліцензія [MIT](../../LICENSE).
