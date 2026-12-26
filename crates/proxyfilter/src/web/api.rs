@@ -27,9 +27,73 @@ const UI_FILES: [&str; 2] = ["ui_prefs.toml", "profile_order.json"];
 const LOG_LINES: usize = 2000;
 const MAX_UI_FILE: usize = 256 * 1024;
 
+/// What a browser may still ask when this process has more rights than the
+/// accounts that can write its data folder (the boot service, or `sudo` on a
+/// user's profile). The console's token is kept in that folder, so whoever can
+/// write it can sign in; nothing here runs a program the caller supplies, or
+/// opens a file it can point elsewhere. A new method stays refused until added.
+const SHARED_FOLDER_METHODS: &[&str] = &[
+    "mirror",
+    "submit",
+    "start_engine",
+    "switch_engine",
+    "set_strict",
+    "select_system_proxy",
+    "save_preferences",
+    "clear_logs",
+    "clear_memory_logs",
+    "push_memory_log",
+    "record_journal",
+    "dismiss_recovery_notice",
+    "read_profile_toml",
+    "list_profiles",
+    "switch_profile",
+    "rename_profile",
+    "duplicate_profile",
+    "delete_profile",
+    "save_profile_as",
+    "save_profile_toml",
+    "apply_profile_toml",
+    "create_profile_from_toml",
+    "import_profile",
+    "export_bundle",
+    "import_bundle",
+    "probe_all_nodes",
+    "refresh_node_ips",
+    "refresh_own_ips",
+    "lookup_ip",
+    "check_exit_ip",
+    "resolve_host",
+    "check_port",
+    "check_release",
+    "connections",
+    "running_processes",
+    "process_nodes",
+    "lookup_process",
+    "interfaces",
+    "probe_host",
+    "assess_engine",
+    "engines",
+    "missing_dependencies",
+    "install_script",
+    "terminal_command",
+    "can_run_as_root",
+    "dns_stats",
+    "independent_statuses",
+    "autostart_enabled",
+    "service_status",
+    "service_enabled",
+    "service_pending_changes",
+    "service_manual_command",
+    "scripts_load",
+    "scripts_results",
+];
+
 /// State the page needs that no window holds.
 #[derive(Default)]
 pub(super) struct PageState {
+    /// Answer only `SHARED_FOLDER_METHODS`.
+    restricted: bool,
     wifi: Mutex<Option<crate::core::wifi::WifiController>>,
     codes: Mutex<std::collections::BTreeSet<&'static str>>,
     update: Mutex<Update>,
@@ -48,6 +112,13 @@ struct Update {
 type Downloaded = std::result::Result<(Download, UpdateRoute), Fault>;
 
 impl PageState {
+    pub(super) fn new(restricted: bool) -> Self {
+        Self {
+            restricted,
+            ..Self::default()
+        }
+    }
+
     /// The journal takes only fixed codes, so each one the page names is kept
     /// once, and only if it has the shape of one.
     fn code(&self, raw: &str) -> Option<&'static str> {
@@ -201,6 +272,13 @@ fn run(
     local: bool,
 ) -> Option<Result<Value>> {
     let done = |result: Result<()>| result.and_then(|()| value(()));
+    if page.restricted && !SHARED_FOLDER_METHODS.contains(&method) {
+        return Some(Err(Problem::new(
+            crate::i18n::web::service_restricted,
+            "PF1113",
+        )
+        .into()));
+    }
     Some(match method {
         "mirror" => arg::<u64>(params, 0)
             .and_then(|known| mirror(core, known))
@@ -770,5 +848,50 @@ mod tests {
         let sent = serde_json::to_string(&config).unwrap();
         let back: AppConfig = serde_json::from_str(&sent).unwrap();
         assert_eq!(serde_json::to_string(&back).unwrap(), sent);
+    }
+
+    #[test]
+    fn a_shared_data_folder_gets_nothing_that_runs_or_redirects() {
+        let dir = tempfile::tempdir().unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let config = AppConfig {
+            mixed_listen_addr: port.to_string(),
+            ..AppConfig::default()
+        };
+        proxyfilter_core::PersistenceStore::new(dir.path())
+            .save_config(&config)
+            .unwrap();
+        let core = crate::core::UnifiedCore::boot(dir.path().to_owned()).unwrap();
+        let page = super::PageState::new(true);
+        let ask = |method: &str| {
+            super::answer(&core, &page, method, &serde_json::json!([]), true).unwrap()
+        };
+        for method in [
+            "scripts_save",
+            "scripts_run",
+            "run_install",
+            "download_release",
+            "install_release",
+            "service_action",
+            "set_autostart",
+            "save_web_settings",
+            "read_ui_file",
+            "write_ui_file",
+            "open_folder",
+            "reveal_file",
+            "list_folder",
+            "scan_programs",
+            "inspect_program",
+            "program_icon",
+            "wifi.connect",
+            "quit",
+        ] {
+            assert_eq!(ask(method)["error"]["code"], "PF1113", "{method}");
+        }
+        assert!(ask("list_profiles")["ok"].is_array());
+        core.shutdown().unwrap();
     }
 }

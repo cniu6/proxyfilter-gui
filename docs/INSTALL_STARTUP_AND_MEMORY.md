@@ -36,6 +36,7 @@
 ## 开机启动与命令行标志
 
 - 设置页“开机自动启动”只写当前用户条目，不请求管理员权限：Windows 写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ProxyFilterGUI`；Linux 写 `$XDG_CONFIG_HOME/autostart/proxyfilter-gui.desktop`（默认 `~/.config/autostart/`）；macOS 写 `~/Library/LaunchAgents/com.proxyfiltergui.desktop.plist`（标签与 Bundle ID 相同，统一定义在 `installer/unix/identifiers.sh`；旧版写的 `com.proxyfiltergui.app.plist` 会被识别，在下次切换开关时自动清除并改写为新条目）。命令均带 `--minimized`。
+- 网页控制台的访问口令保存在数据目录。当程序的权限高于能写这个目录的账户时（开机服务读用户的数据目录，或 `sudo` 运行用户的配置），浏览器里只能查看状态、改分流配置和档案、启停监听；运行或修改自启动脚本、安装与更新、开机自启和服务操作、浏览本机文件、Wi-Fi 一律拒绝（`PF1113`），请在程序窗口里做。
 - 仅当使用自定义数据目录时附带 `--data-dir`；写入被策略拒绝时开关自动恢复并记录 `PF5301`。
 - 支持的命令行入口包括 `--minimized`、`--headless`、`--run-for <secs>`、`--service`（不可与 `--run-for` 同时使用，冲突返回 `PF1108`）与 `--ipc-status`（只读查询当前数据目录控制通道并输出单行 JSON，不打开锁或配置文件，不可与其他运行模式组合）。
 
