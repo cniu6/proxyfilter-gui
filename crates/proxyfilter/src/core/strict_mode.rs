@@ -122,7 +122,7 @@ impl UnifiedCore {
         });
     }
 
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) fn strict_status(&self) -> StrictStatus {
         StrictStatus {
             supported: strict::supported(),
@@ -132,7 +132,7 @@ impl UnifiedCore {
     }
 
     /// Turn strict mode on or off. Both need administrator rights.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) fn set_strict(&self, on: bool) -> Result<()> {
         self.sync(CommandState::Applying, |state, _| {
             ensure!(

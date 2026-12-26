@@ -87,7 +87,7 @@ impl Ports {
 
 impl UnifiedCore {
     /// Number of active independent listeners, excluding the compatibility listener.
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     pub(crate) fn running_ports(&self) -> usize {
         self.lifecycle
             .ports
@@ -98,7 +98,7 @@ impl UnifiedCore {
             .count()
     }
 
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     pub(crate) fn display_status(&self) -> EngineStatus {
         if self.lifecycle.ports.degraded() {
             return EngineStatus::Degraded;
@@ -110,7 +110,7 @@ impl UnifiedCore {
     }
 
     /// Session numbers are keyed by stable ID, independent of list order and names.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) fn port_stats(&self, id: &str) -> PortStats {
         let table = self.lifecycle.ports.0.load();
         let Some(entry) = table.get(id) else {

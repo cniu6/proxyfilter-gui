@@ -4,7 +4,7 @@
 //! last result, and totals that stay put long enough read as idle.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// Shortest span a speed is measured over, so it does not jitter per frame.
 const MIN_GAP: Duration = Duration::from_millis(900);

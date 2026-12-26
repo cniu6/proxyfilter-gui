@@ -1,3 +1,5 @@
+// Without the window, what only the window reads goes unused.
+#![cfg_attr(all(feature = "console", not(feature = "desktop")), allow(dead_code))]
 #![cfg_attr(
     all(windows, feature = "desktop", not(debug_assertions)),
     windows_subsystem = "windows"

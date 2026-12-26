@@ -18,7 +18,6 @@ pub struct BackendCapabilities {
     pub backend: crate::Word,
 }
 
-
 /// A real platform WLAN implementation. No method takes a password or creates
 /// a new profile: `connect_saved` only reconnects an existing saved network.
 pub trait WifiBackend: Send + Sync {

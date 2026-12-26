@@ -2,7 +2,7 @@
 //! server writes them and the page, built from these same definitions, reads
 //! them back, so the two cannot drift apart.
 // The command line build sends these and shows none of them.
-#![cfg_attr(not(feature = "desktop"), allow(dead_code))]
+#![cfg_attr(not(feature = "console"), allow(dead_code))]
 
 use crate::problem::Problem;
 use anyhow::{ensure, Result};
@@ -58,7 +58,7 @@ impl AppCommand {
 
 /// What the settings page shows.
 #[derive(Debug, Clone, Copy)]
-#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+#[cfg_attr(not(feature = "console"), allow(dead_code))]
 #[derive(serde::Serialize)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub(crate) struct StrictStatus {
@@ -138,7 +138,7 @@ pub(crate) struct Reached {
 
 /// Only one meter is attached to a flow, alongside the shared accounting guard.
 #[derive(Default, Clone, Copy)]
-#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+#[cfg_attr(not(feature = "console"), allow(dead_code))]
 #[derive(serde::Serialize)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub(crate) struct PortStats {
@@ -358,7 +358,7 @@ pub(crate) enum ScriptShell {
 }
 
 impl ScriptShell {
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) const ALL: [Self; 5] = [
         Self::Auto,
         Self::PowerShell,
@@ -625,3 +625,64 @@ pub(crate) struct Asset {
     pub(crate) url: String,
     pub(crate) digest: String,
 }
+
+// --- web console ---
+
+/// Facts about the computer the program runs on.
+#[cfg(feature = "console")]
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct HostFacts {
+    /// `windows`, `linux` or `macos`.
+    pub os: String,
+    pub elevated: bool,
+    pub memory_trim: bool,
+    pub tray: bool,
+    pub exe: String,
+    pub data_dir: std::path::PathBuf,
+    pub default_data_dir: std::path::PathBuf,
+}
+
+/// Everything the window reads while it draws, sent to the page in one piece.
+#[cfg(feature = "console")]
+#[derive(serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct Mirror {
+    pub host: HostFacts,
+    pub revision: u64,
+    /// The profile as TOML, left out while the page already has this revision.
+    pub config: Option<String>,
+    pub encrypted: bool,
+    pub preferences: proxyfilter_core::Preferences,
+    pub engine_status: proxyfilter_engine::EngineStatus,
+    pub display_status: proxyfilter_engine::EngineStatus,
+    pub command_state: CommandState,
+    pub main_address: String,
+    pub main_listener_running: bool,
+    pub active_profile: Option<String>,
+    pub system_port: Option<String>,
+    pub system_proxy_applied: bool,
+    pub running_ports: usize,
+    pub port_stats: HashMap<String, PortStats>,
+    pub strict: StrictStatus,
+    pub recovery_notice: bool,
+    pub diagnostic: Option<String>,
+    pub journal_available: bool,
+    pub telemetry: proxyfilter_core::TelemetrySnapshot,
+    pub logs: proxyfilter_core::MemoryLogSnapshot,
+    pub hits: HashMap<String, u64>,
+    pub default_hits: u64,
+    pub loop_diagnostics: proxyfilter_engine::loop_guard::LoopDiagnostics,
+    pub probe_running: bool,
+    pub probe_status: HashMap<String, String>,
+    pub node_server_ips: HashMap<String, (Option<Ipv4Addr>, Option<Ipv6Addr>)>,
+    pub node_ips: HashMap<String, NodeIps>,
+    pub own_ips: OwnIps,
+    pub ip_lookup: LookupState,
+    pub exit_check: Option<ExitCheck>,
+    pub web_settings: crate::web::settings::WebSettings,
+    pub web_status: crate::web::WebStatus,
+}
+/// Connections sent with each look, as many as the window reads.
+#[cfg(feature = "console")]
+pub(crate) const CONNECTIONS_SENT: usize = 500;

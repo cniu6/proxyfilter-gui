@@ -11,7 +11,7 @@ use gpui_kit::component::{
     v_flex, Icon, IconName, Sizable, StyledExt,
 };
 use gpui_kit::*;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 const INFO_DURATION: Duration = Duration::from_millis(3200);
 const ERROR_DURATION: Duration = Duration::from_millis(5200);
@@ -311,7 +311,7 @@ pub(super) fn layer(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Optio
 #[cfg(test)]
 mod tests {
     use super::{push_into, reap, ToastKind, EXIT_DURATION, INFO_DURATION, MAX_VISIBLE_TOASTS};
-    use std::time::{Duration, Instant};
+    use web_time::{Duration, Instant};
 
     #[test]
     fn toasts_deduplicate_cap_stack_and_expire_cleanly() {

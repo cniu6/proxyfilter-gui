@@ -74,7 +74,7 @@ impl LiveRules {
     }
 
     /// Live hit count for the built-in Default rule.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub fn default_hit_count(&self) -> u64 {
         self.0.load().rules.default_hit_count()
     }

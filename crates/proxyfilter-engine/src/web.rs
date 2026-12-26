@@ -2,7 +2,9 @@
 //! that sent the page runs them on its computer and answers.
 
 use crate::connections::ConnectionTable;
-use crate::os_compat::{Dependency, EngineReadiness, HostEnvironment, InstallError, PackageManager};
+use crate::os_compat::{
+    Dependency, EngineReadiness, HostEnvironment, InstallError, PackageManager,
+};
 use crate::process::{ProcessNode, RunningProcessInfo};
 use crate::EngineDescriptor;
 use proxyfilter_core::{EngineMode, NetworkInterfaceInfo};
@@ -152,5 +154,33 @@ pub mod independent_nic {
 
     pub fn published_statuses() -> Vec<RuleStatus> {
         super::ask("independent_statuses", serde_json::Value::Null).unwrap_or_default()
+    }
+}
+
+/// Loop protection counters, mirrored for the protection page.
+pub mod loop_guard {
+    use parking_lot::Mutex;
+
+    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+    pub struct LoopDiagnostics {
+        pub self_loops: u64,
+        pub connection_bursts: u64,
+        pub dns_loops: u64,
+        pub dns_type_blocks: u64,
+        pub malformed_dns: u64,
+        pub flow_limit_hits: u64,
+    }
+
+    #[derive(Default)]
+    pub struct LoopGuard(Mutex<LoopDiagnostics>);
+
+    impl LoopGuard {
+        pub fn diagnostics(&self) -> LoopDiagnostics {
+            *self.0.lock()
+        }
+
+        pub fn mirror(&self, seen: LoopDiagnostics) {
+            *self.0.lock() = seen;
+        }
     }
 }

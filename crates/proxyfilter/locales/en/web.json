@@ -30,5 +30,6 @@
   "login_out": "Sign out",
   "invalid_settings": "The web console settings are not valid.",
   "token_summary": "Once on, copy the sign-in link or the token from here.",
-  "unreachable": "The program did not answer. Check that it is still running."
+  "unreachable": "The program did not answer. Check that it is still running.",
+  "local_only": "Only a browser on the computer that runs the program may do this."
 }

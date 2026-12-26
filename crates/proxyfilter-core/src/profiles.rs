@@ -68,7 +68,7 @@ pub struct RoutingProfile {
 }
 
 /// Counts-only view of a profile for list UIs; never includes node data.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileSummary {
     /// Number of proxy nodes in the snapshot.
     pub nodes: usize,
@@ -83,7 +83,7 @@ pub struct ProfileSummary {
 }
 
 /// Directory entry describing one profile file, including unreadable ones.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileInfo {
     /// File stem used as the profile ID.
     pub id: String,

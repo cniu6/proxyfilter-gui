@@ -3,6 +3,8 @@
 //! Off by default and on this machine only until the user adds an address or
 //! a network card. The process that owns the profile serves it.
 
+#[cfg(feature = "console")]
+mod api;
 mod assets;
 mod auth;
 pub(crate) mod cli;
@@ -21,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 pub(crate) use types::WebError;
-#[cfg(any(feature = "desktop", test))]
+#[cfg(any(feature = "console", test))]
 pub(crate) use types::WebStatus;
 
 /// How often the saved file is read again, for changes made by `proxyfilter web`.
@@ -31,7 +33,8 @@ const CARD_CHECK_EVERY: u32 = 10;
 
 /// What a signed-in browser may ask. `None` is an unknown method.
 pub(crate) trait Api: Send + Sync + 'static {
-    fn call(&self, method: &str, params: Value) -> Option<Value>;
+    /// `local` says the browser is on this computer.
+    fn call(&self, method: &str, params: Value, local: bool) -> Option<Value>;
 }
 
 /// The open sockets and the signed-in browsers, owned by the core.
@@ -51,7 +54,7 @@ struct State {
 }
 
 impl State {
-    #[cfg(any(feature = "desktop", test))]
+    #[cfg(any(feature = "console", test))]
     fn status(&self) -> WebStatus {
         let Some(server) = &self.server else {
             return WebStatus::default();
@@ -105,12 +108,12 @@ impl WebControl {
         self.state.lock().settings.clone()
     }
 
-    #[cfg(any(feature = "desktop", test))]
+    #[cfg(any(feature = "console", test))]
     pub(crate) fn status(&self) -> WebStatus {
         self.state.lock().status()
     }
 
-    #[cfg(any(feature = "desktop", test))]
+    #[cfg(any(feature = "console", test))]
     /// Store `settings` and listen as they say. Nothing changes if they
     /// cannot be read or written.
     pub(crate) fn apply(
@@ -179,11 +182,15 @@ impl WebControl {
 struct CoreApi {
     core: Weak<UnifiedCore>,
     since: Instant,
+    #[cfg(feature = "console")]
+    page: api::PageState,
 }
 
 impl Api for CoreApi {
-    fn call(&self, method: &str, params: Value) -> Option<Value> {
+    fn call(&self, method: &str, params: Value, local: bool) -> Option<Value> {
         let core = self.core.upgrade()?;
+        #[cfg(not(feature = "console"))]
+        let _ = local;
         match method {
             // The same fixed operations the command line has.
             "ipc" => {
@@ -197,6 +204,9 @@ impl Api for CoreApi {
                     crate::ipc::handle(&core, self.since, RunMode::Headless, &ignore, request);
                 serde_json::to_value(response).ok()
             }
+            #[cfg(feature = "console")]
+            _ => api::answer(&core, &self.page, method, &params, local),
+            #[cfg(not(feature = "console"))]
             _ => None,
         }
     }
@@ -206,6 +216,8 @@ fn api(core: &Arc<UnifiedCore>) -> Arc<dyn Api> {
     Arc::new(CoreApi {
         core: Arc::downgrade(core),
         since: Instant::now(),
+        #[cfg(feature = "console")]
+        page: Default::default(),
     })
 }
 
@@ -235,7 +247,7 @@ pub(crate) fn start(core: &Arc<UnifiedCore>) {
         });
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 impl UnifiedCore {
     pub(crate) fn web_settings(&self) -> WebSettings {
         self.web.settings()
@@ -262,7 +274,7 @@ mod tests {
     struct Nothing;
 
     impl Api for Nothing {
-        fn call(&self, _: &str, _: Value) -> Option<Value> {
+        fn call(&self, _: &str, _: Value, _: bool) -> Option<Value> {
             None
         }
     }

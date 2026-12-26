@@ -337,7 +337,7 @@ pub struct ProxyFilterApp {
     /// Last normal window frame, written back to `ui_prefs.toml` at most once
     /// per couple of seconds while the user resizes or moves the window.
     window_geometry: Option<prefs::WindowGeometry>,
-    last_geometry_write: std::time::Instant,
+    last_geometry_write: web_time::Instant,
     ripple_epoch: u64,
     ripple: Option<Ripple>,
     onboarded: bool,
@@ -659,7 +659,7 @@ impl ProxyFilterApp {
             title_drag: false,
             ui_scale: ui_prefs.ui_scale,
             window_geometry: ui_prefs.window_geometry,
-            last_geometry_write: std::time::Instant::now(),
+            last_geometry_write: web_time::Instant::now(),
             ripple_epoch: 0,
             ripple: None,
             onboarded: ui_prefs.onboarded,
@@ -788,7 +788,7 @@ impl ProxyFilterApp {
         self.window_geometry = Some(geometry);
         if self.last_geometry_write.elapsed() >= Duration::from_secs(2) {
             self.save_ui_prefs();
-            self.last_geometry_write = std::time::Instant::now();
+            self.last_geometry_write = web_time::Instant::now();
         }
     }
 
@@ -1385,7 +1385,7 @@ impl ProxyFilterApp {
         self.snapshot = self.core.telemetry.snapshot(CONNECTIONS_READ);
         self.conn_view
             .speeds
-            .sample(std::time::Instant::now(), &self.snapshot.recent_connections);
+            .sample(web_time::Instant::now(), &self.snapshot.recent_connections);
     }
 
     pub(in crate::ui) fn conn_hover_frozen(&self) -> bool {

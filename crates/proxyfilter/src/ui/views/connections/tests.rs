@@ -362,7 +362,7 @@ fn a_search_takes_alternatives_and_numbers_mean_pid_or_port() {
 
 #[test]
 fn hover_freeze_freezes_snapshot_and_speeds_until_exit() {
-    use std::time::{Duration, Instant};
+    use web_time::{Duration, Instant};
 
     let mut view = super::View::new(&crate::ui::prefs::UiPrefs::default());
     let t0 = Instant::now();

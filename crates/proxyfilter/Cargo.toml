@@ -7,10 +7,12 @@ repository.workspace = true
 
 [features]
 default = ["desktop"]
+# Everything the program can do, without the window: what the web console needs
+# on a machine where the window cannot run.
+console = ["dep:reqwest", "dep:semver", "dep:sha2", "dep:tempfile", "tokio/fs", "dep:tokio-rustls", "dep:webpki-roots", "dep:toml"]
 desktop = [
+    "console",
     "dep:gpui-kit", "dep:image", "dep:ksni", "dep:raw-window-handle", "dep:x11rb", "dep:zbus", "dep:wayland-client", "dep:wayland-protocols",
-    "dep:reqwest", "dep:semver", "dep:sha2", "dep:tempfile", "tokio/fs",
-    "dep:tokio-rustls", "dep:webpki-roots", "dep:toml",
 ]
 
 [dependencies]
@@ -35,6 +37,8 @@ semver = { version = "1", optional = true }
 sha2 = { version = "0.11", optional = true }
 tempfile = { version = "3", optional = true }
 serde.workspace = true
+# The standard clock natively; the browser's in the web console's page.
+web-time = "1"
 serde_json.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true

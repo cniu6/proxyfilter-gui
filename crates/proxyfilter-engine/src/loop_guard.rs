@@ -35,7 +35,7 @@ pub struct OutboundFiveTuple {
 
 /// Process-local rejection counts. Type filtering and malformed messages are
 /// reported separately because they are not evidence of a loop.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LoopDiagnostics {
     pub self_loops: u64,
     pub connection_bursts: u64,

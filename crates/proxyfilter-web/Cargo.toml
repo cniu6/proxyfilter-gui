@@ -9,7 +9,8 @@ description = "The desktop window, compiled for the web console's browser page."
 [features]
 default = ["desktop"]
 # The shared sources gate the window behind this name.
-desktop = []
+desktop = ["console"]
+console = []
 
 [lib]
 # Built for wasm32 only; elsewhere it is empty.

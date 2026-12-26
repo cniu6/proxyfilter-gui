@@ -215,7 +215,7 @@ pub(super) fn port(value: &str) -> anyhow::Result<u16> {
 
 /// Avoid reusing a deleted node ID: its traffic may still be in the ledger.
 pub(super) fn fresh_id(prefix: &str) -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use web_time::{SystemTime, UNIX_EPOCH};
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();

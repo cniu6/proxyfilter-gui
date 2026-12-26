@@ -46,15 +46,17 @@ pub mod tun;
 mod unix_command;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod upstream;
+#[cfg(target_arch = "wasm32")]
+mod web;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod wfp;
 pub mod wifi;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod windivert_engine;
 #[cfg(target_arch = "wasm32")]
-mod web;
+pub use web::loop_guard::LoopGuard;
 #[cfg(target_arch = "wasm32")]
-pub use web::{answer_with, dns, independent_nic, Ask};
+pub use web::{answer_with, dns, independent_nic, loop_guard, Ask};
 
 use anyhow::Result;
 use arc_swap::ArcSwap;
@@ -65,11 +67,9 @@ use proxyfilter_core::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub use connections::{ConnectionTable, SocketState, SystemConnection, MAX_CONNECTIONS};
 #[cfg(not(target_arch = "wasm32"))]
 pub use connections::list_system_connections;
-#[cfg(target_arch = "wasm32")]
-pub use web::list_system_connections;
+pub use connections::{ConnectionTable, SocketState, SystemConnection, MAX_CONNECTIONS};
 #[cfg(not(target_arch = "wasm32"))]
 pub use loop_guard::{LoopGuard, OutboundFiveTuple};
 #[cfg(not(target_arch = "wasm32"))]
@@ -77,21 +77,14 @@ pub use nic::{bind_tcp_interface, bind_udp_interface};
 pub use nic::{is_foreign_adapter_id, resolve_interface};
 #[cfg(not(target_arch = "wasm32"))]
 pub use nic::{list_system_interfaces, try_list_system_interfaces};
-#[cfg(target_arch = "wasm32")]
-pub use web::{list_system_interfaces, try_list_system_interfaces};
-pub use os_compat::{
-    driver_arch_dir, locate_runtime_binary, Dependency, EngineReadiness, HostEnvironment,
-    InstallError, PackageManager, ReadinessLevel,
-};
 #[cfg(not(target_arch = "wasm32"))]
 pub use os_compat::{
     assess_engine, can_run_as_root, install_script, missing_dependencies, probe_host, run_install,
     terminal_command,
 };
-#[cfg(target_arch = "wasm32")]
-pub use web::{
-    assess_engine, can_run_as_root, install_script, missing_dependencies, probe_host, run_install,
-    terminal_command,
+pub use os_compat::{
+    driver_arch_dir, locate_runtime_binary, Dependency, EngineReadiness, HostEnvironment,
+    InstallError, PackageManager, ReadinessLevel,
 };
 pub use platform::is_process_elevated;
 pub use process::{
@@ -101,11 +94,7 @@ pub use process::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use process::{list_process_nodes, list_running_processes, lookup_process};
-#[cfg(target_arch = "wasm32")]
-pub use web::{list_process_nodes, list_running_processes, lookup_process};
 pub use registry::EngineDescriptor;
-#[cfg(target_arch = "wasm32")]
-pub use web::EngineRegistry;
 #[cfg(not(target_arch = "wasm32"))]
 pub use registry::EngineRegistry;
 #[cfg(not(target_arch = "wasm32"))]
@@ -115,6 +104,19 @@ pub use system_proxy::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use upstream::basic_token;
+#[cfg(target_arch = "wasm32")]
+pub use web::list_system_connections;
+#[cfg(target_arch = "wasm32")]
+pub use web::EngineRegistry;
+#[cfg(target_arch = "wasm32")]
+pub use web::{
+    assess_engine, can_run_as_root, install_script, missing_dependencies, probe_host, run_install,
+    terminal_command,
+};
+#[cfg(target_arch = "wasm32")]
+pub use web::{list_process_nodes, list_running_processes, lookup_process};
+#[cfg(target_arch = "wasm32")]
+pub use web::{list_system_interfaces, try_list_system_interfaces};
 
 /// A fixed word such as a backend's name. Named so that serde does not try to
 /// borrow it from the answer the web console's page reads it from.

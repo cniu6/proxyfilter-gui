@@ -5572,6 +5572,7 @@ dependencies = [
  "tracing",
  "wayland-client",
  "wayland-protocols",
+ "web-time",
  "webpki-roots",
  "windows 0.61.3",
  "windows-sys 0.61.2",
@@ -5601,6 +5602,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml 0.8.23",
+ "web-time",
  "zeroize",
 ]
 

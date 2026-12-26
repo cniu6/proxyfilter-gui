@@ -278,7 +278,8 @@ async fn respond(shared: &Arc<Shared>, peer: IpAddr, request: Request<Incoming>)
             };
             let params = body.get("params").cloned().unwrap_or(Value::Null);
             let api = shared.api.clone();
-            match tokio::task::spawn_blocking(move || api.call(&method, params)).await {
+            let local = peer.is_loopback();
+            match tokio::task::spawn_blocking(move || api.call(&method, params, local)).await {
                 Ok(Some(result)) => reply(StatusCode::OK, &result),
                 Ok(None) => refuse(StatusCode::NOT_FOUND, "method"),
                 Err(_) => refuse(StatusCode::INTERNAL_SERVER_ERROR, "call"),
@@ -296,7 +297,7 @@ mod tests {
     struct Echo;
 
     impl Api for Echo {
-        fn call(&self, method: &str, params: Value) -> Option<Value> {
+        fn call(&self, method: &str, params: Value, _: bool) -> Option<Value> {
             (method == "echo").then(|| json!({ "result": params }))
         }
     }

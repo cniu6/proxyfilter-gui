@@ -6,8 +6,8 @@
 #[path = "../../../proxyfilter/src/core/shared.rs"]
 mod shared;
 
-pub use shared::{AppCommand, CommandState};
 pub(crate) use shared::ExitCheck;
+pub use shared::{AppCommand, CommandState};
 
 pub(crate) mod ports {
     pub(crate) use super::shared::PortStats;

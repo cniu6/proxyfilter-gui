@@ -108,7 +108,7 @@ impl UnifiedCore {
     /// to end by a signal (logout, `kill`, a service manager, a closed
     /// terminal). Without this the process dies before any undo list runs and
     /// leaves the host's traffic redirected to ports nobody listens on.
-    #[cfg(all(unix, feature = "desktop"))]
+    #[cfg(all(unix, feature = "console"))]
     pub fn stop_on_signal(self: &std::sync::Arc<Self>) {
         use tokio::signal::unix::{signal, SignalKind};
         let weak = std::sync::Arc::downgrade(self);

@@ -5,8 +5,7 @@
 use super::{find_in_path, HostEnvironment};
 
 /// Something an engine needs that this system does not have yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Dependency {
     Iproute2,
     Nftables,
@@ -24,8 +23,7 @@ impl Dependency {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PackageManager {
     Apt,
     Dnf,

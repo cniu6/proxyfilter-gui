@@ -1,7 +1,9 @@
 //! One-shot checks behind the quick tools: a system DNS lookup and a bare TCP
 //! connect. Each runs only when the user asks, sends no payload and keeps no
 //! record. The caller owns the result, so nothing here outlives the task.
-pub(crate) use super::shared::{parse_host_port, Reached, Resolved, DEFAULT_CHECK_TARGET};
+#[cfg(any(feature = "desktop", test))]
+pub(crate) use super::shared::DEFAULT_CHECK_TARGET;
+pub(crate) use super::shared::{parse_host_port, Reached, Resolved};
 use super::UnifiedCore;
 use crate::{i18n::runtime as tr, problem::Problem};
 use anyhow::Result;

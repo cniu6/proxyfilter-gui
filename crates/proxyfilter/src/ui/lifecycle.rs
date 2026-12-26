@@ -441,7 +441,7 @@ impl ProxyFilterApp {
             return;
         }
         self.service_pending = true;
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let executor = cx.background_executor().clone();
         let task = executor.clone().spawn(async move {
             let elapsed = started.elapsed();
@@ -664,7 +664,7 @@ impl ProxyFilterApp {
             let verify_result = cx
                 .background_executor()
                 .spawn(async move {
-                    let deadline = std::time::Instant::now() + Duration::from_secs(12);
+                    let deadline = web_time::Instant::now() + Duration::from_secs(12);
                     loop {
                         if let Some(is_admin) =
                             elevation::read_verified_result(&poll_dir, &poll_nonce)
@@ -678,7 +678,7 @@ impl ProxyFilterApp {
                         if child.has_exited() {
                             return Err(eng_tr::elevate_err_exited as fn() -> &'static str);
                         }
-                        if std::time::Instant::now() >= deadline {
+                        if web_time::Instant::now() >= deadline {
                             return Err(eng_tr::elevate_err_timeout as fn() -> &'static str);
                         }
                         std::thread::sleep(Duration::from_millis(100));

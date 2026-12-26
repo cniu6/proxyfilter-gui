@@ -3,7 +3,7 @@
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 /// Hard memory ceiling (10 MiB). Reaching this automatically clears buffered logs.
 pub const MAX_MEM_LOG_BYTES: usize = 10 * 1024 * 1024;
@@ -36,7 +36,7 @@ pub struct MemoryLogEntry {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MemoryLogSnapshot {
     pub used_bytes: usize,
     pub max_bytes: usize,
@@ -118,6 +118,20 @@ impl MemoryLogRing {
             target,
             message,
         });
+    }
+
+    /// Show another process's log: `newest_first` as [`Self::snapshot`]
+    /// returns it. Used by the web console's page.
+    pub fn mirror(&self, other: MemoryLogSnapshot) {
+        let mut inner = self.inner.lock();
+        inner.used_bytes = other.used_bytes;
+        inner.auto_clear_count = other.auto_clear_count;
+        inner.total_recorded = other.total_recorded;
+        inner.entries = other.entries.into_iter().rev().collect();
+        inner.next_seq = inner
+            .entries
+            .back()
+            .map_or(1, |entry| entry.seq.wrapping_add(1));
     }
 
     pub fn clear(&self) {

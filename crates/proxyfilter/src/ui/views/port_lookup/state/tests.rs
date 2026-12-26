@@ -1,7 +1,7 @@
 //! Exercise the actual scheduler and input parsing without creating a window.
 use super::{accepts_snapshot, due, is_auto_frozen, port_range, Family, StateFilter};
 use proxyfilter_engine::connections::{PortRange, StateQuery};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 #[test]
 fn a_single_port_is_exact_and_invalid_bounds_are_reported() {
