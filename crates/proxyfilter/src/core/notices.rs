@@ -91,7 +91,7 @@ pub(super) fn classify(error: anyhow::Error, fallback: Problem) -> anyhow::Error
 }
 
 pub(super) fn record(journal: &Journal, error: &anyhow::Error) {
-    journal.record(Problem::from_error(error).code());
+    journal.report(Problem::from_error(error));
 }
 
 // Engine tracing contains addresses and raw IO errors. Never visit fields or use a

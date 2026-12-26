@@ -85,7 +85,7 @@ impl ProxyFilterApp {
     }
 
     fn record_update_failed(&mut self, fault: Fault) {
-        self.core.journal().record(fault.code());
+        self.core.journal().report(fault.problem());
         self.updates.phase = Phase::Failed(fault);
         self.updates.route = None;
         if matches!(fault, Fault::Network | Fault::Proxy) {

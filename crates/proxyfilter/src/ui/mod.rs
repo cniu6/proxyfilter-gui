@@ -55,7 +55,7 @@ use gpui_kit::component::{input::InputEvent, theme::ActiveTheme};
 use gpui_kit::*;
 use node_draft::{GroupDraft, NodeDraft};
 use proxyfilter_core::{
-    AppConfig, EngineMode, MemLogCategory, MemLogLevel, NetworkInterfaceInfo, TelemetrySnapshot,
+    AppConfig, EngineMode, MemLogCategory, NetworkInterfaceInfo, TelemetrySnapshot,
 };
 use proxyfilter_engine::{probe_host, EngineDescriptor, HostEnvironment};
 use rule_draft::RuleDraft;
@@ -905,13 +905,7 @@ impl ProxyFilterApp {
 
     fn problem(&mut self, err: &anyhow::Error) {
         let problem = Problem::from_error(err);
-        self.core.journal().record(problem.code());
-        self.core.telemetry.mem_logs().push(
-            MemLogLevel::Error,
-            MemLogCategory::Error,
-            problem.code(),
-            problem.text(),
-        );
+        self.core.journal().report(problem);
         self.error(format!("{problem} · {}", problem.code()));
     }
 
@@ -1513,7 +1507,7 @@ impl ProxyFilterApp {
                     Err(error) if delivery.same_visit => app.problem(&error),
                     Err(error) => {
                         let problem = Problem::from_error(&error);
-                        app.core.journal().record(problem.code());
+                        app.core.journal().report(problem);
                     }
                     Ok(()) => {}
                 }

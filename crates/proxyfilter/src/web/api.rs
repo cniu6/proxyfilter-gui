@@ -232,7 +232,7 @@ fn run(
             value(())
         }),
         "push_memory_log" => (|| {
-            core.telemetry.mem_logs().push(
+            core.telemetry.mem_logs().push_once(
                 proxyfilter_core::MemLogLevel::Error,
                 proxyfilter_core::MemLogCategory::Error,
                 &arg::<String>(params, 0)?,

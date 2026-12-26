@@ -6,8 +6,10 @@ mod hook;
 mod platform;
 mod storage;
 
+use crate::problem::Problem;
 use clock::Stamp;
 use parking_lot::Mutex;
+use proxyfilter_core::{MemLogCategory, MemLogLevel, MemoryLogRing};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -26,6 +28,8 @@ const PER_SECOND: usize = 16;
 pub(crate) struct Journal {
     inner: Arc<Shared>,
     worker: Mutex<Option<Worker>>,
+    /// The live log in Settings, which also shows what is reported here.
+    memory: Option<Arc<MemoryLogRing>>,
 }
 
 struct Shared {
@@ -143,6 +147,30 @@ impl Journal {
         Self {
             inner,
             worker: Mutex::new(worker),
+            memory: None,
+        }
+    }
+
+    /// Show reported problems in the live memory log too.
+    pub(crate) fn mirror_into(mut self, memory: Arc<MemoryLogRing>) -> Self {
+        self.memory = Some(memory);
+        self
+    }
+
+    /// A failure: its code goes to disk, its code and fixed sentence to memory.
+    pub(crate) fn report(&self, problem: Problem) {
+        self.publish(MemLogLevel::Error, problem);
+    }
+
+    /// Like [`Self::report`], for something that was already put right.
+    pub(crate) fn notice(&self, problem: Problem) {
+        self.publish(MemLogLevel::Warn, problem);
+    }
+
+    fn publish(&self, level: MemLogLevel, problem: Problem) {
+        self.record(problem.code());
+        if let Some(memory) = &self.memory {
+            memory.push_once(level, MemLogCategory::Error, problem.code(), problem.text());
         }
     }
 

@@ -255,7 +255,7 @@ fn submit(
                     Err(error) => {
                         // Keep the new page's banner intact. Re-translate on return.
                         let problem = Problem::from_error(&error);
-                        app.core.journal().record(problem.code());
+                        app.core.journal().report(problem);
                         app.listener_failure = Some(problem);
                     }
                     Ok(()) => {}

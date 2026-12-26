@@ -590,6 +590,23 @@ impl Fault {
             Self::Install => "PF5408",
         }
     }
+
+    /// The code with its fixed sentence, for the page and both logs.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn problem(self) -> crate::problem::Problem {
+        use crate::i18n::update as tr;
+        let label: fn() -> &'static str = match self {
+            Self::Proxy => tr::invalid_proxy,
+            Self::Network => tr::network,
+            Self::RateLimit => tr::limit,
+            Self::Metadata => tr::metadata,
+            Self::InvalidAsset => tr::integrity,
+            Self::Storage => tr::storage,
+            Self::Elevated => tr::elevated,
+            Self::Install => tr::launch,
+        };
+        crate::problem::Problem::new(label, self.code())
+    }
 }
 
 /// The route that actually served an update check or download.

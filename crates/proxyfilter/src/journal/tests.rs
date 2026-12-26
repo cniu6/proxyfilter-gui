@@ -10,6 +10,33 @@ fn logs(dir: &Path) -> Vec<String> {
 }
 
 #[test]
+fn reported_problems_show_in_the_live_memory_log() {
+    let dir = tempdir().unwrap();
+    let ring = Arc::<MemoryLogRing>::default();
+    let journal = Journal::open(dir.path(), 14).mirror_into(Arc::clone(&ring));
+    let problem = Problem::new(|| "fixed sentence", "PF5403");
+    journal.report(problem);
+    // The window reports the same failure again right after the runtime.
+    journal.report(problem);
+    journal.notice(Problem::new(|| "put right", "PF1007"));
+    // A bare code, such as an engine event, stays on disk only.
+    journal.record("PF1008");
+    let entries = ring.snapshot("", None, 10).entries;
+    let seen: Vec<_> = entries
+        .iter()
+        .rev()
+        .map(|e| (e.level, e.target.as_str(), e.message.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (MemLogLevel::Error, "PF5403", "fixed sentence"),
+            (MemLogLevel::Warn, "PF1007", "put right"),
+        ]
+    );
+}
+
+#[test]
 fn preserve_unrelated_files_and_reject_untrusted_text() {
     let dir = tempdir().unwrap();
     let journal = Journal::open(dir.path(), 0);
