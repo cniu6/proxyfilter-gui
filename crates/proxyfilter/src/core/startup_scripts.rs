@@ -270,7 +270,20 @@ pub(crate) fn validate_config(cfg: &StartupScriptsConfig) -> Result<()> {
 
 pub(crate) fn load_config(data_dir: &Path) -> Result<StartupScriptsConfig> {
     let path = config_path(data_dir);
-    let file = match File::open(&path) {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = match opts.open(&path) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return Ok(StartupScriptsConfig::default());
@@ -279,6 +292,22 @@ pub(crate) fn load_config(data_dir: &Path) -> Result<StartupScriptsConfig> {
             return Err(err).with_context(|| format!("failed to open {}", path.display()));
         }
     };
+    let meta = file
+        .metadata()
+        .with_context(|| format!("failed to stat {}", path.display()))?;
+    ensure!(
+        meta.is_file(),
+        "startup scripts config must be a regular file"
+    );
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        ensure!(
+            meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "startup scripts config cannot be a reparse point"
+        );
+    }
     let mut buf = Vec::new();
     file.take(MAX_CONFIG_BYTES as u64 + 1)
         .read_to_end(&mut buf)
@@ -296,7 +325,7 @@ pub(crate) fn load_config(data_dir: &Path) -> Result<StartupScriptsConfig> {
     Ok(cfg)
 }
 
-pub(crate) fn save_config(data_dir: &Path, cfg: &StartupScriptsConfig) -> Result<()> {
+fn encode_validated_config(cfg: &StartupScriptsConfig) -> Result<String> {
     let mut normalized = cfg.clone();
     for item in &mut normalized.items {
         item.id = item.id.trim().to_owned();
@@ -309,7 +338,11 @@ pub(crate) fn save_config(data_dir: &Path, cfg: &StartupScriptsConfig) -> Result
         encoded.len() <= MAX_CONFIG_BYTES,
         "startup scripts config exceeds {MAX_CONFIG_BYTES} bytes"
     );
+    Ok(encoded)
+}
 
+pub(crate) fn save_config(data_dir: &Path, cfg: &StartupScriptsConfig) -> Result<()> {
+    let encoded = encode_validated_config(cfg)?;
     fs::create_dir_all(data_dir)
         .with_context(|| format!("failed to create {}", data_dir.display()))?;
     let target = config_path(data_dir);
@@ -322,9 +355,205 @@ pub(crate) fn save_config(data_dir: &Path, cfg: &StartupScriptsConfig) -> Result
         .sync_all()
         .context("failed to sync startup scripts temp file")?;
     drop(tmp_file);
-    fs::rename(&tmp_path, &target)
+    replace_atomic(&tmp_path, &target)
         .with_context(|| format!("failed to replace {}", target.display()))?;
     Ok(())
+}
+
+/// Write `startup_scripts.toml` inside a protected service directory so non-admin
+/// users never gain transient read access (atomic protected DACL on Windows).
+pub(crate) fn save_config_admin_only(dir: &Path, cfg: &StartupScriptsConfig) -> Result<()> {
+    #[cfg(not(windows))]
+    {
+        save_config(dir, cfg)
+    }
+    #[cfg(windows)]
+    {
+        let encoded = encode_validated_config(cfg)?;
+        fs::create_dir_all(dir).with_context(|| format!("failed to create {}", dir.display()))?;
+        let target = config_path(dir);
+        let (tmp_path, mut tmp_file) = create_windows_admin_only_temp(dir, "pf-scripts-", ".tmp")?;
+        let _cleanup = TempGuard::new(tmp_path.clone());
+        tmp_file
+            .write_all(encoded.as_bytes())
+            .context("failed to write protected startup scripts temp file")?;
+        tmp_file
+            .sync_all()
+            .context("failed to sync protected startup scripts temp file")?;
+        drop(tmp_file);
+        replace_atomic(&tmp_path, &target)
+            .with_context(|| format!("failed to replace {}", target.display()))?;
+        Ok(())
+    }
+}
+
+fn replace_atomic(src: &Path, dst: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let src_w: Vec<u16> = src.as_os_str().encode_wide().chain([0]).collect();
+        let dst_w: Vec<u16> = dst.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: both paths are NUL-terminated UTF-16 buffers.
+        if unsafe {
+            MoveFileExW(
+                src_w.as_ptr(),
+                dst_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(src, dst)
+    }
+}
+
+/// Creates a unique temp file on Windows with a protected DACL granting access
+/// exclusively to LocalSystem and Builtin Administrators before any bytes are written.
+#[cfg(windows)]
+fn create_windows_admin_only_temp(dir: &Path, prefix: &str, ext: &str) -> Result<(PathBuf, File)> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_FILE_EXISTS, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Security::{
+        AddAccessAllowedAce, CreateWellKnownSid, GetLengthSid, InitializeAcl,
+        InitializeSecurityDescriptor, SetSecurityDescriptorControl, SetSecurityDescriptorDacl,
+        WinBuiltinAdministratorsSid, WinLocalSystemSid, ACCESS_ALLOWED_ACE, ACL,
+        SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SE_DACL_PROTECTED,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, CREATE_NEW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_NORMAL,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_WRITE,
+    };
+    const ACL_REVISION: u32 = 2;
+    const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
+    const SECURITY_MAX_SID_SIZE: usize = 68;
+
+    let mut sys_sid = [0u64; SECURITY_MAX_SID_SIZE.div_ceil(8)];
+    let mut sys_len = (sys_sid.len() * 8) as u32;
+    // SAFETY: `sys_sid` is large enough for any well-known SID.
+    if unsafe {
+        CreateWellKnownSid(
+            WinLocalSystemSid,
+            std::ptr::null_mut(),
+            sys_sid.as_mut_ptr().cast(),
+            &mut sys_len,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error()).context("CreateWellKnownSid(SYSTEM) failed");
+    }
+
+    let mut adm_sid = [0u64; SECURITY_MAX_SID_SIZE.div_ceil(8)];
+    let mut adm_len = (adm_sid.len() * 8) as u32;
+    // SAFETY: `adm_sid` is large enough for any well-known SID.
+    if unsafe {
+        CreateWellKnownSid(
+            WinBuiltinAdministratorsSid,
+            std::ptr::null_mut(),
+            adm_sid.as_mut_ptr().cast(),
+            &mut adm_len,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error())
+            .context("CreateWellKnownSid(Administrators) failed");
+    }
+
+    let s1 = unsafe { GetLengthSid(sys_sid.as_mut_ptr().cast()) } as usize;
+    let s2 = unsafe { GetLengthSid(adm_sid.as_mut_ptr().cast()) } as usize;
+    let acl_bytes =
+        (std::mem::size_of::<ACL>() + 2 * std::mem::size_of::<ACCESS_ALLOWED_ACE>() + s1 + s2 + 3)
+            & !3;
+    let mut acl_buf = vec![0u64; acl_bytes.div_ceil(8)];
+    let acl_ptr = acl_buf.as_mut_ptr().cast::<ACL>();
+    if unsafe { InitializeAcl(acl_ptr, acl_bytes as u32, ACL_REVISION) } == 0
+        || unsafe {
+            AddAccessAllowedAce(
+                acl_ptr,
+                ACL_REVISION,
+                FILE_ALL_ACCESS,
+                sys_sid.as_mut_ptr().cast(),
+            )
+        } == 0
+        || unsafe {
+            AddAccessAllowedAce(
+                acl_ptr,
+                ACL_REVISION,
+                FILE_ALL_ACCESS,
+                adm_sid.as_mut_ptr().cast(),
+            )
+        } == 0
+    {
+        return Err(std::io::Error::last_os_error()).context("failed to build admin-only DACL");
+    }
+
+    let mut sd = std::mem::MaybeUninit::<SECURITY_DESCRIPTOR>::zeroed();
+    if unsafe { InitializeSecurityDescriptor(sd.as_mut_ptr().cast(), SECURITY_DESCRIPTOR_REVISION) }
+        == 0
+        || unsafe { SetSecurityDescriptorDacl(sd.as_mut_ptr().cast(), 1, acl_ptr, 0) } == 0
+        || unsafe {
+            SetSecurityDescriptorControl(
+                sd.as_mut_ptr().cast(),
+                SE_DACL_PROTECTED,
+                SE_DACL_PROTECTED,
+            )
+        } == 0
+    {
+        return Err(std::io::Error::last_os_error())
+            .context("failed to build admin-only security descriptor");
+    }
+
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.as_mut_ptr().cast(),
+        bInheritHandle: 0,
+    };
+
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    for attempt in 0..32u32 {
+        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("{prefix}{pid}-{seq}-{nanos}-{attempt}{ext}"));
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: `wide` is NUL-terminated and `sa` points to live `sd`/`acl_buf`.
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_GENERIC_WRITE,
+                0,
+                &sa,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            let err = unsafe { GetLastError() };
+            if err == ERROR_FILE_EXISTS {
+                continue;
+            }
+            return Err(std::io::Error::from_raw_os_error(err as i32))
+                .with_context(|| format!("failed to create {}", path.display()));
+        }
+        // SAFETY: `handle` is an exclusively owned valid file handle.
+        let file = unsafe { File::from_raw_handle(handle.cast()) };
+        return Ok((path, file));
+    }
+    bail!(
+        "failed to allocate unique admin-only temp file in {}",
+        dir.display()
+    )
 }
 
 pub(crate) fn last_results() -> Vec<ScriptRunResult> {
@@ -488,7 +717,13 @@ fn create_unique_private_file(dir: &Path, prefix: &str, ext: &str) -> Result<(Pa
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
+            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
         }
         match opts.open(&path) {
             Ok(file) => return Ok((path, file)),
@@ -514,12 +749,109 @@ fn error_result(script_id: &str, start: Instant, msg: String) -> ScriptRunResult
     }
 }
 
+#[cfg(windows)]
+fn windows_system_dir() -> Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buf = [0u16; 260];
+    // SAFETY: `buf.len()` matches the allocated UTF-16 buffer.
+    let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 || len >= buf.len() {
+        return Err(std::io::Error::last_os_error())
+            .context("failed to resolve Windows System32 directory");
+    }
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])))
+}
+
+/// Characters that `cmd.exe /C` treats specially even when quoted (`%`, `"`,
+/// control chars) or that break unquoted command lines.
+#[cfg(any(windows, test))]
+fn has_cmd_unsafe_chars(path: &Path) -> bool {
+    path.to_string_lossy()
+        .chars()
+        .any(|c| matches!(c, '%' | '"' | '\r' | '\n' | '\0'))
+}
+
+#[cfg(any(windows, test))]
+fn cmd_script_raw_arg(script_path: &Path) -> Result<String> {
+    ensure!(
+        !has_cmd_unsafe_chars(script_path),
+        "refusing to invoke cmd.exe on script path containing unsafe characters"
+    );
+    // With `/S /D /C`, `cmd.exe` strips ONLY the outermost first and last `"`
+    // and executes the inner quoted path safely even with `&`, `|`, `^`, `(`, `)`, or spaces.
+    Ok(format!("\"\"{}\"\"", script_path.to_string_lossy()))
+}
+
+fn staging_dir_for(effective: ScriptShell) -> Result<PathBuf> {
+    let temp = std::env::temp_dir();
+    #[cfg(windows)]
+    if effective == ScriptShell::Cmd && has_cmd_unsafe_chars(&temp) {
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            let fallback = PathBuf::from(root).join("Temp");
+            if fallback.is_dir() && !has_cmd_unsafe_chars(&fallback) {
+                return Ok(fallback);
+            }
+        }
+        bail!("temp directory contains characters unsafe for cmd.exe execution");
+    }
+    #[cfg(not(windows))]
+    let _ = effective;
+    Ok(temp)
+}
+
+#[cfg(windows)]
+struct TimeoutJob {
+    handle: windows_sys::Win32::Foundation::HANDLE,
+}
+
+#[cfg(windows)]
+impl TimeoutJob {
+    fn create_and_assign(child: &std::process::Child) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+        // No KILL_ON_JOB_CLOSE limit so backgrounded child processes survive normal script exit.
+        // SAFETY: creating an anonymous job object with default attributes.
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return None;
+        }
+        // SAFETY: `handle` is a valid job object and `child.as_raw_handle()` is the live process handle.
+        if unsafe { AssignProcessToJobObject(handle, child.as_raw_handle().cast()) } == 0 {
+            unsafe { CloseHandle(handle) };
+            return None;
+        }
+        Some(Self { handle })
+    }
+
+    fn terminate_all(&self) {
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        // SAFETY: terminates the script interpreter and all descendant processes on timeout.
+        unsafe {
+            TerminateJobObject(self.handle, 1);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for TimeoutJob {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        if !self.handle.is_null() {
+            // SAFETY: handle created by `CreateJobObjectW`.
+            unsafe { CloseHandle(self.handle) };
+        }
+    }
+}
+
 fn build_command(shell: ScriptShell, script_path: &Path) -> Result<Command> {
     let effective = shell.effective();
     let mut cmd = match effective {
         ScriptShell::PowerShell => {
             #[cfg(windows)]
-            let mut c = Command::new("powershell.exe");
+            let mut c =
+                Command::new(windows_system_dir()?.join(r"WindowsPowerShell\v1.0\powershell.exe"));
             #[cfg(not(windows))]
             let mut c = Command::new("pwsh");
             c.arg("-NoProfile")
@@ -536,8 +868,12 @@ fn build_command(shell: ScriptShell, script_path: &Path) -> Result<Command> {
         ScriptShell::Cmd => {
             #[cfg(windows)]
             {
-                let mut c = Command::new("cmd.exe");
-                c.arg("/D").arg("/C").arg(script_path);
+                use std::os::windows::process::CommandExt;
+                let mut c = Command::new(windows_system_dir()?.join("cmd.exe"));
+                c.arg("/S")
+                    .arg("/D")
+                    .arg("/C")
+                    .raw_arg(cmd_script_raw_arg(script_path)?);
                 c
             }
             #[cfg(not(windows))]
@@ -566,6 +902,12 @@ fn build_command(shell: ScriptShell, script_path: &Path) -> Result<Command> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Dedicated process group so timeout kills the entire descendant tree.
+        cmd.process_group(0);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -632,8 +974,12 @@ pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
         );
     }
     let effective = script.shell.effective();
+    let stage_dir = match staging_dir_for(effective) {
+        Ok(dir) => dir,
+        Err(err) => return error_result(&script.id, start, err.to_string()),
+    };
     let (tmp_path, mut tmp_file) =
-        match create_unique_private_file(&std::env::temp_dir(), "pf-run-", effective.extension()) {
+        match create_unique_private_file(&stage_dir, "pf-run-", effective.extension()) {
             Ok(pair) => pair,
             Err(err) => return error_result(&script.id, start, err.to_string()),
         };
@@ -684,6 +1030,24 @@ pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
             return error_result(&script.id, start, format!("failed to spawn script: {err}"))
         }
     };
+    #[cfg(windows)]
+    let timeout_job = TimeoutJob::create_and_assign(&child);
+
+    let kill_tree = |child: &mut std::process::Child| {
+        #[cfg(unix)]
+        {
+            // SAFETY: child was spawned with `process_group(0)` so `-pid` targets its group.
+            unsafe {
+                libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+            }
+        }
+        #[cfg(windows)]
+        if let Some(ref job) = timeout_job {
+            job.terminate_all();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    };
 
     let stdout_handle = child.stdout.take().map(spawn_capped_reader);
     let stderr_handle = child.stderr.take().map(spawn_capped_reader);
@@ -702,16 +1066,14 @@ pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
             Ok(None) => {
                 if Instant::now() >= deadline {
                     timed_out = true;
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_tree(&mut child);
                     break;
                 }
                 thread::sleep(Duration::from_millis(25));
             }
             Err(err) => {
                 wait_err = Some(format!("failed waiting for script: {err}"));
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(&mut child);
                 break;
             }
         }
@@ -1179,6 +1541,29 @@ timeout_secs = 0
         let slow_res = run_script_blocking(&slow_script);
         assert!(slow_res.timed_out);
         assert!(slow_res.exit_code.is_none());
+    }
+
+    #[test]
+    fn cmd_script_quoting_rejects_percent_and_wraps_metacharacters() {
+        assert!(cmd_script_raw_arg(Path::new(r"C:\Users\a%OS%\script.cmd")).is_err());
+        assert_eq!(
+            cmd_script_raw_arg(Path::new(r"C:\Temp\a&b (1)\pf-run.cmd")).unwrap(),
+            r#"""C:\Temp\a&b (1)\pf-run.cmd"""#
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cmd_executes_safely_in_directory_with_ampersand_metacharacter() {
+        let dir = tempfile::tempdir().unwrap();
+        let tricky = dir.path().join("pf & safe");
+        fs::create_dir_all(&tricky).unwrap();
+        let script_path = tricky.join("run.cmd");
+        fs::write(&script_path, "@echo off\r\necho safe-metachar\r\n").unwrap();
+        let mut cmd = build_command(ScriptShell::Cmd, &script_path).unwrap();
+        let output = cmd.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("safe-metachar"));
     }
 
     #[test]

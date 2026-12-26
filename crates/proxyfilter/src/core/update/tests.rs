@@ -410,6 +410,12 @@ fn macos_installed_and_system_extension_bundles_never_update_as_raw_portable_bin
         false,
         false,
     ));
+    assert!(install::is_installed_path(
+        Path::new(r"C:\Program Files\ProxyFilterGUI\ProxyFilter.EXE"),
+        "windows",
+        true,
+        false,
+    ));
 }
 
 #[test]
@@ -526,6 +532,9 @@ fn unsafe_mirrors_are_rejected_without_weakening_forward_proxy_loopback() {
         "https://[fe80::1]/",
         "https://[fc00::1]/",
         "https://[::ffff:127.0.0.1]/",
+        "https://0.1.2.3/",
+        "https://[64:ff9b::127.0.0.1]/",
+        "https://[64:ff9b:1::1]/",
         "https://router.local/",
         "https://service.internal/",
         "https://intranet/",
@@ -636,6 +645,10 @@ fn mirror_redirects_stay_on_active_mirror_or_official_github_https() {
             "expected allowed: {allowed}"
         );
     }
+    assert!(transport::allowed_mirror_redirect(
+        &Url::parse("https://[2606:4700:4700::1111]/file").unwrap(),
+        "2606:4700:4700::1111"
+    ));
     for blocked in [
         "http://gh-proxy.com/next",
         "https://gh-proxy.com:8443/next",

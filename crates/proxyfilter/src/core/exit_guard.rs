@@ -162,7 +162,6 @@ mod logon {
 
     #[cfg(windows)]
     pub(super) fn set(data_dir: Option<&Path>) -> std::io::Result<()> {
-        use super::RECOVER;
         use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
         use windows_sys::Win32::System::Registry::{
             RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ,
@@ -173,11 +172,7 @@ mod logon {
         let code = match data_dir {
             Some(dir) => {
                 let exe = std::env::current_exe()?;
-                let value = wide(&format!(
-                    "\"{}\" {RECOVER} \"{}\"",
-                    exe.display(),
-                    dir.display()
-                ));
+                let value = wide(&super::windows_run_once_command(&exe, dir));
                 // SAFETY: every string is NUL-terminated and the size is in bytes.
                 unsafe {
                     RegSetKeyValueW(
@@ -218,14 +213,14 @@ mod logon {
         };
         let exe = std::env::current_exe()?;
         let entry = if mac {
-            super::launch_agent(&exe, dir)
+            super::launch_agent(&exe, dir)?
         } else {
-            super::desktop_entry(&exe, dir)
+            super::desktop_entry(&exe, dir)?
         };
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(path, entry)
+        crate::core::write_private(&path, entry.as_bytes())
     }
 
     #[cfg(not(any(unix, windows)))]
@@ -234,12 +229,35 @@ mod logon {
     }
 }
 
+#[cfg(any(windows, test))]
+fn windows_run_once_command(exe: &Path, data_dir: &Path) -> String {
+    format!(
+        "{} {RECOVER} {}",
+        crate::service::quote_windows_arg(&exe.to_string_lossy()),
+        crate::service::quote_windows_arg(&data_dir.to_string_lossy()),
+    )
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn reject_control_chars(path: &Path) -> std::io::Result<String> {
+    let text = path.to_string_lossy().into_owned();
+    if text.chars().any(|c| matches!(c, '\r' | '\n' | '\0')) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "path contains control characters",
+        ));
+    }
+    Ok(text)
+}
+
 /// XDG autostart entry, quoted as the desktop entry specification asks.
 #[cfg_attr(not(unix), allow(dead_code))]
-fn desktop_entry(exe: &Path, data_dir: &Path) -> String {
-    let quote = |path: &Path| {
+fn desktop_entry(exe: &Path, data_dir: &Path) -> std::io::Result<String> {
+    let exe_text = reject_control_chars(exe)?;
+    let dir_text = reject_control_chars(data_dir)?;
+    let quote = |text: &str| {
         let mut out = String::from("\"");
-        for c in path.to_string_lossy().chars() {
+        for c in text.chars() {
             match c {
                 '"' | '`' | '$' | '\\' => {
                     out.push_str("\\\\");
@@ -252,29 +270,30 @@ fn desktop_entry(exe: &Path, data_dir: &Path) -> String {
         out.push('"');
         out
     };
-    format!(
+    Ok(format!(
         "[Desktop Entry]\nType=Application\nName=ProxyFilterGUI Recovery\nExec={} {RECOVER} {}\nNoDisplay=true\n",
-        quote(exe),
-        quote(data_dir)
-    )
+        quote(&exe_text),
+        quote(&dir_text)
+    ))
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
-fn launch_agent(exe: &Path, data_dir: &Path) -> String {
-    let xml = |path: &Path| {
-        path.to_string_lossy()
-            .replace('&', "&amp;")
+fn launch_agent(exe: &Path, data_dir: &Path) -> std::io::Result<String> {
+    let exe_text = reject_control_chars(exe)?;
+    let dir_text = reject_control_chars(data_dir)?;
+    let xml = |text: &str| {
+        text.replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
     };
-    format!(
+    Ok(format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
          <key>Label</key><string>io.github.cniu6.proxyfilter.recover</string>\
          <key>ProgramArguments</key><array><string>{}</string><string>{RECOVER}</string>\
          <string>{}</string></array><key>RunAtLoad</key><true/></dict></plist>\n",
-        xml(exe),
-        xml(data_dir)
-    )
+        xml(&exe_text),
+        xml(&dir_text)
+    ))
 }
 
 #[cfg(test)]
@@ -285,9 +304,26 @@ mod tests {
     fn logon_entries_keep_awkward_paths_intact() {
         let exe = Path::new("/opt/My Apps/proxy%filter");
         let dir = Path::new("/home/a&b/data");
-        let desktop = desktop_entry(exe, dir);
+        let desktop = desktop_entry(exe, dir).unwrap();
         assert!(desktop.contains("Exec=\"/opt/My Apps/proxy%%filter\" --recover"));
-        assert!(launch_agent(exe, dir).contains("<string>/home/a&amp;b/data</string>"));
+        assert!(launch_agent(exe, dir)
+            .unwrap()
+            .contains("<string>/home/a&amp;b/data</string>"));
+    }
+
+    #[test]
+    fn logon_entries_escape_windows_trailing_backslashes_and_reject_newlines() {
+        let cmd = windows_run_once_command(
+            Path::new(r"C:\Program Files\ProxyFilter\proxyfilter.exe"),
+            Path::new(r"C:\Data\dir\"),
+        );
+        assert_eq!(
+            cmd,
+            r#""C:\Program Files\ProxyFilter\proxyfilter.exe" --recover "C:\Data\dir\\""#
+        );
+        assert!(desktop_entry(Path::new("/opt/app\nExec=evil"), Path::new("/tmp/d")).is_err());
+        assert!(desktop_entry(Path::new("/opt/app"), Path::new("/tmp/d\r\nx")).is_err());
+        assert!(launch_agent(Path::new("/opt/app\n"), Path::new("/tmp/d")).is_err());
     }
 
     #[test]

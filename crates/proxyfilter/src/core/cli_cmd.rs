@@ -1501,8 +1501,15 @@ fn read_secret_file(path: &Path) -> Result<Zeroizing<String>> {
     file.take((MAX_CREDENTIAL_BYTES + 3) as u64)
         .read_to_end(&mut raw)
         .context("failed to read password file")?;
-    let mut text =
-        Zeroizing::new(String::from_utf8(raw.to_vec()).context("password file must be UTF-8")?);
+    let bytes = std::mem::take(&mut *raw);
+    let mut text = Zeroizing::new(match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(err) => {
+            let mut invalid = err.into_bytes();
+            zeroize::Zeroize::zeroize(&mut invalid);
+            bail!("password file must be UTF-8");
+        }
+    });
     if text.ends_with('\n') {
         text.pop();
         if text.ends_with('\r') {
@@ -2091,12 +2098,33 @@ fn cmd_tools(action: ToolsAction) -> Result<Value> {
 }
 
 fn read_bounded_utf8(path: &Path, max_bytes: usize) -> Result<String> {
-    let meta = path.symlink_metadata().context("cannot stat input file")?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = opts.open(path).context("cannot open input file")?;
+    let meta = file.metadata().context("cannot stat input file")?;
     ensure!(meta.is_file(), "input path must be a regular file");
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        ensure!(
+            meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "input path cannot be a reparse point"
+        );
+    }
     let mut buf = Vec::new();
-    std::fs::File::open(path)?
-        .take(max_bytes as u64 + 1)
-        .read_to_end(&mut buf)?;
+    file.take(max_bytes as u64 + 1).read_to_end(&mut buf)?;
     ensure!(buf.len() <= max_bytes, "input file exceeds size limit");
     String::from_utf8(buf).context("input file must be valid UTF-8")
 }
@@ -2203,7 +2231,10 @@ fn cmd_config(data_dir: &Path, action: ConfigAction) -> Result<Value> {
             let _ = store.save_preferences(&bundle.preferences);
             if !bundle.ui_prefs.is_empty() {
                 std::fs::create_dir_all(data_dir)?;
-                let _ = std::fs::write(data_dir.join("ui_prefs.toml"), bundle.ui_prefs.as_bytes());
+                let _ = crate::core::write_private(
+                    &data_dir.join("ui_prefs.toml"),
+                    bundle.ui_prefs.as_bytes(),
+                );
             }
             let (reloaded, reload_error) = try_ipc_reload(data_dir);
             Ok(json!({
@@ -2363,6 +2394,13 @@ fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
             }))
         }
         ScriptsAction::Run(query) => {
+            if proxyfilter_engine::is_process_elevated()
+                && !crate::service::admin_only(&config_path(data_dir))
+            {
+                bail!(
+                    "refusing to run startup script from non-admin-protected config while elevated"
+                );
+            }
             let cfg = load_config(data_dir)?;
             let idx = resolve_index(
                 &query,

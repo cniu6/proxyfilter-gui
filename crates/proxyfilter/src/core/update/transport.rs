@@ -1,10 +1,12 @@
 //! End-to-end TLS for direct GitHub access, explicit CONNECT proxies, and HTTPS mirrors.
 use super::{release, Asset, Check, Download, Fault, Target, UpdateRoute};
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::{redirect, Client, Response, StatusCode, Url};
 use sha2::{Digest, Sha256};
 use std::future::Future;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
@@ -117,7 +119,7 @@ pub(super) fn allowed_mirror_redirect(url: &Url, mirror_host: &str) -> bool {
     {
         return false;
     }
-    let Some(host) = url.host_str() else {
+    let Some(host) = bare_host(url) else {
         return false;
     };
     let host_lower = host.to_ascii_lowercase();
@@ -128,7 +130,7 @@ pub(super) fn allowed_mirror_redirect(url: &Url, mirror_host: &str) -> bool {
 }
 
 fn is_private_or_local_ipv4(ip: Ipv4Addr) -> bool {
-    let [a, b, _, _] = ip.octets();
+    let [a, b, c, _] = ip.octets();
     ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()
@@ -136,7 +138,11 @@ fn is_private_or_local_ipv4(ip: Ipv4Addr) -> bool {
         || ip.is_broadcast()
         || ip.is_multicast()
         || ip.is_documentation()
+        || a == 0
+        || a >= 240
         || (a == 100 && (b & 0xc0) == 64)
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 198 && (b & 0xfe) == 18)
 }
 
 fn is_private_or_local_ipv6(ip: Ipv6Addr) -> bool {
@@ -150,11 +156,56 @@ fn is_private_or_local_ipv6(ip: Ipv6Addr) -> bool {
         );
         return is_private_or_local_ipv4(v4);
     }
+    // RFC 6052 well-known NAT64 (64:ff9b::/96) and RFC 8215 local-use NAT64 (64:ff9b:1::/48)
+    let is_nat64 = (seg[0] == 0x0064
+        && seg[1] == 0xff9b
+        && seg[2] == 0
+        && seg[3] == 0
+        && seg[4] == 0
+        && seg[5] == 0)
+        || (seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0x0001);
+    let is_discard = seg[0] == 0x0100 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0;
+    let is_doc = seg[0] == 0x2001 && seg[1] == 0x0db8;
     ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
+        || is_nat64
+        || is_discard
+        || is_doc
         || (seg[0] & 0xfe00) == 0xfc00
         || (seg[0] & 0xffc0) == 0xfe80
+}
+
+pub(super) fn is_private_or_local_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_private_or_local_ipv4(v4),
+        IpAddr::V6(v6) => is_private_or_local_ipv6(v6),
+    }
+}
+
+/// Rejects DNS resolutions containing loopback, RFC1918, link-local, or NAT64
+/// addresses so third-party mirrors cannot pivot into private networks via DNS.
+struct PublicOnlyResolver;
+
+impl Resolve for PublicOnlyResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>)?
+                .collect();
+            if addrs.is_empty() || addrs.iter().any(|addr| is_private_or_local_ip(addr.ip())) {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "mirror resolved to a disallowed private or local address",
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
+            let iter: Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
 }
 
 fn bare_host(url: &Url) -> Option<&str> {
@@ -175,10 +226,7 @@ fn is_disallowed_mirror_host(url: &Url) -> bool {
         return true;
     };
     if let Ok(ip) = bare.parse::<IpAddr>() {
-        return match ip {
-            IpAddr::V4(v4) => is_private_or_local_ipv4(v4),
-            IpAddr::V6(v6) => is_private_or_local_ipv6(v6),
-        };
+        return is_private_or_local_ip(ip);
     }
     let lower = bare.to_ascii_lowercase();
     lower == "localhost"
@@ -391,6 +439,7 @@ fn build_direct_or_proxy_client(
 
 fn build_mirror_client(mirror_host: String, timeouts: AttemptTimeouts) -> Result<Client, Fault> {
     base_client_builder(timeouts)
+        .dns_resolver(Arc::new(PublicOnlyResolver))
         .redirect(redirect::Policy::custom(move |attempt| {
             if attempt.previous().len() <= 5 && allowed_mirror_redirect(attempt.url(), &mirror_host)
             {

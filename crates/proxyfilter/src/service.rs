@@ -258,9 +258,28 @@ mod unix_common {
     }
 
     pub(super) fn ensure_not_symlink(path: &Path) -> Result<(), ServiceError> {
-        let meta = std::fs::symlink_metadata(path).map_err(ServiceError::Io)?;
-        if meta.file_type().is_symlink() {
+        use std::os::unix::fs::MetadataExt;
+        let leaf = std::fs::symlink_metadata(path).map_err(ServiceError::Io)?;
+        if leaf.file_type().is_symlink() {
             return Err(ServiceError::UnsafePath);
+        }
+        // Reject any ancestor symlink that is not root-owned inside a root-owned
+        // non-group/world-writable parent directory (e.g. allows macOS `/var` -> `/private/var`).
+        for ancestor in path.ancestors().skip(1) {
+            if ancestor.as_os_str().is_empty() {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(ancestor).map_err(ServiceError::Io)?;
+            if meta.file_type().is_symlink() {
+                let parent_safe = ancestor.parent().is_none_or(|p| {
+                    p.as_os_str().is_empty()
+                        || std::fs::symlink_metadata(p)
+                            .is_ok_and(|pm| pm.uid() == 0 && (pm.mode() & 0o022 == 0))
+                });
+                if meta.uid() != 0 || !parent_safe {
+                    return Err(ServiceError::UnsafePath);
+                }
+            }
         }
         Ok(())
     }
@@ -306,6 +325,8 @@ mod unix_common {
         timeout: Duration,
         capture_stdout: bool,
     ) -> io::Result<(ExitStatus, String)> {
+        const MAX_STDOUT_BYTES: usize = 64 * 1024;
+        const PIPE_DRAIN_GRACE: Duration = Duration::from_millis(200);
         cmd.stdin(Stdio::null());
         cmd.stderr(Stdio::null());
         if capture_stdout {
@@ -314,13 +335,28 @@ mod unix_common {
             cmd.stdout(Stdio::null());
         }
         let mut child = cmd.spawn()?;
-        let stdout_handle = if capture_stdout {
+        let stdout_rx = if capture_stdout {
             child.stdout.take().map(|mut pipe| {
+                let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
                     let mut buf = Vec::new();
-                    let _ = pipe.read_to_end(&mut buf);
-                    String::from_utf8_lossy(&buf).into_owned()
-                })
+                    let mut chunk = [0u8; 4096];
+                    loop {
+                        match pipe.read(&mut chunk) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                if buf.len() < MAX_STDOUT_BYTES {
+                                    let take = n.min(MAX_STDOUT_BYTES - buf.len());
+                                    buf.extend_from_slice(&chunk[..take]);
+                                }
+                            }
+                            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
+                        }
+                    }
+                    let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+                });
+                rx
             })
         } else {
             None
@@ -332,8 +368,8 @@ mod unix_common {
                 None if Instant::now() >= deadline => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    if let Some(handle) = stdout_handle {
-                        let _ = handle.join();
+                    if let Some(rx) = stdout_rx {
+                        let _ = rx.recv_timeout(PIPE_DRAIN_GRACE);
                     }
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
@@ -343,8 +379,8 @@ mod unix_common {
                 None => std::thread::sleep(Duration::from_millis(20)),
             }
         };
-        let stdout = stdout_handle
-            .and_then(|h| h.join().ok())
+        let stdout = stdout_rx
+            .and_then(|rx| rx.recv_timeout(PIPE_DRAIN_GRACE).ok())
             .unwrap_or_default();
         Ok((status, stdout))
     }
@@ -523,16 +559,22 @@ mod imp {
         cfg.dwStartType == SERVICE_AUTO_START
     }
 
-    /// Refuse a program or data path that is a symbolic link or junction, so
-    /// the SYSTEM service cannot be pointed somewhere else by swapping a link.
-    /// Ordinary per-user folders are accepted as the source: the program is
-    /// copied where only administrators can replace it.
+    /// Refuse a program or data path that has a symbolic link or junction at
+    /// itself or any ancestor, so the SYSTEM service cannot be redirected by
+    /// swapping a link.
     fn ensure_not_reparse_point(path: &Path) -> Result<(), ServiceError> {
         use std::os::windows::fs::MetadataExt;
         use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        let meta = std::fs::symlink_metadata(path).map_err(ServiceError::Io)?;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(ServiceError::UnsafePath);
+        for part in path.ancestors() {
+            if part.as_os_str().is_empty() {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(part).map_err(ServiceError::Io)?;
+            if meta.file_type().is_symlink()
+                || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+            {
+                return Err(ServiceError::UnsafePath);
+            }
         }
         Ok(())
     }
@@ -607,6 +649,20 @@ mod imp {
 
     pub(crate) fn install_and_start(data_dir: &Path) -> Result<(), ServiceError> {
         install(data_dir)?;
+        // Restart an already-running service so updated binary, scripts, and config take effect.
+        if matches!(
+            query_status(),
+            ServiceState::Running | ServiceState::Pending
+        ) {
+            let _ = stop();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while std::time::Instant::now() < deadline {
+                if query_status() == ServiceState::Stopped {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
         start()
     }
 
@@ -884,12 +940,22 @@ mod imp {
         Path::new("/run/systemd/system").exists()
     }
 
+    fn systemctl_path() -> &'static str {
+        if Path::new("/usr/bin/systemctl").is_file() {
+            "/usr/bin/systemctl"
+        } else if Path::new("/bin/systemctl").is_file() {
+            "/bin/systemctl"
+        } else {
+            "/usr/bin/systemctl"
+        }
+    }
+
     fn systemctl(
         args: &[&str],
         timeout: Duration,
         capture: bool,
     ) -> io::Result<(std::process::ExitStatus, String)> {
-        let mut cmd = Command::new("systemctl");
+        let mut cmd = Command::new(systemctl_path());
         cmd.args(args);
         run_bounded(cmd, timeout, capture)
     }
@@ -952,7 +1018,14 @@ mod imp {
 
     pub(crate) fn install_and_start(data_dir: &Path) -> Result<(), ServiceError> {
         install(data_dir)?;
-        start()
+        let (status, _) = systemctl(&["restart", SYSTEMD_UNIT_NAME], ACTION_TIMEOUT, false)
+            .map_err(ServiceError::Io)?;
+        if !status.success() {
+            return Err(ServiceError::Io(io::Error::other(
+                "systemctl restart failed",
+            )));
+        }
+        Ok(())
     }
 
     pub(crate) fn start() -> Result<(), ServiceError> {
@@ -1047,7 +1120,7 @@ mod imp {
         timeout: Duration,
         capture: bool,
     ) -> io::Result<(std::process::ExitStatus, String)> {
-        let mut cmd = Command::new("launchctl");
+        let mut cmd = Command::new("/bin/launchctl");
         cmd.args(args);
         run_bounded(cmd, timeout, capture)
     }
