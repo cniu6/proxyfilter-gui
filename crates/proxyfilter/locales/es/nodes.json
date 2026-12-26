@@ -4,7 +4,6 @@
   "no_nodes": "Aún no hay nodos. Añade un upstream y selecciónalo en una regla para una app o un destino.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
-  "unsupported": "Protocolo no compatible",
   "not_probed": "Sin probar",
   "probe": "Sondear",
   "editor": "Editor de nodos",

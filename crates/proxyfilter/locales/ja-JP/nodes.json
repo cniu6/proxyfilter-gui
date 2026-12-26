@@ -4,7 +4,6 @@
   "no_nodes": "ノードがまだありません。アップストリームを追加し、アプリや接続先のルールで選択してください。",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
-  "unsupported": "未対応のプロトコル",
   "not_probed": "未テスト",
   "probe": "プローブ",
   "editor": "ノードエディター",

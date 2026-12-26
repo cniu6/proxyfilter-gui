@@ -35,7 +35,7 @@ use proxyfilter_core::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// nftables table (family `inet`) owned by this feature.
@@ -755,14 +755,6 @@ pub fn parse_rule_line(line: &str) -> Option<(u32, u32, u32)> {
 pub fn is_our_rule(pref: u32, mark: u32, table: u32) -> bool {
     let n = pref.wrapping_sub(PREF_BASE);
     (1..=MAX_NICS).contains(&n) && mark == MARK_BASE + n && table == TABLE_BASE + n
-}
-
-pub fn ip_addr_family(a: &IpAddr) -> &'static str {
-    if a.is_ipv4() {
-        "-4"
-    } else {
-        "-6"
-    }
 }
 
 #[cfg(test)]

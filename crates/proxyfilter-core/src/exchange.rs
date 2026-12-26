@@ -54,16 +54,6 @@ impl ExportFormat {
             Self::ClashYaml => "yaml",
         }
     }
-
-    /// Fixed basename, never derived from untrusted profile contents.
-    pub fn default_filename(&self) -> &'static str {
-        match self {
-            Self::Toml => "proxyfilter-profile.toml",
-            Self::Json => "proxyfilter-profile.json",
-            Self::ProxifierPpx => "proxyfilter-export.ppx",
-            Self::ClashYaml => "proxyfilter-clash-rules.yaml",
-        }
-    }
 }
 
 /// Generate a validated profile suitable for preview, clipboard or file export.
