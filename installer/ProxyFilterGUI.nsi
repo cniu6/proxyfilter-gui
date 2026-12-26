@@ -74,9 +74,16 @@ Var IsCli
 !define MUI_ICON "..\crates\proxyfilter\resources\icons\icon.ico"
 !define MUI_UNICON "..\crates\proxyfilter\resources\icons\icon.ico"
 
-; The first run asks for a language, preselecting the Windows one. The choice is
-; remembered for upgrades and used by the uninstaller.
+; The first run asks for a language, preselecting the Windows one, and asks in
+; that language. The choice is remembered for upgrades and used by the uninstaller.
 !define MUI_LANGDLL_ALLLANGUAGES
+Var LangTitle
+Var LangInfo
+!define MUI_LANGDLL_WINDOWTITLE "$LangTitle"
+!define MUI_LANGDLL_INFO "$LangInfo"
+!define LANGDLL_TITLE_TRADCHINESE "安裝語言"
+!define LANGDLL_INFO_TRADCHINESE "請選擇語言："
+!define MUI_CUSTOMFUNCTION_GUIINIT OldWindowsNotice
 !define MUI_LANGDLL_REGISTRY_ROOT "HKCU"
 !define MUI_LANGDLL_REGISTRY_KEY "${APP_KEY}"
 !define MUI_LANGDLL_REGISTRY_VALUENAME "InstallerLanguage"
@@ -324,6 +331,34 @@ LangString NOT_INCLUDED ${LANG_PORTUGUESEBR} "Este instalador não tem uma vers�
 LangString NOT_INCLUDED ${LANG_HEBREW} "תוכנית התקנה זו אינה כוללת גרסה למחשב זה. הורידו את תוכנית ההתקנה המלאה ל-Windows מדף הגרסאות."
 LangString NOT_INCLUDED ${LANG_UKRAINIAN} "У цьому інсталяторі немає збірки для цього комп’ютера. Завантажте повний інсталятор Windows зі сторінки випусків."
 LangString NOT_INCLUDED ${LANG_ARABIC} "لا يحتوي هذا المثبّت على إصدار لهذا الكمبيوتر. نزّل مثبّت Windows الكامل من صفحة الإصدارات."
+LangString LANGDLL_TITLE ${LANG_ENGLISH} "Language"
+LangString LANGDLL_TITLE ${LANG_SIMPCHINESE} "安装语言"
+LangString LANGDLL_TITLE ${LANG_TRADCHINESE} "${LANGDLL_TITLE_TRADCHINESE}"
+LangString LANGDLL_TITLE ${LANG_JAPANESE} "言語"
+LangString LANGDLL_TITLE ${LANG_SPANISH} "Idioma"
+LangString LANGDLL_TITLE ${LANG_GERMAN} "Sprache"
+LangString LANGDLL_TITLE ${LANG_KOREAN} "언어"
+LangString LANGDLL_TITLE ${LANG_FRENCH} "Langue"
+LangString LANGDLL_TITLE ${LANG_RUSSIAN} "Язык"
+LangString LANGDLL_TITLE ${LANG_TURKISH} "Dil"
+LangString LANGDLL_TITLE ${LANG_PORTUGUESEBR} "Idioma"
+LangString LANGDLL_TITLE ${LANG_HEBREW} "שפה"
+LangString LANGDLL_TITLE ${LANG_UKRAINIAN} "Мова"
+LangString LANGDLL_TITLE ${LANG_ARABIC} "اللغة"
+LangString LANGDLL_INFO ${LANG_ENGLISH} "Choose a language:"
+LangString LANGDLL_INFO ${LANG_SIMPCHINESE} "请选择语言："
+LangString LANGDLL_INFO ${LANG_TRADCHINESE} "${LANGDLL_INFO_TRADCHINESE}"
+LangString LANGDLL_INFO ${LANG_JAPANESE} "言語を選んでください："
+LangString LANGDLL_INFO ${LANG_SPANISH} "Seleccione un idioma:"
+LangString LANGDLL_INFO ${LANG_GERMAN} "Bitte eine Sprache wählen:"
+LangString LANGDLL_INFO ${LANG_KOREAN} "언어를 선택하세요:"
+LangString LANGDLL_INFO ${LANG_FRENCH} "Choisissez une langue :"
+LangString LANGDLL_INFO ${LANG_RUSSIAN} "Выберите язык:"
+LangString LANGDLL_INFO ${LANG_TURKISH} "Bir dil seçin:"
+LangString LANGDLL_INFO ${LANG_PORTUGUESEBR} "Escolha um idioma:"
+LangString LANGDLL_INFO ${LANG_HEBREW} "בחרו שפה:"
+LangString LANGDLL_INFO ${LANG_UKRAINIAN} "Виберіть мову:"
+LangString LANGDLL_INFO ${LANG_ARABIC} "اختر لغة:"
 
 Var WasServiceRunning
 
@@ -404,17 +439,30 @@ Function ChoosePayload
   ${EndIf}
 FunctionEnd
 
+; The dialog asks in the system language. Without an exact table NSIS matches the
+; main language only, which would give Hong Kong and Macao Simplified Chinese; it
+; also keeps the strings it started with until .onInit returns.
+!macro PrepareLanguageDialog
+  StrCpy $LangTitle "$(LANGDLL_TITLE)"
+  StrCpy $LangInfo "$(LANGDLL_INFO)"
+  System::Call 'kernel32::GetUserDefaultUILanguage() i.r0'
+  IntOp $0 $0 & 0xFFFF
+  ${If} $0 == 3076 ; zh-HK
+  ${OrIf} $0 == 5124 ; zh-MO
+    StrCpy $LANGUAGE ${LANG_TRADCHINESE}
+    StrCpy $LangTitle "${LANGDLL_TITLE_TRADCHINESE}"
+    StrCpy $LangInfo "${LANGDLL_INFO_TRADCHINESE}"
+  ${EndIf}
+!macroend
+
 Function .onInit
+  !insertmacro PrepareLanguageDialog
   ; Windows 7 is build 7600; Rust programs do not start on anything older.
   ${IfNot} ${AtLeastBuild} 7600
     !insertmacro Refuse "$(OLD_WINDOWS)"
   ${EndIf}
   Call ChoosePayload
   !insertmacro MUI_LANGDLL_DISPLAY
-  ${If} $IsCli == 1
-    MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(CLI_ONLY)" /SD IDOK IDOK +2
-    Quit
-  ${EndIf}
   ; A confirmed update starts the wizard and then shuts down gracefully. Never kill the listener.
   ${GetParameters} $0
   ClearErrors
@@ -429,7 +477,17 @@ Function .onInit
   !insertmacro RefuseIfRunning
 FunctionEnd
 
+; Runs before the first page, in the chosen language. A silent install has no
+; window and needs no notice.
+Function OldWindowsNotice
+  ${If} $IsCli == 1
+    MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(CLI_ONLY)" /SD IDOK IDOK +2
+    Quit
+  ${EndIf}
+FunctionEnd
+
 Function un.onInit
+  !insertmacro PrepareLanguageDialog
   !insertmacro MUI_UNGETLANGUAGE
   !insertmacro RefuseIfRunning
 FunctionEnd
