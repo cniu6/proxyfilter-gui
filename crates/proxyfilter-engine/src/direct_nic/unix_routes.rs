@@ -325,6 +325,14 @@ mod runtime {
         pub fn apply(&mut self, specs: &[DirectNicRouteSpec]) -> anyhow::Result<usize> {
             self.clear();
             for spec in specs {
+                if !plain_if_name(&spec.nic_id) {
+                    tracing::warn!(
+                        rule = %spec.rule_id,
+                        nic = %spec.nic_id,
+                        "DirectNIC route skipped due to unsafe interface name"
+                    );
+                    continue;
+                }
                 let v6 = matches!(spec.prefix, IpNet::V6(_));
                 let gateway = spec
                     .gateway

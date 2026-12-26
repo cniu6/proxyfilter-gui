@@ -35,20 +35,23 @@ struct Verdict {
 #[derive(Default)]
 pub(super) struct UdpVerdicts {
     flows: HashMap<FlowId, Verdict>,
-    policy: Option<(usize, u64)>,
+    policy: Option<(u64, u64)>,
 }
 
 impl UdpVerdicts {
-    /// Forget everything once the context or the rules have changed.
-    pub(super) fn follow(&mut self, policy: (usize, u64)) {
+    /// Forget everything once the context epoch or the rules have changed.
+    pub(super) fn follow(&mut self, policy: (u64, u64)) {
         if self.policy != Some(policy) {
             self.flows.clear();
             self.policy = Some(policy);
         }
     }
 
-    pub(super) fn knows(&self, id: &FlowId) -> bool {
-        self.flows.contains_key(id)
+    /// Whether a live decision already exists for `id` belonging to `pid` within `idle`.
+    pub(super) fn knows_live(&self, id: &FlowId, pid: u32, idle: Duration) -> bool {
+        self.flows
+            .get(id)
+            .is_some_and(|v| v.pid == pid && v.used.elapsed() <= idle)
     }
 
     /// The decision for a flow of the same app used within `idle`.
@@ -132,7 +135,15 @@ mod tests {
 
         seen.put(id, 7, outcome("a"), idle);
         std::thread::sleep(Duration::from_millis(5));
+        assert!(!seen.knows_live(&id, 7, Duration::from_millis(1)));
         assert!(seen.get(&id, 7, Duration::from_millis(1)).is_none());
+
+        seen.put(id, 7, outcome("live"), idle);
+        assert!(seen.knows_live(&id, 7, idle));
+        assert!(
+            !seen.knows_live(&id, 8, idle),
+            "another PID reusing the port must not skip QUIC SNI waiting"
+        );
     }
 
     #[test]

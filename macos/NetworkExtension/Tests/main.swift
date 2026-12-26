@@ -14,10 +14,15 @@ precondition(Wire.frame(NWHostEndpoint(hostname: "255.255.255.255", port: "67"),
 precondition(Wire.frame(NWHostEndpoint(hostname: "::", port: "53"), body) == nil)
 precondition(Wire.frame(NWHostEndpoint(hostname: "ff02::fb", port: "5353"), body) == nil)
 precondition(Wire.frame(NWHostEndpoint(hostname: "fe80::1%en0", port: "5353"), body) == nil)
+precondition(Wire.frame(NWHostEndpoint(hostname: "2001:db8::1%en0", port: "443"), body)
+             == Wire.frame(NWHostEndpoint(hostname: "2001:db8::1", port: "443"), body))
+precondition(Wire.frame(NWHostEndpoint(hostname: "2001:db8::1%", port: "443"), body) == nil)
 precondition(Wire.frame(NWHostEndpoint(hostname: String(repeating: "x", count: 256), port: "1"), body) == nil)
 let token = Data(repeating: 7, count: 32)
 let scopedSrc = NWHostEndpoint(hostname: "fe80::1%en0", port: "50123")
 precondition(Wire.header(token: token, kind: Wire.kindUDP, pid: 42, path: "app", src: scopedSrc, dst: nil) != nil)
+precondition(Wire.header(token: token, kind: Wire.kindTCP, pid: 42, path: "app", src: nil,
+                         dst: NWHostEndpoint(hostname: "2001:db8::1%en0", port: "443")) != nil)
 let header = Wire.header(token: token, kind: Wire.kindTCP, pid: 42, path: "app", src: nil, dst: peer)
 var prefix = Data("PFNE".utf8)
 prefix.append(1)
@@ -37,6 +42,21 @@ for _ in 0..<2 {
     precondition(reply?.0.port == "443" && reply?.1 == body)
 }
 precondition(stream.isEmpty)
+let hostPeer = NWHostEndpoint(hostname: "dns.example", port: "53")
+let hostFrame = Wire.frame(hostPeer, body)!
+var hostStream = Data(hostFrame.prefix(1))
+precondition((try Wire.takeFrame(&hostStream)) == nil)
+hostStream.append(contentsOf: hostFrame[1..<4])
+precondition((try Wire.takeFrame(&hostStream)) == nil)
+hostStream.append(contentsOf: hostFrame[4...])
+let hostReply = try Wire.takeFrame(&hostStream)
+precondition(hostReply?.0.hostname == "dns.example" && hostReply?.0.port == "53" && hostReply?.1 == body)
+precondition(hostStream.isEmpty)
+var badEmptyHost = Data([3, 0, 0, 53, 0, 1, 0x41])
+do {
+    _ = try Wire.takeFrame(&badEmptyHost)
+    preconditionFailure("empty host frame must throw")
+} catch WireError.badFrame {}
 let key = String(repeating: "00", count: 32)
 for invalid in [0, -1, 65536, 65537] {
     precondition(BridgeConfig(options: ["token": key, "port": invalid, "pid": 42]) == nil)

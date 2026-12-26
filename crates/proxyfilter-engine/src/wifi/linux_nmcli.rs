@@ -34,6 +34,7 @@ const NONE: &str = "--";
 /// Profile type for Wi-Fi connections in NetworkManager.
 const WIFI_TYPE: &str = "802-11-wireless";
 const PROFILE_FIELDS: &str = "802-11-wireless.ssid,connection.interface-name";
+const BATCH_PROFILE_FIELDS: &str = "connection.uuid,802-11-wireless.ssid,connection.interface-name";
 
 fn args(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| (*s).to_owned()).collect()
@@ -289,6 +290,70 @@ fn parse_settings(text: &str) -> Option<ProfileSettings> {
     })
 }
 
+fn parse_batched_settings(text: &str) -> std::collections::HashMap<String, ProfileSettings> {
+    let mut out = std::collections::HashMap::new();
+    let mut current_uuid: Option<String> = None;
+    let mut ssid: Option<String> = None;
+    let mut interface: Option<String> = None;
+    let flush = |out: &mut std::collections::HashMap<String, ProfileSettings>,
+                 uuid: &mut Option<String>,
+                 ssid: &mut Option<String>,
+                 interface: &mut Option<String>| {
+        if let (Some(u), Some(s), Some(i)) = (uuid.take(), ssid.take(), interface.take()) {
+            if valid_uuid(&u) {
+                out.insert(
+                    u,
+                    ProfileSettings {
+                        ssid: s,
+                        interface: i,
+                    },
+                );
+            }
+        } else {
+            *uuid = None;
+            *ssid = None;
+            *interface = None;
+        }
+    };
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            flush(&mut out, &mut current_uuid, &mut ssid, &mut interface);
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        match key {
+            "connection.uuid" => {
+                if current_uuid.is_some() {
+                    flush(&mut out, &mut current_uuid, &mut ssid, &mut interface);
+                }
+                current_uuid = Some(field(value));
+            }
+            "802-11-wireless.ssid" => ssid = ssid_field(value),
+            "connection.interface-name" => interface = Some(field(value)),
+            _ => {}
+        }
+    }
+    flush(&mut out, &mut current_uuid, &mut ssid, &mut interface);
+    out
+}
+
+fn parse_wifi_device_rows(text: &str) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let cols = split_terse(line);
+        if cols.len() < 4 || cols[1] != "wifi" || cols[0].is_empty() || !safe_id(&cols[0]) {
+            continue;
+        }
+        out.push(cols);
+        if out.len() >= MAX_ADAPTERS {
+            break;
+        }
+    }
+    out
+}
+
 /// Classify a non-zero `nmcli` exit status and bounded stderr text into a
 /// stable reason code. Never returns raw stderr text.
 fn classify_nmcli_error(
@@ -483,6 +548,10 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
             UnavailableReason::InvalidOutput,
         ));
     }
+    let wifi_devices = parse_wifi_device_rows(&devices.text);
+    if wifi_devices.is_empty() {
+        return Ok(WifiSnapshot::failed(UnavailableReason::NoAdapter));
+    }
     let profiles = run_until(
         NMCLI,
         &args(&[
@@ -502,32 +571,52 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
         ));
     }
     let saved = saved_wifi_profiles(&profiles.text);
-    let mut details = std::collections::HashMap::new();
-    for profile in saved.iter().take(MAX_NETWORKS_PER_ADAPTER * 2) {
-        match settings(&profile.uuid, deadline) {
-            Ok(Some(setting)) => {
-                details.insert(profile.uuid.as_str(), setting);
+    let candidates: Vec<&SavedProfile> = saved.iter().take(MAX_NETWORKS_PER_ADAPTER * 2).collect();
+    let mut details: std::collections::HashMap<String, ProfileSettings> =
+        std::collections::HashMap::new();
+    if !candidates.is_empty() {
+        let mut batch_args = args(&[
+            "--terse",
+            "--fields",
+            BATCH_PROFILE_FIELDS,
+            "connection",
+            "show",
+        ]);
+        for profile in &candidates {
+            batch_args.push("uuid".into());
+            batch_args.push(profile.uuid.clone());
+        }
+        let batch = run_until(NMCLI, &batch_args, deadline)?;
+        details = parse_batched_settings(&batch.text);
+        if !batch.success {
+            let reason = classify_nmcli_error(
+                batch.exit_code,
+                &batch.stderr,
+                UnavailableReason::ProfileMissing,
+            );
+            if !matches!(
+                reason,
+                UnavailableReason::ProfileMissing | UnavailableReason::InvalidOutput
+            ) {
+                return Err(reason);
             }
-            Ok(None) | Err(UnavailableReason::InvalidOutput) => {
-                // Skip a single malformed or non-UTF-8 saved profile rather than
-                // failing Wi-Fi enumeration for the entire host.
+            for profile in &candidates {
+                if details.contains_key(&profile.uuid) {
+                    continue;
+                }
+                match settings(&profile.uuid, deadline) {
+                    Ok(Some(setting)) => {
+                        details.insert(profile.uuid.clone(), setting);
+                    }
+                    Ok(None) | Err(UnavailableReason::InvalidOutput) => {}
+                    Err(err) => return Err(err),
+                }
             }
-            Err(err) => return Err(err),
         }
     }
     let mut adapters = Vec::new();
-    for line in devices.text.lines() {
-        let cols = split_terse(line);
-        if cols.len() < 4 || cols[1] != "wifi" || cols[0].is_empty() {
-            continue;
-        }
-        if adapters.len() >= MAX_ADAPTERS {
-            break;
-        }
+    for cols in wifi_devices {
         let device = cols[0].clone();
-        if !safe_id(&device) {
-            continue;
-        }
         // One bounded scan per adapter; the output is filtered by ifname so a
         // multi-NIC device never mixes scan results between interfaces.
         let scan = run_until(
@@ -1017,5 +1106,32 @@ mod tests {
         assert_eq!(nets[1].ssid, "Away");
         assert!(!nets[1].visible);
         assert_eq!(nets[1].signal, SignalQuality::new(0));
+    }
+
+    #[test]
+    fn batched_settings_and_wifi_device_precheck_avoid_unnecessary_queries() {
+        assert!(super::parse_wifi_device_rows(
+            "eth0:ethernet:connected:Wired\nlo:loopback:unmanaged:--\n"
+        )
+        .is_empty());
+        assert_eq!(
+            super::parse_wifi_device_rows("eth0:ethernet:connected:Wired\nwlan0:wifi:connected:Home\n--bad:wifi:disconnected:--\n").len(),
+            1
+        );
+        let raw = format!(
+            "connection.uuid:{UUID_A}\n802-11-wireless.ssid:Home\\:5G\nconnection.interface-name:wlan0\n\n\
+             connection.uuid:{UUID_B}\n802-11-wireless.ssid:Office\nconnection.interface-name:--\n"
+        );
+        let parsed = super::parse_batched_settings(&raw);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(
+            parsed[UUID_A].for_adapter("wlan0").as_deref(),
+            Some("Home:5G")
+        );
+        assert_eq!(parsed[UUID_A].for_adapter("wlan1"), None);
+        assert_eq!(
+            parsed[UUID_B].for_adapter("wlan1").as_deref(),
+            Some("Office")
+        );
     }
 }

@@ -75,6 +75,19 @@ fn query_service_image_path(svc: SC_HANDLE) -> Option<String> {
     }
 }
 
+fn normalize_driver_image_path(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    let stripped = trimmed
+        .strip_prefix(r"\??\")
+        .or_else(|| trimmed.strip_prefix(r"\\?\"))
+        .unwrap_or(trimmed);
+    stripped.replace('/', r"\")
+}
+
+fn same_driver_image_path(old: &str, new: &str) -> bool {
+    normalize_driver_image_path(old).eq_ignore_ascii_case(&normalize_driver_image_path(new))
+}
+
 /// Register the driver as a demand-start kernel service pointing at the
 /// signed `.sys` next to the app, then start it. Idempotent.
 pub(super) fn ensure_service() -> Result<()> {
@@ -132,7 +145,7 @@ pub(super) fn ensure_service() -> Result<()> {
         let prev = query_service_image_path(svc);
         image_changed = prev
             .as_deref()
-            .is_some_and(|old| !old.eq_ignore_ascii_case(sys_text.as_ref()));
+            .is_some_and(|old| !same_driver_image_path(old, sys_text.as_ref()));
         // SAFETY: open service handle; null pointers leave other settings alone.
         let changed = unsafe {
             ChangeServiceConfigW(
@@ -239,7 +252,9 @@ impl Drop for Device {
 
 /// The driver's `PFR_CONTEXT` for an accepted connection, or `None` for a
 /// connection the driver did not redirect.
-pub(super) fn redirect_context(socket: u64) -> Option<[u8; abi::CONTEXT_LEN]> {
+pub(super) fn redirect_context(
+    socket: std::os::windows::io::RawSocket,
+) -> Option<[u8; abi::CONTEXT_LEN]> {
     let mut buf = [0u8; abi::CONTEXT_LEN];
     let mut returned = 0u32;
     // SAFETY: valid socket from an accepted stream; `buf` is writable for its length.
@@ -262,4 +277,30 @@ pub(super) fn redirect_context(socket: u64) -> Option<[u8; abi::CONTEXT_LEN]> {
         return None;
     }
     (returned as usize >= abi::CONTEXT_LEN).then_some(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_driver_image_path;
+
+    #[test]
+    fn scm_nt_namespace_and_quoted_driver_paths_compare_equal() {
+        let win32 = r"C:\Program Files\ProxyFilterGUI\drivers\proxyfilter_redirect.sys";
+        assert!(same_driver_image_path(
+            r"\??\C:\Program Files\ProxyFilterGUI\drivers\proxyfilter_redirect.sys",
+            win32
+        ));
+        assert!(same_driver_image_path(
+            r"\\?\c:\program files\proxyfiltergui\drivers\proxyfilter_redirect.sys",
+            win32
+        ));
+        assert!(same_driver_image_path(
+            r#""C:/Program Files/ProxyFilterGUI/drivers/proxyfilter_redirect.sys""#,
+            win32
+        ));
+        assert!(!same_driver_image_path(
+            r"\??\C:\Old\drivers\proxyfilter_redirect.sys",
+            win32
+        ));
+    }
 }

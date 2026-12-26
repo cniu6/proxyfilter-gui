@@ -89,13 +89,17 @@ pub(crate) fn listener_matches_endpoint(
             return false;
         }
         if local_ip.is_unspecified() {
-            return true;
+            return !local_ip.is_ipv4() || target_ip.is_none_or(|ip| ip.to_canonical().is_ipv4());
         }
         match target_ip {
             None => local_ip.is_loopback(),
             Some(ip) => {
                 let ip = ip.to_canonical();
-                ip.is_unspecified() || local_ip == ip
+                if ip.is_unspecified() {
+                    local_ip.is_ipv4() || ip.is_ipv6()
+                } else {
+                    local_ip == ip
+                }
             }
         }
     })

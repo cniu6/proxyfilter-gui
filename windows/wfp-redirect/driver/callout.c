@@ -115,39 +115,48 @@ static VOID NTAPI PfrClassify(_In_ const FWPS_INCOMING_VALUES0 *In,
         FwpsReleaseClassifyHandle0(handle);
         return;
     }
+    if (req->remoteAddressAndPort.ss_family != (v4 ? AF_INET : AF_INET6)) {
+        FwpsReleaseClassifyHandle0(handle);
+        Out->actionType = FWP_ACTION_BLOCK;
+        Out->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+        return;
+    }
     ctx = (PFR_CONTEXT *)ExAllocatePoolZero(NonPagedPoolNx, sizeof(PFR_CONTEXT), PFR_POOL_TAG);
-    if (ctx != NULL) {
-        ctx->Magic = PFR_CONTEXT_MAGIC;
-        ctx->Version = (USHORT)PFR_PROTOCOL_VERSION;
-        ctx->ProcessId = pid;
-        if (v4) {
-            SOCKADDR_IN *sin = (SOCKADDR_IN *)&req->remoteAddressAndPort;
-            RtlCopyMemory(ctx->Address, &sin->sin_addr, 4);
-            ctx->Family = 4;
-            ctx->Port = RtlUshortByteSwap(sin->sin_port);
-            sin->sin_addr.s_addr = RtlUlongByteSwap(INADDR_LOOPBACK);
-            sin->sin_port = RtlUshortByteSwap(target);
-        } else {
-            SOCKADDR_IN6 *sin6 = (SOCKADDR_IN6 *)&req->remoteAddressAndPort;
-            RtlCopyMemory(ctx->Address, &sin6->sin6_addr, 16);
-            ctx->Family = 6;
-            ctx->Port = RtlUshortByteSwap(sin6->sin6_port);
-            sin6->sin6_addr = in6addr_loopback;
-            sin6->sin6_port = RtlUshortByteSwap(target);
-            sin6->sin6_scope_id = 0;
-        }
+    if (ctx == NULL) {
+        /* Fail closed on pool exhaustion rather than letting unredirected traffic leak. */
+        FwpsReleaseClassifyHandle0(handle);
+        Out->actionType = FWP_ACTION_BLOCK;
+        Out->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+        return;
     }
-    if (ctx != NULL) {
-        req->localRedirectTargetPID = proxy;
-        req->localRedirectHandle = g_RedirectHandle;
-        /* WFP owns and frees the context from here on. */
-        req->localRedirectContext = ctx;
-        req->localRedirectContextSize = sizeof(*ctx);
+    ctx->Magic = PFR_CONTEXT_MAGIC;
+    ctx->Version = (USHORT)PFR_PROTOCOL_VERSION;
+    ctx->ProcessId = pid;
+    if (v4) {
+        SOCKADDR_IN *sin = (SOCKADDR_IN *)&req->remoteAddressAndPort;
+        RtlCopyMemory(ctx->Address, &sin->sin_addr, 4);
+        ctx->Family = 4;
+        ctx->Port = RtlUshortByteSwap(sin->sin_port);
+        sin->sin_addr.s_addr = RtlUlongByteSwap(INADDR_LOOPBACK);
+        sin->sin_port = RtlUshortByteSwap(target);
+    } else {
+        SOCKADDR_IN6 *sin6 = (SOCKADDR_IN6 *)&req->remoteAddressAndPort;
+        RtlCopyMemory(ctx->Address, &sin6->sin6_addr, 16);
+        ctx->Family = 6;
+        ctx->Port = RtlUshortByteSwap(sin6->sin6_port);
+        sin6->sin6_addr = in6addr_loopback;
+        sin6->sin6_port = RtlUshortByteSwap(target);
+        sin6->sin6_scope_id = 0;
     }
-    /* Without a context (out of memory) the request goes out unchanged. */
+    req->localRedirectTargetPID = proxy;
+    req->localRedirectHandle = g_RedirectHandle;
+    /* WFP owns and frees the context from here on. */
+    req->localRedirectContext = ctx;
+    req->localRedirectContextSize = sizeof(*ctx);
     FwpsApplyModifiedLayerData0(handle, req, 0);
     FwpsReleaseClassifyHandle0(handle);
-    Out->actionType = ctx != NULL ? FWP_ACTION_PERMIT : FWP_ACTION_CONTINUE;
+    Out->actionType = FWP_ACTION_PERMIT;
+    Out->rights &= ~FWPS_RIGHT_ACTION_WRITE;
 }
 
 static NTSTATUS NTAPI PfrNotify(_In_ FWPS_CALLOUT_NOTIFY_TYPE Type, _In_ const GUID *FilterKey,

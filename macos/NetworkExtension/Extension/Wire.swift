@@ -40,6 +40,17 @@ enum Wire {
         return true
     }
 
+    private static func isLinkLocalV6(_ raw: Data) -> Bool {
+        guard raw.count == 16 else { return false }
+        return raw[raw.startIndex] == 0xfe && (raw[raw.startIndex + 1] & 0xc0) == 0x80
+    }
+
+    private static func validHostName(_ host: String) -> Bool {
+        !host.isEmpty && host.utf8.count <= 255 && !host.contains("%")
+            && host.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
+            && host.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
     /// Never truncate an identity, host, or payload into a different valid value.
     /// `NWHostEndpoint` is used throughout: plain `NWEndpoint` is ambiguous once
     /// both the Network and NetworkExtension modules are imported.
@@ -49,15 +60,24 @@ enum Wire {
               !destination || port != 0 else { return destination ? nil : Data([0]) }
         let rawName = ep.hostname
         let name: String
-        if !destination, let zone = rawName.firstIndex(of: "%") {
-            name = String(rawName[..<zone])
+        if let zone = rawName.firstIndex(of: "%") {
+            let candidate = String(rawName[..<zone])
+            if !destination {
+                name = candidate
+            } else if rawName.index(after: zone) < rawName.endIndex,
+                      let v6 = IPv6Address(candidate),
+                      !isLinkLocalV6(v6.rawValue) {
+                // Scoped global/ULA IPv6 destinations drop the interface zone on the wire,
+                // whereas scoped link-local fe80::/10 destinations cannot be routed by host
+                // bridge sockets without their scope ID and remain rejected.
+                name = candidate
+            } else {
+                return nil
+            }
         } else {
             name = rawName
         }
-        guard !name.isEmpty, name.utf8.count <= 255, !name.contains("%"),
-              name.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
-              name.rangeOfCharacter(from: .controlCharacters) == nil
-        else { return destination ? nil : Data([0]) }
+        guard validHostName(name) else { return destination ? nil : Data([0]) }
         if let v4 = IPv4Address(name) {
             if destination && !validDestinationV4(v4.rawValue) { return nil }
             return Data([4]) + v4.rawValue + u16(port)
@@ -100,6 +120,32 @@ enum Wire {
     static func takeFrame(_ buffer: inout Data) throws -> (NWHostEndpoint, Data)? {
         let bytes = [UInt8](buffer)
         guard let family = bytes.first else { return nil }
+        if family == 3 {
+            guard bytes.count >= 2 else { return nil }
+            let hostLen = Int(bytes[1])
+            guard hostLen > 0 else { throw WireError.badFrame }
+            let need = 2 + hostLen + 2 + 2
+            guard bytes.count >= need else { return nil }
+            let hostBytes = Data(bytes[2..<(2 + hostLen)])
+            guard let host = String(bytes: hostBytes, encoding: .utf8),
+                  validHostName(host) else { throw WireError.badFrame }
+            let bare = (host.hasPrefix("[") && host.hasSuffix("]"))
+                ? String(host.dropFirst().dropLast())
+                : host
+            if let v4 = IPv4Address(bare), !validDestinationV4(v4.rawValue) {
+                throw WireError.badFrame
+            }
+            if let v6 = IPv6Address(bare), !validDestinationV6(v6.rawValue) {
+                throw WireError.badFrame
+            }
+            let port = UInt16(bytes[2 + hostLen]) << 8 | UInt16(bytes[3 + hostLen])
+            guard port != 0 else { throw WireError.badFrame }
+            let len = Int(UInt16(bytes[4 + hostLen]) << 8 | UInt16(bytes[5 + hostLen]))
+            guard bytes.count >= need + len else { return nil }
+            let payload = Data(bytes[need..<(need + len)])
+            buffer = Data(bytes[(need + len)...])
+            return (NWHostEndpoint(hostname: bare, port: String(port)), payload)
+        }
         let ipLen: Int
         switch family {
         case 4: ipLen = 4
@@ -109,6 +155,12 @@ enum Wire {
         let need = 1 + ipLen + 2 + 2
         guard bytes.count >= need else { return nil }
         let ipBytes = Data(bytes[1..<(1 + ipLen)])
+        if family == 4 && !validDestinationV4(ipBytes) {
+            throw WireError.badFrame
+        }
+        if family == 6 && !validDestinationV6(ipBytes) {
+            throw WireError.badFrame
+        }
         let port = UInt16(bytes[1 + ipLen]) << 8 | UInt16(bytes[2 + ipLen])
         guard port != 0 else { throw WireError.badFrame }
         let len = Int(UInt16(bytes[3 + ipLen]) << 8 | UInt16(bytes[4 + ipLen]))
