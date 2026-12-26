@@ -22,7 +22,7 @@
 //! as `\xNN`/`\XNN`; parsing unescapes those sequences before any comparison.
 
 use super::backend::{bounded_adapter, BackendCapabilities, WifiBackend};
-use super::cmd::{run, run_until};
+use super::cmd::{run, run_until, CommandResult};
 use super::model::{
     ActionOutcome, AdapterSnapshot, AdapterState, SavedNetwork, SignalQuality, UnavailableReason,
     WifiSnapshot, MAX_ADAPTERS, MAX_NETWORKS_PER_ADAPTER, MAX_TEXT_CHARS, QUERY_TIMEOUT,
@@ -35,6 +35,9 @@ const NONE: &str = "--";
 const WIFI_TYPE: &str = "802-11-wireless";
 const PROFILE_FIELDS: &str = "802-11-wireless.ssid,connection.interface-name";
 const BATCH_PROFILE_FIELDS: &str = "connection.uuid,802-11-wireless.ssid,connection.interface-name";
+/// Saved profiles asked about in one `nmcli` call, so that its output stays
+/// well under the command output limit.
+const PROFILE_BATCH: usize = 32;
 
 fn args(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| (*s).to_owned()).collect()
@@ -339,6 +342,65 @@ fn parse_batched_settings(text: &str) -> std::collections::HashMap<String, Profi
     out
 }
 
+/// Settings of the saved profiles, asked for in batches. When a batch cannot be
+/// read as a whole (an entry is not UTF-8, the output is too large, or a profile
+/// was just removed), its profiles are asked for one by one, so that only the
+/// bad entry is left out.
+fn profile_details(
+    uuids: &[&str],
+    mut batch: impl FnMut(&[String]) -> Result<CommandResult, UnavailableReason>,
+    mut single: impl FnMut(&str) -> Result<Option<ProfileSettings>, UnavailableReason>,
+) -> Result<std::collections::HashMap<String, ProfileSettings>, UnavailableReason> {
+    let mut details = std::collections::HashMap::new();
+    for chunk in uuids.chunks(PROFILE_BATCH) {
+        let mut batch_args = args(&[
+            "--terse",
+            "--fields",
+            BATCH_PROFILE_FIELDS,
+            "connection",
+            "show",
+        ]);
+        for uuid in chunk {
+            batch_args.push("uuid".into());
+            batch_args.push((*uuid).to_owned());
+        }
+        match batch(&batch_args) {
+            Ok(result) => {
+                details.extend(parse_batched_settings(&result.text));
+                if result.success {
+                    continue;
+                }
+                let reason = classify_nmcli_error(
+                    result.exit_code,
+                    &result.stderr,
+                    UnavailableReason::ProfileMissing,
+                );
+                if !matches!(
+                    reason,
+                    UnavailableReason::ProfileMissing | UnavailableReason::InvalidOutput
+                ) {
+                    return Err(reason);
+                }
+            }
+            Err(UnavailableReason::InvalidOutput) => {}
+            Err(reason) => return Err(reason),
+        }
+        for uuid in chunk {
+            if details.contains_key(*uuid) {
+                continue;
+            }
+            match single(uuid) {
+                Ok(Some(setting)) => {
+                    details.insert((*uuid).to_owned(), setting);
+                }
+                Ok(None) | Err(UnavailableReason::InvalidOutput) => {}
+                Err(reason) => return Err(reason),
+            }
+        }
+    }
+    Ok(details)
+}
+
 fn parse_wifi_device_rows(text: &str) -> Vec<Vec<String>> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -571,49 +633,16 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
         ));
     }
     let saved = saved_wifi_profiles(&profiles.text);
-    let candidates: Vec<&SavedProfile> = saved.iter().take(MAX_NETWORKS_PER_ADAPTER * 2).collect();
-    let mut details: std::collections::HashMap<String, ProfileSettings> =
-        std::collections::HashMap::new();
-    if !candidates.is_empty() {
-        let mut batch_args = args(&[
-            "--terse",
-            "--fields",
-            BATCH_PROFILE_FIELDS,
-            "connection",
-            "show",
-        ]);
-        for profile in &candidates {
-            batch_args.push("uuid".into());
-            batch_args.push(profile.uuid.clone());
-        }
-        let batch = run_until(NMCLI, &batch_args, deadline)?;
-        details = parse_batched_settings(&batch.text);
-        if !batch.success {
-            let reason = classify_nmcli_error(
-                batch.exit_code,
-                &batch.stderr,
-                UnavailableReason::ProfileMissing,
-            );
-            if !matches!(
-                reason,
-                UnavailableReason::ProfileMissing | UnavailableReason::InvalidOutput
-            ) {
-                return Err(reason);
-            }
-            for profile in &candidates {
-                if details.contains_key(&profile.uuid) {
-                    continue;
-                }
-                match settings(&profile.uuid, deadline) {
-                    Ok(Some(setting)) => {
-                        details.insert(profile.uuid.clone(), setting);
-                    }
-                    Ok(None) | Err(UnavailableReason::InvalidOutput) => {}
-                    Err(err) => return Err(err),
-                }
-            }
-        }
-    }
+    let uuids: Vec<&str> = saved
+        .iter()
+        .take(MAX_NETWORKS_PER_ADAPTER * 2)
+        .map(|profile| profile.uuid.as_str())
+        .collect();
+    let details = profile_details(
+        &uuids,
+        |batch_args| run_until(NMCLI, batch_args, deadline),
+        |uuid| settings(uuid, deadline),
+    )?;
     let mut adapters = Vec::new();
     for cols in wifi_devices {
         let device = cols[0].clone();
@@ -1133,5 +1162,51 @@ mod tests {
             parsed[UUID_B].for_adapter("wlan1").as_deref(),
             Some("Office")
         );
+    }
+
+    #[test]
+    fn an_unreadable_batch_only_loses_the_bad_profile() {
+        let uuids: Vec<String> = (0..super::PROFILE_BATCH + 3)
+            .map(|n| format!("{n:08x}-2222-3333-4444-555555555555"))
+            .collect();
+        let ids: Vec<&str> = uuids.iter().map(String::as_str).collect();
+        let bad = ids[1];
+        let block = |uuid: &str| {
+            format!(
+                "connection.uuid:{uuid}\n802-11-wireless.ssid:Home\nconnection.interface-name:\n"
+            )
+        };
+        let mut sizes = Vec::new();
+        let details = super::profile_details(
+            &ids,
+            |args| {
+                let asked: Vec<&str> = args
+                    .iter()
+                    .skip_while(|a| *a != "uuid")
+                    .filter(|a| *a != "uuid")
+                    .map(String::as_str)
+                    .collect();
+                sizes.push(asked.len());
+                if asked.contains(&bad) {
+                    return Err(UnavailableReason::InvalidOutput);
+                }
+                Ok(super::CommandResult {
+                    success: true,
+                    exit_code: Some(0),
+                    text: asked.iter().map(|uuid| block(uuid)).collect(),
+                    stderr: String::new(),
+                })
+            },
+            |uuid| {
+                if uuid == bad {
+                    return Err(UnavailableReason::InvalidOutput);
+                }
+                Ok(super::parse_settings(&block(uuid)))
+            },
+        )
+        .unwrap();
+        assert_eq!(sizes, [super::PROFILE_BATCH, 3]);
+        assert_eq!(details.len(), ids.len() - 1);
+        assert!(!details.contains_key(bad));
     }
 }

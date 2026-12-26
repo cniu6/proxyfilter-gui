@@ -32,7 +32,9 @@ fn open_no_follow_nonblock(path: &Path) -> std::io::Result<File> {
     #[cfg(target_os = "macos")]
     const FLAGS: i32 = 0x0100 | 0x0004; // O_NOFOLLOW | O_NONBLOCK
     #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
-    const FLAGS: i32 = 0x10000 | 0x0800; // O_NOFOLLOW | O_NONBLOCK
+    // Arm numbers O_NOFOLLOW differently from x86: there 0x10000 is O_DIRECT,
+    // which makes an ordinary read fail with EINVAL.
+    const FLAGS: i32 = 0x8000 | 0x0800; // O_NOFOLLOW | O_NONBLOCK
     #[cfg(all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "x86", target_arch = "riscv64")
@@ -337,5 +339,30 @@ impl PersistenceStore {
     /// The rejected candidate must never be promoted to the recovery backup.
     pub fn rollback_config(&self, previous: &AppConfig) -> Result<()> {
         self.write_config(previous, false)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod open_flag_tests {
+    use super::open_no_follow_nonblock;
+    use std::io::Read;
+
+    /// The open flags are written per architecture; a wrong number either
+    /// follows a link or breaks reading an ordinary file.
+    #[test]
+    fn the_open_flags_read_a_file_and_refuse_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plain.toml");
+        std::fs::write(&file, b"schema_version = 6\n").unwrap();
+        let mut text = Vec::new();
+        open_no_follow_nonblock(&file)
+            .unwrap()
+            .read_to_end(&mut text)
+            .unwrap();
+        assert_eq!(text, b"schema_version = 6\n");
+
+        let link = dir.path().join("link.toml");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(open_no_follow_nonblock(&link).is_err());
     }
 }
