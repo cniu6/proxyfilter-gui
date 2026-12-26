@@ -114,11 +114,12 @@ pub fn decode_bundle(raw: &str) -> Result<ConfigBundle> {
         root.get("bundle").and_then(|v| v.as_str()) == Some(KIND),
         Issue::InvalidFields
     );
-    let version = root.get("version").and_then(|v| v.as_integer());
-    ensure!(
-        version.is_some_and(|v| v <= i64::from(VERSION)),
-        Issue::FutureVersion
-    );
+    let version = root
+        .get("version")
+        .and_then(|v| v.as_integer())
+        .ok_or_else(|| anyhow!(Issue::InvalidVersion))?;
+    ensure!(version >= 1, Issue::InvalidVersion);
+    ensure!(version <= i64::from(VERSION), Issue::FutureVersion);
     let stored: Stored = toml::from_str(raw).map_err(|_| anyhow!(Issue::InvalidFields))?;
     ensure!(stored.ui_prefs.len() <= MAX_UI_BYTES, Issue::ProfileSize);
     ensure!(stored.profiles.len() <= MAX_PROFILES, Issue::InvalidFields);
@@ -162,11 +163,17 @@ pub fn decode_bundle(raw: &str) -> Result<ConfigBundle> {
 
 pub fn summarize_bundle(bundle: &ConfigBundle) -> BundleSummary {
     let cfg = &bundle.config;
-    let adapter_bound = cfg
-        .rules
-        .iter()
-        .filter(|rule| matches!(rule.action, crate::RuleAction::DirectNic(_)))
-        .count()
+    let rule_adapter_bound = |rule: &crate::RoutingRule| {
+        matches!(rule.action, crate::RuleAction::DirectNic(_))
+            || rule.via_nic.is_some()
+            || matches!(rule.udp_action, Some(crate::RuleAction::DirectNic(_)))
+            || matches!(rule.udp_egress, Some(crate::model::UdpEgress::Nic(_)))
+    };
+    let adapter_bound = cfg.rules.iter().filter(|r| rule_adapter_bound(r)).count()
+        + usize::from(matches!(
+            cfg.default_action,
+            crate::RuleAction::DirectNic(_)
+        ))
         + cfg
             .proxies
             .iter()
@@ -265,5 +272,67 @@ mod tests {
             .any(|cause| matches!(cause.downcast_ref::<Issue>(), Some(Issue::FutureVersion))));
         let unknown = text.replace("version = 1\n", "version = 1\nsurprise = 1\n");
         assert!(decode_bundle(&unknown).is_err());
+    }
+
+    #[test]
+    fn bundle_summary_counts_all_adapter_bindings_and_rejects_invalid_version_numbers() {
+        let mut bundle = sample();
+        let node = crate::ProxyNode {
+            id: "n1".into(),
+            name: "n1".into(),
+            protocol: crate::ProxyProtocol::Socks5,
+            host: "198.51.100.1".into(),
+            port: 1080,
+            username: None,
+            password: None,
+            cipher: None,
+            tls_skip_verify: false,
+            supports_udp: true,
+            bind_nic_id: None,
+            dns: Vec::new(),
+            tags: Vec::new(),
+            latency_ms: None,
+            healthy: false,
+        };
+        bundle.config.proxies.push(node);
+        bundle.config.rules.push(crate::RoutingRule {
+            id: "r-via".into(),
+            name: "r-via".into(),
+            action: crate::RuleAction::Proxy("n1".into()),
+            via_nic: Some("eth0".into()),
+            ..Default::default()
+        });
+        bundle.config.rules.push(crate::RoutingRule {
+            id: "r-udp-direct".into(),
+            name: "r-udp-direct".into(),
+            action: crate::RuleAction::Direct,
+            udp_action: Some(crate::RuleAction::DirectNic("eth1".into())),
+            ..Default::default()
+        });
+        bundle.config.rules.push(crate::RoutingRule {
+            id: "r-udp-egress".into(),
+            name: "r-udp-egress".into(),
+            action: crate::RuleAction::Direct,
+            udp_action: Some(crate::RuleAction::Proxy("n1".into())),
+            udp_egress: Some(crate::model::UdpEgress::Nic("eth2".into())),
+            ..Default::default()
+        });
+        bundle.config.default_action = crate::RuleAction::DirectNic("eth3".into());
+        assert_eq!(summarize_bundle(&bundle).adapter_bound, 4);
+
+        let valid = encode_bundle(&sample()).unwrap();
+        let zero_ver = valid.replace("version = 1\n", "version = 0\n");
+        let zero_err = decode_bundle(&zero_ver).unwrap_err();
+        assert_eq!(
+            zero_err.downcast_ref::<Issue>(),
+            Some(&Issue::InvalidVersion)
+        );
+
+        let missing_ver = valid.replace("version = 1\n", "");
+        let missing_err = decode_bundle(&missing_ver).unwrap_err();
+        assert_eq!(
+            missing_err.downcast_ref::<Issue>(),
+            Some(&Issue::InvalidVersion)
+        );
     }
 }

@@ -26,16 +26,76 @@ pub struct PersistenceStore {
     pub(super) session_key: SessionKeyHandle,
 }
 
-pub(super) fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>> {
+#[cfg(unix)]
+fn open_no_follow_nonblock(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(target_os = "macos")]
+    const FLAGS: i32 = 0x0100 | 0x0004; // O_NOFOLLOW | O_NONBLOCK
+    #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+    const FLAGS: i32 = 0x10000 | 0x0800; // O_NOFOLLOW | O_NONBLOCK
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "x86", target_arch = "riscv64")
+    ))]
+    const FLAGS: i32 = 0x20000 | 0x0800; // O_NOFOLLOW | O_NONBLOCK
+    #[cfg(not(any(
+        target_os = "macos",
+        all(
+            target_os = "linux",
+            any(
+                target_arch = "x86_64",
+                target_arch = "x86",
+                target_arch = "aarch64",
+                target_arch = "arm",
+                target_arch = "riscv64"
+            )
+        )
+    )))]
+    const FLAGS: i32 = 0;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FLAGS)
+        .open(path)
+}
+
+/// Open a regular file without following symlinks (or blocking on Unix FIFOs),
+/// while allowing normal Windows cloud/dedup reparse tags to hydrate transparently.
+pub(crate) fn open_regular_file(path: &Path, invalid_msg: &'static str) -> Result<Option<File>> {
     match path.symlink_metadata() {
-        Ok(meta) => ensure!(meta.is_file(), "数据路径不是普通文件"),
+        Ok(meta) => ensure!(
+            meta.is_file() && !meta.file_type().is_symlink(),
+            "{invalid_msg}"
+        ),
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     }
+    #[cfg(unix)]
+    let open_res = open_no_follow_nonblock(path);
+    #[cfg(not(unix))]
+    let open_res = File::open(path);
+    let file = match open_res {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    ensure!(file.metadata()?.is_file(), "{invalid_msg}");
+    #[cfg(not(unix))]
+    {
+        let post = path.symlink_metadata()?;
+        ensure!(
+            post.is_file() && !post.file_type().is_symlink(),
+            "{invalid_msg}"
+        );
+    }
+    Ok(Some(file))
+}
+
+pub(super) fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>> {
+    let Some(file) = open_regular_file(path, "数据路径不是普通文件")? else {
+        return Ok(None);
+    };
     let mut value = Vec::new();
-    File::open(path)?
-        .take(max as u64 + 1)
-        .read_to_end(&mut value)?;
+    file.take(max as u64 + 1).read_to_end(&mut value)?;
     ensure!(value.len() <= max, "文件过大，拒绝读写");
     Ok(Some(value))
 }
@@ -112,15 +172,15 @@ impl<T: Default> Document<T> {
         let problem = match main {
             Some(ref bytes) => match self.parse_with_key(bytes, key) {
                 Ok(value) => return Ok((value, None)),
-                Err(err) if err.is::<Corrupt>() => Some(err),
                 Err(err) if main_encrypted => {
                     // Never fall back from an encrypted primary to a missing key or
                     // a plaintext backup; only recover from a valid encrypted backup
                     // that decrypts under the exact same session key.
-                    if let Some(crypto_err) = err.downcast_ref::<CryptoError>().copied() {
-                        if crypto_err == CryptoError::Locked {
-                            return Err(err);
-                        }
+                    let recoverable = err.is::<Corrupt>()
+                        || err
+                            .downcast_ref::<CryptoError>()
+                            .is_some_and(|&c| c != CryptoError::Locked);
+                    if recoverable {
                         if let Some(bak_bytes) = read(&backup, MAX_ENCRYPTED_BYTES)? {
                             if is_encrypted_bytes(&bak_bytes) {
                                 if let Ok(value) = self.parse_with_key(&bak_bytes, key) {
@@ -140,6 +200,7 @@ impl<T: Default> Document<T> {
                     }
                     return Err(err);
                 }
+                Err(err) if err.is::<Corrupt>() => Some(err),
                 Err(err) => return Err(err),
             },
             None => None,

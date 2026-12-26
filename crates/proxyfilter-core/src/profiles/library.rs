@@ -8,8 +8,8 @@ use super::{
     MAX_PROFILE_NAME_CHARS, PROFILE_VERSION,
 };
 use crate::config::{
-    atomic_write, decrypt_bytes, encrypt_bytes, is_encrypted_bytes, CryptoError, DocKind,
-    SessionKeyHandle, MAX_ENCRYPTED_BYTES, MAX_PROFILE_BYTES,
+    atomic_write, decrypt_bytes, encrypt_bytes, is_encrypted_bytes, open_regular_file, CryptoError,
+    DocKind, SessionKeyHandle, MAX_ENCRYPTED_BYTES, MAX_PROFILE_BYTES,
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use parking_lot::{Mutex, MutexGuard};
@@ -140,7 +140,7 @@ impl ProfileLibrary {
         Ok(self
             .names()?
             .iter()
-            .any(|(_, existing)| existing.eq_ignore_ascii_case(name.trim())))
+            .any(|(_, existing)| same_profile_name(existing, name)))
     }
 
     /// Read and decode one profile. The ID must satisfy `valid_profile_id`;
@@ -240,7 +240,7 @@ impl ProfileLibrary {
         ensure!(valid_profile_id(id), "档案 ID 无效");
         let _guard = ACCESS.lock();
         for (other, name) in self.names()? {
-            if other != id && name.eq_ignore_ascii_case(profile.name.trim()) {
+            if other != id && same_profile_name(&name, &profile.name) {
                 return Err(anyhow!("档案名称已存在"));
             }
         }
@@ -275,47 +275,43 @@ impl ProfileLibrary {
     /// Caller must hold `ACCESS`.
     fn store(&self, id: &str, profile: &RoutingProfile, backup: bool) -> Result<()> {
         let old = read_file(&self.path(id))?;
-        let existing_bak = if backup {
-            read_file(&self.bak_path(id))?
-        } else {
-            None
-        };
+        let existing_bak = read_file(&self.bak_path(id))?;
         // Hold one session-key read lock across validation and encoding so a
         // concurrent shutdown/clear cannot downgrade an encrypted write to plaintext.
         let (to_backup, encoded) = self.session_key.with_key(|key| -> Result<_> {
+            // Never write plaintext next to an encrypted backup while locked
+            // or under a mismatched session key, or recreate a downgraded primary
+            // when the backup belongs to a newer schema or carries unknown fields.
+            if let Some(ref bak) = existing_bak {
+                if is_encrypted_bytes(bak) {
+                    let key = key.ok_or(CryptoError::Locked)?;
+                    if old.as_ref().is_some_and(|o| !is_encrypted_bytes(o)) {
+                        return Err(CryptoError::AuthFailed.into());
+                    }
+                    if old.is_none() {
+                        let plain_bak = decrypt_bytes(bak, DocKind::Profile, key)?;
+                        check_overwritable_profile(&plain_bak)?;
+                    }
+                } else if old.is_none() {
+                    check_overwritable_profile(bak)?;
+                }
+            }
             let mut to_backup = None;
             if let Some(ref old) = old {
                 if is_encrypted_bytes(old) {
                     let key = key.ok_or(CryptoError::Locked)?;
-                    // Refuse to overwrite an encrypted profile that fails authentication
-                    // or comes from a future profile schema version (single decrypt).
+                    // Refuse to overwrite an encrypted profile that fails authentication,
+                    // contains unknown fields, or comes from a future profile schema version.
                     let plain = decrypt_bytes(old, DocKind::Profile, key)?;
-                    if is_future_profile_version(&plain) {
-                        return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
-                    }
+                    check_overwritable_profile(&plain)?;
                     decode_profile(&plain)?;
                     if backup {
                         to_backup = Some(old.as_slice());
                     }
                 } else {
-                    if is_future_profile_version(old) {
-                        return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
-                    }
-                    if backup {
-                        // Never overwrite an encrypted backup with plaintext while locked
-                        // or under a mismatched session key.
-                        if let Some(ref bak) = existing_bak {
-                            if is_encrypted_bytes(bak) {
-                                return Err(if key.is_none() {
-                                    CryptoError::Locked.into()
-                                } else {
-                                    CryptoError::AuthFailed.into()
-                                });
-                            }
-                        }
-                        if Self::decode_stored_with_key(old, key).is_ok() {
-                            to_backup = Some(old.as_slice());
-                        }
+                    check_overwritable_profile(old)?;
+                    if backup && Self::decode_stored_with_key(old, key).is_ok() {
+                        to_backup = Some(old.as_slice());
                     }
                 }
             }
@@ -341,7 +337,7 @@ impl ProfileLibrary {
             !self
                 .names()?
                 .iter()
-                .any(|(_, existing)| existing.eq_ignore_ascii_case(name)),
+                .any(|(_, existing)| same_profile_name(existing, name)),
             "档案名称已存在"
         );
         ensure!(self.toms()?.len() < MAX_PROFILES, "档案数量已达上限");
@@ -364,7 +360,7 @@ impl ProfileLibrary {
         );
         let _guard = ACCESS.lock();
         for (other, existing) in self.names()? {
-            if other != id && existing.eq_ignore_ascii_case(name) {
+            if other != id && same_profile_name(&existing, name) {
                 return Err(anyhow!("档案名称已存在"));
             }
         }
@@ -483,7 +479,7 @@ pub fn encode_profile_toml(profile: &RoutingProfile) -> Result<String> {
 pub fn toml_error_location(raw: &str) -> Option<(usize, usize)> {
     let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let err = toml::from_str::<toml::Table>(text).err()?;
-    let offset = err.span().map(|s| s.start).unwrap_or(0).min(text.len());
+    let offset = text.floor_char_boundary(err.span().map(|s| s.start).unwrap_or(0).min(text.len()));
     let prefix = &text[..offset];
     let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
     let col = prefix
@@ -497,14 +493,11 @@ pub fn toml_error_location(raw: &str) -> Option<(usize, usize)> {
 /// Read a profile file, rejecting symlinks, directories and oversized content
 /// before any decoding happens.
 fn read_file(path: &Path) -> Result<Option<Vec<u8>>> {
-    match path.symlink_metadata() {
-        Ok(meta) => ensure!(meta.is_file(), "档案路径不是普通文件"),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    }
+    let Some(file) = open_regular_file(path, "档案路径不是普通文件")? else {
+        return Ok(None);
+    };
     let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(MAX_ENCRYPTED_BYTES as u64 + 1)
+    file.take(MAX_ENCRYPTED_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
     if is_encrypted_bytes(&bytes) {
         ensure!(bytes.len() <= MAX_ENCRYPTED_BYTES, "档案文件超过 8 MiB");
@@ -522,7 +515,11 @@ fn decode_profile(bytes: &[u8]) -> Result<RoutingProfile> {
     let root: toml::Table =
         toml::from_str(text).map_err(|_| anyhow!("档案文件已损坏或格式错误"))?;
     ensure!(!root.is_empty(), "档案文件已损坏或格式错误");
-    if let Some(version) = root.get("profile_version").and_then(|v| v.as_integer()) {
+    if let Some(raw_version) = root.get("profile_version") {
+        let version = raw_version
+            .as_integer()
+            .ok_or_else(|| anyhow!("文件版本号无效，请填写正整数"))?;
+        ensure!(version >= 1, "文件版本号无效，请填写正整数");
         ensure!(
             version <= i64::from(PROFILE_VERSION),
             "文件来自更新版本，无法降级或覆盖"
@@ -541,17 +538,40 @@ fn decode_profile(bytes: &[u8]) -> Result<RoutingProfile> {
     Ok(profile)
 }
 
-fn is_future_profile_version(bytes: &[u8]) -> bool {
+fn same_profile_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// Refuse overwriting a structurally readable TOML profile that belongs to a
+/// newer schema version, has an invalid version value, or carries unknown fields.
+fn check_overwritable_profile(bytes: &[u8]) -> Result<()> {
     let Ok(text) = std::str::from_utf8(bytes) else {
-        return false;
+        return Ok(());
     };
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let Ok(root) = toml::from_str::<toml::Table>(text) else {
-        return false;
+        return Ok(());
     };
-    root.get("profile_version")
-        .and_then(|v| v.as_integer())
-        .is_some_and(|version| version > i64::from(PROFILE_VERSION))
+    if let Some(raw_version) = root.get("profile_version") {
+        let version = raw_version
+            .as_integer()
+            .ok_or_else(|| anyhow!("文件版本号无效，请填写正整数"))?;
+        ensure!(version >= 1, "文件版本号无效，请填写正整数");
+        ensure!(
+            version <= i64::from(PROFILE_VERSION),
+            "文件来自更新版本，无法降级或覆盖"
+        );
+    }
+    drop(root);
+    let mut unknown = false;
+    if serde_ignored::deserialize::<_, _, RoutingProfile>(toml::Deserializer::new(text), |_| {
+        unknown = true;
+    })
+    .is_ok()
+    {
+        ensure!(!unknown, "档案含未支持字段，已拒绝读取");
+    }
+    Ok(())
 }
 
 fn encode_profile(profile: &RoutingProfile) -> Result<String> {

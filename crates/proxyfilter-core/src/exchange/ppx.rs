@@ -83,12 +83,18 @@ fn proxy(p: Node<'_, '_>, number: u32) -> Result<(crate::model::ProxyNode, bool)
     }
     let host =
         crate::model::bare_ip_host(&field(p, "Address")?.context(Issue::PpxHost)?).to_owned();
+    ensure!(crate::config::valid_proxy_host(&host), Issue::PpxHost);
     let port = field(p, "Port")?
         .context(Issue::PpxPort)?
         .parse::<u16>()
         .context(Issue::PpxPort)?;
+    ensure!(port > 0, Issue::PpxPort);
     // Unlabelled PPX servers must keep the same identity after renumbering.
     let label = field(p, "Label")?.unwrap_or_else(|| format!("PPX {host}:{port}"));
+    ensure!(
+        !label.trim().is_empty() && !label.chars().any(char::is_control),
+        Issue::PpxFields
+    );
     let (username, password) = authentication(p)?;
     let mut imported = node(
         format!("ppx-proxy-{number}"),

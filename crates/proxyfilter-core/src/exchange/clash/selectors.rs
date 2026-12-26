@@ -99,6 +99,8 @@ pub(super) fn write(out: &mut Vec<String>, r: &RoutingRule, target: &str) -> Res
         out.push(format!("PROCESS-NAME,{process},{target}"));
     }
     for domain in &r.domains {
+        let domain = domain.trim();
+        let domain = domain.strip_suffix('.').unwrap_or(domain);
         let (kind, value) = if let Some(s) = domain
             .strip_prefix("*.")
             .or_else(|| domain.strip_prefix('.'))
@@ -107,7 +109,7 @@ pub(super) fn write(out: &mut Vec<String>, r: &RoutingRule, target: &str) -> Res
         } else if let Some(s) = domain.strip_prefix('*').and_then(|s| s.strip_suffix('*')) {
             ("DOMAIN-KEYWORD", s)
         } else {
-            ("DOMAIN", domain.as_str())
+            ("DOMAIN", domain)
         };
         plain(value)?;
         out.push(format!("{kind},{value},{target}"));

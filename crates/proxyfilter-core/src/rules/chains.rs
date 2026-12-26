@@ -89,7 +89,7 @@ pub(super) fn hop_nodes<'a>(
     let mut nodes = Vec::with_capacity(chain.hops.len());
     let mut entry_nic = None;
     for (i, hop) in chain.hops.iter().enumerate() {
-        let route = resolve_target(hop, TransportProtocol::Tcp, proxies, groups, &none, None, 1)?;
+        let route = resolve_target(hop, TransportProtocol::Tcp, proxies, groups, &none, None, 0)?;
         let RuleAction::Proxy(node_id) = route.action else {
             return None;
         };

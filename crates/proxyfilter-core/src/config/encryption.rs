@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 thread_local! {
     static FAIL_AT_COMMIT_INDEX: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static FAIL_AT_POST_PERSIST_INDEX: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
 /// Inject a simulated failure immediately before persisting staged file `index`
@@ -26,6 +27,34 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn fail_next_migration_at(index: Option<usize>) {
     FAIL_AT_COMMIT_INDEX.with(|slot| slot.set(index));
+}
+
+/// Inject a simulated post-persist failure (after `temp.persist(&path)` succeeded)
+/// at staged file `index` during the current thread's next encryption migration.
+#[cfg(test)]
+pub(crate) fn fail_next_post_persist_at(index: Option<usize>) {
+    FAIL_AT_POST_PERSIST_INDEX.with(|slot| slot.set(index));
+}
+
+fn check_injected_post_persist_failure(index: usize) -> Result<()> {
+    #[cfg(test)]
+    {
+        let hit = FAIL_AT_POST_PERSIST_INDEX.with(|slot| {
+            if slot.get() == Some(index) {
+                slot.set(None);
+                true
+            } else {
+                false
+            }
+        });
+        if hit {
+            return Err(anyhow!(
+                "injected post-persist directory sync failure at index {index}"
+            ));
+        }
+    }
+    let _ = index;
+    Ok(())
 }
 
 fn check_injected_failure(index: usize) -> Result<()> {
@@ -152,6 +181,7 @@ fn stage_file(path: &Path, new_bytes: &[u8]) -> Result<NamedTempFile> {
     fs::create_dir_all(dir)?;
     ensure!(!path.is_symlink(), "不允许写入符号链接");
     let mut temp = NamedTempFile::new_in(dir)?;
+    super::storage::give_to_folder_owner(temp.as_file(), dir);
     temp.write_all(new_bytes)?;
     temp.as_file().sync_all()?;
     Ok(temp)
@@ -174,11 +204,16 @@ fn commit_staged(config_path: &Path, op: &str, staged: Vec<StagedFile>) -> Resul
             temp,
             original,
         } = item;
-        if let Err(err) = check_injected_failure(idx).and_then(|()| {
-            temp.persist(&path).map_err(|e| anyhow!(e.error))?;
-            sync_parent_dir(&path)?;
-            Ok(())
-        }) {
+        let persist_res = check_injected_failure(idx)
+            .and_then(|()| temp.persist(&path).map(drop).map_err(|e| anyhow!(e.error)));
+        let post_res = match persist_res {
+            Ok(_) => {
+                replaced.push((path.clone(), original));
+                check_injected_post_persist_failure(idx).and_then(|()| sync_parent_dir(&path))
+            }
+            Err(err) => Err(err),
+        };
+        if let Err(err) = post_res {
             let mut rollback_failures = Vec::new();
             for (prev_path, prev_bytes) in replaced.into_iter().rev() {
                 let res = match prev_bytes {
@@ -218,14 +253,11 @@ fn commit_staged(config_path: &Path, op: &str, staged: Vec<StagedFile>) -> Resul
                 ))
                 .context(CryptoError::MigrationFailed));
         }
-        replaced.push((path, original));
     }
-    if let Err(err) = fs::remove_file(&marker) {
-        if err.kind() != ErrorKind::NotFound {
-            return Err(anyhow!(err).context(CryptoError::MigrationFailed));
-        }
-    }
-    sync_parent_dir(&marker).context(CryptoError::MigrationFailed)?;
+    // Every target file is now committed on disk; clean up the marker best-effort
+    // so callers always advance their in-memory session key in lockstep with disk.
+    let _ = fs::remove_file(&marker);
+    let _ = sync_parent_dir(&marker);
     Ok(())
 }
 

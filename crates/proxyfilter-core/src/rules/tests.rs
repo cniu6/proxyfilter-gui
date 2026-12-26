@@ -794,3 +794,56 @@ fn program_matches_agrees_with_the_rule_matcher() {
         assert!(!fits(pattern), "{pattern}");
     }
 }
+
+#[test]
+fn ipv4_mapped_ipv6_rule_matches_canonical_ipv4_flow_and_domain_matters() {
+    let mut mapped_net = rule("mapped-net");
+    mapped_net.priority = 10;
+    mapped_net.cidrs = vec!["::ffff:10.0.0.0/104".into()];
+    mapped_net.action = RuleAction::Block;
+
+    let mut mapped_conj = rule("mapped-conj");
+    mapped_conj.priority = 20;
+    mapped_conj.domains = vec!["api.example.org".into()];
+    mapped_conj.cidrs = vec!["::ffff:10.0.0.0/104".into()];
+    mapped_conj.action = RuleAction::Block;
+
+    let snap =
+        CompiledRuleSnapshot::compile(1, vec![mapped_conj, mapped_net], vec![], RuleAction::Direct);
+    let ip_only = FlowQuery {
+        process_name: "app.exe",
+        process_path: "",
+        dst_domain: None,
+        dst_ip: Some("10.1.2.3".parse().unwrap()),
+        dst_port: 443,
+        protocol: TransportProtocol::Tcp,
+    };
+    assert!(snap.domain_matters(&ip_only));
+    assert_eq!(snap.preview(&ip_only).rule_id, "mapped-net");
+    assert_eq!(snap.preview(&ip_only).action, RuleAction::Block);
+}
+
+#[test]
+fn uncount_on_disabled_default_passthrough_preserves_prior_default_hits() {
+    let engine = RuleEngine::new(vec![], vec![], RuleAction::Block);
+    let hit = engine.evaluate(&query());
+    assert_eq!(hit.rule_id, "default");
+    assert_eq!(engine.default_hit_count(), 1);
+
+    engine.hot_reload_with_policy(
+        vec![],
+        vec![],
+        vec![],
+        RuleAction::Block,
+        DefaultRulePolicy {
+            enabled: false,
+            priority: None,
+        },
+    );
+    let snap = engine.snapshot();
+    let passthrough = snap.evaluate(&query());
+    assert_eq!(passthrough.rule_id, "passthrough");
+    assert_eq!(snap.default_hit_count(), 1);
+    snap.uncount(&passthrough);
+    assert_eq!(snap.default_hit_count(), 1);
+}

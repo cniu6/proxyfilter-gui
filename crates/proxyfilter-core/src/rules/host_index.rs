@@ -228,20 +228,18 @@ impl HostIndex {
             }
         }
         if let Some(ip) = ip {
-            let canonical = ip.to_canonical();
-            for addr in [ip, canonical] {
-                match addr {
-                    IpAddr::V4(v4) => {
-                        let bits = u32::from(v4);
-                        self.v4.visit(|len| bits & v4_mask(len), &mut visit);
-                    }
-                    IpAddr::V6(v6) => {
-                        let bits = u128::from(v6);
-                        self.v6.visit(|len| bits & v6_mask(len), &mut visit);
+            match ip.to_canonical() {
+                IpAddr::V4(v4) => {
+                    let bits = u32::from(v4);
+                    self.v4.visit(|len| bits & v4_mask(len), &mut visit);
+                    if !self.v6.by_len.is_empty() {
+                        let mapped = u128::from(v4.to_ipv6_mapped());
+                        self.v6.visit(|len| mapped & v6_mask(len), &mut visit);
                     }
                 }
-                if canonical == ip {
-                    break;
+                IpAddr::V6(v6) => {
+                    let bits = u128::from(v6);
+                    self.v6.visit(|len| bits & v6_mask(len), &mut visit);
                 }
             }
         }

@@ -103,6 +103,7 @@ impl RoutingProfile {
             valid_profile_name(&self.name),
             "档案名称需为 1 至 {MAX_PROFILE_NAME_CHARS} 个字符且不含控制字符"
         );
+        ensure!(self.profile_version >= 1, "文件版本号无效，请填写正整数");
         ensure!(
             self.profile_version <= PROFILE_VERSION,
             "文件来自更新版本，无法降级或覆盖"

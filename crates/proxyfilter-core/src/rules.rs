@@ -530,7 +530,7 @@ impl CompiledRuleSnapshot {
     pub fn uncount(&self, outcome: &MatchOutcome) {
         let counter = match outcome.rule_source {
             RuleSource::User => self.hits.get(&outcome.rule_id).map(Arc::as_ref),
-            RuleSource::Default => Some(self.default_hits.as_ref()),
+            RuleSource::Default if outcome.rule_id == "default" => Some(self.default_hits.as_ref()),
             _ => None,
         };
         if let Some(counter) = counter {

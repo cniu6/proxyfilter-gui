@@ -93,7 +93,11 @@ impl MemoryLogRing {
         message: impl AsRef<str>,
     ) {
         let target = sanitize_bounded(target.as_ref(), MAX_TARGET_BYTES);
-        let message = sanitize_bounded(message.as_ref(), MAX_MSG_BYTES);
+        let msg_cap = self
+            .max_bytes
+            .saturating_sub(ENTRY_OVERHEAD_BYTES + target.len())
+            .min(MAX_MSG_BYTES);
+        let message = sanitize_bounded(message.as_ref(), msg_cap);
         let entry_bytes = ENTRY_OVERHEAD_BYTES + target.len() + message.len();
         let timestamp_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -101,8 +105,11 @@ impl MemoryLogRing {
             .as_millis() as u64;
 
         let mut inner = self.inner.lock();
-        if inner.used_bytes.saturating_add(entry_bytes) > self.max_bytes {
+        if !inner.entries.is_empty()
+            && inner.used_bytes.saturating_add(entry_bytes) > self.max_bytes
+        {
             inner.entries.clear();
+            inner.entries.shrink_to(64);
             inner.used_bytes = 0;
             inner.auto_clear_count = inner.auto_clear_count.saturating_add(1);
         }
@@ -123,6 +130,7 @@ impl MemoryLogRing {
     pub fn clear(&self) {
         let mut inner = self.inner.lock();
         inner.entries.clear();
+        inner.entries.shrink_to(64);
         inner.used_bytes = 0;
     }
 
@@ -207,5 +215,20 @@ mod tests {
         ring.clear();
         assert_eq!(ring.used_bytes(), 0);
         assert!(ring.snapshot("", None, 10).entries.is_empty());
+    }
+
+    #[test]
+    fn max_sized_entry_on_min_capacity_ring_stays_within_cap_without_spurious_clear() {
+        let ring = MemoryLogRing::with_capacity(1024);
+        ring.push(
+            MemLogLevel::Error,
+            MemLogCategory::Error,
+            "t".repeat(200),
+            "m".repeat(1200),
+        );
+        let snap = ring.snapshot("", None, 10);
+        assert_eq!(snap.auto_clear_count, 0);
+        assert!(snap.used_bytes <= snap.max_bytes);
+        assert_eq!(snap.entries.len(), 1);
     }
 }
