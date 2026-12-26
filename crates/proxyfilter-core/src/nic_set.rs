@@ -39,6 +39,39 @@ fn split(value: &str) -> Option<(NicStrategy, &str)> {
         .find_map(|s| value.strip_prefix(s.prefix()).map(|rest| (s, rest)))
 }
 
+/// Single concrete interface identifier (bounded, trimmed, no `/` or control chars).
+pub fn valid_nic_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.trim() == id
+        && id.len() <= 256
+        && !id.contains('/')
+        && !id.chars().any(char::is_control)
+}
+
+/// Outbound adapter binding: either one [`valid_nic_id`] or a strategy-prefixed
+/// non-empty set of `1..=MAX_NIC_SET` concrete interface IDs.
+pub fn valid_nic_spec(value: &str) -> bool {
+    if value.is_empty() || value.len() > 256 {
+        return false;
+    }
+    match split(value) {
+        Some((_, rest)) => {
+            let mut count = 0usize;
+            for part in rest.split('/') {
+                if !valid_nic_id(part) {
+                    return false;
+                }
+                count += 1;
+                if count > MAX_NIC_SET {
+                    return false;
+                }
+            }
+            count >= 1
+        }
+        None => valid_nic_id(value),
+    }
+}
+
 /// `None` for a single adapter.
 pub fn nic_strategy(value: &str) -> Option<NicStrategy> {
     split(value).map(|(strategy, _)| strategy)
@@ -46,6 +79,9 @@ pub fn nic_strategy(value: &str) -> Option<NicStrategy> {
 
 /// The adapters a binding names, in the order chosen.
 pub fn nic_members(value: &str) -> Vec<&str> {
+    if value.is_empty() {
+        return Vec::new();
+    }
     match split(value) {
         Some((_, rest)) => rest.split('/').filter(|id| !id.is_empty()).collect(),
         None => vec![value],
@@ -54,7 +90,12 @@ pub fn nic_members(value: &str) -> Vec<&str> {
 
 /// The value to store for a choice: nothing, one plain id, or a set.
 pub fn join_nics<S: AsRef<str>>(strategy: NicStrategy, ids: &[S]) -> Option<String> {
-    let ids: Vec<&str> = ids.iter().map(AsRef::as_ref).take(MAX_NIC_SET).collect();
+    let ids: Vec<&str> = ids
+        .iter()
+        .map(|s| s.as_ref().trim())
+        .filter(|id| valid_nic_id(id))
+        .take(MAX_NIC_SET)
+        .collect();
     match ids.as_slice() {
         [] => None,
         [one] => Some((*one).to_owned()),
@@ -95,5 +136,19 @@ mod tests {
         let set = join_nics(NicStrategy::Failover, &[guid; 9]).unwrap();
         assert_eq!(nic_members(&set).len(), MAX_NIC_SET);
         assert!(set.len() <= 256);
+    }
+
+    #[test]
+    fn empty_and_slash_inputs_do_not_yield_blank_members_or_malformed_sets() {
+        assert!(nic_members("").is_empty());
+        assert!(nic_members("failover/").is_empty());
+        assert_eq!(
+            join_nics(NicStrategy::Failover, &["", "  ", "bad/id"]),
+            None
+        );
+        assert_eq!(
+            join_nics(NicStrategy::Balance, &["", "eth0", "eth1"]),
+            Some("balance/eth0/eth1".to_owned())
+        );
     }
 }

@@ -346,12 +346,13 @@ mod tests {
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        write!(
-            stream,
+        // One write: the server refuses some calls on their headers alone, and a
+        // body still on its way when it closes turns the reply into a reset.
+        let request = format!(
             "{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
-        )
-        .unwrap();
+        );
+        stream.write_all(request.as_bytes()).unwrap();
         let mut text = String::new();
         stream.read_to_string(&mut text).unwrap();
         (text[9..12].parse().unwrap(), text)

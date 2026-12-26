@@ -164,9 +164,11 @@ fn client_allowed(peer: u32, own: u32, owner: Option<Owner>) -> bool {
 }
 
 /// The directory holding the socket must be ours and closed to other writers,
-/// or somebody else could swap the socket for their own.
+/// or somebody else could swap the socket for their own. Uses `symlink_metadata`
+/// on the immediate parent directory so a symlinked socket parent is refused
+/// without rejecting legitimate 0775 user-private-group ancestor paths.
 fn check_parent(dir: &Path) -> io::Result<()> {
-    let meta = fs::metadata(dir)?;
+    let meta = fs::symlink_metadata(dir)?;
     if !meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -184,6 +186,18 @@ fn check_parent(dir: &Path) -> io::Result<()> {
             io::ErrorKind::PermissionDenied,
             "socket parent directory is writable by others",
         ));
+    }
+    // Further up, a folder anyone may write without the sticky bit lets them
+    // rename ours away. Group-writable folders stay allowed: with user-private
+    // groups (umask 002) they are ordinary.
+    for ancestor in fs::canonicalize(dir)?.ancestors().skip(1) {
+        let mode = fs::metadata(ancestor)?.mode();
+        if mode & 0o002 != 0 && mode & 0o1000 == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "socket ancestor directory is writable by others",
+            ));
+        }
     }
     Ok(())
 }
@@ -224,35 +238,42 @@ fn clear_stale(path: &Path) -> io::Result<()> {
     }
 }
 
-fn bind(path: &Path) -> io::Result<UnixListener> {
+const MAX_BUSY_WORKERS: usize = 8;
+
+fn bind(path: &Path, socket_mode: u32) -> io::Result<UnixListener> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     check_parent(parent)?;
     clear_stale(path)?;
-    // Apply umask(0o077) while binding so the socket is created private (0600)
-    // atomically; macOS also rejects chmod/fchmod on sockets on some mounts.
+    // Apply target umask while binding so the socket is created with the exact
+    // intended permissions atomically; macOS also rejects chmod on sockets on
+    // some filesystems with EINVAL/EOPNOTSUPP.
+    let mask: libc::mode_t = if socket_mode == 0o666 { 0o111 } else { 0o077 };
     let listener = {
         static UMASK_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
         let _guard = UMASK_LOCK.lock();
         // SAFETY: `umask` has no preconditions and we restore the previous mask immediately.
-        let prev = unsafe { libc::umask(0o077) };
+        let prev = unsafe { libc::umask(mask) };
         let bound = UnixListener::bind(path);
         unsafe { libc::umask(prev) };
         bound?
     };
-    if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
-        let mode_private = fs::symlink_metadata(path)
-            .map(|m| m.mode() & 0o077 == 0)
+    if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(socket_mode)) {
+        let mode_ok = fs::symlink_metadata(path)
+            .map(|m| (m.mode() & 0o777) == socket_mode)
             .unwrap_or(false);
         let unsupported = matches!(error.raw_os_error(), Some(libc::EOPNOTSUPP | libc::EINVAL));
-        if !(unsupported && mode_private) {
+        if !(unsupported && mode_ok) {
             let _ = fs::remove_file(path);
             return Err(error);
         }
     }
-    listener.set_nonblocking(true)?;
+    if let Err(error) = listener.set_nonblocking(true) {
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
     Ok(listener)
 }
 
@@ -264,25 +285,32 @@ pub(super) fn spawn_server(
     owner: Option<Owner>,
 ) -> io::Result<JoinHandle<()>> {
     let path = Path::new(endpoint.name());
-    if owner.is_some() {
+    let shared_owner = owner.filter(|&uid| uid != own_uid());
+    if shared_owner.is_some() {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
             fs::set_permissions(parent, fs::Permissions::from_mode(0o755))?;
         }
     }
-    let listener = bind(path)?;
-    // The owner has to be able to connect; the credential check on every
-    // connection is what keeps everybody else out.
-    if owner.is_some() {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o666))?;
-    }
-    std::thread::Builder::new()
+    // Only widen to 0o666 when serving a distinct user UID (e.g. root daemon
+    // serving the desktop folder owner); same-UID servers stay private 0o600.
+    let socket_mode = if shared_owner.is_some() { 0o666 } else { 0o600 };
+    let listener = bind(path, socket_mode)?;
+    match std::thread::Builder::new()
         .name("proxyfilter-ipc".into())
         .spawn(move || {
             let workers = Arc::new(AtomicUsize::new(0));
+            let busy_workers = Arc::new(AtomicUsize::new(0));
             while !stop.load(Ordering::Acquire) {
                 match listener.accept() {
-                    Ok((stream, _)) => accept(stream, &handler, limits, &workers, owner),
+                    Ok((stream, _)) => accept(
+                        stream,
+                        &handler,
+                        limits,
+                        &workers,
+                        &busy_workers,
+                        shared_owner,
+                    ),
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(25));
                     }
@@ -290,7 +318,13 @@ pub(super) fn spawn_server(
                     Err(_) => std::thread::sleep(Duration::from_millis(100)),
                 }
             }
-        })
+        }) {
+        Ok(handle) => Ok(handle),
+        Err(error) => {
+            let _ = fs::remove_file(path);
+            Err(error)
+        }
+    }
 }
 
 fn accept(
@@ -298,6 +332,7 @@ fn accept(
     handler: &Handler,
     limits: Limits,
     workers: &Arc<AtomicUsize>,
+    busy_workers: &Arc<AtomicUsize>,
     owner: Option<Owner>,
 ) {
     if !peer_uid(&stream).is_ok_and(|uid| client_allowed(uid, own_uid(), owner)) {
@@ -307,8 +342,16 @@ fn accept(
         return;
     };
     let Some(slot) = WorkerSlot::acquire(workers, limits.max_workers) else {
-        conn.arm(Duration::from_millis(200));
-        let _ = proto::write_frame(&mut conn, &busy_response(), proto::MAX_RESPONSE_BYTES);
+        if let Some(busy_slot) = WorkerSlot::acquire(busy_workers, MAX_BUSY_WORKERS) {
+            let _ = std::thread::Builder::new()
+                .name("proxyfilter-ipc-busy".into())
+                .spawn(move || {
+                    let _busy_slot = busy_slot;
+                    conn.arm(Duration::from_millis(200));
+                    let _ =
+                        proto::write_frame(&mut conn, &busy_response(), proto::MAX_RESPONSE_BYTES);
+                });
+        }
         return;
     };
     let handler = Arc::clone(handler);
@@ -328,12 +371,129 @@ pub(super) fn cleanup(endpoint: &Endpoint) {
     let _ = fs::remove_file(endpoint.name());
 }
 
-pub(super) fn connect(endpoint: &Endpoint, _timeout: Duration) -> Result<Conn, ClientError> {
-    let stream = UnixStream::connect(endpoint.name()).map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => ClientError::Unreachable,
-        io::ErrorKind::PermissionDenied => ClientError::Rejected,
-        io::ErrorKind::TimedOut => ClientError::Protocol(ProtocolError::Timeout),
-        _ => ClientError::Unreachable,
+fn unix_connect_timeout(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let bytes = path.as_os_str().as_bytes();
+    if bytes.is_empty() || bytes.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid unix socket path",
+        ));
+    }
+    // SAFETY: all-zero `sockaddr_un` is valid on every Unix target.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if bytes.len() >= addr.sun_path.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unix socket path is too long",
+        ));
+    }
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    for (dst, &src) in addr.sun_path.iter_mut().zip(bytes) {
+        *dst = src as libc::c_char;
+    }
+    // SAFETY: standard POSIX AF_UNIX stream socket.
+    let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `raw` is a freshly created socket fd owned solely here.
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    unsafe {
+        let fd_flags = libc::fcntl(raw, libc::F_GETFD);
+        if fd_flags >= 0 {
+            let _ = libc::fcntl(raw, libc::F_SETFD, fd_flags | libc::FD_CLOEXEC);
+        }
+        let fl = libc::fcntl(raw, libc::F_GETFL);
+        if fl < 0 || libc::fcntl(raw, libc::F_SETFL, fl | libc::O_NONBLOCK) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    let addr_len = std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t;
+    let deadline = Instant::now() + timeout;
+    loop {
+        // SAFETY: `raw` is live and `addr` is initialized for `addr_len` bytes.
+        let rc =
+            unsafe { libc::connect(raw, (&raw const addr).cast::<libc::sockaddr>(), addr_len) };
+        if rc == 0 {
+            return Ok(UnixStream::from(fd));
+        }
+        let err = io::Error::last_os_error();
+        match err.raw_os_error() {
+            Some(libc::EINTR) => {
+                if Instant::now() >= deadline {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+            }
+            // Linux AF_UNIX returns EAGAIN when the listener backlog is full.
+            Some(libc::EAGAIN) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(left.min(Duration::from_millis(5)));
+            }
+            Some(libc::EINPROGRESS) => {
+                loop {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    let wait_ms = left.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
+                    let mut pfd = libc::pollfd {
+                        fd: raw,
+                        events: libc::POLLOUT,
+                        revents: 0,
+                    };
+                    // SAFETY: `pfd` points to one valid entry on stack.
+                    let polled = unsafe { libc::poll(&mut pfd, 1, wait_ms) };
+                    if polled > 0 {
+                        let mut so_err: libc::c_int = 0;
+                        let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+                        // SAFETY: `so_err` and `len` are valid out-parameters.
+                        let ok = unsafe {
+                            libc::getsockopt(
+                                raw,
+                                libc::SOL_SOCKET,
+                                libc::SO_ERROR,
+                                (&mut so_err as *mut libc::c_int).cast(),
+                                &mut len,
+                            )
+                        };
+                        if ok != 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                        if so_err != 0 {
+                            return Err(io::Error::from_raw_os_error(so_err));
+                        }
+                        return Ok(UnixStream::from(fd));
+                    }
+                    if polled == 0 {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    let poll_err = io::Error::last_os_error();
+                    if poll_err.kind() != io::ErrorKind::Interrupted {
+                        return Err(poll_err);
+                    }
+                }
+            }
+            _ => return Err(err),
+        }
+    }
+}
+
+pub(super) fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<Conn, ClientError> {
+    let stream = unix_connect_timeout(Path::new(endpoint.name()), timeout).map_err(|error| {
+        match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => ClientError::Unreachable,
+            io::ErrorKind::PermissionDenied => ClientError::Rejected,
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
+                ClientError::Protocol(ProtocolError::Timeout)
+            }
+            _ => ClientError::Unreachable,
+        }
     })?;
     // The server must be the same user or root, or it could harvest requests.
     if !peer_ok(&stream) {
@@ -445,5 +605,52 @@ mod tests {
             call(&t.endpoint, &Request::Ping, WAIT),
             Err(ClientError::Unreachable)
         ));
+    }
+
+    #[test]
+    fn a_world_writable_ancestor_is_refused_and_a_group_writable_one_is_not() {
+        let t = test_endpoint();
+        let outer = t.dir.path().join("outer");
+        let inner = outer.join("inner");
+        fs::create_dir_all(&inner).unwrap();
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&outer, fs::Permissions::from_mode(0o777)).unwrap();
+        let err = check_parent(&inner).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        fs::set_permissions(&outer, fs::Permissions::from_mode(0o775)).unwrap();
+        check_parent(&inner).unwrap();
+    }
+
+    #[test]
+    fn a_symlink_parent_directory_is_refused() {
+        let target = tempfile::Builder::new()
+            .prefix("pfipc-real")
+            .tempdir_in("/tmp")
+            .unwrap();
+        fs::set_permissions(target.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let link_holder = tempfile::Builder::new()
+            .prefix("pfipc-link")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let link = link_holder.path().join("sym");
+        std::os::unix::fs::symlink(target.path(), &link).unwrap();
+        let ep = Endpoint::raw(link.join("t.sock").into_os_string());
+        let err = IpcServer::start(ep, handler())
+            .err()
+            .expect("symlink socket parent must be refused");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn start_for_owner_keeps_private_0600_mode_when_owner_matches_own_uid() {
+        let t = test_endpoint();
+        let _server =
+            IpcServer::start_for_owner(t.endpoint.clone(), handler(), t.dir.path()).unwrap();
+        let mode = fs::symlink_metadata(t.endpoint.name()).unwrap().mode() & 0o777;
+        assert_eq!(
+            mode & 0o077,
+            0,
+            "same-UID start_for_owner must keep socket private 0600, got {mode:#o}"
+        );
     }
 }

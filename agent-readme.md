@@ -131,7 +131,7 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 ## 运行边界
 
 - **不要对空目录直接运行 `--headless`**。新配置默认 TUN，无窗口启动会尝试创建虚拟网卡并修改路由。旧 Mixed 配置仍会在无窗口模式启动回环监听。
-- 版本 5 的 `proxy_ports` 中每个 `enabled = true` 的条目都会启动。非空端口列表配合 `active_engine = "Tun"` 和 `auto_start_listener = false` 时，无窗口模式只运行独立端口，主引擎保持停止。
+- 版本 5 起的 `proxy_ports` 中每个 `enabled = true` 的条目都会启动（当前配置 `schema_version = 6`）。非空端口列表配合 `active_engine = "Tun"` 和 `auto_start_listener = false` 时，无窗口模式只运行独立端口，主引擎保持停止。
 - `tun_ipv6` 默认关闭。不要通过导入配置、打开工具页或运行自检来更改接管范围。节点出口和公网 IP 查询需要用户主动触发，Wi-Fi 自动连接默认关闭。
 - `--run-for <秒数>` 限制无窗口运行时间，接受 1 至 86400。可用 Ctrl+C 正常停止，Unix 也支持 SIGTERM。每个数据目录只允许一个活动实例。
 - `--minimized` 用于桌面最小化启动。`--service` 仅供 Windows 服务控制管理器使用，不能和 `--run-for` 组合。
@@ -150,7 +150,7 @@ $socket = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $socket.Start()
 try { $port = $socket.LocalEndpoint.Port } finally { $socket.Stop() }
 @"
-schema_version = 4
+schema_version = 6
 active_engine = "MixedInbound"
 mixed_listen_addr = "127.0.0.1:$port"
 default_action = "Block"
@@ -166,7 +166,7 @@ $run.ExitCode
   set -eu
   dir=$(mktemp -d)
   port=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-  printf 'schema_version = 4\nactive_engine = "MixedInbound"\nmixed_listen_addr = "127.0.0.1:%s"\ndefault_action = "Block"\n' "$port" > "$dir/config.toml"
+  printf 'schema_version = 6\nactive_engine = "MixedInbound"\nmixed_listen_addr = "127.0.0.1:%s"\ndefault_action = "Block"\n' "$port" > "$dir/config.toml"
   ./proxyfilter --headless --data-dir "$dir" --run-for 2
 )
 ```

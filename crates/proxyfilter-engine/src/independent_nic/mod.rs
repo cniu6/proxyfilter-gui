@@ -333,6 +333,7 @@ impl Journal {
 pub fn safe_if_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 15
+        && !name.starts_with('-')
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '@'))
@@ -475,6 +476,25 @@ pub fn compile_plan(
                 rule,
                 PathState::Unsupported,
                 "domain conditions need name resolution; the relay path serves them",
+            ));
+            continue;
+        }
+        if !matches!(
+            rule.protocol,
+            TransportProtocol::Any | TransportProtocol::Tcp | TransportProtocol::Udp
+        ) {
+            plan.statuses.push(status(
+                rule,
+                PathState::Unsupported,
+                "protocol conditions outside TCP/UDP require the relay path",
+            ));
+            continue;
+        }
+        if rule.udp_action.as_ref().is_some_and(|a| *a != rule.action) {
+            plan.statuses.push(status(
+                rule,
+                PathState::Unsupported,
+                "separate UDP actions require per-flow evaluation on the relay path",
             ));
             continue;
         }
@@ -966,5 +986,36 @@ mod tests {
         assert!(plan.owners[0].cgroup.is_some());
         assert_eq!(plan.owners[1].rule_id, "low-proxy");
         assert!(plan.owners[1].cgroup.is_none());
+    }
+
+    #[test]
+    fn safe_if_name_rejects_leading_dash_option_injection() {
+        assert!(safe_if_name("eth0"));
+        assert!(safe_if_name("eth0-1"));
+        assert!(!safe_if_name("-eth0"));
+        assert!(!safe_if_name("--delete"));
+    }
+
+    #[test]
+    fn compile_plan_marks_quic_icmp_and_split_udp_action_unsupported() {
+        let nics = [adapter("eth1", "10.1.0.1", false)];
+        for proto in [TransportProtocol::Quic, TransportProtocol::Icmp] {
+            let mut r = rule("proto", &["curl"], "eth1");
+            r.protocol = proto;
+            let plan = compile_plan(TargetOs::Linux, &[r], &nics);
+            assert_eq!(plan.statuses.len(), 1);
+            assert_eq!(
+                plan.statuses[0].state,
+                PathState::Unsupported,
+                "protocol {proto:?} must not silently widen to all L4 traffic"
+            );
+            assert!(plan.selectors.is_empty());
+        }
+        let mut split = rule("split", &["curl"], "eth1");
+        split.udp_action = Some(RuleAction::Block);
+        let plan = compile_plan(TargetOs::Linux, &[split], &nics);
+        assert_eq!(plan.statuses.len(), 1);
+        assert_eq!(plan.statuses[0].state, PathState::Unsupported);
+        assert!(plan.selectors.is_empty());
     }
 }

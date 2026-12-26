@@ -159,6 +159,49 @@ async fn windows_adapter_ids_fall_back_off_windows_even_when_fail_closed() {
     }
 }
 
+#[tokio::test]
+async fn empty_nic_sets_are_not_foreign_and_fail_closed_under_block_policy() {
+    for empty in [
+        "",
+        "   ",
+        "failover/",
+        "balance/",
+        "random/",
+        "failover/ / ",
+    ] {
+        assert!(
+            !is_foreign_adapter_id(empty),
+            "empty NIC spec {empty:?} must never be classified as a foreign Windows GUID"
+        );
+        let target = "127.0.0.1:9".parse().unwrap();
+        let tcp = TcpSocket::new_v4().unwrap();
+        assert!(
+            bind_tcp_interface_or_fallback(&tcp, target, empty, NicMissingPolicy::Block)
+                .await
+                .is_err(),
+            "TCP bind must fail closed for {empty:?} under Block policy"
+        );
+        assert!(
+            bind_udp_interface_or_fallback(target, empty, NicMissingPolicy::Block)
+                .await
+                .is_err(),
+            "UDP bind must fail closed for {empty:?} under Block policy"
+        );
+        assert!(
+            connect_tcp_interface(
+                target,
+                empty,
+                NicMissingPolicy::Block,
+                MEMBER_TIMEOUT,
+                |_, _| Ok(()),
+            )
+            .await
+            .is_err(),
+            "connect_tcp_interface must fail closed for {empty:?} under Block policy"
+        );
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_set_uses_the_member_that_exists() {

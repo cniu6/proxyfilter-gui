@@ -33,7 +33,7 @@ fn dismiss_backdrop(
     let weak = cx.weak_entity();
     move |_, _, cx| {
         let _ = weak.update(cx, |this, cx| {
-            this.confirm = None;
+            this.dismiss_confirm();
             cx.notify();
         });
     }
@@ -167,6 +167,66 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             dismiss_backdrop(cx),
             cx,
         )),
+        Some(Confirm::DiscardTun) => Some(modal_frame(
+            app,
+            "confirm-discard-tun-modal",
+            Tone::Danger,
+            crate::i18n::tun_modal::modal_title(),
+            nodes_tr::discard_warning(),
+            h_flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("confirm-discard-tun-cancel")
+                        .text_label(re_tr::continue_edit())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("confirm-discard-tun-yes")
+                        .danger()
+                        .text_label(re_tr::confirm_discard())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            this.tun_modal = None;
+                            cx.notify();
+                        })),
+                ),
+            dismiss_backdrop(cx),
+            cx,
+        )),
+        Some(Confirm::DiscardBatchIo) => Some(modal_frame(
+            app,
+            "confirm-discard-batch-io-modal",
+            Tone::Danger,
+            prof_tr::discard_title(),
+            prof_tr::discard_warning(),
+            h_flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("confirm-discard-batch-io-cancel")
+                        .text_label(re_tr::continue_edit())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("confirm-discard-batch-io-yes")
+                        .danger()
+                        .text_label(re_tr::confirm_discard())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            this.batch_io = None;
+                            cx.notify();
+                        })),
+                ),
+            dismiss_backdrop(cx),
+            cx,
+        )),
         Some(Confirm::DiscardProfile(next_target)) => {
             let next_target = next_target.clone();
             Some(modal_frame(
@@ -192,6 +252,10 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                             .text_label(re_tr::confirm_discard())
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.confirm = None;
+                                if this.profile_modal.as_ref().is_some_and(|m| m.busy) {
+                                    cx.notify();
+                                    return;
+                                }
                                 if let Some(target) = &next_target {
                                     let id_opt = match target {
                                         crate::ui::views::profiles::modal::ModalTarget::LiveRouting => {
@@ -320,6 +384,22 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 prof_tr::delete_title(),
                 prof_tr::confirm_delete_named(name),
                 prof_tr::confirm_delete(),
+                item,
+                cx,
+            ))
+        }
+        Some(Confirm::DeleteStartupScript(id)) => {
+            let name = app
+                .startup_scripts
+                .script_name(id)
+                .unwrap_or_else(|| id.clone());
+            let item = Confirm::DeleteStartupScript(id.clone());
+            Some(delete_modal(
+                app,
+                "confirm-delete-startup-script-modal",
+                crate::i18n::startup_scripts::delete(),
+                nodes_tr::confirm_delete_named(name),
+                common::delete(),
                 item,
                 cx,
             ))
@@ -939,7 +1019,7 @@ fn modal_frame(
                 .icon(IconName::Close)
                 .accessibility_label(common::close())
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm = None;
+                    this.dismiss_confirm();
                     this.gate.invalidate();
                     cx.notify();
                 })),

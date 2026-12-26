@@ -13,12 +13,39 @@
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
 
-  const isIpv4 = (s) => {
-    const p = String(s).split('.');
-    return p.length === 4 && p.every((x) => /^\d{1,3}$/.test(x) && +x <= 255);
-  };
+  const stripBrackets = (s) => String(s || '').trim().replace(/^\[([\da-f:.]+)\]$/i, '$1');
 
-  const ipv4Number = (s) => s.split('.').reduce((n, x) => n * 256 + +x, 0);
+  function parseIpv4(s) {
+    const p = stripBrackets(s).split('.');
+    if (p.length !== 4 || !p.every((x) => /^\d{1,3}$/.test(x) && +x <= 255)) return null;
+    return p.reduce((n, x) => n * 256 + +x, 0);
+  }
+
+  const isIpv4 = (s) => parseIpv4(s) !== null;
+
+  function parseIpv6(raw) {
+    let s = stripBrackets(raw).toLowerCase();
+    if (!s.includes(':')) return null;
+    const lastColon = s.lastIndexOf(':');
+    if (s.slice(lastColon + 1).includes('.')) {
+      const v4 = parseIpv4(s.slice(lastColon + 1));
+      if (v4 == null) return null;
+      s = `${s.slice(0, lastColon + 1)}${((v4 >>> 16) & 0xffff).toString(16)}:${(v4 & 0xffff).toString(16)}`;
+    }
+    const halves = s.split('::');
+    if (halves.length > 2) return null;
+    const head = halves[0] ? halves[0].split(':') : [];
+    const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+    const ok = (g) => /^[0-9a-f]{1,4}$/.test(g);
+    if (!head.every(ok) || !tail.every(ok)) return null;
+    const missing = 8 - head.length - tail.length;
+    if (halves.length === 2 ? missing < 1 : missing !== 0) return null;
+    const groups = [...head, ...Array(missing).fill('0'), ...tail];
+    return groups.reduce((acc, g) => (acc << 16n) | BigInt(parseInt(g, 16)), 0n);
+  }
+
+  const isIpv6 = (s) => parseIpv6(s) !== null;
+  const isIpLiteral = (s) => isIpv4(s) || isIpv6(s);
 
   const wildcard = (pattern) =>
     new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
@@ -33,49 +60,92 @@
     });
   }
 
-  const isAddressTerm = (term) =>
-    /^[\d.]+\/\d{1,2}$/.test(term) || /^\d+\.\d+\.\d+\.\d+-\d+\.\d+\.\d+\.\d+$/.test(term) || /^(\d+|\*)(\.(\d+|\*)){3}$/.test(term);
-
-  function addressMatches(term, ip) {
-    if (!ip || !isIpv4(ip)) return false;
-    const value = ipv4Number(ip);
+  function isAddressTerm(term) {
     if (term.includes('/')) {
       const [base, bits] = term.split('/');
-      if (!isIpv4(base) || +bits > 32) return false;
-      const size = 2 ** (32 - +bits);
-      return Math.floor(value / size) === Math.floor(ipv4Number(base) / size);
+      return (isIpv4(base) && /^\d{1,2}$/.test(bits) && +bits <= 32) || (isIpv6(base) && /^\d{1,3}$/.test(bits) && +bits <= 128);
     }
     if (term.includes('-')) {
-      const [a, b] = term.split('-');
-      return isIpv4(a) && isIpv4(b) && value >= ipv4Number(a) && value <= ipv4Number(b);
+      const cut = term.indexOf('-');
+      const a = term.slice(0, cut).trim();
+      const b = term.slice(cut + 1).trim();
+      return (isIpv4(a) && isIpv4(b)) || (isIpv6(a) && isIpv6(b));
     }
-    return wildcard(term).test(ip);
+    return isIpLiteral(term) || /^(\d+|\*)(\.(\d+|\*)){3}$/.test(term);
   }
 
-  function domainMatches(term, host) {
-    const h = String(host || '').toLowerCase().replace(/\.$/, '');
-    if (!h) return false;
+  function addressMatches(term, rawIp) {
+    if (!rawIp) return false;
+    let v4 = parseIpv4(rawIp);
+    const v6 = v4 == null ? parseIpv6(rawIp) : null;
+    if (v4 == null && v6 == null) return false;
+    if (v4 == null && v6 >> 32n === 0xffffn) v4 = Number(v6 & 0xffffffffn);
+
+    if (term.includes('/')) {
+      const [base, bitsRaw] = term.split('/');
+      const bits = +bitsRaw;
+      const b4 = parseIpv4(base);
+      if (b4 != null) {
+        if (v4 == null || !/^\d{1,2}$/.test(bitsRaw) || bits > 32) return false;
+        const size = 2 ** (32 - bits);
+        return Math.floor(v4 / size) === Math.floor(b4 / size);
+      }
+      const b6 = parseIpv6(base);
+      if (b6 == null || v6 == null || !/^\d{1,3}$/.test(bitsRaw) || bits > 128) return false;
+      if (bits === 0) return true;
+      const shift = BigInt(128 - bits);
+      return (v6 >> shift) === (b6 >> shift);
+    }
+    if (term.includes('-')) {
+      const cut = term.indexOf('-');
+      const a = term.slice(0, cut).trim();
+      const b = term.slice(cut + 1).trim();
+      const a4 = parseIpv4(a);
+      const b4 = parseIpv4(b);
+      if (a4 != null && b4 != null) return v4 != null && a4 <= b4 && v4 >= a4 && v4 <= b4;
+      const a6 = parseIpv6(a);
+      const b6 = parseIpv6(b);
+      return a6 != null && b6 != null && v6 != null && a6 <= b6 && v6 >= a6 && v6 <= b6;
+    }
+    const t4 = parseIpv4(term);
+    if (t4 != null) return v4 === t4;
+    const t6 = parseIpv6(term);
+    if (t6 != null) return v6 === t6;
+    if (v4 == null) return false;
+    const dotted = `${(v4 >>> 24) & 255}.${(v4 >>> 16) & 255}.${(v4 >>> 8) & 255}.${v4 & 255}`;
+    return wildcard(term).test(dotted);
+  }
+
+  function domainMatches(rawTerm, host) {
+    const h = stripBrackets(host).toLowerCase().replace(/\.$/, '');
+    if (!h || isIpLiteral(h)) return false;
+    let term = String(rawTerm || '').toLowerCase().replace(/\.$/, '');
+    if (!term) return false;
     if (term.startsWith('*.')) term = term.slice(1);
     if (term.startsWith('.')) return h === term.slice(1) || h.endsWith(term);
-    if (term.length > 2 && term.startsWith('*') && term.endsWith('*')) return h.includes(term.slice(1, -1));
+    if (/[*?]/.test(term)) return wildcard(term).test(h);
     return h === term;
-  }
-
-  function hostMatches(text, conn) {
-    const terms = list(text);
-    if (!terms.length) return true;
-    const ip = conn.ip || (isIpv4(conn.host) ? conn.host : '');
-    return terms.some((t) => (isAddressTerm(t) ? addressMatches(t, ip) : domainMatches(t, conn.host)));
   }
 
   function portMatches(text, port) {
     const terms = list(text);
     if (!terms.length) return true;
+    const p = Number(port);
+    if (!Number.isInteger(p) || p < 1 || p > 65535) return false;
     return terms.some((t) => {
-      const [a, b] = t.split('-').map(Number);
-      return b === undefined ? +port === a : +port >= a && +port <= b;
+      if (/^\d+$/.test(t)) {
+        const n = +t;
+        return n >= 1 && n <= 65535 && p === n;
+      }
+      const m = t.match(/^(\d+)-(\d+)$/);
+      if (!m) return false;
+      const a = +m[1];
+      const b = +m[2];
+      return a >= 1 && b <= 65535 && a <= b && p >= a && p <= b;
     });
   }
+
+  const isUdpProto = (proto) => proto === 'udp' || proto === 'quic';
 
   // 返回第一个不满足的字段；全部满足时返回 null。
   function mismatch(rule, conn) {
@@ -83,7 +153,16 @@
     if (procs.length && !processMatches(procs, conn.proc)) return 'proc';
     if (!hostMatches(rule.hosts, conn)) return 'host';
     if (!portMatches(rule.ports, conn.port)) return 'port';
-    return !rule.proto || rule.proto === 'any' || rule.proto === conn.proto ? null : 'proto';
+    const okProto = !rule.proto || rule.proto === 'any' || rule.proto === conn.proto || (rule.proto === 'udp' && conn.proto === 'quic');
+    return okProto ? null : 'proto';
+  }
+
+  function hostMatches(text, conn) {
+    const terms = list(text);
+    if (!terms.length) return true;
+    const hostIp = isIpLiteral(conn.host) ? stripBrackets(conn.host) : '';
+    const ip = conn.ip || hostIp;
+    return terms.some((t) => (isAddressTerm(t) ? addressMatches(t, ip) : domainMatches(t, conn.host)));
   }
 
   const ruleMatches = (rule, conn) => mismatch(rule, conn) === null;
@@ -105,15 +184,23 @@
     const index = rules.findIndex((r) => r.enabled && ruleMatches(r, conn));
     const rule = index >= 0 ? rules[index] : null;
     let action = rule ? rule.action : defaultAction;
-    if (rule && conn.proto === 'udp' && rule.udp) action = rule.udp;
+    if (rule && isUdpProto(conn.proto) && rule.udp) action = rule.udp;
     return { rule, index, action };
   }
 
   // net = { nodes:{id:{up,udp}}, groups:{id:{mode,members,selected}}, chains:{id:{hops}}, nics:{id:{up}} }
   // 代理组选成员：手动用指定的，自动最快挑延迟最低的，故障转移按顺序取第一个可用的。
   function pickMember(group, net, conn) {
-    if (group.mode === 'manual') return group.selected;
-    const up = group.members.filter((m) => net.nodes[m] && net.nodes[m].up);
+    if (group.mode === 'manual') return group.selected ?? group.members[0];
+    let up = group.members.filter((m) => net.nodes[m] && net.nodes[m].up);
+    if (conn && isUdpProto(conn.proto)) {
+      const udpUp = up.filter((m) => net.nodes[m].udp !== false);
+      if (udpUp.length) up = udpUp;
+    }
+    if (group.latency && +group.latency > 0) {
+      const within = up.filter((m) => net.nodes[m].ms == null || net.nodes[m].ms <= +group.latency);
+      if (within.length) up = within;
+    }
     // 负载均衡和随机：按目标把连接分到各个可用成员上，演示里结果固定。
     if (group.mode === 'lb' || group.mode === 'random') {
       let h = group.mode === 'random' ? 7 : 0;
@@ -129,11 +216,11 @@
     const [kind, id] = String(action).split(':');
     const out = { kind, id, path: [], ok: true, reason: '' };
     const fail = (reason) => Object.assign(out, { ok: false, reason });
-    const udp = conn && conn.proto === 'udp';
+    const udp = conn && isUdpProto(conn.proto);
 
     if (udp && policy) {
       if (policy.udp === 'block') return fail('udp-blocked');
-      if (+conn.port === 443 && policy.quic === 'drop') return fail('quic-dropped');
+      if ((+conn.port === 443 || conn.proto === 'quic') && policy.quic === 'drop') return fail('quic-dropped');
     }
     if (kind === 'block') return fail('rule-block');
     if (kind === 'direct') return out;
@@ -153,7 +240,14 @@
       const group = net.groups[id];
       if (!group) return fail('missing');
       nodeId = pickMember(group, net, conn);
-      if (!nodeId) return fail('node-down');
+      if (!nodeId) {
+        if (group.mode !== 'manual' && group.fallback) {
+          out.kind = 'direct';
+          out.id = '';
+          return out;
+        }
+        return fail('node-down');
+      }
     }
     const node = net.nodes[nodeId];
     out.path = [nodeId];
@@ -163,5 +257,5 @@
     return out;
   }
 
-  return { match, resolve, pickMember, explain, ruleMatches, hostMatches, portMatches, processMatches, list };
+  return { match, resolve, pickMember, explain, ruleMatches, hostMatches, portMatches, processMatches, list, isIpv4, isIpv6 };
 });

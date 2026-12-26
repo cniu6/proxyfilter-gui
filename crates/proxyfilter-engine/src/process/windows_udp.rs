@@ -11,12 +11,18 @@ use windows::Win32::NetworkManagement::IpHelper::{
 };
 use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
-static UDP_TABLE_BUF: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static UDP4_TABLE_BUF: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static UDP6_TABLE_BUF: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-/// Reuses a bounded scratch buffer so normal lookups hit a single
-/// `GetExtendedUdpTable` call without heap churn.
+/// Reuses a bounded per-family scratch buffer so nested v4 + dual-stack v6
+/// lookups each hit a single `GetExtendedUdpTable` call without heap churn.
 fn with_udp_table<R>(family: u32, inspect: impl FnOnce(&[u32]) -> Option<R>) -> Option<R> {
-    let mut words = std::mem::take(&mut *UDP_TABLE_BUF.lock());
+    let scratch = if family == u32::from(AF_INET6.0) {
+        &UDP6_TABLE_BUF
+    } else {
+        &UDP4_TABLE_BUF
+    };
+    let mut words = std::mem::take(&mut *scratch.lock());
     let mut result_val = None;
     for _ in 0..4 {
         let mut bytes = (words.len() * size_of::<u32>()) as u32;
@@ -34,7 +40,7 @@ fn with_udp_table<R>(family: u32, inspect: impl FnOnce(&[u32]) -> Option<R>) -> 
         words.resize((bytes as usize).div_ceil(size_of::<u32>()), 0);
     }
     if words.capacity() <= MAX_RETAINED_TABLE_WORDS {
-        let mut slot = UDP_TABLE_BUF.lock();
+        let mut slot = scratch.lock();
         if slot.capacity() < words.capacity() {
             *slot = words;
         }

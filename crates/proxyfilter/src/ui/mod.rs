@@ -140,10 +140,13 @@ enum Confirm {
     DeleteChain(String),
     DeleteRule(String),
     DeleteProfile(String),
+    DeleteStartupScript(String),
     DiscardRule,
     DiscardNode,
     DiscardGroup,
     DiscardChain,
+    DiscardTun,
+    DiscardBatchIo,
     DiscardProfile(Option<views::profiles::modal::ModalTarget>),
     ClearLogs,
     ExportPlaintextFile,
@@ -390,10 +393,24 @@ pub(crate) struct MainWindowState {
     pub(crate) hidden_window: bool,
     /// Where the destroyed window was, so the next one opens there.
     placement: Option<(WindowBounds, Option<DisplayId>)>,
-    /// The display connection given back while hidden in the tray.
-    released: Option<GraphicalEnvironment>,
-    /// A reopen is in flight; windows open on a later turn of the event loop.
-    opening: bool,
+    lifecycle: idle::TrayWindowLifecycle<GraphicalEnvironment>,
+}
+
+impl MainWindowState {
+    pub(super) fn on_window_destroy(&mut self, placement: (WindowBounds, Option<DisplayId>)) {
+        self.placement = Some(placement);
+        self.lifecycle.on_destroy();
+        self.sync_hidden_flag();
+    }
+
+    pub(super) fn set_hidden_in_tray(&mut self, hidden: bool) {
+        self.lifecycle.hidden_window = hidden;
+        self.sync_hidden_flag();
+    }
+
+    pub(super) fn sync_hidden_flag(&mut self) {
+        self.hidden_window = self.lifecycle.hidden_window;
+    }
 }
 
 impl Global for MainWindowState {}
@@ -405,12 +422,21 @@ pub(crate) fn reopen_main_window(
     activation_token: Option<String>,
     cx: &mut App,
 ) {
-    if std::mem::replace(&mut cx.default_global::<MainWindowState>().opening, true) {
+    let has_live_env = cx.graphical_environment().is_some();
+    let step = {
+        let state = cx.default_global::<MainWindowState>();
+        state.entity = Some(entity.clone());
+        let step = state
+            .lifecycle
+            .begin_reopen(activation_token.clone(), has_live_env);
+        state.sync_hidden_flag();
+        step
+    };
+    let Some(maybe_environment) = step else {
         return;
-    }
+    };
     // The graphics device was given back while hidden; connect again first.
-    let released = cx.default_global::<MainWindowState>().released.take();
-    let Some(environment) = released.filter(|_| cx.graphical_environment().is_none()) else {
+    let Some(environment) = maybe_environment else {
         return open_hidden_window(entity, activation_token, cx);
     };
     let attach = cx.request_windowing(WindowingRequest::Windowed(environment.clone()));
@@ -421,8 +447,8 @@ pub(crate) fn reopen_main_window(
             // Keep the connection to retry on the next tray click.
             Err(_) => {
                 let state = cx.default_global::<MainWindowState>();
-                state.released = Some(environment);
-                state.opening = false;
+                state.lifecycle.on_reattach_failed(environment);
+                state.sync_hidden_flag();
             }
         });
     })
@@ -434,10 +460,7 @@ fn open_hidden_window(
     activation_token: Option<String>,
     cx: &mut App,
 ) {
-    let prefs = entity.update(cx, |app, cx| {
-        cx.default_global::<MainWindowState>().hidden_window = false;
-        app.current_prefs()
-    });
+    let prefs = entity.read(cx).current_prefs();
     let mut options = crate::main_window_options(&prefs, cx);
     // Exactly where it was, maximized included.
     let placement = cx.default_global::<MainWindowState>().placement;
@@ -447,6 +470,7 @@ fn open_hidden_window(
     }
     let title = "ProxyFilterGUI";
     let content = entity.clone();
+    let outcome_entity = entity.clone();
     let build = move |window: &mut Window, cx: &mut App| {
         let dark = appearance::apply(prefs.theme, Some(window), cx);
         appearance::apply_backdrop(window, prefs.backdrop, cx);
@@ -471,12 +495,20 @@ fn open_hidden_window(
         });
         entity.clone()
     };
-    window_open::open_then(options, cx, build, |opened, cx| {
+    window_open::open_then(options, cx, build, move |opened, cx| {
+        let ok = opened.is_ok();
+        let still_hidden = if ok {
+            outcome_entity.read(cx).hidden_in_tray
+        } else {
+            outcome_entity.update(cx, |app, cx| {
+                app.hidden_in_tray = true;
+                cx.notify();
+            });
+            true
+        };
         let state = cx.default_global::<MainWindowState>();
-        state.opening = false;
-        if opened.is_err() {
-            state.hidden_window = true;
-        }
+        state.lifecycle.finish_window_open(ok, still_hidden);
+        state.sync_hidden_flag();
     });
 }
 
@@ -553,7 +585,7 @@ impl ProxyFilterApp {
         let (conn_sort, conn_sort_desc) = views::connections::ConnSort::saved(&ui_prefs.tables);
         let profile_order = views::profiles::model::load_order(&core.data_dir);
         let host_env = probe_host(Some(&core.data_dir));
-        let startup_scripts = views::startup_scripts::State::new(&core.data_dir);
+        let startup_scripts = views::startup_scripts::State::new();
         let mut app = Self {
             snapshot: core.telemetry.snapshot(CONNECTIONS_READ),
             descriptors: core.engine_descriptors(),
@@ -704,6 +736,7 @@ impl ProxyFilterApp {
         app.spawn_tray(window, cx);
         app.sync_tray_status();
         app.refresh_crash_logs(cx);
+        app.refresh_startup_scripts_async(false, cx);
         app.warm_running_app_icons(cx);
         if let Some(target) = auto_activate {
             app.run_post_elevation_target(target, window, cx);
@@ -798,10 +831,31 @@ impl ProxyFilterApp {
         if state == CommandState::Closing {
             return Some(state);
         }
-        if self.preferences_pending || self.clear_pending || self.profiles_pending {
+        if self.preferences_pending
+            || self.clear_pending
+            || self.profiles_pending
+            || self.bundle_pending
+        {
             return Some(CommandState::Applying);
         }
         self.gate.busy(state)
+    }
+
+    pub(in crate::ui) fn dismiss_confirm(&mut self) {
+        if matches!(self.confirm, Some(Confirm::ImportBundle)) {
+            self.pending_bundle = None;
+        }
+        self.confirm = None;
+    }
+
+    pub(in crate::ui) fn clear_hover_holds(&mut self) {
+        self.rules_hovered = false;
+        self.rules_frozen_hits = None;
+        self.proxies_hovered = false;
+        self.proxies_frozen_bytes = None;
+        self.conn_view.hovered = false;
+        self.sync_conn_hold();
+        self.port_lookup.clear_hover();
     }
 
     fn frame(&self) -> Frame {
@@ -862,7 +916,7 @@ impl ProxyFilterApp {
             self.interfaces = None;
             self.interfaces_pending = false;
             self.interfaces_epoch = self.interfaces_epoch.wrapping_add(1);
-            self.confirm = None;
+            self.dismiss_confirm();
             if self
                 .encryption_modal
                 .as_ref()
@@ -880,7 +934,9 @@ impl ProxyFilterApp {
                 self.pending_crash_scan = true;
             }
             self.profile_form = None;
-            self.profile_modal = None;
+            if !self.profile_modal.as_ref().is_some_and(|m| m.busy) {
+                self.profile_modal = None;
+            }
             self.batch_io = None;
             self.proc_modal = None;
         }
@@ -1366,13 +1422,41 @@ impl ProxyFilterApp {
     }
 
     pub(in crate::ui) fn request_close_profile_modal(&mut self, cx: &mut Context<Self>) {
+        if self.profile_modal.as_ref().is_some_and(|m| m.busy) {
+            return;
+        }
         let dirty = self.profile_modal.as_ref().is_some_and(|m| m.dirty);
         if dirty {
             self.confirm = Some(Confirm::DiscardProfile(None));
         } else {
             self.profile_modal = None;
             self.profile_form = None;
-            self.confirm = None;
+            self.dismiss_confirm();
+        }
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn request_close_tun_modal(&mut self, cx: &mut Context<Self>) {
+        let dirty = self.tun_modal.as_ref().is_some_and(|m| m.edited(cx));
+        if dirty {
+            self.confirm = Some(Confirm::DiscardTun);
+        } else {
+            self.tun_modal = None;
+            self.dismiss_confirm();
+        }
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn request_close_batch_io(&mut self, cx: &mut Context<Self>) {
+        let dirty = self
+            .batch_io
+            .as_ref()
+            .is_some_and(|m| !m.editor.read(cx).value().trim().is_empty());
+        if dirty {
+            self.confirm = Some(Confirm::DiscardBatchIo);
+        } else {
+            self.batch_io = None;
+            self.dismiss_confirm();
         }
         cx.notify();
     }

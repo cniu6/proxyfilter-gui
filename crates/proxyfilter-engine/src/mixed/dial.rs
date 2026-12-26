@@ -109,6 +109,7 @@ impl Dial<'_> {
         let mut policy_denied = false;
         for address in resolved.into_iter().take(16) {
             let ip = address.ip().to_canonical();
+            let address = SocketAddr::new(ip, address.port());
             if proxy {
                 self.check_proxy(&ip.to_string(), address.port())?;
                 if ip.is_ipv4()

@@ -129,20 +129,21 @@ impl FakePool {
     }
 
     pub(crate) fn map_at(&self, domain: &str, want_v6: bool, now: Instant) -> Option<IpAddr> {
-        if want_v6 && self.v6.is_none() {
+        let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+        if domain.is_empty() || (want_v6 && self.v6.is_none()) {
             return None;
         }
         let mut inner = self.inner.lock();
         self.purge(&mut inner, now);
-        if !inner.by_domain.contains_key(domain) {
+        if !inner.by_domain.contains_key(&domain) {
             while inner.by_domain.len() >= self.capacity {
                 if !Self::evict_oldest(&mut inner) {
                     return None;
                 }
             }
-            inner.by_domain.insert(domain.to_owned(), Entry::default());
+            inner.by_domain.insert(domain.clone(), Entry::default());
         }
-        let existing = inner.by_domain.get(domain).and_then(|e| {
+        let existing = inner.by_domain.get(&domain).and_then(|e| {
             if want_v6 {
                 e.v6.map(IpAddr::V6)
             } else {
@@ -161,15 +162,15 @@ impl FakePool {
                     // Never leave an address-less entry that holds capacity.
                     if inner
                         .by_domain
-                        .get(domain)
+                        .get(&domain)
                         .is_some_and(|e| e.v4.is_none() && e.v6.is_none())
                     {
-                        inner.by_domain.remove(domain);
+                        inner.by_domain.remove(&domain);
                     }
                     return None;
                 };
-                inner.by_ip.insert(ip, domain.to_owned());
-                if let Some(entry) = inner.by_domain.get_mut(domain) {
+                inner.by_ip.insert(ip, domain.clone());
+                if let Some(entry) = inner.by_domain.get_mut(&domain) {
                     match ip {
                         IpAddr::V4(v4) => entry.v4 = Some(v4),
                         IpAddr::V6(v6) => entry.v6 = Some(v6),
@@ -178,7 +179,7 @@ impl FakePool {
                 ip
             }
         };
-        Self::touch(&mut inner, domain, now);
+        Self::touch(&mut inner, &domain, now);
         Some(ip)
     }
 
@@ -384,5 +385,15 @@ mod tests {
     #[test]
     fn zero_capacity_is_rejected() {
         assert!(FakePool::new("198.18.0.0/24".parse().unwrap(), None, 0, Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn map_normalizes_case_and_trailing_dot() {
+        let p = pool(24, 100, 60);
+        let a = p.map("Mixed.Example.", false).unwrap();
+        let b = p.map("mixed.example", false).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p.lookup(a).as_deref(), Some("mixed.example"));
     }
 }

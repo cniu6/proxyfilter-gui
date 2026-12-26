@@ -60,9 +60,11 @@ jobs:
               - 'crates/**'
               - 'windows/**'
               - 'installer/build.ps1'
+              - 'installer/fetch_drivers.ps1'
               - 'installer/ProxyFilterGUI.nsi'
               - 'scripts/check-build-metadata.py'
               - 'scripts/render-icons.py'
+              - '.github/workflows/ci.yml'
               - '.github/workflows/pr-full.yml'
               - '.github/actions/setup-rust-cached/**'
             macos:
@@ -111,6 +113,8 @@ jobs:
               - 'Cargo.lock'
               - 'crates/**'
               - 'windows/**'
+              - 'installer/fetch_drivers.ps1'
+              - 'scripts/host-app-check.ps1'
               - '.github/workflows/pr-full.yml'
               - '.github/actions/setup-rust-cached/**'
       - id: plan

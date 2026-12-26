@@ -51,4 +51,6 @@ proxy_pid=$!
 sleep 0.5
 
 # nsenter keeps the host's /sys (and its cgroup v2 mount); `ip netns exec` would not.
-PROXYFILTER_NETNS=1 PROXYFILTER_REMOTE_LOG=$remote_log nsenter --net="/run/netns/$app" "$bin" --ignored --nocapture --test-threads=1 $filter
+extra=()
+[[ -n $filter ]] && extra+=("$filter")
+PROXYFILTER_NETNS=1 PROXYFILTER_REMOTE_LOG=$remote_log nsenter --net="/run/netns/$app" "$bin" --ignored --nocapture --test-threads=1 "${extra[@]}"

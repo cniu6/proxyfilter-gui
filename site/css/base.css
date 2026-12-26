@@ -62,7 +62,7 @@ button { cursor: pointer; }
 ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.skip { position: absolute; top: -80px; left: 12px; z-index: 100; padding: 8px 14px; border: 1px solid var(--stroke-2); border-radius: var(--radius-sm); background: var(--surface-solid); }
+.skip { position: absolute; top: -80px; inset-inline-start: 12px; z-index: 100; padding: 8px 14px; border: 1px solid var(--stroke-2); border-radius: var(--radius-sm); background: var(--surface-solid); }
 .skip:focus { top: 12px; }
 .ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .wrap { width: min(1120px, 100% - 2 * var(--pad)); margin-inline: auto; }

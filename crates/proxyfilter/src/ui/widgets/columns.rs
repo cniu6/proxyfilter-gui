@@ -50,6 +50,9 @@ pub(crate) fn content<'a>(
 
 /// Widen `key` to at least `width`.
 pub(crate) fn at_least(natural: &mut Natural, key: &'static str, width: f32) {
+    if !width.is_finite() || width <= 0. {
+        return;
+    }
     let now = natural.entry(key).or_insert(0.);
     *now = now.max(width.ceil());
 }
@@ -115,6 +118,7 @@ pub(crate) fn fit(
     room: f32,
     natural: &Natural,
 ) -> Vec<Shown> {
+    let room = if room.is_finite() { room.max(0.) } else { 0. };
     let dragged = |key: &str| prefs.width(table, key).map(f32::from);
     let mut shown: Vec<&Column> = columns
         .iter()
@@ -139,7 +143,11 @@ pub(crate) fn fit(
             .enumerate()
             .filter(|(_, c)| open(c))
             .filter_map(|(ix, c)| {
-                let want = natural.get(c.key)?.min(CONTENT_MAX) - widths[ix];
+                let raw = *natural.get(c.key)?;
+                if !raw.is_finite() || raw <= 0. {
+                    return None;
+                }
+                let want = raw.min(CONTENT_MAX) - widths[ix];
                 (want > 0.).then_some((ix, want))
             })
             .collect();
@@ -192,9 +200,15 @@ pub(crate) struct ColumnDrag {
 impl ColumnDrag {
     pub(crate) fn width_at(&self, x: Pixels) -> u16 {
         let (low, high) = (*COLUMN_W.start(), *COLUMN_W.end());
-        f32::from(self.width + x - self.grab)
-            .clamp(f32::from(low), f32::from(high))
-            .round() as u16
+        let base = f32::from(self.width);
+        let fallback = if base.is_finite() {
+            base
+        } else {
+            f32::from(low)
+        };
+        let raw = f32::from(self.width + x - self.grab);
+        let target = if raw.is_finite() { raw } else { fallback };
+        target.clamp(f32::from(low), f32::from(high)).round() as u16
     }
 }
 
@@ -298,7 +312,15 @@ pub(crate) fn band(
     let mut stretching = Vec::new();
     for (column, head) in shown.iter().zip(heads) {
         let edge = Edge {
-            fit: natural.get(column.key).map(|w| w.ceil() as u16),
+            fit: natural
+                .get(column.key)
+                .copied()
+                .filter(|w| w.is_finite() && *w > 0.)
+                .map(|w| {
+                    w.ceil()
+                        .clamp(f32::from(*COLUMN_W.start()), f32::from(*COLUMN_W.end()))
+                        as u16
+                }),
             pin: stretching.clone(),
         };
         band = band.child(cell(table, *column, head, edge, app, cx));
@@ -728,5 +750,30 @@ mod tests {
         assert_eq!(drag.width_at(px(130.)), 230);
         assert_eq!(drag.width_at(px(5000.)), 900);
         assert_eq!(drag.width_at(px(-900.)), 44);
+    }
+
+    #[test]
+    fn non_finite_inputs_keep_columns_within_bounds_and_drop_optional_columns() {
+        let drag = ColumnDrag {
+            table: "t",
+            column: "name",
+            grab: px(100.),
+            width: px(200.),
+        };
+        assert_eq!(drag.width_at(px(f32::NAN)), 200);
+        assert_eq!(drag.width_at(px(f32::INFINITY)), 200);
+        assert_eq!(drag.width_at(px(f32::NEG_INFINITY)), 200);
+
+        let mut natural = Natural::new();
+        at_least(&mut natural, "name", 180.);
+        at_least(&mut natural, "name", f32::NAN);
+        at_least(&mut natural, "name", f32::INFINITY);
+        at_least(&mut natural, "name", -50.);
+        assert_eq!(natural.get("name").copied(), Some(180.));
+
+        let prefs = TablePrefs::default();
+        let shown = fit("t", &COLUMNS, &prefs, f32::NAN, &natural);
+        assert_eq!(keys(&shown), ["name"]);
+        assert!(widths(&shown).into_iter().all(f32::is_finite));
     }
 }

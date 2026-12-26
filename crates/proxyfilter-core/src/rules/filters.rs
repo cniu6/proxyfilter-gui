@@ -452,12 +452,9 @@ impl Filters {
                 .is_some_and(|host| self.domains.iter().any(|m| m.matches(host)))
         };
         let ip_match = || {
-            query.dst_ip.is_some_and(|ip| {
-                let canonical = ip.to_canonical();
-                self.networks
-                    .iter()
-                    .any(|net| net.contains(&ip) || (canonical != ip && net.contains(&canonical)))
-            })
+            query
+                .dst_ip
+                .is_some_and(|ip| net_matches_ip(&self.networks, ip))
         };
         if self.any_host && !self.domains.is_empty() && !self.networks.is_empty() {
             return domain_match() || ip_match();
@@ -492,18 +489,32 @@ impl Filters {
         // With both kinds of host condition required, the address must match too.
         self.any_host
             || self.networks.is_empty()
-            || query.dst_ip.is_some_and(|ip| {
-                let canonical = ip.to_canonical();
-                self.networks
-                    .iter()
-                    .any(|net| net.contains(&ip) || net.contains(&canonical))
-            })
+            || query
+                .dst_ip
+                .is_some_and(|ip| net_matches_ip(&self.networks, ip))
     }
 
     fn meets_transport(&self, proto: TransportProtocol, query: &FlowQuery<'_>) -> bool {
         use TransportProtocol::{Any, Quic, Udp};
         (proto == Any || proto == query.protocol || (proto == Udp && query.protocol == Quic))
             && (self.ports.is_empty() || self.ports.iter().any(|p| p.contains(query.dst_port)))
+    }
+}
+
+#[inline]
+fn net_matches_ip(networks: &[IpNet], ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            let plain = IpAddr::V4(v4);
+            let mapped = IpAddr::V6(v4.to_ipv6_mapped());
+            networks
+                .iter()
+                .any(|net| net.contains(&plain) || net.contains(&mapped))
+        }
+        IpAddr::V6(v6) => {
+            let plain = IpAddr::V6(v6);
+            networks.iter().any(|net| net.contains(&plain))
+        }
     }
 }
 

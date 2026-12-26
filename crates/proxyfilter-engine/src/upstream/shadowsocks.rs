@@ -88,13 +88,18 @@ fn random_salt(len: usize) -> Vec<u8> {
         .to_vec()
 }
 
+const NONCE_LIMIT: u128 = 1u128 << 96;
+
 struct StreamNonce(u128);
 
 impl StreamNonce {
-    fn next(&mut self) -> Nonce {
+    fn next(&mut self) -> io::Result<Nonce> {
+        if self.0 >= NONCE_LIMIT {
+            return Err(io::Error::other("Shadowsocks AEAD stream nonce exhausted"));
+        }
         let bytes = self.0.to_le_bytes();
-        self.0 = self.0.wrapping_add(1);
-        Nonce::try_assume_unique_for_key(&bytes[..12]).expect("12-byte counter nonce")
+        self.0 += 1;
+        Ok(Nonce::try_assume_unique_for_key(&bytes[..12]).expect("12-byte counter nonce"))
     }
 }
 
@@ -119,14 +124,16 @@ impl Sealer {
     }
 
     /// Append `ciphertext || tag` of `plain` to `out`.
-    fn seal(&mut self, plain: &[u8], out: &mut Vec<u8>) {
+    fn seal(&mut self, plain: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
+        let nonce = self.nonce.next()?;
         let start = out.len();
         out.extend_from_slice(plain);
         let tag = self
             .key
-            .seal_in_place_separate_tag(self.nonce.next(), Aad::empty(), &mut out[start..])
+            .seal_in_place_separate_tag(nonce, Aad::empty(), &mut out[start..])
             .expect("sealing a bounded chunk cannot fail");
         out.extend_from_slice(tag.as_ref());
+        Ok(())
     }
 }
 
@@ -145,8 +152,9 @@ impl Opener {
 
     /// Decrypt `ciphertext || tag` in place and return the plaintext prefix.
     fn open<'a>(&mut self, data: &'a mut [u8]) -> io::Result<&'a mut [u8]> {
+        let nonce = self.nonce.next()?;
         self.key
-            .open_in_place(self.nonce.next(), Aad::empty(), data)
+            .open_in_place(nonce, Aad::empty(), data)
             .map_err(|_| auth_failed())
     }
 }
@@ -229,6 +237,7 @@ pub struct ShadowsocksStream<S> {
     stage: Stage,
     plain: Vec<u8>,
     plain_pos: usize,
+    read_err: Option<(io::ErrorKind, &'static str)>,
 }
 
 impl<S> ShadowsocksStream<S> {
@@ -248,10 +257,11 @@ impl<S> ShadowsocksStream<S> {
             stage: Stage::Salt,
             plain: Vec::new(),
             plain_pos: 0,
+            read_err: None,
         }
     }
 
-    fn seal_chunk(&mut self, plain: &[u8]) {
+    fn seal_chunk(&mut self, plain: &[u8]) -> io::Result<()> {
         let sealer = match &mut self.sealer {
             Some(sealer) => sealer,
             none => {
@@ -262,8 +272,24 @@ impl<S> ShadowsocksStream<S> {
         };
         // `plain.len() <= MAX_CHUNK` always fits in the 2-byte length.
         let length = (plain.len() as u16).to_be_bytes();
-        sealer.seal(&length, &mut self.out);
-        sealer.seal(plain, &mut self.out);
+        sealer.seal(&length, &mut self.out)?;
+        sealer.seal(plain, &mut self.out)?;
+        Ok(())
+    }
+
+    fn fail_read(
+        &mut self,
+        kind: io::ErrorKind,
+        msg: &'static str,
+        delivered_any: bool,
+    ) -> Poll<io::Result<()>> {
+        self.opener = None;
+        self.read_err = Some((kind, msg));
+        if delivered_any {
+            Poll::Ready(Ok(()))
+        } else {
+            Poll::Ready(Err(io::Error::new(kind, msg)))
+        }
     }
 }
 
@@ -307,6 +333,13 @@ impl<S: AsyncRead + Unpin> AsyncRead for ShadowsocksStream<S> {
             if buf.remaining() == 0 {
                 return Poll::Ready(Ok(()));
             }
+            if let Some((kind, msg)) = this.read_err {
+                return if buf.filled().len() > start_filled {
+                    Poll::Ready(Ok(()))
+                } else {
+                    Poll::Ready(Err(io::Error::new(kind, msg)))
+                };
+            }
             let need = match this.stage {
                 Stage::Salt => this.cipher.key_len(),
                 Stage::Length => 2 + TAG_LEN,
@@ -344,17 +377,22 @@ impl<S: AsyncRead + Unpin> AsyncRead for ShadowsocksStream<S> {
                 if got == 0 {
                     let boundary = this.rx_pos == this.rx_len
                         && matches!(this.stage, Stage::Salt | Stage::Length);
-                    return Poll::Ready(if boundary {
-                        Ok(())
+                    return if boundary {
+                        Poll::Ready(Ok(()))
                     } else {
-                        Err(io::ErrorKind::UnexpectedEof.into())
-                    });
+                        this.fail_read(
+                            io::ErrorKind::UnexpectedEof,
+                            "Shadowsocks stream truncated mid-frame",
+                            buf.filled().len() > start_filled,
+                        )
+                    };
                 }
                 this.rx_len += got;
                 if got == avail && this.rx.len() < MAX_RX_BUF {
                     this.rx.resize(MAX_RX_BUF, 0);
                 }
             }
+            let delivered_any = buf.filled().len() > start_filled;
             match this.stage {
                 Stage::Salt => {
                     let key = subkey(&this.key, &this.rx[this.rx_pos..this.rx_pos + need]);
@@ -363,23 +401,48 @@ impl<S: AsyncRead + Unpin> AsyncRead for ShadowsocksStream<S> {
                     this.stage = Stage::Length;
                 }
                 Stage::Length => {
-                    let opener = this.opener.as_mut().expect("salt precedes chunks");
-                    let plain = opener.open(&mut this.rx[this.rx_pos..this.rx_pos + need])?;
+                    let Some(opener) = this.opener.as_mut() else {
+                        return this.fail_read(
+                            io::ErrorKind::InvalidData,
+                            "Shadowsocks authentication failed (wrong password or cipher?)",
+                            delivered_any,
+                        );
+                    };
+                    let Ok(plain) = opener.open(&mut this.rx[this.rx_pos..this.rx_pos + need])
+                    else {
+                        return this.fail_read(
+                            io::ErrorKind::InvalidData,
+                            "Shadowsocks authentication failed (wrong password or cipher?)",
+                            delivered_any,
+                        );
+                    };
                     let len = usize::from(u16::from_be_bytes([plain[0], plain[1]]));
                     if len > MAX_CHUNK {
-                        return Poll::Ready(Err(io::Error::new(
+                        return this.fail_read(
                             io::ErrorKind::InvalidData,
                             "Shadowsocks chunk too large",
-                        )));
+                            delivered_any,
+                        );
                     }
                     this.rx_pos += need;
                     this.stage = Stage::Payload(len);
                 }
                 Stage::Payload(len) => {
-                    let opener = this.opener.as_mut().expect("salt precedes chunks");
-                    let dec_len = opener
-                        .open(&mut this.rx[this.rx_pos..this.rx_pos + need])?
-                        .len();
+                    let Some(opener) = this.opener.as_mut() else {
+                        return this.fail_read(
+                            io::ErrorKind::InvalidData,
+                            "Shadowsocks authentication failed (wrong password or cipher?)",
+                            delivered_any,
+                        );
+                    };
+                    let Ok(dec) = opener.open(&mut this.rx[this.rx_pos..this.rx_pos + need]) else {
+                        return this.fail_read(
+                            io::ErrorKind::InvalidData,
+                            "Shadowsocks authentication failed (wrong password or cipher?)",
+                            delivered_any,
+                        );
+                    };
+                    let dec_len = dec.len();
                     debug_assert_eq!(dec_len, len);
                     let plain_slice = &this.rx[this.rx_pos..this.rx_pos + dec_len];
                     let copy_n = buf.remaining().min(dec_len);
@@ -423,7 +486,9 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ShadowsocksStream<S> {
             this.out.reserve(needed_cap - this.out.len());
         }
         for chunk in buf[..take_len].chunks(MAX_CHUNK) {
-            this.seal_chunk(chunk);
+            if let Err(err) = this.seal_chunk(chunk) {
+                return Poll::Ready(Err(err));
+            }
         }
         // The bytes are accepted; a Pending drain is finished by the next call.
         if let Poll::Ready(Err(err)) = this.poll_drain(cx) {
@@ -474,8 +539,11 @@ pub fn seal_packet(
     let key = subkey(master, &packet[..salt_len]);
     packet.extend_from_slice(address);
     packet.extend_from_slice(payload);
+    let zero_nonce = StreamNonce(0)
+        .next()
+        .expect("initial UDP packet nonce is within 96-bit limit");
     let tag = key_for(cipher, &key)
-        .seal_in_place_separate_tag(StreamNonce(0).next(), Aad::empty(), &mut packet[salt_len..])
+        .seal_in_place_separate_tag(zero_nonce, Aad::empty(), &mut packet[salt_len..])
         .expect("sealing a UDP datagram cannot fail");
     packet.extend_from_slice(tag.as_ref());
     packet
@@ -535,5 +603,23 @@ impl UdpSession {
     /// Decrypt and parse one UDP datagram from the server.
     pub fn open(&self, packet: &[u8]) -> Option<((String, u16), Vec<u8>)> {
         open_packet(self.cipher, &self.master, packet)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_nonce_never_wraps_96_bit_counter_back_to_zero() {
+        let mut nonce = StreamNonce((1u128 << 96) - 1);
+        // The last valid 96-bit nonce (all 0xFF bytes) is usable once.
+        let last = nonce
+            .next()
+            .expect("2^96 - 1 is the final valid 12-byte nonce");
+        assert_eq!(last.as_ref(), &[0xffu8; 12]);
+        // Once exhausted at 2^96, `next()` must fail closed instead of wrapping to all-zeros.
+        assert!(nonce.next().is_err());
+        assert!(nonce.next().is_err());
     }
 }

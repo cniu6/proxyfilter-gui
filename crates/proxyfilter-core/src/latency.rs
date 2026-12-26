@@ -44,21 +44,27 @@ impl LatencyTarget {
         let (host, port) = match authority.strip_prefix('[') {
             Some(bracketed) => {
                 let (host, after) = bracketed.split_once(']')?;
-                host.parse::<std::net::Ipv6Addr>().ok()?;
+                let v6 = host.parse::<std::net::Ipv6Addr>().ok()?;
+                let ip = std::net::IpAddr::V6(v6).to_canonical();
+                if ip.is_unspecified() || ip.is_multicast() {
+                    return None;
+                }
                 match after {
                     "" => (host, None),
                     _ => (host, Some(after.strip_prefix(':')?)),
                 }
             }
-            None => match authority.split_once(':') {
-                Some((host, port)) => (host, Some(port)),
-                None => (authority, None),
-            },
+            None => {
+                let (host, port) = match authority.split_once(':') {
+                    Some((host, port)) => (host, Some(port)),
+                    None => (authority, None),
+                };
+                if !valid_unbracketed_host(host) {
+                    return None;
+                }
+                (host.strip_suffix('.').unwrap_or(host), port)
+            }
         };
-        let name_ok = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':');
-        if host.is_empty() || host.len() > 253 || !host.bytes().all(name_ok) {
-            return None;
-        }
         let port = match port {
             Some(port) => port.parse::<u16>().ok().filter(|&p| p != 0)?,
             None if tls => 443,
@@ -75,6 +81,26 @@ impl LatencyTarget {
             port,
             path,
         })
+    }
+}
+
+fn valid_unbracketed_host(host: &str) -> bool {
+    match host.parse::<std::net::Ipv4Addr>() {
+        Ok(v4) => !v4.is_unspecified() && !v4.is_multicast() && !v4.is_broadcast(),
+        Err(_) => {
+            let name = host.strip_suffix('.').unwrap_or(host);
+            let last = name.rsplit('.').next().unwrap_or("");
+            !name.is_empty()
+                && name.len() <= 253
+                && !last.is_empty()
+                && !last.bytes().all(|b| b.is_ascii_digit())
+                && name.split('.').all(|part| {
+                    (1..=63).contains(&part.len())
+                        && !part.starts_with('-')
+                        && !part.ends_with('-')
+                        && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+        }
     }
 }
 
@@ -110,6 +136,22 @@ mod tests {
             "https://",
             "https://[nope]",
             "example.com/\r\nHost: evil",
+        ] {
+            assert!(LatencyTarget::parse(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn latency_target_rejects_invalid_hosts_and_unusable_ips() {
+        for bad in [
+            "https://...",
+            "https://999.999.999.999",
+            "https://a..b",
+            "https://-bad.example",
+            "https://0.0.0.0",
+            "https://[::]",
+            "https://[::ffff:0.0.0.0]",
+            "https://224.0.0.1",
         ] {
             assert!(LatencyTarget::parse(bad).is_none(), "{bad:?}");
         }

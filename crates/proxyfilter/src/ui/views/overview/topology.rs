@@ -41,7 +41,13 @@ const FIGURE_FROM_W: f32 = 150.;
 /// The three column widths in `room` logical pixels: full size when it fits,
 /// otherwise all shrink together so the last column is never cut off.
 fn widths(room: f32) -> [f32; 3] {
+    if room.is_nan() || room <= 2. * RIBBON_W {
+        return [0., 0., 0.];
+    }
     let full = [APP_W, ROUTE_W, SINK_W];
+    if !room.is_finite() {
+        return full;
+    }
     let scale = ((room - 2. * RIBBON_W) / full.iter().sum::<f32>()).clamp(0., 1.);
     full.map(|w| (w * scale).floor())
 }
@@ -361,6 +367,14 @@ mod tests {
             assert!(a + b + c + 2. * super::RIBBON_W <= room.max(56.), "{room}");
         }
         assert_eq!(super::widths(1600.), [212., 232., 188.]);
+    }
+
+    #[test]
+    fn non_finite_or_negative_room_produces_finite_zero_widths() {
+        assert_eq!(super::widths(f32::NAN), [0., 0., 0.]);
+        assert_eq!(super::widths(f32::NEG_INFINITY), [0., 0., 0.]);
+        assert_eq!(super::widths(-50.), [0., 0., 0.]);
+        assert_eq!(super::widths(f32::INFINITY), [212., 232., 188.]);
     }
 
     use super::{flow_key, flow_totals};

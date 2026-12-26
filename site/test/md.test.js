@@ -31,6 +31,23 @@ test('链接、粗体、中文换行不加空格', () => {
   assert.equal(html('第一行\n第二行'), '<p>第一行第二行</p>');
 });
 
+test('危险协议与属性注入不会逃出 href 或 alt', () => {
+  const jsLink = html('[点我](javascript:alert(1))');
+  assert.doesNotMatch(jsLink, /javascript:/i);
+  const ctrlJsLink = html('[点我](\x01javascript:alert(1))');
+  assert.doesNotMatch(ctrlJsLink, /javascript:/i);
+  const entityJsLink = html('[点我](&#106;avascript:alert(1))');
+  assert.doesNotMatch(entityJsLink, /href=/i);
+  const dataLink = html('[点我](data:text/html,<script>alert(1)</script>)');
+  assert.doesNotMatch(dataLink, /href="data:/i);
+  const tagInHref = html('[点我](https://example.com/<b title="x" onclick="alert(1)">)');
+  assert.doesNotMatch(tagInHref, /onclick=/i);
+  const codeInAlt = html('![图示 `code` <b>x</b>](docs/screenshots/overview-light.png)');
+  assert.match(codeInAlt, /alt="图示 code x"/);
+  const parenHref = html('[维基](https://example.com/a_\\(b\\))');
+  assert.match(parenHref, /href="https:\/\/example\.com\/a_\(b\)"/);
+});
+
 test('仓库里的每篇文档都能渲染，正文里不残留 Markdown 记号', () => {
   const repo = path.join(__dirname, '..', '..');
   const files = ['README.md', 'agent-readme.md', ...fs.readdirSync(path.join(repo, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`)];

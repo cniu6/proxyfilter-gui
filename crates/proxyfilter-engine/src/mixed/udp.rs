@@ -45,12 +45,13 @@ struct Session {
 /// taken from the request. A zero UDP port is learned from the first valid frame.
 pub(super) async fn associate(
     mut control: TcpStream,
+    listener: SocketAddr,
     source_host: String,
     source_port: u16,
     active: Arc<ArcSwap<Published>>,
     process: ClientProcess,
 ) -> Result<()> {
-    let listener = control.local_addr()?;
+    let bind_ip = control.local_addr()?.ip().to_canonical();
     let peer = control.peer_addr()?.ip().to_canonical();
     let source = source_host.parse::<IpAddr>().map(|ip| ip.to_canonical());
     if !super::port::permits(&active.load().ctx, listener, peer)
@@ -61,7 +62,7 @@ pub(super) async fn associate(
     let Ok(_slot) = ASSOCIATIONS.try_acquire() else {
         return reject(&mut control, 1).await;
     };
-    let Ok(socket) = UdpSocket::bind((listener.ip(), 0)).await else {
+    let Ok(socket) = UdpSocket::bind((bind_ip, 0)).await else {
         return reject(&mut control, 1).await;
     };
     let relay = socket.local_addr()?;
@@ -117,13 +118,13 @@ fn quic_host(raws: &[Vec<u8>]) -> Found {
 
 impl Session {
     /// Choose the route of a new destination and open it in the background.
-    /// `raws` are its datagrams so far, `active` the destinations in use.
+    /// `raws` are its datagrams so far, `in_use` the total destinations held.
     fn open(
         &self,
         policy: &Policy,
         mut raws: Vec<Vec<u8>>,
         announced: Option<&str>,
-        active: usize,
+        in_use: usize,
         deadline: Instant,
         opening: &mut Opening,
     ) {
@@ -131,20 +132,21 @@ impl Session {
         let Some(frame) = Datagram::parse(&raw) else {
             return;
         };
-        let Some(route) = Route::select(self, policy, &frame, announced) else {
-            return;
-        };
-        if active + opening.targets.len() >= MAX_FLOWS {
+        if in_use >= MAX_FLOWS {
+            let preview = policy.preview_action(self, &frame.target, announced);
             policy.block(
                 self,
                 &frame.target,
                 announced,
                 (proxyfilter_core::RuleSource::UdpLimit, "UDP 目标数达到上限"),
-                route.outcome.eval_ns,
-                &route.outcome.action,
+                preview.eval_ns,
+                &preview.action,
             );
             return;
         }
+        let Some(route) = Route::select(self, policy, &frame, announced) else {
+            return;
+        };
         let target = frame.target.clone();
         let payload_offset = raw.len() - frame.payload.len();
         let session = self.clone();
@@ -223,17 +225,17 @@ impl Session {
                 return Ok(());
             }
             flows.retain(|f| f.expires > now);
+            if !hellos.is_empty() && !self.current(&policy) {
+                flows.clear();
+                opening = Opening::default();
+                self.published = self.active.load_full();
+                policy = Policy::load(&self.published.ctx);
+            }
             while let Some(at) = hellos.iter().position(|h| h.until <= now) {
                 // The rest never came: decide by address.
                 let late = hellos.swap_remove(at);
-                self.open(
-                    &policy,
-                    late.raws,
-                    None,
-                    flows.len(),
-                    deadline,
-                    &mut opening,
-                );
+                let in_use = flows.len() + opening.targets.len() + hellos.len();
+                self.open(&policy, late.raws, None, in_use, deadline, &mut opening);
             }
             let wake = flows
                 .iter()
@@ -268,17 +270,33 @@ impl Session {
                 event = next_reply(&mut flows, &mut reply) => {
                     let (index, read) = event;
                     // Keep a busy socket from starving later entries.
-                    let flow = flows.remove(index);
+                    let mut flow = flows.remove(index);
                     match read {
                         Ok(Some(size)) if self.current(&policy) => {
-                            if let Err(error) = flow.respond(&socket, self.client, &reply[..size]).await {
-                                tracing::debug!(%error, "UDP response failed");
-                                flow.fail();
-                            } else {
-                                flows.push(flow);
+                            match flow.respond(&socket, self.client, &reply[..size]).await {
+                                Ok(delivered) => {
+                                    if delivered {
+                                        let next_idle = Instant::now() + policy.idle();
+                                        flow.expires = next_idle;
+                                        deadline = next_idle;
+                                    }
+                                    flows.push(flow);
+                                }
+                                Err(error) => {
+                                    tracing::debug!(%error, "UDP response failed");
+                                    flow.fail();
+                                }
                             }
                         }
-                        Ok(_) => (),
+                        Ok(Some(_)) => {
+                            drop(flow);
+                            flows.clear();
+                            opening = Opening::default();
+                            hellos.clear();
+                            self.published = self.active.load_full();
+                            policy = Policy::load(&self.published.ctx);
+                        }
+                        Ok(None) => (),
                         Err(_) => flow.fail(),
                     }
                 }
@@ -291,10 +309,11 @@ impl Session {
                     let raw = &incoming[..n];
                     let Some(frame) = Datagram::parse(raw) else { continue };
                     self.client.set_port(src.port());
+                    let now = Instant::now();
+                    flows.retain(|f| f.expires > now);
                     if !self.current(&policy) {
                         flows.clear();
-                        opening.tasks.abort_all();
-                        opening.targets.clear();
+                        opening = Opening::default();
                         hellos.clear();
                         self.published = self.active.load_full();
                         policy = Policy::load(&self.published.ctx);
@@ -365,8 +384,8 @@ impl Session {
                     if raws.is_empty() {
                         raws.push(raw.to_vec());
                     }
-                    let active = flows.len();
-                    self.open(&policy, raws, announced.as_deref(), active, deadline, &mut opening);
+                    let in_use = flows.len() + opening.targets.len() + hellos.len();
+                    self.open(&policy, raws, announced.as_deref(), in_use, deadline, &mut opening);
                 }
             }
         }

@@ -8,7 +8,6 @@ use crate::i18n::startup_scripts as tr;
 use crate::ui::{fields::Field, ProxyFilterApp};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
-use std::path::Path;
 
 pub(super) struct Draft {
     pub editing_id: Option<String>,
@@ -138,41 +137,42 @@ pub(in crate::ui) struct State {
     pub(super) draft: Option<Draft>,
     pub(super) test_run: Option<TestRun>,
     pub(super) saving: bool,
+    pub(super) loading: bool,
+    pub(super) boot_enabled: bool,
+    pub(super) boot_pending_changes: bool,
     pub(super) load_error: Option<String>,
     test_epoch: u64,
+    load_epoch: u64,
 }
 
 impl State {
-    pub(in crate::ui) fn new(data_dir: &Path) -> Self {
-        let (config, load_error) = match startup_scripts::load_config(data_dir) {
-            Ok(cfg) => (cfg, None),
-            Err(err) => (StartupScriptsConfig::default(), Some(err.to_string())),
-        };
+    pub(in crate::ui) fn new() -> Self {
         Self {
-            config,
+            config: StartupScriptsConfig::default(),
             draft: None,
             test_run: None,
             saving: false,
-            load_error,
+            loading: false,
+            boot_enabled: false,
+            boot_pending_changes: false,
+            load_error: None,
             test_epoch: 0,
+            load_epoch: 0,
         }
+    }
+
+    pub(in crate::ui) fn script_name(&self, id: &str) -> Option<String> {
+        self.config
+            .items
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.name.clone())
+            .filter(|n| !n.is_empty())
     }
 
     pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {
         if let Some(draft) = &self.draft {
             draft.refresh(window, cx);
-        }
-    }
-
-    pub(super) fn reload(&mut self, data_dir: &Path) {
-        match startup_scripts::load_config(data_dir) {
-            Ok(cfg) => {
-                self.config = cfg;
-                self.load_error = None;
-            }
-            Err(err) => {
-                self.load_error = Some(err.to_string());
-            }
         }
     }
 
@@ -201,13 +201,73 @@ impl State {
 }
 
 impl ProxyFilterApp {
-    pub(super) fn reload_startup_scripts(&mut self, cx: &mut Context<Self>) {
-        let dir = self.core.data_dir.clone();
-        self.startup_scripts.reload(&dir);
-        if let Some(err) = self.startup_scripts.load_error.clone() {
-            self.error(err);
+    pub(in crate::ui) fn refresh_startup_scripts_async(
+        &mut self,
+        toast_on_error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.startup_scripts.saving {
+            return;
         }
+        self.startup_scripts.loading = true;
+        self.startup_scripts.load_epoch = self.startup_scripts.load_epoch.wrapping_add(1).max(1);
+        let epoch = self.startup_scripts.load_epoch;
+        let dir = self.core.data_dir.clone();
+        let task = cx.background_executor().spawn(async move {
+            let loaded = startup_scripts::load_config(&dir).map_err(|err| err.to_string());
+            let boot_on = crate::service::is_boot_service_enabled();
+            let pending = boot_on && crate::service::pending_changes(&dir);
+            (loaded, boot_on, pending)
+        });
+        cx.spawn(async move |weak, cx| {
+            let (loaded, boot_on, pending) = task.await;
+            let _ = weak.update(cx, |app, cx| {
+                if app.startup_scripts.load_epoch == epoch {
+                    app.startup_scripts.loading = false;
+                }
+                app.startup_scripts.boot_enabled = boot_on;
+                app.startup_scripts.boot_pending_changes = pending;
+                if !app.startup_scripts.saving && app.startup_scripts.load_epoch == epoch {
+                    match loaded {
+                        Ok(cfg) => {
+                            app.startup_scripts.config = cfg;
+                            app.startup_scripts.load_error = None;
+                        }
+                        Err(err) => {
+                            app.startup_scripts.load_error = Some(err.clone());
+                            if toast_on_error {
+                                app.error(err);
+                            }
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
+    }
+
+    pub(in crate::ui) fn refresh_startup_boot_status(&mut self, cx: &mut Context<Self>) {
+        let dir = self.core.data_dir.clone();
+        let task = cx.background_executor().spawn(async move {
+            let boot_on = crate::service::is_boot_service_enabled();
+            let pending = boot_on && crate::service::pending_changes(&dir);
+            (boot_on, pending)
+        });
+        cx.spawn(async move |weak, cx| {
+            let (boot_on, pending) = task.await;
+            let _ = weak.update(cx, |app, cx| {
+                app.startup_scripts.boot_enabled = boot_on;
+                app.startup_scripts.boot_pending_changes = pending;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn reload_startup_scripts(&mut self, cx: &mut Context<Self>) {
+        self.refresh_startup_scripts_async(true, cx);
     }
 
     fn persist_startup_scripts(
@@ -221,15 +281,22 @@ impl ProxyFilterApp {
             return;
         }
         self.startup_scripts.saving = true;
+        self.startup_scripts.load_epoch = self.startup_scripts.load_epoch.wrapping_add(1).max(1);
         let data_dir = self.core.data_dir.clone();
         let saved_cfg = next.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { save_config(&data_dir, &next) });
+        let task = cx.background_executor().spawn(async move {
+            let res = save_config(&data_dir, &next);
+            let boot_on = crate::service::is_boot_service_enabled();
+            let pending = boot_on && crate::service::pending_changes(&data_dir);
+            (res, boot_on, pending)
+        });
         cx.spawn(async move |weak, cx| {
-            let outcome = task.await;
+            let (outcome, boot_on, pending) = task.await;
             let _ = weak.update(cx, |app, cx| {
                 app.startup_scripts.saving = false;
+                app.startup_scripts.loading = false;
+                app.startup_scripts.boot_enabled = boot_on;
+                app.startup_scripts.boot_pending_changes = pending;
                 match outcome {
                     Ok(()) => {
                         app.startup_scripts.config = saved_cfg;
@@ -276,20 +343,20 @@ impl ProxyFilterApp {
         self.persist_startup_scripts(next, None, false, cx);
     }
 
-    pub(super) fn move_startup_script(&mut self, id: String, delta: isize, cx: &mut Context<Self>) {
+    pub(super) fn reorder_startup_script(
+        &mut self,
+        from: usize,
+        to: usize,
+        cx: &mut Context<Self>,
+    ) {
         let mut next = self.startup_scripts.config.clone();
-        let Some(pos) = next.items.iter().position(|s| s.id == id) else {
-            return;
-        };
-        let target = pos as isize + delta;
-        if target < 0 || target >= next.items.len() as isize {
+        if !reorder_script_items(&mut next.items, from, to) {
             return;
         }
-        next.items.swap(pos, target as usize);
         self.persist_startup_scripts(next, None, false, cx);
     }
 
-    pub(super) fn delete_startup_script(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn delete_startup_script(&mut self, id: String, cx: &mut Context<Self>) {
         let mut next = self.startup_scripts.config.clone();
         let before = next.items.len();
         next.items.retain(|s| s.id != id);
@@ -472,5 +539,23 @@ impl ProxyFilterApp {
             self.startup_scripts.test_run = None;
             cx.notify();
         }
+    }
+}
+
+fn reorder_script_items<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
+    crate::ui::widgets::reorder::move_item(items, from, to)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reorder_script_items;
+
+    #[test]
+    fn repro_drag_reorder_inserts_at_non_adjacent_target_slot() {
+        let mut ids = vec!["s1", "s2", "s3", "s4"];
+        assert!(reorder_script_items(&mut ids, 0, 2));
+        assert_eq!(ids, ["s2", "s3", "s1", "s4"]);
+        assert!(reorder_script_items(&mut ids, 3, 0));
+        assert_eq!(ids, ["s4", "s2", "s3", "s1"]);
     }
 }

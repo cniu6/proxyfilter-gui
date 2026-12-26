@@ -419,3 +419,62 @@ fn profile_debug_never_leaks_endpoints_or_ids() {
     assert!(!text.contains("n1"));
     assert!(text.contains('2'));
 }
+
+#[test]
+fn unknown_field_and_zero_version_profiles_are_preserved_and_names_fold_unicode_and_whitespace() {
+    let (dir, library) = library();
+    let profiles_dir = dir.path().join("profiles");
+    fs::create_dir_all(&profiles_dir).unwrap();
+
+    // 1. profile_version = 0 must be rejected.
+    let mut zero_ver = profile("zero");
+    zero_ver.profile_version = 0;
+    assert!(zero_ver.validate().is_err());
+    assert!(super::decode_profile_toml(
+        "profile_version = 0\nname = \"zero\"\nproxies = []\nrules = []\ndefault_action = \"Direct\"\n"
+    )
+    .is_err());
+
+    // 2. Plaintext profile containing unknown fields must NOT be overwritten by save or sync.
+    let unknown_id = "p-000000000000000000000000000000bb";
+    let unknown_path = profiles_dir.join(format!("{unknown_id}.toml"));
+    let unknown_toml = "profile_version = 2\nname = \"Extra\"\nproxies = []\nrules = []\ndefault_action = \"Direct\"\nfuture_flag = true\n";
+    fs::write(&unknown_path, unknown_toml).unwrap();
+    assert!(library.save(unknown_id, &profile("Local")).is_err());
+    assert!(library.sync(unknown_id, &profile("Local")).is_err());
+    assert_eq!(fs::read_to_string(&unknown_path).unwrap(), unknown_toml);
+
+    // 3. Hand-edited untrimmed and non-ASCII profile names enforce case-insensitive uniqueness.
+    let padded_id = "p-000000000000000000000000000000cc";
+    let padded_toml = "profile_version = 2\nname = \"  Работа  \"\nproxies = []\nrules = []\ndefault_action = \"Direct\"\n";
+    fs::write(profiles_dir.join(format!("{padded_id}.toml")), padded_toml).unwrap();
+    assert!(library.name_in_use("работа").unwrap());
+    assert!(library.create("работа", &profile("dup")).is_err());
+    let other_id = library.create("Other", &profile("other")).unwrap();
+    assert!(library.rename(&other_id, "работа").is_err());
+}
+
+#[test]
+fn sync_refuses_to_recreate_primary_when_backup_is_from_future_version_or_has_unknown_fields() {
+    let (dir, library) = library();
+    let profiles_dir = dir.path().join("profiles");
+    fs::create_dir_all(&profiles_dir).unwrap();
+
+    let fut_id = "p-000000000000000000000000000000dd";
+    fs::write(
+        profiles_dir.join(format!("{fut_id}.toml.bak")),
+        "profile_version = 99\nname = \"FutureBak\"\nproxies = []\nrules = []\ndefault_action = \"Direct\"\n",
+    )
+    .unwrap();
+    assert!(library.sync(fut_id, &profile("Local")).is_err());
+    assert!(!profiles_dir.join(format!("{fut_id}.toml")).exists());
+
+    let unk_id = "p-000000000000000000000000000000ee";
+    fs::write(
+        profiles_dir.join(format!("{unk_id}.toml.bak")),
+        "profile_version = 2\nname = \"UnknownBak\"\nproxies = []\nrules = []\ndefault_action = \"Direct\"\nnew_key = 1\n",
+    )
+    .unwrap();
+    assert!(library.sync(unk_id, &profile("Local")).is_err());
+    assert!(!profiles_dir.join(format!("{unk_id}.toml")).exists());
+}
