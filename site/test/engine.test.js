@@ -57,3 +57,16 @@ test('failover, chains and UDP limits', () => {
   assert.strictEqual(E.resolve('direct', net, conn({ proto: 'udp' }), { quic: 'drop' }).reason, 'quic-dropped');
   assert.strictEqual(E.resolve('direct', net, conn({ proto: 'udp', port: 53 }), { udp: 'block' }).reason, 'udp-blocked');
 });
+
+test('a group picks by its mode', () => {
+  const n = { nodes: { a: { up: true, ms: 90 }, b: { up: true, ms: 40 }, c: { up: false, ms: 10 } } };
+  const group = { members: ['a', 'b', 'c'], selected: 'c' };
+  assert.strictEqual(E.pickMember({ ...group, mode: 'failover' }, n), 'a');
+  assert.strictEqual(E.pickMember({ ...group, mode: 'fastest' }, n), 'b');
+  assert.strictEqual(E.pickMember({ ...group, mode: 'manual' }, n), 'c');
+});
+
+test('explain names the first failing field and stops at the first hit', () => {
+  const rules = [rule({ enabled: false }), rule({ procs: 'chat' }), rule({ ports: '80' }), rule({ proto: 'udp' }), rule({ hosts: 'b.example.com' }), rule({}), rule({})];
+  assert.deepStrictEqual(E.explain(rules, conn()), ['disabled', 'proc', 'port', 'proto', 'host', 'hit', 'after']);
+});
