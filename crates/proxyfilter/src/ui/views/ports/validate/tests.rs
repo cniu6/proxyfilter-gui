@@ -168,3 +168,24 @@ fn several_addresses_are_checked_together() {
     p.more_listen[0].nic_id = None;
     assert_eq!(check(&p), Err(Invalid::NonLoopbackNic));
 }
+
+#[test]
+fn repro_rejects_untrimmed_name_and_mixed_inbound_primary_collision() {
+    let mut cfg = AppConfig {
+        active_engine: proxyfilter_core::EngineMode::MixedInbound,
+        mixed_listen_addr: "127.0.0.1:8765".into(),
+        ..Default::default()
+    };
+
+    let mut padded = port("127.0.0.1:17891");
+    padded.name = " LeadingSpace".into();
+    assert_eq!(validate(&padded, &cfg, &[], None), Err(Invalid::Name));
+    padded.name = "TrailingSpace ".into();
+    assert_eq!(validate(&padded, &cfg, &[], None), Err(Invalid::Name));
+
+    let clash = port("127.0.0.1:8765");
+    assert_eq!(validate(&clash, &cfg, &[], None), Err(Invalid::PortMixed));
+
+    cfg.mixed_listen_addr = "localhost:8765".into();
+    assert_eq!(validate(&clash, &cfg, &[], None), Err(Invalid::PortMixed));
+}

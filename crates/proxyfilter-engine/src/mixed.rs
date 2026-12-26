@@ -144,16 +144,18 @@ impl Session {
         )
         .await
         .context("Mixed handshake timeout")??;
-        let process = if self.peer.ip().is_loopback() {
+        let process = if self.peer.ip().to_canonical().is_loopback() {
             client_process(self.peer, self.listener).await
         } else {
             ClientProcess::default()
         };
         if request.command == Command::UdpAssociate {
             ensure!(client.buffer().is_empty(), "unexpected UDP control payload");
+            let listener = self.listener;
             drop(self);
             return udp::associate(
                 client.into_inner(),
+                listener,
                 request.target.host,
                 request.target.port,
                 context,
@@ -187,7 +189,7 @@ async fn serve(
     let Ok(local) = listener.local_addr() else {
         return;
     };
-    if !local.ip().is_loopback()
+    if !local.ip().to_canonical().is_loopback()
         && context
             .load()
             .ctx

@@ -249,3 +249,26 @@ fn replied_flag_survives_clear_all_and_overflow_slots() {
     drop(guards);
     assert!(store.take_upstream_failures().is_empty());
 }
+
+#[test]
+fn backwards_clock_jump_does_not_fold_distinct_blocked_attempts() {
+    let store = Arc::new(TelemetryStore::new());
+    let block = |at: u64| {
+        store
+            .begin_flow(
+                ConnectionRecord {
+                    timestamp_ms: at,
+                    src_addr: "10.0.0.2:40000".into(),
+                    ..row()
+                },
+                1,
+                &RuleAction::Block,
+                true,
+            )
+            .block()
+    };
+    assert!(block(5_000_000));
+    // Wall clock adjusted backwards by > BLOCK_RETRY_MS must still record as a distinct attempt.
+    assert!(block(1_000_000));
+    assert_eq!(store.snapshot(10).blocked_connections, 2);
+}

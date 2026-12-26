@@ -5,7 +5,7 @@
 //! judged by address alone, leave by another route and count another hit.
 
 use proxyfilter_core::MatchOutcome;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -29,49 +29,73 @@ struct Verdict {
     pid: u32,
     decision: UdpDecision,
     used: Instant,
+    seq: u64,
 }
 
 /// Decisions of the live UDP flows under one policy version.
 #[derive(Default)]
 pub(super) struct UdpVerdicts {
     flows: HashMap<FlowId, Verdict>,
-    policy: Option<(usize, u64)>,
+    /// Flows from least to most recently used, so a full table drops its
+    /// oldest entry without looking at all of them.
+    order: BTreeMap<u64, FlowId>,
+    next_seq: u64,
+    policy: Option<(u64, u64)>,
 }
 
 impl UdpVerdicts {
-    /// Forget everything once the context or the rules have changed.
-    pub(super) fn follow(&mut self, policy: (usize, u64)) {
+    /// Forget everything once the context epoch or the rules have changed.
+    pub(super) fn follow(&mut self, policy: (u64, u64)) {
         if self.policy != Some(policy) {
             self.flows.clear();
+            self.order.clear();
             self.policy = Some(policy);
         }
     }
 
-    pub(super) fn knows(&self, id: &FlowId) -> bool {
-        self.flows.contains_key(id)
+    /// Whether a live decision already exists for `id` belonging to `pid` within `idle`.
+    pub(super) fn knows_live(&self, id: &FlowId, pid: u32, idle: Duration) -> bool {
+        self.flows
+            .get(id)
+            .is_some_and(|v| v.pid == pid && v.used.elapsed() <= idle)
     }
 
     /// The decision for a flow of the same app used within `idle`.
     pub(super) fn get(&mut self, id: &FlowId, pid: u32, idle: Duration) -> Option<UdpDecision> {
         let verdict = self.flows.get_mut(id)?;
         if verdict.pid != pid || verdict.used.elapsed() > idle {
+            let seq = verdict.seq;
+            self.order.remove(&seq);
             self.flows.remove(id);
             return None;
         }
+        self.order.remove(&verdict.seq);
+        self.next_seq += 1;
+        verdict.seq = self.next_seq;
         verdict.used = Instant::now();
+        self.order.insert(verdict.seq, *id);
         Some(verdict.decision.clone())
     }
 
     pub(super) fn put(&mut self, id: FlowId, pid: u32, decision: UdpDecision, idle: Duration) {
-        if self.flows.len() >= MAX_FLOWS {
-            self.flows.retain(|_, v| v.used.elapsed() <= idle);
+        if let Some(prev) = self.flows.remove(&id) {
+            self.order.remove(&prev.seq);
         }
-        if self.flows.len() >= MAX_FLOWS {
-            let oldest = self.flows.iter().min_by_key(|(_, v)| v.used);
-            if let Some(id) = oldest.map(|(id, _)| *id) {
-                self.flows.remove(&id);
+        // Drop what has expired at the old end, then make room if still full.
+        while let Some((&seq, &oldest)) = self.order.first_key_value() {
+            let expired = self
+                .flows
+                .get(&oldest)
+                .is_none_or(|v| v.used.elapsed() > idle);
+            if !expired && self.flows.len() < MAX_FLOWS {
+                break;
             }
+            self.order.remove(&seq);
+            self.flows.remove(&oldest);
         }
+        self.next_seq += 1;
+        let seq = self.next_seq;
+        self.order.insert(seq, id);
         let used = Instant::now();
         self.flows.insert(
             id,
@@ -79,6 +103,7 @@ impl UdpVerdicts {
                 pid,
                 decision,
                 used,
+                seq,
             },
         );
     }
@@ -132,18 +157,34 @@ mod tests {
 
         seen.put(id, 7, outcome("a"), idle);
         std::thread::sleep(Duration::from_millis(5));
+        assert!(!seen.knows_live(&id, 7, Duration::from_millis(1)));
         assert!(seen.get(&id, 7, Duration::from_millis(1)).is_none());
+
+        seen.put(id, 7, outcome("live"), idle);
+        assert!(seen.knows_live(&id, 7, idle));
+        assert!(
+            !seen.knows_live(&id, 8, idle),
+            "another PID reusing the port must not skip QUIC SNI waiting"
+        );
     }
 
     #[test]
-    fn the_table_stays_bounded() {
+    fn the_table_stays_bounded_and_drops_the_least_recently_used() {
         let mut seen = UdpVerdicts::default();
         let dst: SocketAddr = "1.1.1.1:443".parse().unwrap();
-        for n in 0..MAX_FLOWS as u32 + 10 {
-            let src = SocketAddr::new(std::net::Ipv4Addr::from(n).into(), 1);
-            let idle = Duration::from_secs(60);
-            seen.put((src, dst), 1, outcome("a"), idle);
+        let idle = Duration::from_secs(60);
+        let flow = |n: u32| (SocketAddr::new(std::net::Ipv4Addr::from(n).into(), 1), dst);
+        for n in 0..MAX_FLOWS as u32 {
+            seen.put(flow(n), 1, outcome("a"), idle);
+        }
+        // Using the first flow leaves the second as the oldest.
+        assert!(seen.get(&flow(0), 1, idle).is_some());
+        for n in MAX_FLOWS as u32..MAX_FLOWS as u32 + 10 {
+            seen.put(flow(n), 1, outcome("a"), idle);
         }
         assert_eq!(seen.flows.len(), MAX_FLOWS);
+        assert_eq!(seen.order.len(), MAX_FLOWS);
+        assert!(seen.knows_live(&flow(0), 1, idle));
+        assert!(!seen.knows_live(&flow(1), 1, idle));
     }
 }

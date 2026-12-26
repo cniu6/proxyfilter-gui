@@ -96,6 +96,10 @@ impl AppConfig {
             .flat_map(|p| p.addresses())
             .map(|addr| addr.port())
             .chain(self.proxies.iter().map(|node| node.port))
+            .chain(
+                (self.dns_and_leak.server.listen_port != 0)
+                    .then_some(self.dns_and_leak.server.listen_port),
+            )
             .collect();
         (DEFAULT_PORT + 1..=*PORT_RANGE.end())
             .chain(*PORT_RANGE.start()..DEFAULT_PORT)
@@ -132,7 +136,8 @@ impl AppConfig {
             .iter()
             .flat_map(|p| p.addresses())
             .any(|addr| addr.port() == DEFAULT_PORT)
-            || self.proxies.iter().any(|node| node.port == DEFAULT_PORT);
+            || self.proxies.iter().any(|node| node.port == DEFAULT_PORT)
+            || self.dns_and_leak.server.listen_port == DEFAULT_PORT;
         if !taken {
             self.mixed_listen_addr = format!("127.0.0.1:{DEFAULT_PORT}");
         }
@@ -238,5 +243,19 @@ mod tests {
             assert!(bad.validate().is_err());
         }
         assert!(!format!("{:?}", auth("me", "hunter2")).contains("hunter2"));
+    }
+
+    #[test]
+    fn fallback_and_legacy_migration_skip_builtin_dns_listen_port() {
+        let mut cfg = AppConfig::default();
+        cfg.dns_and_leak.server.listen_port = 8766;
+        assert!(!cfg.main_port_fallbacks().contains(&8766));
+        assert_eq!(cfg.main_port_fallbacks()[0], 8767);
+
+        let occupied_by_dns = super::super::native::decode_toml(
+            "schema_version = 5\nmixed_listen_addr = '127.0.0.1:17890'\n[dns_and_leak.server]\nlisten_port = 8765\n",
+        )
+        .unwrap();
+        assert_eq!(occupied_by_dns.mixed_listen_addr, "127.0.0.1:17890");
     }
 }

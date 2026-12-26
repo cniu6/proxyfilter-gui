@@ -333,3 +333,32 @@ fn ppx_deduplicates_bracketed_and_bare_ipv6_servers() {
         RuleAction::Proxy(cfg.proxies[0].id.clone())
     );
 }
+
+#[test]
+fn ppx_skips_zero_port_or_invalid_host_proxies_instead_of_aborting_file() {
+    let xml = r#"<ProxifierProfile version="102">
+  <ProxyList>
+    <Proxy id="1" type="SOCKS5"><Address>0.0.0.0</Address><Port>1080</Port></Proxy>
+    <Proxy id="2" type="SOCKS5"><Address>a.test</Address><Port>0</Port></Proxy>
+    <Proxy id="3" type="SOCKS5"><Address>good.test</Address><Port>1080</Port></Proxy>
+  </ProxyList>
+  <RuleList>
+    <Rule enabled="true"><Name>BadRef1</Name><Applications>a.exe</Applications><Action type="Proxy">1</Action></Rule>
+    <Rule enabled="true"><Name>BadRef2</Name><Applications>b.exe</Applications><Action type="Proxy">2</Action></Rule>
+    <Rule enabled="true"><Name>GoodRef</Name><Applications>c.exe</Applications><Action type="Proxy">3</Action></Rule>
+    <Rule enabled="true"><Action type="Direct"/></Rule>
+  </RuleList>
+</ProxifierProfile>"#;
+    let (cfg, notes) =
+        import_routing_with_notes(&AppConfig::default(), xml, ExportFormat::ProxifierPpx).unwrap();
+    assert_eq!(cfg.proxies.len(), 1);
+    assert_eq!(cfg.proxies[0].host, "good.test");
+    assert_eq!(cfg.rules.len(), 1);
+    assert_eq!(cfg.rules[0].name, "GoodRef");
+    assert!(notes
+        .iter()
+        .any(|n| matches!(n, ImportNote::ProxySkipped { proxy: 1, .. })));
+    assert!(notes
+        .iter()
+        .any(|n| matches!(n, ImportNote::ProxySkipped { proxy: 2, .. })));
+}

@@ -46,7 +46,9 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::System::IO::CancelIoEx;
 
 const ERROR_OPERATION_ABORTED: i32 = 995;
+const ERROR_SEM_TIMEOUT_CODE: u32 = 121;
 const PIPE_BUFFER: u32 = 64 * 1024;
+const MAX_BUSY_WORKERS: usize = 8;
 
 fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
     text.encode_wide().chain(std::iter::once(0)).collect()
@@ -123,13 +125,24 @@ fn watchdog_loop(hub: &'static WatchdogHub) {
                 }
             }
         };
-        if let Some(entry) = expired {
+        if let Some(mut entry) = expired {
             // Hold the slot mutex across CancelIoEx so Watchdog::drop cannot
             // return (and allow CloseHandle / handle reuse) while cancellation runs.
-            let slot = entry.slot.lock();
-            if let Some(raw) = *slot {
-                // SAFETY: `raw` is live and exclusively guarded against close until `slot` unlocks.
-                unsafe { CancelIoEx(raw as HANDLE, null()) };
+            let still_armed = {
+                let slot = entry.slot.lock();
+                if let Some(raw) = *slot {
+                    // SAFETY: `raw` is live and exclusively guarded against close until `slot` unlocks.
+                    unsafe { CancelIoEx(raw as HANDLE, null()) };
+                    true
+                } else {
+                    false
+                }
+            };
+            if still_armed {
+                // Re-fire until disarmed so an I/O syscall entered just after the
+                // initial tick is still cancelled rather than blocking forever.
+                entry.deadline = Instant::now() + Duration::from_millis(25);
+                hub.heap.lock().push(entry);
             }
         }
     }
@@ -139,6 +152,7 @@ fn watchdog_loop(hub: &'static WatchdogHub) {
 /// handle can never be cancelled after it has been closed and reused.
 struct Watchdog {
     slot: Arc<Mutex<Option<isize>>>,
+    deadline: Instant,
 }
 
 impl Watchdog {
@@ -158,7 +172,7 @@ impl Watchdog {
             hub.wake.notify_one();
         }
         drop(heap);
-        Self { slot }
+        Self { slot, deadline }
     }
 }
 
@@ -207,7 +221,7 @@ impl Conn {
         let mut sink = [0u8; 256];
         let mut drained = 0usize;
         while drained < 64 * 1024 {
-            match self.pipe.read(&mut sink) {
+            match self.read(&mut sink) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => drained += n,
             }
@@ -228,12 +242,26 @@ fn map_error(error: io::Error) -> io::Error {
 
 impl Read for Conn {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self
+            .watchdog
+            .as_ref()
+            .is_some_and(|w| Instant::now() >= w.deadline)
+        {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         self.pipe.read(buf).map_err(map_error)
     }
 }
 
 impl Write for Conn {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self
+            .watchdog
+            .as_ref()
+            .is_some_and(|w| Instant::now() >= w.deadline)
+        {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         self.pipe.write(buf).map_err(map_error)
     }
 
@@ -312,10 +340,13 @@ fn verify_pipe_server(pipe: &File) -> Result<(), ClientError> {
         let proc_handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server_pid);
         if !proc_handle.is_null() {
             let proc_handle = OwnedHandle::from_raw_handle(proc_handle as RawHandle);
-            if let Ok(sid) = process_user_sid(proc_handle.as_raw_handle() as HANDLE) {
-                if sid == expected_user || sid == "S-1-5-18" {
+            let raw_proc = proc_handle.as_raw_handle() as HANDLE;
+            if let Ok(sid) = process_user_sid(raw_proc) {
+                if sid == expected_user || sid == "S-1-5-18" || process_is_elevated(raw_proc) {
                     return Ok(());
                 }
+            } else if process_is_elevated(raw_proc) {
+                return Ok(());
             }
         }
         // Fallback when querying an elevated server's token is denied: require
@@ -353,26 +384,29 @@ const CLIENT_PIPE_RIGHTS: u32 = 0x0012_019B;
 /// process itself can open additional concurrent pipe instances.
 const SERVER_PIPE_RIGHTS: u32 = CLIENT_PIPE_RIGHTS | 0x0004;
 
+/// Whether `process` holds an elevated token (UAC High/System integrity).
+unsafe fn process_is_elevated(process: HANDLE) -> bool {
+    let mut token: HANDLE = null_mut();
+    if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+        return false;
+    }
+    let token = OwnedHandle::from_raw_handle(token as RawHandle);
+    let mut elev = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut returned = 0u32;
+    GetTokenInformation(
+        token.as_raw_handle() as HANDLE,
+        TokenElevation,
+        (&mut elev as *mut TOKEN_ELEVATION).cast(),
+        std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+        &mut returned,
+    ) != 0
+        && elev.TokenIsElevated != 0
+}
+
 /// Whether the current process token is elevated (UAC High/System integrity).
 fn current_process_is_elevated() -> bool {
     // SAFETY: `GetCurrentProcess` returns a pseudo-handle valid for this process.
-    unsafe {
-        let mut token: HANDLE = null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return false;
-        }
-        let token = OwnedHandle::from_raw_handle(token as RawHandle);
-        let mut elev = TOKEN_ELEVATION { TokenIsElevated: 0 };
-        let mut returned = 0u32;
-        GetTokenInformation(
-            token.as_raw_handle() as HANDLE,
-            TokenElevation,
-            (&mut elev as *mut TOKEN_ELEVATION).cast(),
-            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
-            &mut returned,
-        ) != 0
-            && elev.TokenIsElevated != 0
-    }
+    unsafe { process_is_elevated(GetCurrentProcess()) }
 }
 
 /// Protected DACL scoped to the server's privilege tier so lower-privilege
@@ -544,6 +578,7 @@ pub(super) fn spawn_server(
                 }),
                 Condvar::new(),
             ));
+            let busy_workers = Arc::new(AtomicUsize::new(0));
             let mut next = Some(first);
             while !stop.load(Ordering::Acquire) {
                 let Some(pipe) = next.take() else {
@@ -566,10 +601,20 @@ pub(super) fn spawn_server(
                 }
                 let mut conn = Conn::new(pipe, true);
                 let Some(slot) = WorkerSlot::acquire(&workers, limits.max_workers) else {
-                    conn.arm(Duration::from_millis(500));
-                    let _ =
-                        proto::write_frame(&mut conn, &busy_response(), proto::MAX_RESPONSE_BYTES);
-                    conn.finish_with(Duration::from_millis(500));
+                    if let Some(busy_slot) = WorkerSlot::acquire(&busy_workers, MAX_BUSY_WORKERS) {
+                        let _ = std::thread::Builder::new()
+                            .name("proxyfilter-ipc-busy".into())
+                            .spawn(move || {
+                                let _busy_slot = busy_slot;
+                                conn.arm(Duration::from_millis(200));
+                                let _ = proto::write_frame(
+                                    &mut conn,
+                                    &busy_response(),
+                                    proto::MAX_RESPONSE_BYTES,
+                                );
+                                conn.finish_with(Duration::from_millis(200));
+                            });
+                    }
                     continue;
                 };
                 let mut need_worker = false;
@@ -600,6 +645,9 @@ pub(super) fn spawn_server(
                                         }
                                         if st.closed {
                                             st.live -= 1;
+                                            if st.live == 0 {
+                                                cvar.notify_all();
+                                            }
                                             break None;
                                         }
                                         st.idle += 1;
@@ -609,6 +657,9 @@ pub(super) fn spawn_server(
                                         st.idle -= 1;
                                         if timed_out && st.queue.is_empty() {
                                             st.live -= 1;
+                                            if st.live == 0 {
+                                                cvar.notify_all();
+                                            }
                                             break None;
                                         }
                                     }
@@ -630,15 +681,29 @@ pub(super) fn spawn_server(
                             // No worker exists to wake; drop the queued connection/slot
                             // instead of leaking it permanently.
                             let _ = st.queue.pop_back();
+                            cvar.notify_all();
                         } else {
                             cvar.notify_one();
                         }
                     }
                 }
             }
-            let (lock, cvar) = &*pool;
-            lock.lock().closed = true;
-            cvar.notify_all();
+            let drain_deadline = Instant::now() + Duration::from_secs(2);
+            {
+                let (lock, cvar) = &*pool;
+                let mut st = lock.lock();
+                st.closed = true;
+                cvar.notify_all();
+                while st.live > 0 {
+                    let left = drain_deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() || cvar.wait_for(&mut st, left).timed_out() {
+                        break;
+                    }
+                }
+            }
+            while busy_workers.load(Ordering::Acquire) > 0 && Instant::now() < drain_deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         })
 }
 
@@ -684,7 +749,14 @@ fn open_pipe(endpoint: &Endpoint, timeout: Duration) -> Result<File, ClientError
                 }
                 let millis = left.as_millis().clamp(1, 1000) as u32;
                 // SAFETY: `name` is NUL terminated.
-                unsafe { WaitNamedPipeW(name.as_ptr(), millis) };
+                if unsafe { WaitNamedPipeW(name.as_ptr(), millis) } == 0 {
+                    match io::Error::last_os_error().raw_os_error().map(|c| c as u32) {
+                        Some(ERROR_FILE_NOT_FOUND) => return Err(ClientError::Unreachable),
+                        Some(ERROR_ACCESS_DENIED) => return Err(ClientError::Rejected),
+                        Some(ERROR_SEM_TIMEOUT_CODE) => {}
+                        _ => std::thread::sleep(left.min(Duration::from_millis(10))),
+                    }
+                }
             }
             _ => return Err(ClientError::Unreachable),
         }
@@ -899,6 +971,121 @@ mod tests {
         // Sequential requests exceed max_workers=2 and confirm pool reuse.
         for _ in 0..12 {
             assert!(is_reachable(&t.endpoint, WAIT));
+        }
+    }
+
+    #[test]
+    fn watchdog_cancels_io_started_after_deadline_already_fired() {
+        let t = test_endpoint();
+        let hold = Arc::new((Mutex::new(false), Condvar::new()));
+        let hold_srv = Arc::clone(&hold);
+        let _server = IpcServer::start_with(
+            t.endpoint.clone(),
+            Arc::new(move |_| {
+                let (lock, cvar) = &*hold_srv;
+                let mut done = lock.lock();
+                while !*done {
+                    cvar.wait_for(&mut done, Duration::from_secs(2));
+                }
+                Response::ok(Reply::Ack)
+            }),
+            Limits {
+                read: Duration::from_secs(3),
+                write: Duration::from_secs(3),
+                max_workers: 2,
+            },
+        )
+        .unwrap();
+
+        let mut conn = connect(&t.endpoint, WAIT).unwrap();
+        proto::write_frame(
+            &mut conn,
+            &proto::encode_request(&proxyfilter_core::ipc::Request::Ping),
+            proto::MAX_REQUEST_BYTES,
+        )
+        .unwrap();
+        // Arm a short deadline and wait past the watchdog tick BEFORE entering ReadFile.
+        conn.arm(Duration::from_millis(25));
+        std::thread::sleep(Duration::from_millis(90));
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut buf = [0u8; 16];
+            let res = conn.read(&mut buf);
+            let _ = tx.send(res.map_err(|e| e.kind()));
+        });
+        let outcome = rx.recv_timeout(Duration::from_millis(600));
+        *hold.0.lock() = true;
+        hold.1.notify_all();
+        let _ = reader.join();
+        assert_eq!(
+            outcome.expect("read after expired watchdog deadline hung instead of timing out"),
+            Err(io::ErrorKind::TimedOut)
+        );
+    }
+
+    #[test]
+    fn stalled_excess_clients_do_not_block_accept_loop() {
+        let t = test_endpoint();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let release_srv = Arc::clone(&release);
+        let _server = IpcServer::start_with(
+            t.endpoint.clone(),
+            Arc::new(move |req| match req {
+                proxyfilter_core::ipc::Request::Shutdown => {
+                    let _ = entered_tx.send(());
+                    let (lock, cvar) = &*release_srv;
+                    let mut go = lock.lock();
+                    while !*go {
+                        cvar.wait_for(&mut go, Duration::from_secs(3));
+                    }
+                    Response::ok(Reply::Ack)
+                }
+                _ => Response::ok(Reply::Pong { protocol: 1 }),
+            }),
+            Limits {
+                read: Duration::from_secs(3),
+                write: Duration::from_secs(3),
+                max_workers: 1,
+            },
+        )
+        .unwrap();
+
+        let ep1 = t.endpoint.clone();
+        let worker_holder = std::thread::spawn(move || {
+            let _ = super::super::call(&ep1, &proxyfilter_core::ipc::Request::Shutdown, WAIT);
+        });
+        entered_rx.recv_timeout(WAIT).unwrap();
+
+        // Open 4 excess clients while the sole worker is busy, and hold them open without reading.
+        let mut stalled = Vec::new();
+        for _ in 0..4 {
+            stalled.push(connect(&t.endpoint, WAIT).unwrap());
+        }
+        // Release the worker and immediately verify a legitimate client is accepted without
+        // waiting 4 * 500ms = 2000ms for the stalled excess clients to drain serially.
+        *release.0.lock() = true;
+        release.1.notify_all();
+        worker_holder.join().unwrap();
+
+        let started = Instant::now();
+        assert!(is_reachable(&t.endpoint, WAIT));
+        assert!(
+            started.elapsed() < Duration::from_millis(450),
+            "stalled excess clients delayed accept loop by {:?}",
+            started.elapsed()
+        );
+        drop(stalled);
+    }
+
+    #[test]
+    fn rapid_drop_and_rebind_after_active_requests_succeeds() {
+        let t = test_endpoint();
+        for _ in 0..8 {
+            let server = IpcServer::start(t.endpoint.clone(), handler()).unwrap();
+            assert!(is_reachable(&t.endpoint, WAIT));
+            drop(server);
         }
     }
 }

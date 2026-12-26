@@ -215,6 +215,21 @@ fn windows_installer_checks_itself_the_system_and_speaks_every_language() {
     }
     assert!(nsis.contains("!insertmacro MUI_LANGDLL_DISPLAY"));
     assert!(nsis.contains("!insertmacro MUI_UNGETLANGUAGE"));
+    // The dialog itself is in the language it preselects.
+    assert!(nsis.contains("!define MUI_LANGDLL_WINDOWTITLE \"$LangTitle\""));
+    assert!(nsis.contains("!define MUI_LANGDLL_INFO \"$LangInfo\""));
+    assert!(nsis.contains("StrCpy $LangInfo \"$(LANGDLL_INFO)\""));
+    // Hong Kong and Macao read Traditional Chinese; NSIS alone picks Simplified.
+    assert!(nsis.contains("${If} $0 == 3076"));
+    assert!(nsis.contains("${OrIf} $0 == 5124"));
+    assert!(nsis.contains("StrCpy $LANGUAGE ${LANG_TRADCHINESE}"));
+    assert_eq!(
+        nsis.matches("!insertmacro PrepareLanguageDialog").count(),
+        2
+    );
+    // NSIS switches to the chosen language only after .onInit, so the notice
+    // for old Windows waits until the window is being built.
+    assert!(nsis.contains("!define MUI_CUSTOMFUNCTION_GUIINIT OldWindowsNotice"));
     let languages = nsis.matches("!insertmacro MUI_LANGUAGE ").count();
     assert_eq!(languages, 14);
     let mut strings = std::collections::BTreeMap::<&str, usize>::new();

@@ -363,3 +363,49 @@ fn captured_own_traffic_goes_direct_whatever_the_rules_say() {
     );
     assert_eq!(other.action, RuleAction::Block);
 }
+
+#[test]
+fn ipv4_mapped_ipv6_bypass_ips_canonicalize_to_ipv4_routes() {
+    let mapped: IpAddr = "::ffff:203.0.113.9".parse().unwrap();
+    assert_eq!(
+        super::filter_bypass_ips(vec![mapped], false),
+        vec![IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9))]
+    );
+}
+
+#[tokio::test]
+async fn tun_udp_policy_invalidation_detects_in_place_protection_updates() {
+    let echo = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let echo_addr = echo.local_addr().unwrap();
+    let mock = MockTunDevice::new(1500);
+    let ctx = make_test_context(RuleAction::Direct, DnsAndLeakConfig::default(), false);
+    let mut stack = TunStack::new(&TunConfig::default());
+    let handle = tokio::runtime::Handle::current();
+
+    let src: SocketAddr = "198.18.0.2:41001".parse().unwrap();
+    mock.inject_from_host(build_udp_packet(src, echo_addr, b"first").unwrap());
+    stack.step(&mock, &ctx, &handle);
+
+    let mut buf = [0u8; 32];
+    let (n, _) = tokio::time::timeout(Duration::from_secs(2), echo.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&buf[..n], b"first");
+
+    // Mutate protection.udp_policy in place on the same EngineContext without touching rules.
+    let mut prot = (**ctx.protection.load()).clone();
+    prot.udp_policy = proxyfilter_core::UdpPolicy::BlockAllUdpOnRuleMatch;
+    ctx.protection.store(std::sync::Arc::new(prot));
+
+    mock.inject_from_host(build_udp_packet(src, echo_addr, b"second-must-block").unwrap());
+    stack.step(&mock, &ctx, &handle);
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(120), echo.recv_from(&mut buf))
+            .await
+            .is_err(),
+        "cached TUN UDP session must be invalidated when protection.udp_policy changes"
+    );
+    assert_eq!(ctx.telemetry.snapshot(4).blocked_connections, 1);
+}

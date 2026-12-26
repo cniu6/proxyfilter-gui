@@ -234,3 +234,38 @@ fn a_cleanup_notice_can_be_dismissed_and_errors_stay() {
     assert!(core.diagnostic().is_none());
     core.shutdown().unwrap();
 }
+
+#[test]
+fn failed_reserve_or_save_restores_strict_permit_for_running_listener() {
+    let (dir, core, addr) = fixture();
+    core.enable_strict_for_test();
+    assert!(core.strict_status().on && core.strict_status().routing);
+
+    // 1. Candidate port reservation fails (PF1016): running listener must keep its strict permit open.
+    let occupied = reserve();
+    let mut bad_port = core.config.read().clone();
+    bad_port.mixed_listen_addr = occupied.local_addr().unwrap().to_string();
+    assert!(core.apply_config(bad_port).is_err());
+    assert_eq!(core.engine_status(), EngineStatus::Running);
+    assert!(
+        core.strict_status().routing,
+        "strict permit stayed closed after failed candidate port reservation"
+    );
+
+    // 2. Disk write fails (PF1017): running listener must keep its strict permit open.
+    let bak = dir.path().join("config.toml.bak");
+    let _ = fs::remove_file(&bak);
+    fs::create_dir(&bak).unwrap();
+    let mut save_fail = core.config.read().clone();
+    save_fail.mixed_listen_addr = free_addr().to_string();
+    assert!(core.apply_config(save_fail).is_err());
+    fs::remove_dir(&bak).unwrap();
+    assert_eq!(core.config.read().mixed_listen_addr, addr.to_string());
+    assert_eq!(core.engine_status(), EngineStatus::Running);
+    assert!(
+        core.strict_status().routing,
+        "strict permit stayed closed after failed disk write"
+    );
+
+    core.shutdown().unwrap();
+}

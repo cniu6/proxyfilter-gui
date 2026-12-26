@@ -799,6 +799,8 @@ fn open_editor(
     cx: &mut Context<ProxyFilterApp>,
 ) {
     let cfg = this.core.config.read().clone();
+    this.proxies_hovered = false;
+    this.proxies_frozen_bytes = None;
     this.interfaces = None;
     this.confirm = None;
     match kind {

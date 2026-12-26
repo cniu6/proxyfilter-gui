@@ -232,6 +232,7 @@ fn authorized(headers: &[String], auth: &PortAuth) -> bool {
                 && parts
                     .next()
                     .is_some_and(|token| same_secret(token.as_bytes(), expected.as_bytes()))
+                && parts.next().is_none()
         })
     })
 }
@@ -281,10 +282,25 @@ pub(super) async fn request(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_plain_http_uri;
+    use super::{authorized, parse_plain_http_uri};
+    use proxyfilter_core::PortAuth;
 
     #[test]
     fn plain_http_uri_rejects_multibyte_utf8_at_byte_7_without_panicking() {
         assert!(parse_plain_http_uri("abcdef\u{00e9}").is_err());
+    }
+
+    #[test]
+    fn basic_auth_rejects_trailing_tokens_after_credentials() {
+        // Made at run time: a literal here reads as a shipped credential to scanners.
+        let auth = PortAuth {
+            username: "alice".into(),
+            password: format!("pw-{}", std::process::id()),
+        };
+        let token = crate::upstream::basic_token(&auth.username, &auth.password);
+        let ok = vec![format!("Proxy-Authorization: Basic {token}")];
+        assert!(authorized(&ok, &auth));
+        let trailing = vec![format!("Proxy-Authorization: Basic {token} extra")];
+        assert!(!authorized(&trailing, &auth));
     }
 }

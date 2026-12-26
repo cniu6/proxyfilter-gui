@@ -298,6 +298,17 @@ impl Render for ProxyFilterApp {
             .child(self.statusbar(cx));
         // Only the top dialog owns the tab cycle. Restore the original opener when
         // the last layer closes, including keyboard navigation from first launch.
+        if self.ports.pending.is_some() {
+            let (rev, cfg) = self.core.config_snapshot();
+            if self
+                .ports
+                .pending
+                .as_ref()
+                .is_some_and(|pending| !pending.matches(&cfg, rev))
+            {
+                self.ports.pending = None;
+            }
+        }
         let confirm = views::confirm_modal::render(self, cx)
             .or_else(|| views::ports::render_confirmation(self, cx));
         let encryption = views::settings::render_encryption_modal(self, cx);
@@ -334,8 +345,7 @@ impl Render for ProxyFilterApp {
             );
         }
         // Drawn bottom to top; a confirmation sits over the dialog that asked.
-        let covered = confirm.is_some();
-        for (id, modal) in [
+        let layers = [
             ("profile-trap", profile),
             ("batch-io-trap", batch_io),
             ("encryption-trap", encryption),
@@ -343,14 +353,19 @@ impl Render for ProxyFilterApp {
             ("program-picker-trap", picker),
             ("confirm-trap", confirm),
             ("shortcuts-trap", shortcuts),
-        ] {
+        ];
+        let top_id = layers
+            .iter()
+            .rev()
+            .find_map(|(id, modal)| modal.is_some().then_some(*id));
+        for (id, modal) in layers {
             let Some(modal) = modal else { continue };
             let shown = motion::shown(id, tokens::nav_slide_ms(), window, cx);
             let modal = motion::rise_in_backdrop(modal, shown);
-            root = if covered && id != "confirm-trap" {
-                root.child(modal)
-            } else {
+            root = if Some(id) == top_id {
                 root.child(overlay::trap(self, id, modal, cx))
+            } else {
+                root.child(modal)
             };
         }
         if let Some(toasts) = toast::layer(self, cx) {

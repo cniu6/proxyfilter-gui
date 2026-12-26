@@ -62,6 +62,30 @@ pub(in crate::ui) fn quick_action(
     }
 }
 
+/// Submit a validated main-listener address change from the Ports dialog through
+/// the same frame guard and two-step rebind confirmation as the Engines page.
+pub(in crate::ui) fn check_rebind(
+    app: &mut ProxyFilterApp,
+    window: &mut Window,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    let view = View {
+        frame: app.frame(),
+        mode: app.core.config.read().active_engine,
+        status: app.core.engine_status(),
+    };
+    if !app.allows(view.frame) {
+        return;
+    }
+    app.listener_failure = None;
+    if let Err(error) = run(app, view, &Event::Check, window, cx) {
+        app.gate.invalidate();
+        app.dismiss_confirm();
+        app.problem(&error);
+    }
+    cx.notify();
+}
+
 fn dispatch(
     view: View,
     event: Event,

@@ -224,19 +224,26 @@ impl Lifecycle {
                 notices::record(&self.journal, &notices::STACK_GUARD.into());
             }
         };
+        let restore_pre_activate = || {
+            restore_companions();
+            self.sync_strict();
+        };
         // Nothing passes strict mode while engines are being exchanged.
         if !in_place {
             self.strict.close();
         }
         // A Mixed engine takes over the address the stacked port holds.
         if cfg.active_engine == EngineMode::MixedInbound && !in_place {
-            self.companions.stop(Some(EngineMode::MixedInbound))?;
+            if let Err(error) = self.companions.stop(Some(EngineMode::MixedInbound)) {
+                restore_pre_activate();
+                return Err(error);
+            }
         }
         if reserve {
             if let Err(error) = next.prepare(Arc::clone(&candidate)) {
                 let error = notices::classify(error, notices::RESERVE);
                 let error = cleanup(&*next, error);
-                restore_companions();
+                restore_pre_activate();
                 return Err(error);
             }
         }
@@ -252,7 +259,7 @@ impl Lifecycle {
             } else {
                 error
             };
-            restore_companions();
+            restore_pre_activate();
             return Err(error);
         }
         let activation = ports.replace().and_then(|()| {

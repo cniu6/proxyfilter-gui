@@ -243,6 +243,34 @@ impl DnsServerConfig {
             .collect()
     }
 
+    /// Whether an upstream DNS server (global or per-node) is usable, outside
+    /// FakeIP pools, and does not loop back to the built-in DNS listener.
+    pub(crate) fn allows_upstream(&self, server: &DnsUpstream) -> anyhow::Result<bool> {
+        let pool_v4 = self.pool_v4()?;
+        let pool_v6 = self.pool_v6()?;
+        Ok(self.allows_upstream_with_pools(server, pool_v4, pool_v6))
+    }
+
+    fn allows_upstream_with_pools(
+        &self,
+        server: &DnsUpstream,
+        pool_v4: ipnet::Ipv4Net,
+        pool_v6: ipnet::Ipv6Net,
+    ) -> bool {
+        if !server.is_usable() {
+            return false;
+        }
+        if self.listen_port != 0 && server.port() == self.listen_port && server.is_loopback_target()
+        {
+            return false;
+        }
+        match server.ip().map(|ip| ip.to_canonical()) {
+            Some(IpAddr::V4(v4)) => !pool_v4.contains(&v4),
+            Some(IpAddr::V6(v6)) => !pool_v6.contains(&v6),
+            None => true,
+        }
+    }
+
     pub fn validate(&self) -> anyhow::Result<()> {
         let pool_v4 = self.pool_v4()?;
         let pool_v6 = self.pool_v6()?;
@@ -279,14 +307,21 @@ impl DnsServerConfig {
         if self.doh {
             anyhow::ensure!(self.doh_urls.len() <= MAX_DOH_URLS, "DoH 地址数量过多");
             anyhow::ensure!(!self.doh_urls.is_empty(), "启用 DoH 需要至少一个 DoH 地址");
+            let has_plain_bootstrap = !self.doh_only && !self.upstreams.is_empty();
             for url in &self.doh_urls {
                 let server = parse_dns_upstream(url)
                     .filter(|u| matches!(u, DnsUpstream::Https(_)) && u.is_usable())
                     .ok_or_else(|| anyhow::anyhow!("DoH 地址无效"))?;
-                // A forced DoH server named by host would first need plain DNS.
+                // A DoH server named by host needs at least one plain DNS upstream to bootstrap it.
                 anyhow::ensure!(
-                    !self.doh_only || server.ip().is_some(),
-                    "强制 DoH 时地址须写成 IP，例如 https://1.1.1.1/dns-query"
+                    has_plain_bootstrap || server.ip().is_some(),
+                    "无普通上游 DNS 或强制 DoH 时地址须写成 IP，例如 https://1.1.1.1/dns-query"
+                );
+                anyhow::ensure!(
+                    !(self.listen_port != 0
+                        && server.port() == self.listen_port
+                        && server.is_loopback_target()),
+                    "上游 DNS 不能指向内置解析器自身"
                 );
                 let in_pool = match server.ip().map(|ip| ip.to_canonical()) {
                     Some(IpAddr::V4(v4)) => pool_v4.contains(&v4),
@@ -373,16 +408,16 @@ impl DnsAndLeakConfig {
         process_path: &str,
         dst_port: u16,
     ) -> Option<AutoBypassReason> {
-        let base = if !process_name.is_empty() {
+        let source = if !process_name.is_empty() {
             process_name
         } else {
-            process_path.rsplit(['\\', '/']).next().unwrap_or("")
+            process_path
         };
+        let base = source.rsplit(['\\', '/']).next().unwrap_or("").trim();
         if base.is_empty() {
             return None;
         }
-        if self.prevent_dnscache_loop && dst_port == 53 && base.eq_ignore_ascii_case("svchost.exe")
-        {
+        if self.prevent_dnscache_loop && dst_port == 53 && same_program(base, "svchost.exe") {
             return Some(AutoBypassReason::DnsCacheLoop);
         }
         if self.auto_exempt_proxy_cores
@@ -520,6 +555,23 @@ mod tests {
         assert_eq!(disabled.check_auto_bypass("svchost.exe", "", 53), None);
     }
 
+    #[test]
+    fn check_auto_bypass_handles_full_path_in_process_name_and_extensionless_svchost() {
+        let cfg = DnsAndLeakConfig::default();
+        assert_eq!(
+            cfg.check_auto_bypass(r"C:\Windows\System32\svchost.exe", "", 53),
+            Some(AutoBypassReason::DnsCacheLoop)
+        );
+        assert_eq!(
+            cfg.check_auto_bypass("svchost", "", 53),
+            Some(AutoBypassReason::DnsCacheLoop)
+        );
+        assert_eq!(
+            cfg.check_auto_bypass("/usr/local/bin/xray", "", 443),
+            Some(AutoBypassReason::ProxyCore)
+        );
+    }
+
     fn server() -> DnsServerConfig {
         DnsServerConfig {
             enabled: true,
@@ -595,6 +647,35 @@ mod tests {
             ..DnsServerConfig::default()
         };
         assert!(app.validate().is_err());
+    }
+
+    #[test]
+    fn doh_rejects_self_loop_and_unguarded_named_servers_without_plain_resolvers() {
+        // DoH URL pointing to the built-in DNS listener port must be rejected.
+        for loop_url in [
+            "https://127.0.0.1:5300/dns-query",
+            "https://[::1]:5300/dns-query",
+            "https://localhost:5300/dns-query",
+        ] {
+            let bad = DnsServerConfig {
+                doh: true,
+                listen_port: 5300,
+                doh_urls: vec![loop_url.into()],
+                ..server()
+            };
+            assert!(bad.validate().is_err(), "{loop_url}");
+        }
+
+        // Named DoH server without any plain DNS upstream to bootstrap it must be rejected
+        // even when `doh_only == false`.
+        let unbootstrapped = DnsServerConfig {
+            doh: true,
+            doh_only: false,
+            upstreams: vec![],
+            doh_urls: vec!["https://dns.example/dns-query".into()],
+            ..server()
+        };
+        assert!(unbootstrapped.validate().is_err());
     }
 
     #[test]

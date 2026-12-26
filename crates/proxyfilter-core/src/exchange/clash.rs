@@ -55,12 +55,14 @@ struct Proxy {
 fn has_yaml_indicator(raw: &str) -> bool {
     let mut quote: Option<char> = None;
     let mut node_start = true;
+    let mut adjacent_colon_ok = false;
     let mut comment = false;
     let mut chars = raw.chars().peekable();
     while let Some(c) = chars.next() {
         if comment {
-            comment = c != '\n';
+            comment = !matches!(c, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}');
             node_start = !comment;
+            adjacent_colon_ok = false;
             continue;
         }
         if let Some(q) = quote {
@@ -72,20 +74,47 @@ fn has_yaml_indicator(raw: &str) -> bool {
                 } else {
                     quote = None;
                     node_start = false;
+                    adjacent_colon_ok = true;
                 }
             }
             continue;
         }
         match c {
-            '&' | '*' | '!' => return true,
+            '&' | '*' | '!' if node_start => return true,
             // Reject block scalars (`|` / `>`): an unmatched quote inside one
             // would otherwise hide subsequent anchors, aliases, or tags.
             '|' | '>' if node_start => return true,
-            '#' if node_start => comment = true,
-            '\'' | '"' if node_start => quote = Some(c),
-            ' ' | '\t' | '\r' | '\n' | ',' | '[' | '{' => node_start = true,
-            ':' | '-' | '?' => node_start = chars.peek().is_none_or(|n| n.is_whitespace()),
-            _ => node_start = false,
+            '#' if node_start => {
+                comment = true;
+                adjacent_colon_ok = false;
+            }
+            '\'' | '"' if node_start => {
+                quote = Some(c);
+                adjacent_colon_ok = false;
+            }
+            c if c.is_whitespace() || matches!(c, '\u{feff}' | ',' | '[' | '{') => {
+                node_start = true;
+                adjacent_colon_ok = false;
+            }
+            ']' | '}' => {
+                node_start = false;
+                adjacent_colon_ok = true;
+            }
+            ':' => {
+                node_start = adjacent_colon_ok
+                    || chars.peek().is_none_or(|n| {
+                        n.is_whitespace() || matches!(n, ',' | '[' | ']' | '{' | '}')
+                    });
+                adjacent_colon_ok = false;
+            }
+            '-' | '?' => {
+                node_start = chars.peek().is_none_or(|n| n.is_whitespace());
+                adjacent_colon_ok = false;
+            }
+            _ => {
+                node_start = false;
+                adjacent_colon_ok = false;
+            }
         }
     }
     false

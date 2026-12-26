@@ -214,21 +214,43 @@ fn clean_host(raw: &[u8]) -> Found {
 }
 
 fn tls_host(mut data: &[u8]) -> Found {
-    // A ClientHello may be spread over several handshake records.
+    // A ClientHello may be spread over several handshake records, and TLS 1.3
+    // 0-RTT flights coalesce ChangeCipherSpec / ApplicationData right after it.
     let mut hello = Vec::new();
     while !data.is_empty() {
         let [kind, major, _, hi, lo, rest @ ..] = data else {
             break;
         };
         let len = usize::from(u16::from_be_bytes([*hi, *lo]));
-        if *kind != 0x16 || *major != 3 || len == 0 || len > 16_640 {
+        if *kind != 0x16 {
+            return if hello_complete(&hello) {
+                client_hello_host(&hello)
+            } else {
+                Found::Nothing
+            };
+        }
+        if *major != 3 || len == 0 || len > 16_640 {
             return Found::Nothing;
         }
         let take = len.min(rest.len());
         hello.extend_from_slice(&rest[..take]);
         data = &rest[take..];
+        if hello_complete(&hello) || take < len {
+            break;
+        }
     }
     client_hello_host(&hello)
+}
+
+fn hello_msg_len(hello: &[u8]) -> Option<usize> {
+    let [_, a, b, c, ..] = hello else {
+        return None;
+    };
+    Some((usize::from(*a) << 16) | (usize::from(*b) << 8) | usize::from(*c))
+}
+
+fn hello_complete(hello: &[u8]) -> bool {
+    hello_msg_len(hello).is_some_and(|len| hello.len() >= 4 + len)
 }
 
 /// Cursor that tells "cut short" from "malformed".
@@ -261,30 +283,75 @@ pub(super) fn client_hello_host(hello: &[u8]) -> Found {
     if hello.first().is_some_and(|kind| *kind != 1) {
         return Found::Nothing;
     }
+    let Some(msg_len) = hello_msg_len(hello) else {
+        return Found::More;
+    };
+    if msg_len < 2 + 32 + 1 + 2 + 1 {
+        return Found::Nothing;
+    }
+    let complete = hello.len() >= 4 + msg_len;
+    let window = if complete {
+        &hello[..4 + msg_len]
+    } else {
+        hello
+    };
+    let fallback = if complete {
+        Found::Nothing
+    } else {
+        Found::More
+    };
     let scan = || -> Option<Found> {
-        let mut r = Reader(hello);
+        let mut r = Reader(window);
         r.take(4 + 2 + 32)?; // header, version, random
         r.vector(1)?; // session id
         r.vector(2)?; // cipher suites
         r.vector(1)?; // compression methods
+        if r.0.is_empty() {
+            return Some(if complete {
+                Found::Nothing
+            } else {
+                Found::More
+            });
+        }
         let total = r.uint(2)?;
+        if complete && total > r.0.len() {
+            return Some(Found::Nothing);
+        }
         let mut left = total;
-        while left >= 4 {
+        while left > 0 {
+            if left < 4 {
+                return Some(Found::Nothing);
+            }
             let kind = r.uint(2)?;
-            let body = r.vector(2)?;
-            left = left.saturating_sub(4 + body.len());
+            let ext_len = r.uint(2)?;
+            if 4 + ext_len > left {
+                return Some(Found::Nothing);
+            }
+            let body = r.take(ext_len)?;
+            left -= 4 + ext_len;
             if kind == 0 {
                 let mut names = Reader(body);
-                names.take(2)?;
-                return Some(match (names.uint(1), names.vector(2)) {
-                    (Some(0), Some(name)) => clean_host(name),
-                    _ => Found::Nothing,
-                });
+                let Some(list) = names.vector(2) else {
+                    return Some(Found::Nothing);
+                };
+                if !names.0.is_empty() {
+                    return Some(Found::Nothing);
+                }
+                let mut list = Reader(list);
+                while !list.0.is_empty() {
+                    let (Some(ty), Some(name)) = (list.uint(1), list.vector(2)) else {
+                        return Some(Found::Nothing);
+                    };
+                    if ty == 0 {
+                        return Some(clean_host(name));
+                    }
+                }
+                return Some(Found::Nothing);
             }
         }
         Some(Found::Nothing)
     };
-    scan().unwrap_or(Found::More)
+    scan().unwrap_or(fallback)
 }
 
 fn http_host(data: &[u8]) -> Found {

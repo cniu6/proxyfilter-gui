@@ -66,7 +66,9 @@ pub(super) fn build(
         let value = value.to_owned();
         move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             let _ = app.update(cx, |app, cx| {
+                app.conn_view.menu_open = false;
                 act(app, &value, window, cx);
+                app.sync_conn_hold();
                 cx.notify();
             });
         }

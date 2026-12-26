@@ -51,6 +51,7 @@ fn servers(node: &ProxyNode) -> Vec<DnsUpstream> {
     node.dns
         .iter()
         .filter_map(|text| parse_dns_upstream(text))
+        .filter(|u| u.ip().is_none_or(|ip| usable(&ip)))
         .collect()
 }
 
@@ -63,13 +64,35 @@ pub async fn resolve_node(
     host: &str,
     port: u16,
 ) -> std::io::Result<Vec<SocketAddr>> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if !usable(&ip) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid proxy server address",
+            ));
+        }
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
+    let host = host.trim_end_matches('.');
     let servers = servers(node);
-    if servers.is_empty() || host.parse::<IpAddr>().is_ok() || !super::service::public_name(host) {
-        return super::resolve_direct(host, port).await;
+    if servers.is_empty() || !super::service::public_name(host) {
+        let addrs: Vec<SocketAddr> = super::resolve_direct(host, port)
+            .await?
+            .into_iter()
+            .filter(|a| usable(&a.ip()))
+            .collect();
+        if addrs.is_empty() {
+            return Err(std::io::Error::other("no usable proxy server address"));
+        }
+        return Ok(addrs);
     }
     // Bound to one node: a result never answers for another node's resolvers.
     let scope = format!("server\n{}\n{}", node.id, node.dns.join("\n"));
-    let ips = match CACHE.get(&scope, host) {
+    let cached = CACHE.get(&scope, host).and_then(|ips| {
+        let valid: Vec<IpAddr> = ips.into_iter().filter(usable).collect();
+        (!valid.is_empty()).then_some(valid)
+    });
+    let ips = match cached {
         Some(ips) => ips,
         None => {
             let own = lookup(&servers, host, |server, query| async move {
@@ -79,8 +102,9 @@ pub async fn resolve_node(
                     if url.ip().is_none() {
                         let ip = super::resolve_direct(&url.host, url.port)
                             .await?
-                            .first()
+                            .into_iter()
                             .map(|a| a.ip())
+                            .find(usable)
                             .context("无法解析 DoH 服务器地址")?;
                         // The certificate is still checked against the name.
                         return transport::direct_at(url, ip, &query, guard).await;
@@ -95,8 +119,12 @@ pub async fn resolve_node(
                     .await?
                     .into_iter()
                     .map(|a| a.ip())
+                    .filter(usable)
                     .collect(),
             };
+            if ips.is_empty() {
+                return Err(std::io::Error::other("no usable proxy server address"));
+            }
             CACHE.put(&scope, host, &ips);
             ips
         }
@@ -163,9 +191,12 @@ where
     Err(last.unwrap_or_else(|| anyhow::anyhow!("节点 DNS 无法解析目标域名")))
 }
 
-fn usable(ip: &IpAddr) -> bool {
+pub(super) fn usable(ip: &IpAddr) -> bool {
     let ip = ip.to_canonical();
-    !ip.is_unspecified() && !ip.is_multicast() && !matches!(ip, IpAddr::V4(v4) if v4.is_broadcast())
+    !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !matches!(ip, IpAddr::V4(v4) if v4.is_broadcast())
+        && !super::current().is_some_and(|s| s.owns(ip))
 }
 
 fn query(name: &str, qtype: u16) -> Result<Vec<u8>> {
@@ -200,4 +231,55 @@ where
     let ips: Vec<IpAddr> = a.into_iter().chain(aaaa).flatten().filter(usable).collect();
     anyhow::ensure!(!ips.is_empty(), "无法解析代理节点地址");
     Ok(ips)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proxyfilter_core::ProxyProtocol;
+    use tokio::net::UdpSocket;
+
+    #[tokio::test]
+    async fn resolve_node_handles_trailing_dot_fqdn_and_rejects_fakeip_pool_answers() {
+        let resolver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let resolver_addr = resolver.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 512];
+            while let Ok((n, peer)) = resolver.recv_from(&mut buf).await {
+                let Ok(q) = wire::parse_query(&buf[..n]) else {
+                    continue;
+                };
+                let ips: &[IpAddr] = if q.name == "proxy-fqdn.example" && q.qtype == wire::TYPE_A {
+                    &[IpAddr::V4(std::net::Ipv4Addr::new(198, 51, 100, 42))]
+                } else {
+                    &[]
+                };
+                let resp = wire::build_response(&q, wire::RCODE_OK, ips, 60);
+                let _ = resolver.send_to(&resp, peer).await;
+            }
+        });
+
+        let node = ProxyNode {
+            id: "fqdn-node".into(),
+            name: "fqdn-node".into(),
+            protocol: ProxyProtocol::Socks5,
+            host: "proxy-fqdn.example.".into(),
+            port: 1080,
+            username: None,
+            password: None,
+            cipher: None,
+            tls_skip_verify: false,
+            supports_udp: false,
+            bind_nic_id: None,
+            dns: vec![resolver_addr.to_string()],
+            tags: vec![],
+            latency_ms: None,
+            healthy: false,
+        };
+
+        let resolved = resolve_node(&node, "proxy-fqdn.example.", 1080)
+            .await
+            .expect("trailing-dot FQDN must query node.dns instead of falling through to OS DNS");
+        assert_eq!(resolved, vec!["198.51.100.42:1080".parse().unwrap()]);
+    }
 }

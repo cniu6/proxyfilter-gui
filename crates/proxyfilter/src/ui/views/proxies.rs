@@ -92,6 +92,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 .icon(AssetIcon::Layers)
                 .label_or_icon(small, tr::add_group())
                 .on_click(cx.listener(|this, _, window, cx| {
+                    this.proxies_hovered = false;
+                    this.proxies_frozen_bytes = None;
                     this.interfaces = None;
                     this.group = Some(GroupDraft::new(None, window, cx));
                     this.confirm = None;
@@ -103,6 +105,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 .icon(AssetIcon::Link)
                 .label_or_icon(small, crate::i18n::chains::add_chain())
                 .on_click(cx.listener(|this, _, window, cx| {
+                    this.proxies_hovered = false;
+                    this.proxies_frozen_bytes = None;
                     this.interfaces = None;
                     this.chain = Some(ChainDraft::new(None, window, cx));
                     this.confirm = None;
@@ -115,6 +119,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 .icon(IconName::Plus)
                 .text_label(tr::add_node())
                 .on_click(cx.listener(|this, _, window, cx| {
+                    this.proxies_hovered = false;
+                    this.proxies_frozen_bytes = None;
                     this.interfaces = None;
                     this.node = Some(NodeDraft::new(None, window, cx));
                     this.confirm = None;

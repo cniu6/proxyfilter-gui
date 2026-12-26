@@ -114,16 +114,15 @@ fn personalize_is_dark(value: &str, default: bool) -> bool {
 /// `uxtheme.dll` exports that have ordinals but no names (Windows 10 1903+).
 /// `dark` is forced either way, because the tray sits on the taskbar, whose
 /// theme Windows lets differ from the app theme the default mode would follow.
-fn theme_popup_menus(dark: bool) {
+fn load_uxtheme_menu_fns() -> Option<(
+    unsafe extern "system" fn(i32) -> i32,
+    unsafe extern "system" fn(),
+)> {
     const SET_PREFERRED_APP_MODE: usize = 135;
     const FLUSH_MENU_THEMES: usize = 136;
-    const FORCE_DARK: i32 = 2;
-    const FORCE_LIGHT: i32 = 3;
-    if crate::ui::appearance::os_build().is_none_or(|build| build < 18362) {
-        return;
-    }
+    let mut out = None;
     let library = wide("uxtheme.dll");
-    // SAFETY: loads a system library from System32 only and never frees it.
+    // SAFETY: loads a system library from System32 once per process.
     let module = unsafe {
         LoadLibraryExW(
             library.as_ptr(),
@@ -131,17 +130,36 @@ fn theme_popup_menus(dark: bool) {
             LOAD_LIBRARY_SEARCH_SYSTEM32,
         )
     };
-    if module.is_null() {
+    if !module.is_null() {
+        // SAFETY: from build 18362 these ordinals are `SetPreferredAppMode(i32) -> i32`
+        // and `FlushMenuThemes()`; both take plain values and keep no pointers.
+        unsafe {
+            let set = GetProcAddress(module, SET_PREFERRED_APP_MODE as *const u8);
+            let flush = GetProcAddress(module, FLUSH_MENU_THEMES as *const u8);
+            if let (Some(set), Some(flush)) = (set, flush) {
+                let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set);
+                let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
+                out = Some((set, flush));
+            }
+        }
+    }
+    out
+}
+
+fn theme_popup_menus(dark: bool) {
+    const FORCE_DARK: i32 = 2;
+    const FORCE_LIGHT: i32 = 3;
+    type ThemeFns = (
+        unsafe extern "system" fn(i32) -> i32,
+        unsafe extern "system" fn(),
+    );
+    static FNS: std::sync::OnceLock<Option<ThemeFns>> = std::sync::OnceLock::new();
+    if crate::ui::appearance::os_build().is_none_or(|build| build < 18362) {
         return;
     }
-    // SAFETY: from build 18362 these ordinals are `SetPreferredAppMode(i32) -> i32`
-    // and `FlushMenuThemes()`; both take plain values and keep no pointers.
-    unsafe {
-        let set = GetProcAddress(module, SET_PREFERRED_APP_MODE as *const u8);
-        let flush = GetProcAddress(module, FLUSH_MENU_THEMES as *const u8);
-        if let (Some(set), Some(flush)) = (set, flush) {
-            let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set);
-            let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
+    if let Some((set, flush)) = FNS.get_or_init(load_uxtheme_menu_fns) {
+        // SAFETY: validated build >= 18362 System32 uxtheme ordinal exports.
+        unsafe {
             set(if dark { FORCE_DARK } else { FORCE_LIGHT });
             flush();
         }
@@ -199,6 +217,39 @@ fn fill_tip(buf: &mut [u16; 128], text: &str) {
     for (dst, ch) in buf.iter_mut().take(127).zip(text.encode_utf16()) {
         *dst = ch;
     }
+    // Never leave an unpaired UTF-16 high surrogate at the truncation boundary.
+    if (0xD800..=0xDBFF).contains(&buf[126]) {
+        buf[126] = 0;
+    }
+}
+
+unsafe fn push_notify_icon(hwnd: HWND, tip: &str, icon: HICON, icon_added: &AtomicBool) {
+    if icon_added.load(Ordering::Acquire) {
+        let mut modify = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: 1,
+            uFlags: NIF_TIP | NIF_ICON,
+            hIcon: icon,
+            ..Default::default()
+        };
+        fill_tip(&mut modify.szTip, tip);
+        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &modify) } != 0 {
+            return;
+        }
+    }
+    let mut add = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+        uCallbackMessage: TRAY_CALLBACK,
+        hIcon: icon,
+        ..Default::default()
+    };
+    fill_tip(&mut add.szTip, tip);
+    let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &add) } != 0;
+    icon_added.store(ok, Ordering::Release);
 }
 
 /// Wrap the shared glyph bitmap as a Win32 `HICON` at the shell's small-icon size.
@@ -299,27 +350,17 @@ unsafe extern "system" fn wnd_proc(
         }
         TRAY_REFRESH => {
             let dark_bar = system_taskbar_is_dark();
-            let (tip, icon) = CTX.with(|c| {
+            let state = CTX.with(|c| {
                 let mut guard = c.borrow_mut();
-                guard
-                    .as_mut()
-                    .map(|ctx| {
-                        sync_context_icon(ctx, ctx.status, dark_bar);
-                        let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
-                        (tip, ctx.icon)
-                    })
-                    .unwrap_or((APP_TITLE, std::ptr::null_mut()))
+                guard.as_mut().map(|ctx| {
+                    sync_context_icon(ctx, ctx.status, dark_bar);
+                    let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
+                    (tip, ctx.icon, Arc::clone(&ctx.icon_added))
+                })
             });
-            let mut data = NOTIFYICONDATAW {
-                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-                hWnd: hwnd,
-                uID: 1,
-                uFlags: NIF_TIP | NIF_ICON,
-                hIcon: icon,
-                ..Default::default()
-            };
-            fill_tip(&mut data.szTip, tip);
-            unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+            if let Some((tip, icon, icon_added)) = state {
+                unsafe { push_notify_icon(hwnd, tip, icon, &icon_added) };
+            }
             0
         }
         TRAY_WAKE => {
@@ -340,23 +381,15 @@ unsafe extern "system" fn wnd_proc(
             let updated = CTX.with(|c| {
                 let mut guard = c.borrow_mut();
                 let ctx = guard.as_mut()?;
-                if !sync_context_icon(ctx, next, dark_bar) {
+                let changed = sync_context_icon(ctx, next, dark_bar);
+                if !changed && ctx.icon_added.load(Ordering::Acquire) {
                     return None;
                 }
                 let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
-                Some((tip, ctx.icon))
+                Some((tip, ctx.icon, Arc::clone(&ctx.icon_added)))
             });
-            if let Some((tip, icon)) = updated {
-                let mut data = NOTIFYICONDATAW {
-                    cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-                    hWnd: hwnd,
-                    uID: 1,
-                    uFlags: NIF_TIP | NIF_ICON,
-                    hIcon: icon,
-                    ..Default::default()
-                };
-                fill_tip(&mut data.szTip, tip);
-                unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+            if let Some((tip, icon, icon_added)) = updated {
+                unsafe { push_notify_icon(hwnd, tip, icon, &icon_added) };
             }
             0
         }
@@ -366,23 +399,15 @@ unsafe extern "system" fn wnd_proc(
                 let updated = CTX.with(|c| {
                     let mut guard = c.borrow_mut();
                     let ctx = guard.as_mut()?;
-                    if !sync_context_icon(ctx, ctx.status, dark_bar) {
+                    let changed = sync_context_icon(ctx, ctx.status, dark_bar);
+                    if !changed && ctx.icon_added.load(Ordering::Acquire) {
                         return None;
                     }
                     let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
-                    Some((tip, ctx.icon))
+                    Some((tip, ctx.icon, Arc::clone(&ctx.icon_added)))
                 });
-                if let Some((tip, icon)) = updated {
-                    let mut data = NOTIFYICONDATAW {
-                        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-                        hWnd: hwnd,
-                        uID: 1,
-                        uFlags: NIF_TIP | NIF_ICON,
-                        hIcon: icon,
-                        ..Default::default()
-                    };
-                    fill_tip(&mut data.szTip, tip);
-                    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+                if let Some((tip, icon, icon_added)) = updated {
+                    unsafe { push_notify_icon(hwnd, tip, icon, &icon_added) };
                 }
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
@@ -430,27 +455,19 @@ unsafe extern "system" fn wnd_proc(
         }
         _ => {
             let restore = CTX.with(|c| {
-                let guard = c.borrow();
-                guard.as_ref().and_then(|ctx| {
+                let mut guard = c.borrow_mut();
+                guard.as_mut().and_then(|ctx| {
                     (ctx.taskbar_created != 0 && msg == ctx.taskbar_created).then(|| {
+                        let dark_bar = system_taskbar_is_dark();
+                        sync_context_icon(ctx, ctx.status, dark_bar);
+                        ctx.icon_added.store(false, Ordering::Release);
                         let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
                         (tip, ctx.icon, Arc::clone(&ctx.icon_added))
                     })
                 })
             });
             if let Some((tip, icon, icon_added)) = restore {
-                let mut data = NOTIFYICONDATAW {
-                    cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-                    hWnd: hwnd,
-                    uID: 1,
-                    uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
-                    uCallbackMessage: TRAY_CALLBACK,
-                    hIcon: icon,
-                    ..Default::default()
-                };
-                fill_tip(&mut data.szTip, tip);
-                let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &data) } != 0;
-                icon_added.store(ok, Ordering::Release);
+                unsafe { push_notify_icon(hwnd, tip, icon, &icon_added) };
                 return 0;
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
@@ -520,6 +537,16 @@ impl TrayHandle {
                     let dark_bar = system_taskbar_is_dark();
                     let icon = build_icon(sm, TrayStatus::Idle, dark_bar);
                     let taskbar_created = RegisterWindowMessageW(wide(TASKBAR_CREATED).as_ptr());
+                    if taskbar_created != 0 {
+                        // Explorer runs at Medium integrity; allow its TaskbarCreated
+                        // broadcast into an elevated High-integrity tray window.
+                        ChangeWindowMessageFilterEx(
+                            hwnd,
+                            taskbar_created,
+                            MSGFLT_ALLOW,
+                            std::ptr::null_mut(),
+                        );
+                    }
                     CTX.with(|c| {
                         *c.borrow_mut() = Some(Context {
                             events: ev_tx,
@@ -532,24 +559,31 @@ impl TrayHandle {
                             taskbar_created,
                         });
                     });
-                    let mut data = NOTIFYICONDATAW {
-                        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-                        hWnd: hwnd,
-                        uID: 1,
-                        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
-                        uCallbackMessage: TRAY_CALLBACK,
-                        hIcon: icon,
-                        ..Default::default()
-                    };
-                    fill_tip(&mut data.szTip, initial.tip);
-                    let ok = Shell_NotifyIconW(NIM_ADD, &data) != 0;
-                    thread_icon_added.store(ok, Ordering::Release);
+                    push_notify_icon(hwnd, initial.tip, icon, &thread_icon_added);
                     let _ = ready_tx.send(hwnd as isize);
 
                     let mut msg = MSG::default();
                     while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                         TranslateMessage(&msg);
                         DispatchMessageW(&msg);
+                    }
+                    // Defensive teardown if the message loop exited via WM_QUIT or error
+                    // without running TRAY_CLOSE / WM_DESTROY.
+                    let leftover = CTX.with(|c| c.borrow_mut().take());
+                    if let Some(ctx) = leftover {
+                        if ctx.icon_added.swap(false, Ordering::AcqRel) {
+                            let data = NOTIFYICONDATAW {
+                                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                                hWnd: hwnd,
+                                uID: 1,
+                                ..Default::default()
+                            };
+                            Shell_NotifyIconW(NIM_DELETE, &data);
+                        }
+                        if !ctx.icon.is_null() {
+                            DestroyIcon(ctx.icon);
+                        }
+                        DestroyWindow(hwnd);
                     }
                 }
             })
@@ -668,5 +702,19 @@ mod tests {
             super::parse_system_uses_light_theme(REG_DWORD, &[0, 0]),
             None
         );
+    }
+
+    #[test]
+    fn fill_tip_never_leaves_unpaired_utf16_high_surrogate() {
+        let mut buf = [0u16; 128];
+        // 126 BMP characters + 1 astral emoji (2 UTF-16 code units = 128 units total).
+        // Because `szTip` reserves index 127 for trailing NUL, index 126 would otherwise
+        // receive an unpaired high surrogate `0xD83C`.
+        let text = format!("{}🌐", "a".repeat(126));
+        super::fill_tip(&mut buf, &text);
+        assert_eq!(buf[127], 0);
+        let len = buf.iter().position(|&u| u == 0).unwrap_or(buf.len());
+        let decoded = String::from_utf16(&buf[..len]).expect("szTip must remain valid UTF-16");
+        assert_eq!(decoded, "a".repeat(126));
     }
 }

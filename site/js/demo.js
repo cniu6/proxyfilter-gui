@@ -522,7 +522,7 @@
           if (!members.length) return '';
           return `<div class="gbox"><div class="prow group"><span class="faint">⠿</span><span></span>
             <span class="name">${icon('layers').replace('class="ico"', 'class="ico hl"')}${esc(tx(g.name))} <span class="badge">${g.members.length}</span></span>
-            <span>${select(`data-act="mode" data-id="${gid}" data-f="o${gid}" aria-label="${L('选择方式', 'How to pick')}"`, g.mode, [['failover', L('故障转移', 'Failover')], ['fastest', L('自动最快', 'Fastest')], ['manual', L('手动选择', 'Manual')]], true)}</span>
+            <span>${select(`data-act="mode" data-id="${gid}" data-f="o${gid}" aria-label="${L('选择方式', 'How to pick')}"`, g.mode, [['failover', L('故障转移', 'Failover')], ['fastest', L('自动最快', 'Fastest')], ['manual', L('手动选择', 'Manual')], ['lb', A('nodes.strat_lb')], ['random', A('nodes.strat_random')]], true)}</span>
             <span>${g.mode === 'manual' ? select(`data-act="pick" data-id="${gid}" data-f="m${gid}" aria-label="${L('当前成员', 'Active member')}"`, g.selected, g.members.map((m) => [m, tx(net.nodes[m].name)]), true) : now ? esc(tx(net.nodes[now].name)) : L('无可用成员', 'none available')}</span>
             <span></span><span></span><span>${now ? status(net.nodes[now]) : ''}</span><span class="r">${bytes(g.members.reduce((a, m) => a + (S.nodeBytes[m] || 0), 0))}</span>
             <span class="acts">${ibtn('activity', L('测速本组', 'Test this group'), 'data-act="speed"')}${ibtn('edit', A('common.edit'), `data-act="edit-group" data-id="${gid}" data-f="eg${gid}"`)}</span></div>${members.map((m) => nodeRow(m, true)).join('')}</div>`;
@@ -573,7 +573,7 @@
           <div class="sub">${L('停止系统接管不影响独立端口；固定目标不可用时直接失败，不回退直连。', 'Stopping system capture leaves these ports up. A fixed target that is down fails; it never falls back to direct.')}</div></div>
         <div class="box"><div class="between mid"><h5>${L('系统代理（直连本机端口 · 停止或退出自动还原）', 'System proxy (points at a local port, restored on stop or exit)')}</h5>
           ${select(`data-act="sysproxy" data-f="sp" aria-label="${L('系统代理', 'System proxy')}"`, S.sysProxy, [['', L('选择运行中的回环端口', 'Choose a running loopback port')], ...S.ports.filter((p) => p.on).map((p) => [p.addr, `${tx(p.name)} · ${p.addr}`])])}</div>
-          <p class="sub">${S.sysProxy ? L('系统代理已指向 {addr}。停用该端口或退出时还原。', 'The system proxy points at {addr}; it is restored when that port stops or the app exits.').replace('{addr}', S.sysProxy) : L('仅可选择正在运行的回环端口。停用该端口或退出应用时还原系统设置。', 'Only running loopback ports are listed. Stopping the port or quitting restores the system setting.')}</p></div>`;
+          <p class="sub">${S.sysProxy ? L('系统代理已指向 {addr}。停用该端口或退出时还原。', 'The system proxy points at {addr}; it is restored when that port stops or the app exits.', { addr: esc(S.sysProxy) }) : L('仅可选择正在运行的回环端口。停用该端口或退出应用时还原系统设置。', 'Only running loopback ports are listed. Stopping the port or quitting restores the system setting.')}</p></div>`;
     },
 
     engines() {
@@ -585,7 +585,7 @@
         <div class="grid-card"><div class="mode-head">${L('本系统可用的模式（能叠加的会一起运行）', 'Modes on this system (those that stack run together)')}</div>
         ${table.map((e, i) => `<div class="mode-row"><span class="step-pill${e.rec ? ' rec' : ''}">${i + 1}</span><span>${L(...e.name)}</span>${e.rec ? `<span class="badge ok">${L('推荐', 'Recommended')}</span>` : ''}${e.exp ? `<span class="badge warn">${L('实验', 'Experimental')}</span>` : `<span class="badge ok">${L('本机已就绪', 'Ready')}</span>`}<span class="grow"></span>
             ${sw(on(e), L(...e.name), `data-act="engine" data-id="${e.id}" data-f="n${e.id}"`)}</div>`).join('')}</div>
-        <div class="box explain"><h5>${L('在 {os} 上该选哪个模式？', 'Which mode on {os}?').replace('{os}', osName)}</h5><div class="sub">${L('从上到下由浅到深，编号越大越靠近系统底层。以下模式都不会往其他应用里注入代码。', 'Listed from the lightest to the deepest. None of them injects code into other programs.')}</div>
+        <div class="box explain"><h5>${L('在 {os} 上该选哪个模式？', 'Which mode on {os}?', { os: osName })}</h5><div class="sub">${L('从上到下由浅到深，编号越大越靠近系统底层。以下模式都不会往其他应用里注入代码。', 'Listed from the lightest to the deepest. None of them injects code into other programs.')}</div>
           ${table.map((e, i) => `<div class="explain-step${e.rec ? ' rec' : ''}"><span class="step-pill${e.rec ? ' rec' : ''}">${i + 1}</span><div><div class="between"><b>${L(...e.name)}</b><span>${e.rec ? `<span class="badge ok">${L('推荐', 'Recommended')}</span> ` : ''}<span class="badge warn">${L(...e.need)}</span></span></div><p>${L(...e.desc)}</p><p class="use">${L(...e.use)}</p></div></div>`).join('')}</div>`;
     },
 
@@ -739,7 +739,7 @@
     const kind = S.modal.kind;
     if (kind === 'export') {
       wide = true;
-      const lost = S.format === 'clash' && rules.some((r) => /^(nic|group|chain)/.test(r.action) || r.udp);
+      const lost = S.format === 'clash' && (rules.some((r) => /^(nic|group|chain)/.test(r.action) || r.udp) || /^(nic|group|chain)/.test(S.def.action));
       html = `<h5>${L('导出规则', 'Export rules')}</h5>${seg('format', S.format, [['toml', 'TOML'], ['json', 'JSON'], ['clash', 'Clash YAML']])}
         ${lost ? `<p class="faint">${L('Clash YAML 表达不了代理组、网卡和 UDP 单独动作，应用会拒绝导出。改用 TOML 或 JSON。', 'Clash YAML cannot express groups, adapters or a separate UDP action, so the app refuses to export. Use TOML or JSON.')}</p>` : `<pre class="log" data-export>${esc(exportText())}</pre>`}
         <div class="actions"><button type="button" class="wb" data-act="close" data-f="m-close">${L('关闭', 'Close')}</button>${lost ? '' : `<button type="button" class="wb primary" data-act="copy-export" data-f="m-copy">${L('复制', 'Copy')}</button>`}</div>`;
@@ -836,7 +836,7 @@
     const ports = S.ports.filter((p) => p.on).length;
     el.sbar.innerHTML = `<span class="cap opt-hide">v0.01</span><button class="cap" data-act="go" data-id="engines" data-f="sb"><span class="dot ${S.running ? 'on' : ''}"></span><b>${esc(engineName())}</b> ${S.running ? L('运行中', 'running') : L('已停止', 'stopped')}${S.running ? ` <span class="opt-hide">${L('运行端口', 'ports')} · ${ports}</span>` : ''}${main.on && S.running ? ` <span class="opt-hide">${main.addr}</span>` : ''}</button>
       <span>${L('活跃', 'Active')} <b>${activeConns().length}</b></span><span class="opt-hide">${L('内存', 'Memory')} <b>${MEMORY()} MiB</b></span><span class="opt-hide">${L('匹配', 'Match')} <b>${(last.eval || 0).toFixed(2)} µs</b></span><span class="opt-hide">${L('累计', 'Total')} <b>${bytes(S.total.down + S.total.up)}</b></span>
-      <span class="end opt-hide"><span>${I18N.LANGS.find((l) => l[0] === I18N.lang())[1]}</span><button class="cap" data-act="pause" data-f="sbpause"><span class="dot ${S.paused ? '' : 'on'}"></span>${S.paused ? L('已暂停', 'Paused') : L('每 {n} 秒刷新', 'Every {n} s').replace('{n}', S.opts.refresh)} ${icon(S.paused ? 'play' : 'pause')}</button></span>`;
+      <span class="end opt-hide"><span>${I18N.LANGS.find((l) => l[0] === I18N.lang())[1]}</span><button class="cap" data-act="pause" data-f="sbpause"><span class="dot ${S.paused ? '' : 'on'}"></span>${S.paused ? L('已暂停', 'Paused') : L('每 {n} 秒刷新', 'Every {n} s', { n: S.opts.refresh })} ${icon(S.paused ? 'play' : 'pause')}</button></span>`;
 
     $('[data-hint]').textContent = S.hidden ? L('窗口已收进托盘，点右边图标叫回来。分流照常运行。', 'Hidden to the tray. Click the icon to bring it back; routing keeps running.') : '';
     $('.tray i').className = S.running ? 'on' : '';
@@ -877,7 +877,7 @@
     ctx.after.forEach((f) => f());
     el.pane.scrollTop = top;
     if (key) {
-      const again = root.querySelector(`[data-f="${key}"]`);
+      const again = root.querySelector(`[data-f="${key.replace(/["\\]/g, '\\$&')}"]`);
       again?.focus({ preventScroll: true });
       if (again && caret != null) again.setSelectionRange?.(caret, caret);
     }
@@ -950,7 +950,7 @@
       reconnect();
     },
     edit: (id) => (S.modal = { kind: 'add', id }),
-    na: (label) => toast(L('网页演示里做不了「{what}」，应用里可以。', '“{what}” needs the app; the web demo cannot do it.').replace('{what}', label)),
+    na: (label) => toast(L('网页演示里做不了「{what}」，应用里可以。', '“{what}” needs the app; the web demo cannot do it.', { what: label })),
     check: (id) => (S.checked.has(+id) ? S.checked.delete(+id) : S.checked.add(+id)),
     'close-conns': () => {
       for (const c of S.conns) if (S.checked.has(c.id) && c.state === 'active') Object.assign(c, { state: 'closed', dr: 0, ur: 0 });
@@ -1189,7 +1189,9 @@
       return;
     }
     if (kind === 'test') {
-      const conn = { proc: v.proc.trim(), host: v.host.trim(), port: +v.port || 443, proto: v.proto === 'any' ? 'tcp' : v.proto };
+      const rawPort = Math.trunc(+v.port);
+      const port = rawPort >= 1 && rawPort <= 65535 ? rawPort : 443;
+      const conn = { proc: v.proc.trim(), host: v.host.trim(), port, proto: v.proto === 'any' ? 'tcp' : v.proto };
       const { rule, index, action, out } = decide(conn);
       S.modal.values = v;
       S.modal.result = `${rule ? `${L('命中', 'Matches')} #${index + 1} <b>${esc(tx(rule.name))}</b>` : `<b>${L('默认规则', 'Default rule')}</b>`}<br>${L('动作', 'Action')}: ${esc(actionLabel(action))}${out.ok || out.reason === 'rule-block' ? '' : `<br>${reason(out.reason)}`}`;
@@ -1220,7 +1222,7 @@
 
   el.search.addEventListener('input', () => {
     S.search = el.search.value;
-    el.pane.innerHTML = VIEW[S.page]();
+    render();
   });
 
   el.pane.addEventListener('pointermove', (ev) => {

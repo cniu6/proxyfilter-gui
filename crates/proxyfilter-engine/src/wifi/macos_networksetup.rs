@@ -64,6 +64,24 @@ fn valid_ssid_data_len(len: usize) -> Option<usize> {
     (1..=MAX_SSID_BYTES).contains(&len).then_some(len)
 }
 
+/// Resolve raw profile identity bytes from `CWNetworkProfile.ssidData` and
+/// optional textual `ssid`. Missing or 0-length `ssidData` (`Some(vec![])`)
+/// falls back to `ssid`, whereas invalid/oversized `ssidData` (`None`) is
+/// rejected without falling back.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn resolve_profile_ssid_bytes(
+    ssid_data: Option<Vec<u8>>,
+    fallback_text: Option<&str>,
+) -> Option<Vec<u8>> {
+    let bytes = ssid_data?;
+    if valid_ssid_data_len(bytes.len()).is_some() {
+        return Some(bytes);
+    }
+    let text = fallback_text?;
+    valid_ssid_data_len(text.len())?;
+    Some(text.as_bytes().to_vec())
+}
+
 /// Decode one SSID as UTF-8 lossy, bounded and without control characters.
 /// ssidData is authoritative; a missing value falls back to the textual ssid.
 fn ssid_from_bytes(bytes: Option<&[u8]>, fallback: Option<&str>) -> Option<String> {
@@ -222,6 +240,24 @@ mod tests {
         assert_eq!(
             ssid_from_bytes(Some("a\nb".as_bytes()), None).as_deref(),
             Some("ab")
+        );
+        // Non-null 0-length ssidData (`Some(vec![])`) falls back to textual ssid,
+        // while oversized >32-byte ssidData (`None`) never falls back.
+        assert_eq!(
+            super::resolve_profile_ssid_bytes(Some(Vec::new()), Some("Home-5G")),
+            Some(b"Home-5G".to_vec())
+        );
+        assert_eq!(
+            super::resolve_profile_ssid_bytes(Some(b"Raw".to_vec()), Some("Other")),
+            Some(b"Raw".to_vec())
+        );
+        assert_eq!(
+            super::resolve_profile_ssid_bytes(None, Some("Home-5G")),
+            None
+        );
+        assert_eq!(
+            super::resolve_profile_ssid_bytes(Some(Vec::new()), Some(&"x".repeat(33))),
+            None
         );
     }
 

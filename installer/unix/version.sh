@@ -2,8 +2,8 @@
 # Keep public asset names separate from the numeric versions required by Cargo.
 proxyfilter_versions() {
     local manifest=$1 label numeric expected
-    label=$(sed -n 's/^display-version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$manifest") || return 1
-    numeric=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$manifest") || return 1
+    label=$(sed -n '/^display-version[[:space:]]*=/ { s/^[^"]*"\([^"]*\)".*/\1/p; q; }' "$manifest") || return 1
+    numeric=$(sed -n '/^version[[:space:]]*=/ { s/^[^"]*"\([^"]*\)".*/\1/p; q; }' "$manifest") || return 1
     if [ "$#" -gt 1 ]; then label=$2; fi
     if [[ "$label" =~ ^0\.[0-9][0-9]$ ]]; then
         expected="0.0.$((10#${label#0.}))"

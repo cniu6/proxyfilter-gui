@@ -175,3 +175,39 @@ fn foreign_import_resets_default_rule_policy_and_export_rejects_custom_default_p
         assert!(export_config_string(&elevated_default, format).is_err());
     }
 }
+
+#[test]
+fn foreign_export_rejects_per_node_dns_and_normalizes_fqdn_root_dots() {
+    for format in [PPX, YAML] {
+        let mut with_node_dns = profile();
+        with_node_dns.proxies[0].dns = vec!["8.8.8.8".into()];
+        let err = export_config_string(&with_node_dns, format).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<crate::issue::Issue>(),
+            Some(&crate::issue::Issue::ExtendedExport)
+        );
+    }
+
+    let mut fqdn_clash = profile();
+    fqdn_clash.rules[1].domains = vec![
+        "exact.test.".into(),
+        ".example.org.".into(),
+        "*keyword*.".into(),
+    ];
+    let yaml = export_config_string(&fqdn_clash, YAML).unwrap();
+    assert!(yaml.contains("DOMAIN,exact.test,"));
+    assert!(yaml.contains("DOMAIN-SUFFIX,example.org,"));
+    assert!(yaml.contains("DOMAIN-KEYWORD,keyword,"));
+    let back_yaml = import_config_from_str(&yaml, YAML).unwrap();
+    assert!(back_yaml.rules.iter().any(|r| r.domains == ["exact.test"]));
+    assert!(back_yaml
+        .rules
+        .iter()
+        .any(|r| r.domains == [".example.org"]));
+    assert!(back_yaml.rules.iter().any(|r| r.domains == ["*keyword*"]));
+
+    let mut fqdn_ppx = profile();
+    fqdn_ppx.rules[1].domains = vec!["exact.test.".into(), ".example.org.".into()];
+    let ppx = export_config_string(&fqdn_ppx, PPX).unwrap();
+    assert!(ppx.contains("<Targets>exact.test; example.org; *.example.org</Targets>"));
+}

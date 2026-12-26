@@ -494,18 +494,55 @@ async fn udp_preview_rejects_resolved_cidrs_without_counting_extra_hits() {
         mapped.extend_from_slice(b"mapped");
         client.send_to(&name, relay).await.unwrap();
         client.send_to(&mapped, relay).await.unwrap();
-        // Wait for a protocol-level barrier after any asynchronous localhost lookup.
+        // Wait for both the synchronous CIDR block and the asynchronous localhost lookup block.
         let marker = server.target().await;
         client
             .send_to(&frame(marker.local_addr().unwrap(), b"marker"), relay)
             .await
             .unwrap();
         recv(&marker, b"marker").await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while server.ctx.telemetry.snapshot(8).blocked_connections < 2
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         no_datagram(&echo).await;
         let stats = server.ctx.telemetry.snapshot(8);
         assert_eq!((stats.blocked_connections, stats.total_up_bytes), (2, 6));
         let hits = server.ctx.rules.hit_snapshot();
         assert_eq!((hits["name"], hits["cidr"]), (1, 1));
+        server.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn udp_verified_downstream_replies_refresh_idle_deadline() {
+    timeout(DEADLINE, async {
+        let server = Mixed::start(1).await;
+        let client = UdpSocket::bind(LOCAL).await.unwrap();
+        let echo = server.target().await;
+        let addr = echo.local_addr().unwrap();
+        let (_control, relay) = server.associate(Some(&client)).await;
+
+        client.send_to(&frame(addr, b"sub"), relay).await.unwrap();
+        let peer = recv(&echo, b"sub").await;
+
+        // Stream replies every 350 ms for 1.4 s (> 1 s idle timeout) without new client uplinks.
+        for seq in 0..4u8 {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            let msg = [b'r', b'0' + seq];
+            echo.send_to(&msg, peer).await.unwrap();
+            let got = timeout(
+                Duration::from_millis(500),
+                recv(&client, &frame(addr, &msg)),
+            )
+            .await
+            .expect("active downstream UDP stream must not expire mid-stream");
+            assert_eq!(got, relay);
+        }
         server.stop().await;
     })
     .await

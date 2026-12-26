@@ -58,12 +58,28 @@ impl DnsUpstream {
         }
     }
 
-    /// A port and address a query can actually be sent to.
-    pub fn is_usable(&self) -> bool {
-        let port = match self {
+    /// Port used by this upstream resolver.
+    pub fn port(&self) -> u16 {
+        match self {
             Self::Plain(addr) => addr.port(),
             Self::Https(url) => url.port,
-        };
+        }
+    }
+
+    /// Whether this resolver targets a loopback address or `localhost`.
+    pub fn is_loopback_target(&self) -> bool {
+        match self {
+            Self::Plain(addr) => addr.ip().to_canonical().is_loopback(),
+            Self::Https(url) => {
+                url.ip().is_some_and(|ip| ip.to_canonical().is_loopback())
+                    || url.host.eq_ignore_ascii_case("localhost")
+            }
+        }
+    }
+
+    /// A port and address a query can actually be sent to.
+    pub fn is_usable(&self) -> bool {
+        let port = self.port();
         port != 0
             && self.ip().is_none_or(|ip| {
                 let ip = ip.to_canonical();
@@ -109,14 +125,10 @@ fn parse_doh(rest: &str) -> Option<DohUrl> {
             Some(cut) => authority.split_at(cut),
             None => (authority, ""),
         };
-        let valid = !host.is_empty()
-            && host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
-        if !valid {
+        if !valid_doh_host(host) {
             return None;
         }
-        (host, parse_port(tail)?)
+        (host.strip_suffix('.').unwrap_or(host), parse_port(tail)?)
     };
     let path = match path {
         "" | "/" => "/dns-query".to_owned(),
@@ -128,6 +140,24 @@ fn parse_doh(rest: &str) -> Option<DohUrl> {
         port,
         path,
     })
+}
+
+fn valid_doh_host(host: &str) -> bool {
+    if host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return true;
+    }
+    let name = host.strip_suffix('.').unwrap_or(host);
+    let last = name.rsplit('.').next().unwrap_or("");
+    !name.is_empty()
+        && name.len() <= 253
+        && !last.is_empty()
+        && !last.bytes().all(|b| b.is_ascii_digit())
+        && name.split('.').all(|part| {
+            (1..=63).contains(&part.len())
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 /// The `:port` tail of an authority; nothing means 443.
@@ -199,5 +229,34 @@ mod tests {
         assert!(parse_dns_upstream("https://dns.example/")
             .unwrap()
             .is_usable());
+    }
+
+    #[test]
+    fn doh_rejects_bogus_numeric_and_empty_label_hosts() {
+        for bad in [
+            "https://999.999.999.999/dns-query",
+            "https://12345/dns-query",
+            "https://.../dns-query",
+            "https://dns..example/dns-query",
+            "https://-bad.example/dns-query",
+            "https://bad-.example/dns-query",
+        ] {
+            assert_eq!(parse_dns_upstream(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn doh_rejects_numeric_tld_and_underscore_and_strips_trailing_fqdn_dot() {
+        for bad in [
+            "https://1.2.3/dns-query",
+            "https://foo.123/dns-query",
+            "https://bad_sni.example/dns-query",
+        ] {
+            assert_eq!(parse_dns_upstream(bad), None, "{bad:?}");
+        }
+        assert_eq!(
+            parse_dns_upstream("https://dns.example./dns-query"),
+            doh("dns.example", 443, "/dns-query")
+        );
     }
 }

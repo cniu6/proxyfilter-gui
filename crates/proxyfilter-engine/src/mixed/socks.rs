@@ -140,7 +140,7 @@ async fn read_address(stream: &mut TcpStream, atyp: u8) -> Result<(String, u16)>
 }
 
 fn append_ip(frame: &mut Vec<u8>, ip: IpAddr) {
-    match ip {
+    match ip.to_canonical() {
         IpAddr::V4(v4) => {
             frame.push(1);
             frame.extend_from_slice(&v4.octets());

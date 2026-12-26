@@ -22,8 +22,8 @@ explains why each connection took its path. Installed at
 %build
 
 %install
-mkdir -p %{buildroot}
-cp -a %{pf_root}/opt %{pf_root}/usr %{buildroot}/
+mkdir -p "%{buildroot}"
+cp -a "%{pf_root}/opt" "%{pf_root}/usr" "%{buildroot}/"
 
 %files
 %dir /opt/proxyfiltergui

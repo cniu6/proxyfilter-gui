@@ -407,12 +407,14 @@ mod tests {
         stream
             .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
-        write!(
-            stream,
+        // In one piece: `write!` on a socket sends the body separately, and a
+        // server that answers from the head alone then closes with it unread,
+        // which resets the connection on macOS.
+        let request = format!(
             "{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
-        )
-        .unwrap();
+        );
+        stream.write_all(request.as_bytes()).unwrap();
         let mut text = Vec::new();
         // A connection dropped with the request unread may reset instead.
         let _ = stream.read_to_end(&mut text);

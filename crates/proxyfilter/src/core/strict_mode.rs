@@ -17,10 +17,18 @@ use std::time::Duration;
 
 const SCRIPT: &str = "strict-recovery.ps1";
 
+enum Permit {
+    Real(#[allow(dead_code)] Allowance),
+    #[cfg(test)]
+    Mock,
+}
+
 #[derive(Default)]
 pub(super) struct StrictGate {
     on: AtomicBool,
-    open: Mutex<Option<(Scope, Allowance)>>,
+    #[cfg(test)]
+    mock: AtomicBool,
+    open: Mutex<Option<(Scope, Permit)>>,
 }
 
 impl StrictGate {
@@ -54,15 +62,19 @@ impl Lifecycle {
             self.strict.close();
             return;
         }
-        let next = self
-            .strict_scope()
-            .and_then(|scope| match strict::allow(&scope) {
-                Ok(open) => Some((scope, open)),
+        let next = self.strict_scope().and_then(|scope| {
+            #[cfg(test)]
+            if self.strict.mock.load(Ordering::Acquire) {
+                return Some((scope, Permit::Mock));
+            }
+            match strict::allow(&scope) {
+                Ok(open) => Some((scope, Permit::Real(open))),
                 Err(error) => {
                     notices::record(&self.journal, &error.context(notices::STRICT_FAILED));
                     None
                 }
-            });
+            }
+        });
         // The new permit exists before the old one is dropped.
         *self.strict.open.lock() = next;
     }
@@ -129,6 +141,13 @@ impl UnifiedCore {
             on: self.lifecycle.strict.on.load(Ordering::Acquire),
             routing: self.lifecycle.strict.open.lock().is_some(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn enable_strict_for_test(&self) {
+        self.lifecycle.strict.mock.store(true, Ordering::Release);
+        self.lifecycle.strict.on.store(true, Ordering::Release);
+        self.lifecycle.sync_strict();
     }
 
     /// Turn strict mode on or off. Both need administrator rights.

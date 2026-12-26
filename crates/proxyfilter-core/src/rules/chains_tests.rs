@@ -266,3 +266,32 @@ fn a_fixed_port_can_pin_a_chain_and_udp_stays_blocked() {
     let udp = snap.port_route(&port, &query(TransportProtocol::Udp), false);
     assert_eq!(udp.action, RuleAction::Block);
 }
+
+#[test]
+fn chain_hop_resolves_maximum_validated_group_nesting_depth() {
+    let mut groups = Vec::new();
+    for i in 0..8 {
+        let member = if i == 7 { "b" } else { &format!("g{}", i + 1) };
+        groups.push(group(&format!("g{i}"), &[member]));
+    }
+    let chains = vec![chain("ch", &["a", "g0"])];
+    validate_routing_with_chains(
+        &[],
+        &nodes(),
+        &groups,
+        &chains,
+        &RuleAction::Proxy("ch".into()),
+    )
+    .expect("8 nested groups inside chain hop must pass validation");
+    let eng = engine(groups, chains, nodes());
+    assert_eq!(
+        eng.preview(&query(TransportProtocol::Tcp)).action,
+        RuleAction::Proxy("ch".into())
+    );
+    let route = eng
+        .snapshot()
+        .lookup_route("ch")
+        .expect("chain route must resolve");
+    assert_eq!(route.entry().id, "a");
+    assert_eq!(route.exit.id, "b");
+}

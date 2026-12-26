@@ -50,9 +50,9 @@ pub(crate) fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
     file.take((MAX_PASSPHRASE_BYTES + 3) as u64)
         .read_to_end(&mut raw)
         .map_err(|_| anyhow!(CryptoError::PassphraseFile))?;
-    let text = Zeroizing::new(
-        String::from_utf8(raw.to_vec()).map_err(|_| anyhow!(CryptoError::PassphraseFile))?,
-    );
+    let valid = std::str::from_utf8(&raw).map_err(|_| anyhow!(CryptoError::PassphraseFile))?;
+    let text = Zeroizing::new(valid.to_owned());
+    drop(raw);
     normalize_passphrase(text, CryptoError::PassphraseFile)
 }
 

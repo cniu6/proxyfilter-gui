@@ -47,6 +47,18 @@ impl Spec {
 
     /// The width and, where it is set, the height in a window of `view`.
     pub(crate) fn size(&self, saved: Option<(u16, u16)>, view: (f32, f32)) -> (f32, Option<f32>) {
+        let view = (
+            if view.0.is_finite() {
+                view.0.max(0.)
+            } else {
+                self.width + MARGIN
+            },
+            if view.1.is_finite() {
+                view.1.max(0.)
+            } else {
+                self.height.unwrap_or(self.least.1) + MARGIN
+            },
+        );
         let room = |side: f32| (side - MARGIN).max(0.);
         if let Some((width, height)) = saved {
             let height = (height > 0).then(|| f32::from(height).min(room(view.1)));
@@ -85,10 +97,29 @@ impl DialogDrag {
     /// the size changes.
     pub(crate) fn size_at(&self, at: Point<Pixels>, view: (f32, f32)) -> (u16, u16) {
         let along = |start: f32, toward: f32, moved: Pixels, least: f32, view: f32| {
-            let most = (view - MARGIN).max(least);
-            (start + 2. * toward * f32::from(moved))
-                .clamp(least, most)
-                .round() as u16
+            let least = if least.is_finite() { least.max(1.) } else { 1. };
+            let start = if start.is_finite() {
+                start.max(least)
+            } else {
+                least
+            };
+            let most = if view.is_finite() {
+                (view - MARGIN).max(least)
+            } else {
+                f32::from(u16::MAX)
+            };
+            let delta = 2. * toward * f32::from(moved);
+            let raw = if delta.is_finite() {
+                start + delta
+            } else {
+                start
+            };
+            let clamped = if raw.is_finite() {
+                raw.clamp(least, most)
+            } else {
+                start.clamp(least, most)
+            };
+            clamped.round() as u16
         };
         let width = along(
             self.size.0,
@@ -354,5 +385,28 @@ mod tests {
             corner.size_at(point(px(-900.), px(2000.)), view),
             (1256, 776)
         );
+    }
+
+    #[test]
+    fn non_finite_pointer_or_viewport_never_collapses_dialog_to_zero() {
+        let drag = DialogDrag {
+            key: "t",
+            toward: (1., 1.),
+            grab: point(px(500.), px(300.)),
+            size: (600., 400.),
+            auto_height: false,
+            least: (320., 160.),
+        };
+        assert_eq!(
+            drag.size_at(point(px(f32::NAN), px(f32::NAN)), (1280., 800.)),
+            (600, 400)
+        );
+        assert_eq!(
+            drag.size_at(point(px(520.), px(310.)), (f32::NAN, f32::NAN)),
+            (640, 420)
+        );
+        let (w, h) = BIG.size(None, (f32::NAN, f32::NAN));
+        assert!(w >= BIG.least.0 && w.is_finite());
+        assert!(h.is_some_and(|h| h >= BIG.least.1 && h.is_finite()));
     }
 }
