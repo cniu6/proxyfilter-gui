@@ -411,6 +411,16 @@ fn script_dir(
     Some(data_dir.to_path_buf())
 }
 
+/// True when a direct non-service launch (including CLI `scripts run`) is
+/// permitted to execute `startup_scripts.toml` inside `data_dir`.
+pub(crate) fn allows_direct_execution(
+    data_dir: &Path,
+    elevated: bool,
+    admin_only: impl Fn(&Path) -> bool,
+) -> bool {
+    script_dir(data_dir, None, false, elevated, admin_only).is_some()
+}
+
 /// Called during startup (either from the boot service or desktop launch).
 /// Returns immediately if disabled, autostart is off, or there are no enabled scripts.
 pub(crate) fn spawn_boot_scripts(data_dir: PathBuf, from_service: bool) {

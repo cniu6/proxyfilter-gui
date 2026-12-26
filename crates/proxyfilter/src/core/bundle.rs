@@ -92,22 +92,20 @@ impl UnifiedCore {
     }
 }
 
-/// `name`, or `name (2)` and so on until nothing else is called that (case-insensitive).
+/// `name`, or `name (2)` and so on until nothing else folds to that name.
 fn free_name(name: &str, taken: &[String]) -> String {
-    if !taken.iter().any(|other| other.eq_ignore_ascii_case(name)) {
+    let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
+    if !taken.iter().any(|other| same(other, name)) {
         return name.to_owned();
     }
+    let base = name.trim();
     (2..)
         .map(|n| {
             let suffix = format!(" ({n})");
             let room = MAX_PROFILE_NAME_CHARS.saturating_sub(suffix.chars().count());
-            format!("{}{suffix}", name.chars().take(room).collect::<String>())
+            format!("{}{suffix}", base.chars().take(room).collect::<String>())
         })
-        .find(|candidate| {
-            !taken
-                .iter()
-                .any(|other| other.eq_ignore_ascii_case(candidate))
-        })
+        .find(|candidate| !taken.iter().any(|other| same(other, candidate)))
         .unwrap_or_else(|| name.to_owned())
 }
 
@@ -120,5 +118,11 @@ mod tests {
         let taken = vec!["Office".to_owned(), "Office (2)".to_owned()];
         assert_eq!(free_name("Home", &taken), "Home");
         assert_eq!(free_name("Office", &taken), "Office (3)");
+    }
+
+    #[test]
+    fn unicode_and_whitespace_folded_profile_names_get_a_number() {
+        let taken = vec!["  работа  ".to_owned(), "Работа (2)".to_owned()];
+        assert_eq!(free_name("Работа", &taken), "Работа (3)");
     }
 }

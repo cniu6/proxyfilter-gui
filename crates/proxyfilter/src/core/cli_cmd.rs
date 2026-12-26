@@ -1820,20 +1820,18 @@ fn set_port_enabled(
 }
 
 fn free_profile_name(name: &str, taken: &[String]) -> String {
-    if !taken.iter().any(|other| other.eq_ignore_ascii_case(name)) {
+    let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
+    if !taken.iter().any(|other| same(other, name)) {
         return name.to_owned();
     }
+    let base = name.trim();
     (2..)
         .map(|n| {
             let suffix = format!(" ({n})");
             let room = MAX_PROFILE_NAME_CHARS.saturating_sub(suffix.chars().count());
-            format!("{}{suffix}", name.chars().take(room).collect::<String>())
+            format!("{}{suffix}", base.chars().take(room).collect::<String>())
         })
-        .find(|candidate| {
-            !taken
-                .iter()
-                .any(|other| other.eq_ignore_ascii_case(candidate))
-        })
+        .find(|candidate| !taken.iter().any(|other| same(other, candidate)))
         .unwrap_or_else(|| name.to_owned())
 }
 
@@ -2383,6 +2381,18 @@ fn cmd_config(data_dir: &Path, action: ConfigAction) -> Result<Value> {
     }
 }
 
+fn ensure_cli_script_run_allowed(
+    data_dir: &Path,
+    elevated: bool,
+    admin_only: impl Fn(&Path) -> bool,
+) -> Result<()> {
+    ensure!(
+        crate::core::startup_scripts::allows_direct_execution(data_dir, elevated, admin_only),
+        Problem::new(crate::i18n::problem::permission, "PF0001")
+    );
+    Ok(())
+}
+
 fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
     use crate::core::startup_scripts::{
         self, clamp_script, config_path, last_results, load_config, new_script_id,
@@ -2533,6 +2543,11 @@ fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
             }))
         }
         ScriptsAction::Run(query) => {
+            ensure_cli_script_run_allowed(
+                data_dir,
+                proxyfilter_engine::is_process_elevated(),
+                crate::service::admin_only,
+            )?;
             let cfg = load_scripts(data_dir)?;
             let idx = resolve_index(
                 &query,
@@ -2766,5 +2781,45 @@ mod tests {
         let del_err =
             cmd_profiles(dir.path(), ProfilesAction::Delete("active-prof".into())).unwrap_err();
         assert_eq!(Problem::from_error(&del_err).code(), "PF1032");
+    }
+
+    #[test]
+    fn free_profile_name_folds_unicode_case_and_whitespace() {
+        assert_eq!(
+            free_profile_name(
+                "Работа",
+                &[String::from("  работа  "), String::from("работа (2)")]
+            ),
+            "Работа (3)"
+        );
+    }
+
+    #[test]
+    fn elevated_scripts_run_refuses_user_writable_script_list() {
+        let dir = tempfile::tempdir().unwrap();
+        cmd_scripts(
+            dir.path(),
+            ScriptsAction::Add(ScriptAddArgs {
+                name: "hello".into(),
+                shell: crate::core::startup_scripts::ScriptShell::Auto,
+                content: Some("echo hi".into()),
+                file: None,
+                working_dir: None,
+                delay_secs: 0,
+                timeout_secs: 5,
+                enabled: true,
+            }),
+        )
+        .unwrap();
+
+        let denied = ensure_cli_script_run_allowed(dir.path(), true, |_| false).unwrap_err();
+        assert_eq!(Problem::from_error(&denied).code(), "PF0001");
+        assert!(ensure_cli_script_run_allowed(dir.path(), false, |_| false).is_ok());
+        assert!(ensure_cli_script_run_allowed(dir.path(), true, |_| true).is_ok());
+
+        if proxyfilter_engine::is_process_elevated() {
+            let err = cmd_scripts(dir.path(), ScriptsAction::Run("hello".into())).unwrap_err();
+            assert_eq!(Problem::from_error(&err).code(), "PF0001");
+        }
     }
 }
