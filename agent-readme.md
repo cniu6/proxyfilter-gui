@@ -70,6 +70,8 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 | `encryption` | `encryption status` | 返回 `{"ok":true,"encrypted":bool,"passphrase_file_configured":bool}`，绝不读取或打印口令文件内容。 |
 | `prompt` | `prompt [--lang <TAG>]` | 返回指定语言（或当前语言）的一键 Agent 提示词 JSON（与桌面端「设置 → CLI / Agent 模式」一致）。 |
 
+开机服务（或以管理员权限读用户数据目录的实例）提供的网页控制台不接受脚本、安装、更新、服务与开机自启、本机文件和 Wi-Fi 操作，返回 `PF1113`。
+
 ### 紧凑 JSON 输出示例
 
 `proxyfilter status`：

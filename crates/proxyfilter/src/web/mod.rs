@@ -232,8 +232,15 @@ fn api(core: &Arc<UnifiedCore>) -> Arc<dyn Api> {
         core: Arc::downgrade(core),
         since: Instant::now(),
         #[cfg(feature = "console")]
-        page: Default::default(),
+        page: api::PageState::new(shared_folder(&core.data_dir)),
     })
+}
+
+/// Whether accounts with fewer rights than this process can write the folder
+/// that holds the console's token.
+#[cfg(feature = "console")]
+fn shared_folder(data_dir: &Path) -> bool {
+    proxyfilter_engine::is_process_elevated() && !crate::service::admin_only(data_dir)
 }
 
 /// Open the console of a starting process, if the user turned it on.
