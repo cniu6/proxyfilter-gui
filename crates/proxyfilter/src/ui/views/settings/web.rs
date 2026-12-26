@@ -1,7 +1,8 @@
 //! The web console card: switch, ports, addresses and network cards.
 
+mod access;
+
 use crate::i18n::{settings as settings_tr, web as tr};
-use crate::system::open_local_url;
 use crate::ui::components::{setting_icon_row, setting_icon_switch_row};
 use crate::ui::fields::{choice, Field};
 use crate::ui::widgets::control::{input, ControlExt};
@@ -15,6 +16,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::NetworkInterfaceInfo;
+use std::net::{Ipv4Addr, SocketAddr};
 
 const FIELD_WIDTH: Pixels = px(280.);
 
@@ -22,6 +24,7 @@ const FIELD_WIDTH: Pixels = px(280.);
 pub(in crate::ui) struct WebForm {
     ports: Field,
     addresses: Field,
+    access: access::AccessForm,
     adapters: Vec<String>,
     cards: Option<Vec<NetworkInterfaceInfo>>,
     listing: bool,
@@ -39,6 +42,7 @@ impl WebForm {
         Self {
             ports: Field::new(saved.ports.clone(), tr::ports, window, cx),
             addresses: Field::new(saved.addresses.clone(), tr::addresses, window, cx),
+            access: access::AccessForm::new(saved, window, cx),
             adapters: saved.adapters.clone(),
             cards: None,
             listing: true,
@@ -50,6 +54,7 @@ impl WebForm {
     pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {
         self.ports.refresh(window, cx);
         self.addresses.refresh(window, cx);
+        self.access.refresh(window, cx);
     }
 }
 
@@ -79,11 +84,19 @@ fn read_cards(cx: &mut Context<ProxyFilterApp>) {
     .detach();
 }
 
+/// What [`apply`] replaces with a new random value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Renew {
+    Nothing,
+    Token,
+    Entry,
+}
+
 /// Save the form with the switch set to `enabled`, off the UI thread.
 fn apply(
     app: &mut ProxyFilterApp,
     enabled: bool,
-    new_token: bool,
+    renew: Renew,
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
@@ -95,9 +108,19 @@ fn apply(
     wanted.ports = app.web_form.ports.text(cx);
     wanted.addresses = app.web_form.addresses.text(cx);
     wanted.adapters = app.web_form.adapters.clone();
-    if new_token {
-        wanted.token.clear();
+    // An untouched or emptied field keeps the saved path, so that flipping the
+    // switch never moves the address.
+    let typed = app.web_form.access.entry(cx);
+    if !typed.is_empty() {
+        wanted.entry = typed;
     }
+    match renew {
+        Renew::Nothing => {}
+        Renew::Token => wanted.token.clear(),
+        Renew::Entry => wanted.entry.clear(),
+    }
+    #[cfg(target_arch = "wasm32")]
+    let entry_before = app.core.web_settings().entry;
     app.web_form.saving = true;
     app.web_form.error = None;
     let core = app.core.clone();
@@ -109,10 +132,22 @@ fn apply(
         let _ = weak.update_in(cx, |app, window, cx| {
             app.web_form.saving = false;
             match result {
-                Ok(_) => {
-                    // An empty port field is saved as the default.
+                Ok(status) => {
+                    // An empty port field is saved as the default, and a
+                    // console without an entry path gets a random one.
                     let saved = app.core.web_settings();
                     app.web_form.ports.set_text(saved.ports, window, cx);
+                    let entry = if status.entry.is_empty() {
+                        saved.entry
+                    } else {
+                        status.entry
+                    };
+                    // This page lives under the entry path: follow it.
+                    #[cfg(target_arch = "wasm32")]
+                    if !entry.is_empty() && entry != entry_before {
+                        crate::system::go_to_entry(&entry);
+                    }
+                    app.web_form.access.set_entry(entry, window, cx);
                     app.message(settings_tr::saved());
                 }
                 Err(error) => app.web_form.error = Some(explain(&error)),
@@ -129,6 +164,9 @@ fn explain(error: &WebError) -> String {
         WebError::Invalid(Invalid::Port(text)) => tr::invalid_port(text),
         WebError::Invalid(Invalid::Address(text)) => tr::invalid_address(text),
         WebError::Invalid(Invalid::TooMany) => tr::too_many().to_owned(),
+        WebError::Invalid(Invalid::Entry(_)) => tr::invalid_entry().to_owned(),
+        WebError::Invalid(Invalid::Password) => tr::password_short().to_owned(),
+        WebError::Invalid(Invalid::CurrentPassword) => tr::current_password_wrong().to_owned(),
         WebError::Save(error) | WebError::Start(error) => {
             format!("{} ({error})", tr::save_failed())
         }
@@ -140,7 +178,7 @@ fn joined(list: impl Iterator<Item = String>) -> String {
 }
 
 /// What the console is doing now, one sentence per line.
-fn state_lines(enabled: bool, status: &WebStatus) -> Vec<String> {
+fn state_lines(enabled: bool, password_set: bool, status: &WebStatus) -> Vec<String> {
     let mut lines = vec![tr::summary().to_owned()];
     if !enabled {
         lines.push(tr::off().to_owned());
@@ -164,13 +202,17 @@ fn state_lines(enabled: bool, status: &WebStatus) -> Vec<String> {
     }
     if status.exposed {
         lines.push(tr::exposed().to_owned());
+        if !password_set {
+            lines.push(tr::no_password().to_owned());
+        }
     }
     lines
 }
 
 pub(super) fn switch_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let saved = app.core.web_settings();
-    let mut lines = state_lines(saved.enabled, &app.core.web_status());
+    let password_set = !saved.password.is_empty();
+    let mut lines = state_lines(saved.enabled, password_set, &app.core.web_status());
     lines.extend(app.web_form.error.clone());
     setting_icon_switch_row(
         "settings-web",
@@ -178,7 +220,7 @@ pub(super) fn switch_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
         tr::title(),
         lines.join("\n"),
         saved.enabled,
-        cx.listener(|app, next: &bool, window, cx| apply(app, *next, false, window, cx)),
+        cx.listener(|app, next: &bool, window, cx| apply(app, *next, Renew::Nothing, window, cx)),
         cx,
     )
 }
@@ -269,9 +311,58 @@ pub(super) fn adapters_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
     )
 }
 
+/// The address to type on another device when there is one to reach, else the
+/// one for this computer. It carries no secret beyond the entry path.
+fn shareable(status: &WebStatus, cards: &[NetworkInterfaceInfo]) -> Option<String> {
+    let local = status.local_url()?;
+    let open = status
+        .listening
+        .iter()
+        .find(|addr| !addr.ip().is_loopback());
+    let reachable = open.and_then(|addr| {
+        if !addr.ip().is_unspecified() {
+            return Some(*addr);
+        }
+        cards
+            .iter()
+            .filter(|card| card.is_up)
+            .flat_map(|card| &card.ipv4)
+            .filter_map(|text| text.split('/').next()?.parse::<Ipv4Addr>().ok())
+            .find(|ip| !ip.is_loopback() && !ip.is_link_local())
+            .map(|ip| SocketAddr::new(ip.into(), addr.port()))
+    });
+    Some(reachable.map_or(local, |addr| format!("http://{addr}/{}/", status.entry)))
+}
+
+/// Open the console in a browser of this computer, signed in. The link holds a
+/// ticket that works once.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_button(url: String, token: String, cx: &mut Context<ProxyFilterApp>) -> Option<Button> {
+    let button = Button::new("settings-web-open")
+        .icon(AssetIcon::Globe)
+        .text_label(tr::open())
+        .on_click(cx.listener(move |app, _, _, cx| {
+            let opened = crate::web::local_link(&url, &token)
+                .and_then(|link| crate::system::open_local_url(&link));
+            if let Err(error) = opened {
+                app.problem(&error.into());
+            }
+            cx.notify();
+        }));
+    Some(button)
+}
+
+/// A browser showing this page is already there.
+#[cfg(target_arch = "wasm32")]
+fn open_button(_: String, _: String, _: &mut Context<ProxyFilterApp>) -> Option<Button> {
+    None
+}
+
 pub(super) fn actions_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let saved = app.core.web_settings();
-    let url = app.core.web_status().local_url();
+    let status = app.core.web_status();
+    let cards = app.web_form.cards.as_deref().unwrap_or_default();
+    let address = shareable(&status, cards);
     let busy = app.web_form.saving;
     let buttons = h_flex()
         .flex_wrap()
@@ -284,50 +375,47 @@ pub(super) fn actions_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
                 .disabled(busy)
                 .on_click(cx.listener(|app, _, window, cx| {
                     let enabled = app.core.web_settings().enabled;
-                    apply(app, enabled, false, window, cx);
+                    apply(app, enabled, Renew::Nothing, window, cx);
                 })),
         )
-        .when_some(url, |row, url| {
+        .when_some(status.local_url().zip(address), |row, (url, address)| {
             // The token travels after '#', which a browser never sends.
             let link = format!("{url}#token={}", saved.token);
-            let open = link.clone();
             let token = saved.token.clone();
-            row.child(
-                Button::new("settings-web-open")
-                    .icon(AssetIcon::Globe)
-                    .text_label(tr::open())
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Err(error) = open_local_url(&open) {
-                            app.problem(&error.into());
-                        }
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("settings-web-copy-link")
-                    .icon(AssetIcon::Link)
-                    .text_label(tr::copy_link())
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
-                    }),
-            )
-            .child(
-                Button::new("settings-web-copy-token")
-                    .icon(AssetIcon::Copy)
-                    .text_label(tr::token())
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(token.clone()));
-                    }),
-            )
-            .child(
-                Button::new("settings-web-new-token")
-                    .icon(AssetIcon::RefreshCcw)
-                    .text_label(tr::new_token())
-                    .disabled(busy)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        apply(app, true, true, window, cx);
-                    })),
-            )
+            row.children(open_button(url, saved.token.clone(), cx))
+                .child(
+                    Button::new("settings-web-copy-address")
+                        .icon(AssetIcon::Link)
+                        .text_label(tr::copy_address())
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
+                        }),
+                )
+                .child(
+                    Button::new("settings-web-copy-link")
+                        .icon(AssetIcon::Link)
+                        .text_label(tr::copy_link())
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                        }),
+                )
+                .child(
+                    Button::new("settings-web-copy-token")
+                        .icon(AssetIcon::Copy)
+                        .text_label(tr::token())
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(token.clone()));
+                        }),
+                )
+                .child(
+                    Button::new("settings-web-new-token")
+                        .icon(AssetIcon::RefreshCcw)
+                        .text_label(tr::new_token())
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            apply(app, true, Renew::Token, window, cx);
+                        })),
+                )
         });
     setting_icon_row(
         AssetIcon::KeyRound,
@@ -337,3 +425,5 @@ pub(super) fn actions_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
         cx,
     )
 }
+
+pub(super) use access::{entry_row, password_row};

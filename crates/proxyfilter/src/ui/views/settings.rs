@@ -356,6 +356,16 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
                 web::adapters_row(app, cx),
             ),
             Row::new(
+                web_tr::entry(),
+                web_tr::entry_summary(),
+                web::entry_row(app, cx),
+            ),
+            Row::new(
+                web_tr::password(),
+                web_tr::password_summary(),
+                web::password_row(app, cx),
+            ),
+            Row::new(
                 web_tr::token(),
                 web_tr::token_summary(),
                 web::actions_row(app, cx),

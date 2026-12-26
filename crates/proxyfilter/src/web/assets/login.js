@@ -21,17 +21,17 @@
   // Signed in: open the interface, when this build carries it.
   function enter() {
     if (hasApp) {
-      location.replace('/app');
+      location.replace('app');
     } else {
       show(true);
     }
   }
 
-  function signIn(token) {
-    return post('/api/login', { token: token }).then(function (response) {
+  function signIn(secret) {
+    return post('api/login', { secret: secret }).then(function (response) {
       return response.json().then(function (answer) {
         if (response.ok) {
-          $('token').value = '';
+          $('secret').value = '';
           $('error').textContent = '';
           enter();
         } else {
@@ -44,32 +44,37 @@
 
   $('sign-in').addEventListener('submit', function (event) {
     event.preventDefault();
-    signIn($('token').value);
+    signIn($('secret').value);
   });
   $('sign-out').addEventListener('click', function () {
-    post('/api/logout', {}).then(function () { show(false); });
+    post('api/logout', {}).then(function () { show(false); });
   });
 
-  // A link from the program carries the token after '#', which is never sent
-  // to the server with the address. Take it out of the address bar at once.
-  var given = location.hash.indexOf('#token=') === 0 ? location.hash.slice(7) : '';
+  // A link from the program carries a one-time ticket or the token after '#',
+  // which is never sent to the server with the address. Take it out of the
+  // address bar at once.
+  var link = /^#(?:ticket|token)=(.+)$/.exec(location.hash);
+  var given = link ? link[1] : '';
   if (given) {
     history.replaceState(null, '', location.pathname);
   }
 
-  fetch('/api/session').then(function (response) { return response.json(); }).then(function (session) {
+  fetch('api/session').then(function (response) { return response.json(); }).then(function (session) {
     text = session.text;
     hasApp = session.app;
     $('title').textContent = text.title;
-    $('token-label').textContent = text.token;
+    $('secret-label').textContent = text.password;
+    $('no-password').textContent = text.noPassword;
+    $('no-password').hidden = session.passwordSet || session.local;
     $('submit').textContent = text.submit;
     $('signed-in-text').textContent = text.signedIn;
     $('sign-out').textContent = text.signOut;
-    if (given) {
-      return signIn(given);
-    }
+    // A ticket works once, so a browser that is already in does not use it.
     if (session.signedIn) {
       return enter();
+    }
+    if (given) {
+      return signIn(given);
     }
     show(false);
   });

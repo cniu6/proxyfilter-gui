@@ -237,7 +237,7 @@ fn mirror(core: &UnifiedCore, known: u64) -> Result<Mirror> {
         own_ips: core.own_ips(),
         ip_lookup: core.ip_lookup(),
         exit_check: core.exit_ip(),
-        web_settings: core.web_settings(),
+        web_settings: core.web_settings().public(),
         web_status: core.web_status(),
     })
 }
@@ -510,7 +510,7 @@ fn run(
                 .or_else(|| system(core, method, params, local))
                 .or_else(|| update(core, page, method, params, local))
                 .or_else(|| scripts(core, method, params, local))
-                .or_else(|| web_card(core, method, params))
+                .or_else(|| web_card(core, method, params, local))
         }
     })
 }
@@ -877,10 +877,19 @@ fn web_card(
     core: &std::sync::Arc<UnifiedCore>,
     method: &str,
     params: &Value,
+    local: bool,
 ) -> Option<Result<Value>> {
-    (method == "save_web_settings").then(|| {
-        let wanted = arg(params, 0)?;
-        value(core.save_web_settings(wanted))
+    Some(match method {
+        "save_web_settings" => {
+            arg(params, 0).and_then(|wanted| value(core.save_web_settings(wanted)))
+        }
+        // A browser on another device also names the current password.
+        "set_web_password" => (|| {
+            let current: String = arg(params, 0)?;
+            let new: String = arg(params, 1)?;
+            value(core.set_web_password((!local).then_some(current), new))
+        })(),
+        _ => return None,
     })
 }
 
@@ -939,6 +948,7 @@ mod tests {
             "service_action",
             "set_autostart",
             "save_web_settings",
+            "set_web_password",
             "open_folder",
             "reveal_file",
             "list_folder",

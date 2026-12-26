@@ -67,9 +67,37 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 | `web` | `web [status]` / `web off` | 查看或关闭网页控制台（默认关闭）。运行中的实例几秒内按新设置生效。 |
 | | `web on [--port 8815,9000] [--listen "IP 或 IP:端口,…"] [--card <网卡ID>]…` | 开启网页控制台；不给地址和网卡时只有本机能访问。监听非本机地址时连接是未加密的 HTTP，仅在用户明确要求时使用。 |
 | | `web url` / `web token [--new]` / `web cards` | 输出本机登录链接、访问口令（**含口令，勿写入日志或外发**）、网卡 ID 列表。 |
+| | `web entry [--new \| --set PATH]` | 查看、随机更换或指定安全入口（8–64 个字母、数字、`-`、`_`）。网页版所有网址都以它开头。 |
+| | `web password [--file PATH \| --clear]` | 设置其他设备登录用的密码（至少 8 个字符，只存 Argon2id 哈希）。不带参数时在终端两次输入，或从标准输入读一行；**密码不接受命令行参数**。`--clear` 删除密码。忘记密码时直接重新设置。 |
 | `encryption` | `encryption status` | 返回 `{"ok":true,"encrypted":bool,"passphrase_file_configured":bool}`，绝不读取或打印口令文件内容。 |
 | `autostart` | `autostart [status]` / `autostart on` / `autostart off` | 与设置页“开机自动启动”同一个开关：当前账户的登录项加上登录前运行的开机服务。管理服务需要管理员/root；权限不足时只改登录项，返回 `needs_admin`，Linux/macOS 另给出要执行的 `admin_command`。以 `sudo` 运行时不写登录项。 |
 | `prompt` | `prompt [--lang <TAG>]` | 返回指定语言（或当前语言）的一键 Agent 提示词 JSON（与桌面端「设置 → CLI / Agent 模式」一致）。 |
+
+### 网页接口（HTTP）
+
+网页版和它用的是同一套接口，Agent 改配置不需要别的入口。
+
+- 所有地址以安全入口开头：`http://<地址>:<端口>/<入口>/`。**不带正确入口的请求没有任何响应**（连接直接关闭）。
+- 登录：`POST <入口>/api/login`，请求体 `{"secret":"…"}`。其他设备用密码；本机也可以用 `web token` 的访问口令。成功后返回会话 Cookie。连续错 5 次等 1 分钟，全部来源 10 分钟内错 30 次则暂停密码登录。
+- 调用：`POST <入口>/api/call`，请求体 `{"method":"…","params":[…]}`，带上 Cookie。
+- 两种请求都要带请求头 `X-ProxyFilter: 1`。连接是未加密的 HTTP，跨机器时只在可信网络或 SSH 隧道里使用。
+
+```bash
+BASE="http://127.0.0.1:8815/<入口>"
+curl -s -c jar -H 'X-ProxyFilter: 1' "$BASE/api/login" --data-binary @login.json   # {"secret":"…"}
+curl -s -b jar -H 'X-ProxyFilter: 1' "$BASE/api/call" -d '{"method":"read_profile_toml","params":[null]}'
+```
+
+| method | params | 作用 |
+| --- | --- | --- |
+| `ipc` | `{"cmd":"status"}` 等（`start_listener`、`stop_listener`、`switch_profile`、`log_tail`、`connections`、`rule_hits`…） | 状态与启停。 |
+| `read_profile_toml` | `[null]` | 读当前分流配置（TOML，**含代理凭据**）。 |
+| `apply_profile_toml` | `["<TOML>"]` | 校验后应用分流配置。 |
+| `mirror` | `[0]` | 读全部状态，含完整配置与 `web_settings`。 |
+| `save_web_settings` | `[web_settings 对象]` | 改端口、监听地址、网卡、安全入口。以 `mirror` 读到的对象为底修改；其中的密码字段会被忽略。 |
+| `set_web_password` | `["当前密码","新密码"]` | 改密码，改完需重新登录。本机来源的请求不校验当前密码。 |
+
+返回 `{"ok":…}`，失败为 `{"error":{"code":"PF…","text":"…"}}`。
 
 开机服务（或以管理员权限读用户数据目录的实例）提供的网页控制台不接受脚本、安装、更新、服务与开机自启、本机文件和 Wi-Fi 操作，返回 `PF1113`。
 

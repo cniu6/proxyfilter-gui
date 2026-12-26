@@ -1,7 +1,7 @@
 // For Internet Explorer and others that cannot show the window: say so.
 (function () {
   var request = new XMLHttpRequest();
-  request.open('GET', '/api/session');
+  request.open('GET', 'api/session');
   request.onload = function () {
     var note = document.createElement('p');
     note.setAttribute('role', 'alert');

@@ -1,9 +1,13 @@
 //! The HTTP side of the web console: its sockets, its files and sign-in.
 //!
+//! Everything lives under the secret entry path. A request that does not start
+//! with it has its connection closed with no answer, so that a scan learns
+//! nothing about what is listening.
+//!
 //! It runs on a thread and runtime of its own, so a call into the core can
 //! block without stalling the proxy. Calls run on the blocking pool.
 
-use super::auth::{host_allowed, Refused, Sessions};
+use super::auth::{host_allowed, same, Refused, Sessions};
 use super::{assets, Api};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -12,7 +16,6 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{json, Value};
-use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -137,7 +140,7 @@ async fn serve(
                 tokio::spawn(async move {
                     let service = service_fn(move |request| {
                         let shared = shared.clone();
-                        async move { Ok::<_, Infallible>(respond(&shared, peer.ip(), request).await) }
+                        async move { respond(&shared, peer.ip(), request).await.ok_or(Unanswered) }
                     });
                     let _ = hyper::server::conn::http1::Builder::new()
                         .timer(TokioTimer::new())
@@ -152,7 +155,31 @@ async fn serve(
     let _ = stopped.wait_for(|stop| *stop).await;
 }
 
+/// Makes the connection close without a byte sent back.
+#[derive(Debug)]
+struct Unanswered;
+
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unanswered")
+    }
+}
+
+impl std::error::Error for Unanswered {}
+
 type Answer = Response<Full<Bytes>>;
+
+/// The part of `path` after the entry, without its leading slash; `None` when
+/// the path is not under the entry. The inner `None` is the entry itself,
+/// without a slash after it.
+fn under_entry<'a>(path: &'a str, entry: &str) -> Option<Option<&'a str>> {
+    let path = path.strip_prefix('/')?;
+    let (first, rest) = match path.split_once('/') {
+        Some((first, rest)) => (first, Some(rest)),
+        None => (path, None),
+    };
+    (!entry.is_empty() && same(first, entry)).then_some(rest)
+}
 
 fn answer(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>) -> Answer {
     let mut response = Response::new(Full::new(body.into()));
@@ -219,16 +246,35 @@ fn session<'a>(request: &'a Request<Incoming>, name: &str) -> Option<&'a str> {
         .map(|(_, value)| value)
 }
 
-async fn respond(shared: &Arc<Shared>, peer: IpAddr, request: Request<Incoming>) -> Answer {
-    let Some(host) = header_text(&request, "host").map(str::to_owned) else {
-        return refuse(StatusCode::BAD_REQUEST, "host");
-    };
+/// `None` closes the connection without an answer.
+async fn respond(shared: &Arc<Shared>, peer: IpAddr, request: Request<Incoming>) -> Option<Answer> {
+    let host = header_text(&request, "host").map(str::to_owned)?;
     if !host_allowed(&host) {
-        return refuse(StatusCode::MISDIRECTED_REQUEST, "host");
+        return None;
     }
-    let path = request.uri().path().to_owned();
-    let cookie = cookie_name(&host);
+    let entry = shared.sessions.entry();
+    let Some(rest) = under_entry(request.uri().path(), &entry)? else {
+        // Relative addresses in the page need the slash.
+        let mut response = answer(StatusCode::PERMANENT_REDIRECT, "text/plain", "");
+        let target = HeaderValue::from_str(&format!("/{entry}/")).ok()?;
+        response.headers_mut().insert(header::LOCATION, target);
+        return Some(response);
+    };
+    let path = format!("/{rest}");
+    Some(serve_path(shared, peer, request, &host, &entry, path).await)
+}
+
+async fn serve_path(
+    shared: &Arc<Shared>,
+    peer: IpAddr,
+    request: Request<Incoming>,
+    host: &str,
+    entry: &str,
+    path: String,
+) -> Answer {
+    let cookie = cookie_name(host);
     let signed_in = session(&request, &cookie).is_some_and(|id| shared.sessions.valid(id));
+    let local = peer.to_canonical().is_loopback();
     if request.method() == Method::GET {
         if path == "/api/session" {
             return reply(
@@ -236,6 +282,8 @@ async fn respond(shared: &Arc<Shared>, peer: IpAddr, request: Request<Incoming>)
                 &json!({
                     "signedIn": signed_in,
                     "app": assets::has_app(),
+                    "passwordSet": shared.sessions.password_set(),
+                    "local": local,
                     "text": assets::sign_in_text(),
                 }),
             );
@@ -281,22 +329,28 @@ async fn respond(shared: &Arc<Shared>, peer: IpAddr, request: Request<Incoming>)
     };
     match path.as_str() {
         "/api/login" => {
-            let token = body["token"].as_str().unwrap_or_default().trim();
-            match shared.sessions.login(peer, token, Instant::now()) {
-                Ok(id) => {
+            let secret = body["secret"].as_str().unwrap_or_default().to_owned();
+            let sessions = shared.sessions.clone();
+            // Checking a password is slow on purpose.
+            let outcome =
+                tokio::task::spawn_blocking(move || sessions.login(peer, &secret, Instant::now()))
+                    .await;
+            match outcome {
+                Ok(Ok(id)) => {
                     let mut response = reply(StatusCode::OK, &json!({ "signedIn": true }));
                     if let Ok(value) = HeaderValue::from_str(&format!(
-                        "{cookie}={id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
+                        "{cookie}={id}; HttpOnly; SameSite=Strict; Path=/{entry}/; Max-Age=2592000"
                     )) {
                         response.headers_mut().insert(header::SET_COOKIE, value);
                     }
                     response
                 }
-                Err(Refused::Wrong) => refuse(StatusCode::UNAUTHORIZED, "token"),
-                Err(Refused::Wait(seconds)) => reply(
+                Ok(Err(Refused::Wrong)) => refuse(StatusCode::UNAUTHORIZED, "secret"),
+                Ok(Err(Refused::Wait(seconds))) => reply(
                     StatusCode::TOO_MANY_REQUESTS,
                     &json!({ "error": "wait", "seconds": seconds }),
                 ),
+                Err(_) => refuse(StatusCode::INTERNAL_SERVER_ERROR, "call"),
             }
         }
         "/api/logout" => {
@@ -311,7 +365,6 @@ async fn respond(shared: &Arc<Shared>, peer: IpAddr, request: Request<Incoming>)
             };
             let params = body.get("params").cloned().unwrap_or(Value::Null);
             let api = shared.api.clone();
-            let local = peer.is_loopback();
             match tokio::task::spawn_blocking(move || api.call(&method, params, local)).await {
                 Ok(Some(result)) => reply(StatusCode::OK, &result),
                 Ok(None) => refuse(StatusCode::NOT_FOUND, "method"),
@@ -325,6 +378,7 @@ async fn respond(shared: &Arc<Shared>, peer: IpAddr, request: Request<Incoming>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::web::auth::Access;
     use std::io::{Read, Write};
 
     struct Echo;
@@ -335,45 +389,65 @@ mod tests {
         }
     }
 
+    const ENTRY: &str = "secret-entry";
+
     fn start() -> Server {
         let sessions = Arc::new(Sessions::default());
-        sessions.set_token("right");
+        sessions.set_access(Access {
+            token: "right".into(),
+            entry: ENTRY.into(),
+            password: proxyfilter_core::password::hash_password("open sesame").unwrap(),
+        });
         Server::start(&["127.0.0.1:0".parse().unwrap()], sessions, Arc::new(Echo)).unwrap()
     }
 
-    fn send(addr: SocketAddr, head: &str, body: &str) -> (u16, String) {
+    /// Everything the server sends before it closes, which may be nothing.
+    fn exchange(addr: SocketAddr, head: &str, body: &str) -> String {
         let mut stream = std::net::TcpStream::connect(addr).unwrap();
         stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
+            .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
-        // One write: the server refuses some calls on their headers alone, and a
-        // body still on its way when it closes turns the reply into a reset.
+        // In one piece: `write!` on a socket sends the body separately, and a
+        // server that answers from the head alone then closes with it unread,
+        // which resets the connection on macOS.
         let request = format!(
             "{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
         stream.write_all(request.as_bytes()).unwrap();
-        let mut text = String::new();
-        stream.read_to_string(&mut text).unwrap();
+        let mut text = Vec::new();
+        // A connection dropped with the request unread may reset instead.
+        let _ = stream.read_to_end(&mut text);
+        String::from_utf8_lossy(&text).into_owned()
+    }
+
+    fn send(addr: SocketAddr, head: &str, body: &str) -> (u16, String) {
+        let text = exchange(addr, head, body);
         (text[9..12].parse().unwrap(), text)
     }
 
     fn post(addr: SocketAddr, path: &str, extra: &str, body: &str) -> (u16, String) {
         send(
             addr,
-            &format!("POST {path} HTTP/1.1\r\nHost: {addr}\r\nX-ProxyFilter: 1{extra}"),
+            &format!("POST /{ENTRY}{path} HTTP/1.1\r\nHost: {addr}\r\nX-ProxyFilter: 1{extra}"),
             body,
         )
     }
 
-    fn signed_in_cookie(addr: SocketAddr) -> String {
-        let (status, text) = post(addr, "/api/login", "", r#"{"token":"right"}"#);
+    fn get(addr: SocketAddr, path: &str) -> (u16, String) {
+        send(addr, &format!("GET {path} HTTP/1.1\r\nHost: {addr}"), "")
+    }
+
+    fn signed_in_cookie(addr: SocketAddr, secret: &str) -> String {
+        let body = json!({ "secret": secret }).to_string();
+        let (status, text) = post(addr, "/api/login", "", &body);
         assert_eq!(status, 200, "{text}");
         let line = text
             .lines()
             .find_map(|line| line.strip_prefix("set-cookie: "))
             .unwrap();
         assert!(line.contains("HttpOnly") && line.contains("SameSite=Strict"));
+        assert!(line.contains(&format!("Path=/{ENTRY}/")), "{line}");
         line.split(';').next().unwrap().to_owned()
     }
 
@@ -384,47 +458,83 @@ mod tests {
         let server = start();
         let addr = server.listening[0];
         assert_eq!(post(addr, "/api/call", "", CALL).0, 401);
-        assert_eq!(post(addr, "/api/login", "", r#"{"token":"no"}"#).0, 401);
-        let cookie = format!("\r\nCookie: {}", signed_in_cookie(addr));
-        let (status, text) = post(addr, "/api/call", &cookie, CALL);
-        assert_eq!(status, 200);
-        assert!(text.ends_with(r#"{"result":7}"#), "{text}");
-        assert_eq!(post(addr, "/api/logout", &cookie, "{}").0, 200);
-        assert_eq!(post(addr, "/api/call", &cookie, CALL).0, 401);
+        assert_eq!(post(addr, "/api/login", "", r#"{"secret":"no"}"#).0, 401);
+        for secret in ["right", "open sesame"] {
+            let cookie = format!("\r\nCookie: {}", signed_in_cookie(addr, secret));
+            let (status, text) = post(addr, "/api/call", &cookie, CALL);
+            assert_eq!(status, 200);
+            assert!(text.ends_with(r#"{"result":7}"#), "{text}");
+            assert_eq!(post(addr, "/api/logout", &cookie, "{}").0, 200);
+            assert_eq!(post(addr, "/api/call", &cookie, CALL).0, 401);
+        }
     }
 
     #[test]
     fn another_site_cannot_use_the_browser() {
         let server = start();
         let addr = server.listening[0];
-        let cookie = signed_in_cookie(addr);
+        let cookie = signed_in_cookie(addr, "right");
         // A form or a simple request has no custom header.
-        let head = format!("POST /api/call HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}");
+        let head = format!("POST /{ENTRY}/api/call HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}");
         assert_eq!(send(addr, &head, CALL).0, 403);
         let foreign = format!("\r\nCookie: {cookie}\r\nOrigin: http://evil.example");
         assert_eq!(post(addr, "/api/call", &foreign, CALL).0, 403);
         let own = format!("\r\nCookie: {cookie}\r\nOrigin: http://{addr}");
         assert_eq!(post(addr, "/api/call", &own, CALL).0, 200);
         // A rebound domain name reaches the socket with its own Host.
-        let head = "GET / HTTP/1.1\r\nHost: evil.example";
-        assert_eq!(send(addr, head, "").0, 421);
-        let preflight = format!("OPTIONS /api/call HTTP/1.1\r\nHost: {addr}");
+        let head = format!("GET /{ENTRY}/ HTTP/1.1\r\nHost: evil.example");
+        assert_eq!(exchange(addr, &head, ""), "");
+        let preflight = format!("OPTIONS /{ENTRY}/api/call HTTP/1.1\r\nHost: {addr}");
         assert_eq!(send(addr, &preflight, "").0, 405);
     }
 
     #[test]
-    fn the_sign_in_page_is_served_and_nothing_else_is_found() {
+    fn without_the_entry_nothing_at_all_is_answered() {
         let server = start();
         let addr = server.listening[0];
-        let get = |path: &str| send(addr, &format!("GET {path} HTTP/1.1\r\nHost: {addr}"), "");
-        let (status, text) = get("/");
+        for path in [
+            "/",
+            "/index.html",
+            "/login.js",
+            "/style.css",
+            "/favicon.ico",
+            "/api/session",
+            "/api/fonts",
+            "/secret-entr",
+            "/secret-entry2/",
+            "/SECRET-ENTRY/",
+            "//secret-entry/",
+            "/x/secret-entry/",
+        ] {
+            for method in ["GET", "HEAD", "POST", "OPTIONS"] {
+                let head = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nX-ProxyFilter: 1");
+                assert_eq!(exchange(addr, &head, ""), "", "{method} {path}");
+            }
+        }
+        // Nor is a right password or token worth anything there.
+        let head = format!("POST /api/login HTTP/1.1\r\nHost: {addr}\r\nX-ProxyFilter: 1");
+        assert_eq!(exchange(addr, &head, r#"{"secret":"right"}"#), "");
+    }
+
+    #[test]
+    fn the_sign_in_page_is_served_under_the_entry() {
+        let server = start();
+        let addr = server.listening[0];
+        let under = |path: &str| get(addr, &format!("/{ENTRY}{path}"));
+        let (status, text) = under("");
+        assert_eq!(status, 308);
+        assert!(text.contains(&format!("location: /{ENTRY}/")), "{text}");
+        let (status, text) = under("/");
         assert_eq!(status, 200);
         assert!(text.contains("content-security-policy"), "{text}");
         assert!(text.contains("<form"));
-        assert_eq!(get("/login.js").0, 200);
-        assert!(get("/api/session").1.contains(r#""signedIn":false"#));
-        assert_eq!(get("/../web.json").0, 404);
-        assert_eq!(get("/web.json").0, 404);
+        assert!(text.contains(r#"src="login.js""#), "relative: {text}");
+        assert_eq!(under("/login.js").0, 200);
+        let session = under("/api/session").1;
+        assert!(session.contains(r#""signedIn":false"#), "{session}");
+        assert!(session.contains(r#""passwordSet":true"#), "{session}");
+        assert_eq!(under("/../web.json").0, 404);
+        assert_eq!(under("/web.json").0, 404);
     }
 
     #[test]

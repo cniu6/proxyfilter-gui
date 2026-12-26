@@ -1,5 +1,5 @@
 // Fetch the fonts and start the window's own interface.
-import init, { start } from '/pkg/proxyfilter_web.js';
+import init, { start } from './pkg/proxyfilter_web.js';
 
 // Browsers give a page the clipboard only on 127.0.0.1 or HTTPS. Elsewhere copy
 // through a hidden box, and say that pasting is blocked.
@@ -24,13 +24,13 @@ if (!navigator.clipboard) {
   });
 }
 
-const session = await (await fetch('/api/session')).json();
+const session = await (await fetch('api/session')).json();
 if (!session.signedIn) {
-  location.replace('/');
+  location.replace('./');
 } else {
-  const count = await (await fetch('/api/fonts')).json();
+  const count = await (await fetch('api/fonts')).json();
   const fonts = await Promise.all(Array.from({ length: count }, async (_, index) => {
-    const answer = await fetch('/api/font/' + index);
+    const answer = await fetch('api/font/' + index);
     return new Uint8Array(await answer.arrayBuffer());
   }));
   if (fonts.length === 0) {
