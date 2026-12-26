@@ -4,6 +4,7 @@
 //! services or handles the encryption passphrase is answered only to a browser
 //! on this computer, never to one that came over the network.
 
+use crate::core::update::{Asset, Check, Download, Fault, UpdateRoute};
 use crate::core::{
     shared::{HostFacts, Mirror},
     AppCommand, UnifiedCore,
@@ -17,6 +18,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// Files of the window itself that the page reads and writes on this computer.
 const UI_FILES: [&str; 2] = ["ui_prefs.toml", "profile_order.json"];
@@ -29,7 +32,20 @@ const MAX_UI_FILE: usize = 256 * 1024;
 pub(super) struct PageState {
     wifi: Mutex<Option<crate::core::wifi::WifiController>>,
     codes: Mutex<std::collections::BTreeSet<&'static str>>,
+    update: Mutex<Update>,
 }
+
+/// An update the page asked for, downloaded and installed here.
+#[derive(Default)]
+struct Update {
+    /// What the last check found. The page cannot name another download.
+    offered: Option<Asset>,
+    count: Arc<AtomicU64>,
+    job: Option<tokio::task::JoinHandle<Downloaded>>,
+    ready: Option<Download>,
+}
+
+type Downloaded = std::result::Result<(Download, UpdateRoute), Fault>;
 
 impl PageState {
     /// The journal takes only fixed codes, so each one the page names is kept
@@ -305,7 +321,11 @@ fn run(
         })(),
         "check_release" => arg::<String>(params, 0).and_then(|proxy| {
             let found = core.wait(core.check_release(proxy))?;
-            value(found.map_err(crate::core::update::Fault::code))
+            page.update.lock().offered = match &found {
+                Ok((Check::Available(release), _)) => release.asset.clone(),
+                _ => None,
+            };
+            value(found.map_err(Fault::code))
         }),
 
         // Questions about this computer.
@@ -393,6 +413,7 @@ fn run(
                 .or_else(|| autostart(core, method, params, local))
                 .or_else(|| service(core, method, params, local))
                 .or_else(|| system(core, method, params, local))
+                .or_else(|| update(core, page, method, params, local))
                 .or_else(|| scripts(core, method, params, local))
                 .or_else(|| web_card(core, method, params))
         }
@@ -575,6 +596,21 @@ fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opti
             let found = system::programs::inspect(&arg::<PathBuf>(params, 0)?);
             value(found.map(program))
         }),
+        "program_icon" => require_local(local).and_then(|()| {
+            use system::icons::Raw;
+            let mut path: String = arg(params, 0)?;
+            if !path.contains(['\\', '/']) {
+                path = system::icons::find_on_path(&path).unwrap_or(path);
+            }
+            value(system::icons::extract(&path).map(|icon| match icon {
+                Raw::Bgra {
+                    width,
+                    height,
+                    pixels,
+                } => json!({ "width": width, "height": height, "bgra": pixels }),
+                Raw::Png(bytes) => json!({ "png": bytes }),
+            }))
+        }),
         // The page's chooser, in place of the file dialog.
         "list_folder" => require_local(local).and_then(|()| {
             let folder: Option<PathBuf> = arg(params, 0)?;
@@ -613,6 +649,68 @@ fn program(found: crate::system::programs::ProgramFile) -> Value {
 #[cfg(not(any(feature = "desktop", feature = "web-shell")))]
 fn system(_: &UnifiedCore, _: &str, _: &Value, _: bool) -> Option<Result<Value>> {
     None
+}
+
+/// Downloading and installing replace the program, so only this computer may
+/// ask for them.
+fn update(
+    core: &UnifiedCore,
+    page: &PageState,
+    method: &str,
+    params: &Value,
+    local: bool,
+) -> Option<Result<Value>> {
+    Some(match method {
+        "download_release" => require_local(local).and_then(|()| {
+            let proxy: String = arg(params, 0)?;
+            let preferred: Option<UpdateRoute> = arg(params, 1)?;
+            let mut update = page.update.lock();
+            let asset = update.offered.clone().context("nothing to download")?;
+            if let Some(job) = update.job.take() {
+                job.abort();
+            }
+            update.ready = None;
+            update.count = Arc::default();
+            let count = update.count.clone();
+            update.job = Some(core.download_release(proxy, asset, preferred, count));
+            value(())
+        }),
+        // How far it is, and how it ended once it has.
+        "download_status" => require_local(local).and_then(|()| {
+            let mut update = page.update.lock();
+            let mut result = None;
+            if update.job.as_ref().is_some_and(|job| job.is_finished()) {
+                if let Some(job) = update.job.take() {
+                    result = Some(match core.wait(job)? {
+                        Ok((download, route)) => {
+                            update.ready = Some(download);
+                            Ok(route)
+                        }
+                        Err(fault) => Err(fault.code()),
+                    });
+                }
+            }
+            value(json!({
+                "done": update.count.load(Ordering::Relaxed),
+                "result": result,
+            }))
+        }),
+        "cancel_download" => require_local(local).and_then(|()| {
+            let mut update = page.update.lock();
+            if let Some(job) = update.job.take() {
+                job.abort();
+            }
+            update.ready = None;
+            value(())
+        }),
+        "install_release" => require_local(local).and_then(|()| {
+            let download = page.update.lock().ready.take();
+            let download = download.context("nothing to install")?;
+            let installed = core.wait(core.install_release(download))?;
+            value(installed.map_err(Fault::code))
+        }),
+        _ => return None,
+    })
 }
 
 /// Startup scripts run programs, so only this computer may change or run them.

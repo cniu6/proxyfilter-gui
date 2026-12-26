@@ -532,21 +532,25 @@ impl UnifiedCore {
         })
     }
 
+    /// The server downloads what it offered; the asset named here is not sent.
     pub(crate) fn download_release(
         &self,
-        _: String,
+        proxy: String,
         _: Asset,
-        _: Option<UpdateRoute>,
-        _: Arc<AtomicU64>,
+        preferred: Option<UpdateRoute>,
+        count: Arc<AtomicU64>,
     ) -> Task<std::result::Result<(Download, UpdateRoute), Fault>> {
-        Task::new(std::future::ready(Err(Fault::Install)))
+        update::download(proxy, preferred, count)
     }
 
-    pub(crate) fn install_release(
-        &self,
-        download: Download,
-    ) -> Task<std::result::Result<(), Fault>> {
-        match download {}
+    pub(crate) fn install_release(&self, _: Download) -> Task<std::result::Result<(), Fault>> {
+        let answer = remote::later::<std::result::Result<(), String>>("install_release", json!([]));
+        Task::new(async move {
+            match answer.await {
+                Ok(installed) => installed.map_err(|code| update::fault(&code)),
+                Err(_) => Err(Fault::Install),
+            }
+        })
     }
 }
 

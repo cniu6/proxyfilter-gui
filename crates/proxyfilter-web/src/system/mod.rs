@@ -10,6 +10,7 @@ use std::path::Path;
 #[path = "../../../proxyfilter/src/system/diagnostics.rs"]
 mod diagnostics;
 pub(crate) use diagnostics::{format_diagnostics, DiagnosticReport};
+pub(crate) mod icons;
 pub(crate) mod portal;
 pub(crate) mod programs;
 pub(crate) mod reveal;

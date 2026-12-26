@@ -9,6 +9,7 @@ use std::path::Path;
 mod diagnostics;
 pub(crate) use diagnostics::{format_diagnostics, DiagnosticReport};
 pub(crate) mod entries;
+pub(crate) mod icons;
 #[cfg(all(feature = "desktop", target_os = "linux"))]
 pub(crate) mod portal;
 pub(crate) mod programs;

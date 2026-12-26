@@ -593,8 +593,7 @@ impl Fault {
 }
 
 /// The route that actually served an update check or download.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum UpdateRoute {
     Direct,
     Proxy,
