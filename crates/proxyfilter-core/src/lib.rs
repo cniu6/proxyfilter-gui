@@ -9,6 +9,7 @@ pub mod latency;
 pub mod mem_log;
 pub mod model;
 pub mod nic_set;
+pub mod password;
 pub mod profiles;
 pub mod protection;
 pub mod rules;

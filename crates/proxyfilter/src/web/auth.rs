@@ -1,21 +1,36 @@
 //! Who may use the web console.
 //!
-//! The console controls the proxy, so every caller signs in with the token,
-//! on this machine too: any other program or web page here can reach a local
-//! port. Browsers are kept from being used against the user by checking the
-//! `Host` they ask for (DNS rebinding) and by a cookie plus a custom header
-//! that another site cannot send.
+//! Every address of the console starts with a secret entry path; a request
+//! without it gets no answer at all. Past it, every caller signs in, on this
+//! machine too: any other program or web page here can reach a local port.
+//!
+//! A browser on another device signs in with the password the user chose. This
+//! computer may also use the token in `web.json`, either as it is or as a
+//! one-time ticket made from it, which is what the program puts in the links it
+//! opens: a command line that other accounts can read then holds nothing that
+//! still works.
+//!
+//! Browsers are kept from being used against the user by checking the `Host`
+//! they ask for (DNS rebinding) and by a cookie plus a custom header that
+//! another site cannot send.
 
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_SESSIONS: usize = 32;
 const FAILURES_BEFORE_WAIT: u32 = 5;
 const WAIT: Duration = Duration::from_secs(60);
 /// Addresses remembered for their failures.
 const MAX_TRACKED: usize = 256;
+/// Wrong passwords from all addresses together before everyone waits, so that
+/// guessing from many addresses is no faster.
+const ALL_FAILURES_BEFORE_WAIT: usize = 30;
+const ALL_WINDOW: Duration = Duration::from_secs(600);
+/// How long a one-time ticket waits for its browser to start.
+const TICKET_LIFE: Duration = Duration::from_secs(120);
 
 /// 256 random bits as hexadecimal.
 pub(crate) fn random_secret() -> std::io::Result<String> {
@@ -25,7 +40,7 @@ pub(crate) fn random_secret() -> std::io::Result<String> {
 }
 
 /// Takes the same time wherever the first difference is.
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.len() == b.len()
         && a.bytes()
             .zip(b.bytes())
@@ -33,10 +48,67 @@ fn same(a: &str, b: &str) -> bool {
             == 0
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// HMAC-SHA-256.
+fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut block = [0u8; 64];
+    if key.len() > block.len() {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let inner = Sha256::new()
+        .chain_update(block.map(|byte| byte ^ 0x36))
+        .chain_update(message)
+        .finalize();
+    Sha256::new()
+        .chain_update(block.map(|byte| byte ^ 0x5c))
+        .chain_update(inner)
+        .finalize()
+        .into()
+}
+
+fn unix_seconds(now: SystemTime) -> u64 {
+    now.duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// A sign-in good for one use within two minutes, made from the token.
+#[cfg_attr(not(any(feature = "desktop", feature = "web-shell")), allow(dead_code))]
+pub(crate) fn ticket(token: &str, now: SystemTime) -> std::io::Result<String> {
+    let expires = unix_seconds(now) + TICKET_LIFE.as_secs();
+    let body = format!("t1.{expires}.{}", &random_secret()?[..16]);
+    let mac = hex(&hmac(token.as_bytes(), body.as_bytes()));
+    Ok(format!("{body}.{mac}"))
+}
+
+/// The expiry of a ticket made from `token` that is still good at `now`.
+fn ticket_expiry(token: &str, ticket: &str, now: SystemTime) -> Option<u64> {
+    let (body, mac) = ticket.rsplit_once('.')?;
+    let expires: u64 = body.strip_prefix("t1.")?.split_once('.')?.0.parse().ok()?;
+    let now = unix_seconds(now);
+    let good = same(&hex(&hmac(token.as_bytes(), body.as_bytes())), mac)
+        && expires >= now
+        && expires <= now + TICKET_LIFE.as_secs();
+    good.then_some(expires)
+}
+
+/// What opens the console, as saved.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Access {
+    pub token: String,
+    /// Hash of the user's password, or empty.
+    pub password: String,
+    pub entry: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refused {
     Wrong,
-    /// Too many wrong tries from this address; seconds left.
+    /// Too many wrong tries; seconds left.
     Wait(u64),
 }
 
@@ -48,51 +120,166 @@ pub(crate) struct Sessions {
 
 #[derive(Default)]
 struct Inner {
-    token: String,
+    access: Access,
     /// Oldest first.
     sessions: Vec<String>,
     failures: HashMap<IpAddr, (u32, Instant)>,
+    /// Every password try not yet proven right, oldest first.
+    tries: VecDeque<Instant>,
+    /// Tickets already spent, with their expiry.
+    spent: HashMap<String, u64>,
+}
+
+/// One machine for counting wrong tries: an IPv4 address, or an IPv6 /64,
+/// which a single host can pick addresses from at will.
+fn source(peer: IpAddr) -> IpAddr {
+    match peer.to_canonical() {
+        IpAddr::V6(v6) => {
+            let mut parts = v6.segments();
+            parts[4..].fill(0);
+            IpAddr::V6(parts.into())
+        }
+        v4 => v4,
+    }
+}
+
+impl Inner {
+    /// Count a password try, unless there have been too many. It is counted
+    /// before the slow check, so that tries sent all at once are counted too.
+    fn count_try(&mut self, peer: IpAddr, now: Instant) -> Result<(), Refused> {
+        let left = |since: Instant, window: Duration| {
+            Refused::Wait(
+                (window - now.saturating_duration_since(since))
+                    .as_secs()
+                    .max(1),
+            )
+        };
+        while self
+            .tries
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= ALL_WINDOW)
+        {
+            self.tries.pop_front();
+        }
+        if self.tries.len() >= ALL_FAILURES_BEFORE_WAIT {
+            return Err(left(self.tries[0], ALL_WINDOW));
+        }
+        if let Some((count, last)) = self.failures.get(&peer).copied() {
+            if now.saturating_duration_since(last) >= WAIT {
+                self.failures.remove(&peer);
+            } else if count >= FAILURES_BEFORE_WAIT {
+                return Err(left(last, WAIT));
+            }
+        }
+        if self.failures.len() >= MAX_TRACKED {
+            self.failures
+                .retain(|_, (_, last)| now.saturating_duration_since(*last) < WAIT);
+        }
+        if self.failures.len() < MAX_TRACKED || self.failures.contains_key(&peer) {
+            let entry = self.failures.entry(peer).or_insert((0, now));
+            *entry = (entry.0 + 1, now);
+        }
+        self.tries.push_back(now);
+        Ok(())
+    }
+
+    /// The try was right after all.
+    fn forgive(&mut self, peer: IpAddr) {
+        self.failures.remove(&peer);
+        self.tries.pop_back();
+    }
+
+    fn admit(&mut self) -> Result<String, Refused> {
+        let session = random_secret().map_err(|_| Refused::Wrong)?;
+        if self.sessions.len() >= MAX_SESSIONS {
+            self.sessions.remove(0);
+        }
+        self.sessions.push(session.clone());
+        Ok(session)
+    }
+
+    /// Whether `secret` is the token, or an unspent ticket made from it.
+    fn by_token(&mut self, secret: &str, now: SystemTime) -> bool {
+        if self.access.token.is_empty() {
+            return false;
+        }
+        if same(&self.access.token, secret) {
+            return true;
+        }
+        let Some(expires) = ticket_expiry(&self.access.token, secret, now) else {
+            return false;
+        };
+        let now = unix_seconds(now);
+        self.spent.retain(|_, until| *until >= now);
+        self.spent.insert(secret.to_owned(), expires).is_none()
+    }
 }
 
 impl Sessions {
-    /// Set the token browsers sign in with. A new one signs everybody out.
-    pub(crate) fn set_token(&self, token: &str) {
+    /// Set what opens the console. A change signs everybody out.
+    pub(crate) fn set_access(&self, access: Access) {
         let mut inner = self.inner.lock();
-        if inner.token != token {
-            inner.token = token.to_owned();
+        if inner.access != access {
+            inner.access = access;
             inner.sessions.clear();
         }
     }
 
-    pub(crate) fn login(&self, peer: IpAddr, token: &str, now: Instant) -> Result<String, Refused> {
-        let mut inner = self.inner.lock();
-        if let Some((count, last)) = inner.failures.get(&peer).copied() {
-            let since = now.saturating_duration_since(last);
-            if since >= WAIT {
-                inner.failures.remove(&peer);
-            } else if count >= FAILURES_BEFORE_WAIT {
-                return Err(Refused::Wait((WAIT - since).as_secs().max(1)));
+    /// The secret first part of every address, empty until one is set.
+    pub(crate) fn entry(&self) -> String {
+        self.inner.lock().access.entry.clone()
+    }
+
+    pub(crate) fn password_set(&self) -> bool {
+        !self.inner.lock().access.password.is_empty()
+    }
+
+    /// Sign in with the password, or from this computer with the token or a
+    /// ticket. Checking a password takes a while: call it off the web thread.
+    pub(crate) fn login(
+        &self,
+        peer: IpAddr,
+        secret: &str,
+        now: Instant,
+    ) -> Result<String, Refused> {
+        let local = peer.to_canonical().is_loopback();
+        {
+            let mut inner = self.inner.lock();
+            // Neither can be guessed, so wrong passwords never lock them out.
+            if local && inner.by_token(secret, SystemTime::now()) {
+                return inner.admit();
             }
         }
-        if inner.token.is_empty() || !same(&inner.token, token) {
-            if inner.failures.len() >= MAX_TRACKED {
-                inner
-                    .failures
-                    .retain(|_, (_, last)| now.saturating_duration_since(*last) < WAIT);
-            }
-            if inner.failures.len() < MAX_TRACKED || inner.failures.contains_key(&peer) {
-                let entry = inner.failures.entry(peer).or_insert((0, now));
-                *entry = (entry.0 + 1, now);
-            }
+        let hash = self.check_password(peer, secret, now)?;
+        let mut inner = self.inner.lock();
+        // The password may have been changed while this one was checked.
+        if inner.access.password != hash {
             return Err(Refused::Wrong);
         }
-        let session = random_secret().map_err(|_| Refused::Wrong)?;
-        inner.failures.remove(&peer);
-        if inner.sessions.len() >= MAX_SESSIONS {
-            inner.sessions.remove(0);
+        inner.admit()
+    }
+
+    /// The stored hash `password` matches, counting wrong tries against `peer`.
+    pub(crate) fn check_password(
+        &self,
+        peer: IpAddr,
+        password: &str,
+        now: Instant,
+    ) -> Result<String, Refused> {
+        let peer = source(peer);
+        let hash = {
+            let mut inner = self.inner.lock();
+            inner.count_try(peer, now)?;
+            inner.access.password.clone()
+        };
+        if hash.is_empty()
+            || password.len() > crate::web::types::MAX_PASSWORD_BYTES
+            || !proxyfilter_core::password::verify_password(password, &hash)
+        {
+            return Err(Refused::Wrong);
         }
-        inner.sessions.push(session.clone());
-        Ok(session)
+        self.inner.lock().forgive(peer);
+        Ok(hash)
     }
 
     pub(crate) fn valid(&self, session: &str) -> bool {
@@ -148,43 +335,128 @@ mod tests {
     use super::*;
 
     const PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+    const AWAY: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
 
-    #[test]
-    fn only_the_token_signs_in_and_changing_it_signs_out() {
-        let sessions = Sessions::default();
-        let now = Instant::now();
-        assert_eq!(sessions.login(PEER, "", now), Err(Refused::Wrong));
-        sessions.set_token("right");
-        assert_eq!(sessions.login(PEER, "wrong", now), Err(Refused::Wrong));
-        let session = sessions.login(PEER, "right", now).unwrap();
-        assert!(sessions.valid(&session));
-        sessions.set_token("right");
-        assert!(sessions.valid(&session), "the same token keeps sessions");
-        sessions.set_token("other");
-        assert!(!sessions.valid(&session));
+    fn access(token: &str, password: &str) -> Access {
+        Access {
+            token: token.into(),
+            password: if password.is_empty() {
+                String::new()
+            } else {
+                proxyfilter_core::password::hash_password(password).unwrap()
+            },
+            entry: "entry-path".into(),
+        }
     }
 
     #[test]
-    fn repeated_wrong_tries_have_to_wait() {
+    fn the_token_works_only_from_this_computer() {
         let sessions = Sessions::default();
-        sessions.set_token("right");
+        let now = Instant::now();
+        assert_eq!(sessions.login(PEER, "", now), Err(Refused::Wrong));
+        sessions.set_access(access("right", ""));
+        assert_eq!(sessions.login(PEER, "wrong", now), Err(Refused::Wrong));
+        assert_eq!(sessions.login(AWAY, "right", now), Err(Refused::Wrong));
+        let mapped = "::ffff:127.0.0.1".parse().unwrap();
+        assert!(sessions.login(mapped, "right", now).is_ok());
+        let session = sessions.login(PEER, "right", now).unwrap();
+        assert!(sessions.valid(&session));
+    }
+
+    #[test]
+    fn the_password_works_from_anywhere_and_a_change_signs_out() {
+        let sessions = Sessions::default();
+        let now = Instant::now();
+        let chosen = access("token", "open sesame");
+        sessions.set_access(chosen.clone());
+        assert_eq!(sessions.login(AWAY, "open sesam", now), Err(Refused::Wrong));
+        let session = sessions.login(AWAY, "open sesame", now).unwrap();
+        assert!(sessions.login(PEER, "open sesame", now).is_ok());
+        sessions.set_access(chosen);
+        assert!(sessions.valid(&session), "nothing changed");
+        sessions.set_access(access("token", "another one"));
+        assert!(!sessions.valid(&session));
+        assert_eq!(
+            sessions.login(AWAY, "open sesame", now),
+            Err(Refused::Wrong)
+        );
+    }
+
+    #[test]
+    fn a_ticket_signs_in_once_and_runs_out() {
+        let sessions = Sessions::default();
+        let now = Instant::now();
+        sessions.set_access(access("token", ""));
+        let made = ticket("token", SystemTime::now()).unwrap();
+        assert!(!made.contains("token"));
+        assert_eq!(sessions.login(AWAY, &made, now), Err(Refused::Wrong));
+        assert!(sessions.login(PEER, &made, now).is_ok());
+        assert_eq!(sessions.login(PEER, &made, now), Err(Refused::Wrong));
+        let old = ticket("token", SystemTime::now() - Duration::from_secs(121)).unwrap();
+        assert_eq!(sessions.login(PEER, &old, now), Err(Refused::Wrong));
+        let other = ticket("another", SystemTime::now()).unwrap();
+        assert_eq!(sessions.login(PEER, &other, now), Err(Refused::Wrong));
+        // A later expiry written into a genuine ticket breaks its seal.
+        let stretched = old.replacen("t1.", "t1.9", 1);
+        assert_eq!(sessions.login(PEER, &stretched, now), Err(Refused::Wrong));
+    }
+
+    #[test]
+    fn the_seal_is_hmac_sha_256() {
+        // RFC 4231, test case 2.
+        assert_eq!(
+            hex(&hmac(b"Jefe", b"what do ya want for nothing?")),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+
+    #[test]
+    fn repeated_wrong_tries_have_to_wait_but_not_the_token() {
+        let sessions = Sessions::default();
+        sessions.set_access(access("token", "open sesame"));
         let start = Instant::now();
         for _ in 0..FAILURES_BEFORE_WAIT {
             assert_eq!(sessions.login(PEER, "no", start), Err(Refused::Wrong));
         }
         assert!(matches!(
-            sessions.login(PEER, "right", start),
+            sessions.login(PEER, "open sesame", start),
             Err(Refused::Wait(_))
         ));
-        let elsewhere = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
-        assert!(sessions.login(elsewhere, "right", start).is_ok());
-        assert!(sessions.login(PEER, "right", start + WAIT).is_ok());
+        assert!(sessions.login(PEER, "token", start).is_ok());
+        assert!(sessions.login(AWAY, "open sesame", start).is_ok());
+        assert!(sessions.login(PEER, "open sesame", start + WAIT).is_ok());
+    }
+
+    #[test]
+    fn guessing_from_many_addresses_is_stopped_too() {
+        let sessions = Sessions::default();
+        sessions.set_access(access("token", "open sesame"));
+        let start = Instant::now();
+        for host in 0..ALL_FAILURES_BEFORE_WAIT {
+            let peer = IpAddr::from([192, 0, 2, host as u8 + 10]);
+            assert_eq!(sessions.login(peer, "no", start), Err(Refused::Wrong));
+        }
+        assert!(matches!(
+            sessions.login(AWAY, "open sesame", start),
+            Err(Refused::Wait(_))
+        ));
+        assert!(sessions
+            .login(AWAY, "open sesame", start + ALL_WINDOW)
+            .is_ok());
+    }
+
+    #[test]
+    fn one_ipv6_network_counts_as_one_source() {
+        let a: IpAddr = "2001:db8::1".parse().unwrap();
+        let b: IpAddr = "2001:db8::ffff:2".parse().unwrap();
+        assert_eq!(source(a), source(b));
+        assert_ne!(source(a), source("2001:db8:0:1::1".parse().unwrap()));
     }
 
     #[test]
     fn a_session_can_be_ended() {
         let sessions = Sessions::default();
-        sessions.set_token("right");
+        sessions.set_access(access("right", ""));
         let session = sessions.login(PEER, "right", Instant::now()).unwrap();
         sessions.logout(&session);
         assert!(!sessions.valid(&session));

@@ -2,14 +2,17 @@
 //!
 //! It edits `web.json`; a running instance notices within a few seconds.
 
+use super::adapters;
 use super::settings::{self, WebSettings};
-use super::{adapters, auth};
+use crate::core::passphrase;
 use crate::i18n::web as tr;
 use crate::problem::Problem;
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::ffi::OsString;
-use std::path::Path;
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum WebAction {
@@ -18,10 +21,28 @@ pub(crate) enum WebAction {
     Off,
     /// The sign-in link for a browser on this machine.
     Url,
+    Entry(Entry),
+    /// The password for other devices. It is never taken from the command line.
+    Password(Password),
     Token {
         renew: bool,
     },
     Cards,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Entry {
+    Show,
+    New,
+    Set(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Password {
+    /// Ask at the terminal, or read one line from standard input.
+    Ask,
+    File(PathBuf),
+    Clear,
 }
 
 /// What `on` replaces; anything not named stays as saved.
@@ -41,12 +62,20 @@ pub(crate) fn parse(args: Vec<OsString>) -> Option<WebAction> {
     };
     let mut changes = Changes::default();
     let mut renew = false;
+    let mut entry = Entry::Show;
+    let mut password = Password::Ask;
     while let Some(flag) = args.next() {
         match (operation.as_str(), flag?.as_str()) {
             ("on", "--port") => changes.ports = Some(args.next()??),
             ("on", "--listen") => changes.addresses = Some(args.next()??),
             ("on", "--card") => changes.adapters.get_or_insert_default().push(args.next()??),
             ("token", "--new") => renew = true,
+            ("entry", "--new") if entry == Entry::Show => entry = Entry::New,
+            ("entry", "--set") if entry == Entry::Show => entry = Entry::Set(args.next()??),
+            ("password", "--file") if password == Password::Ask => {
+                password = Password::File(args.next()??.into());
+            }
+            ("password", "--clear") if password == Password::Ask => password = Password::Clear,
             _ => return None,
         }
     }
@@ -55,6 +84,8 @@ pub(crate) fn parse(args: Vec<OsString>) -> Option<WebAction> {
         "on" => WebAction::On(changes),
         "off" => WebAction::Off,
         "url" => WebAction::Url,
+        "entry" => WebAction::Entry(entry),
+        "password" => WebAction::Password(password),
         "token" => WebAction::Token { renew },
         "cards" => WebAction::Cards,
         _ => return None,
@@ -81,6 +112,8 @@ fn describe(settings: &WebSettings) -> Result<Value> {
     Ok(json!({
         "ok": true,
         "enabled": settings.enabled,
+        "entry": settings.entry,
+        "passwordSet": !settings.password.is_empty(),
         "ports": settings.ports,
         "listen": settings.addresses,
         "cards": settings.adapters,
@@ -89,42 +122,83 @@ fn describe(settings: &WebSettings) -> Result<Value> {
     }))
 }
 
-/// Give the console a token if it has none.
-fn with_token(mut settings: WebSettings) -> Result<WebSettings> {
-    if settings.token.is_empty() {
-        settings.token = auth::random_secret().context(Problem::new(tr::save_failed, "PF1110"))?;
+/// Give the console the token and entry path it lacks, and keep them.
+fn complete(data_dir: &Path) -> Result<WebSettings> {
+    let mut saved = load(data_dir)?;
+    if settings::complete(&mut saved).context(Problem::new(tr::save_failed, "PF1110"))? {
+        save(data_dir, &saved)?;
     }
-    Ok(settings)
+    Ok(saved)
 }
 
-fn link(settings: &WebSettings) -> Result<String> {
+/// The console's address for a browser on this computer, without a secret
+/// beyond the entry path.
+fn address(settings: &WebSettings) -> Result<String> {
     let port = settings::parse_ports(&settings.ports)
         .ok()
         .and_then(|ports| ports.first().copied())
         .context(Problem::new(tr::invalid_settings, "PF1109"))?;
-    Ok(format!("http://127.0.0.1:{port}/#token={}", settings.token))
+    Ok(format!("http://127.0.0.1:{port}/{}/", settings.entry))
 }
 
-/// The link that signs a browser on this computer in, turning the console on
-/// if it was off; the flag says whether it was.
+/// A link that signs a browser on this computer in once, turning the console
+/// on if it was off; the flag says whether it was.
 #[cfg(any(feature = "web-shell", feature = "desktop"))]
 pub(crate) fn sign_in_link(data_dir: &Path) -> Result<(String, bool)> {
-    let saved = load(data_dir)?;
+    let mut saved = load(data_dir)?;
     let turned_on = !saved.enabled;
-    let had_token = !saved.token.is_empty();
-    let mut settings = with_token(saved)?;
-    settings.enabled = true;
-    if turned_on || !had_token {
-        settings::save(data_dir, &settings).context(Problem::new(tr::save_failed, "PF1110"))?;
+    saved.enabled = true;
+    let made = settings::complete(&mut saved).context(Problem::new(tr::save_failed, "PF1110"))?;
+    if turned_on || made {
+        save(data_dir, &saved)?;
     }
-    Ok((link(&settings)?, turned_on))
+    let link = super::local_link(&address(&saved)?, &saved.token)
+        .context(Problem::new(tr::save_failed, "PF1110"))?;
+    Ok((link, turned_on))
+}
+
+/// The new password, typed twice at a terminal or given on standard input.
+fn ask_password() -> Result<Zeroizing<String>> {
+    let failed = || Problem::new(tr::save_failed, "PF1110");
+    if !std::io::stdin().is_terminal() {
+        return passphrase::read_hidden_line("").with_context(failed);
+    }
+    let first = passphrase::read_hidden_line(tr::password_prompt()).with_context(failed)?;
+    let again = passphrase::read_hidden_line(tr::password_again()).with_context(failed)?;
+    ensure!(
+        *first == *again,
+        Problem::new(tr::password_mismatch, "PF1109")
+    );
+    Ok(first)
+}
+
+fn set_password(data_dir: &Path, source: Password) -> Result<Value> {
+    let new = match source {
+        Password::Clear => None,
+        Password::Ask => Some(ask_password()?),
+        Password::File(path) => Some(passphrase::read_passphrase_file(&path)?),
+    };
+    let short = || Problem::new(tr::password_short, "PF1109");
+    let hash = match new {
+        None => String::new(),
+        // Nothing typed is a mistake, not a wish to remove the password.
+        Some(new) => {
+            ensure!(!new.is_empty(), short());
+            settings::hash_password(&new).map_err(|_| short())?
+        }
+    };
+    let mut wanted = load(data_dir)?;
+    wanted.password = hash;
+    save(data_dir, &wanted)?;
+    Ok(json!({ "ok": true, "passwordSet": !wanted.password.is_empty() }))
 }
 
 pub(crate) fn execute(data_dir: &Path, action: WebAction) -> Result<Value> {
     Ok(match action {
         WebAction::Status => describe(&load(data_dir)?)?,
         WebAction::On(changes) => {
-            let mut wanted = with_token(load(data_dir)?)?;
+            let mut wanted = load(data_dir)?;
+            settings::complete(&mut wanted).context(Problem::new(tr::save_failed, "PF1110"))?;
             wanted.enabled = true;
             if let Some(ports) = changes.ports {
                 wanted.ports = ports;
@@ -147,16 +221,31 @@ pub(crate) fn execute(data_dir: &Path, action: WebAction) -> Result<Value> {
             describe(&wanted)?
         }
         WebAction::Url => {
-            let settings = with_token(load(data_dir)?)?;
-            save(data_dir, &settings)?;
-            json!({ "ok": true, "enabled": settings.enabled, "url": link(&settings)? })
+            let settings = complete(data_dir)?;
+            let url = format!("{}#token={}", address(&settings)?, settings.token);
+            json!({ "ok": true, "enabled": settings.enabled, "url": url })
         }
+        WebAction::Entry(change) => {
+            let mut settings = load(data_dir)?;
+            match change {
+                Entry::Show => {}
+                Entry::New => settings.entry.clear(),
+                Entry::Set(text) => {
+                    settings.entry = settings::parse_entry(&text)
+                        .map_err(|_| Problem::new(tr::invalid_entry, "PF1109"))?;
+                }
+            }
+            settings::complete(&mut settings).context(Problem::new(tr::save_failed, "PF1110"))?;
+            save(data_dir, &settings)?;
+            json!({ "ok": true, "entry": settings.entry, "address": address(&settings)? })
+        }
+        WebAction::Password(source) => set_password(data_dir, source)?,
         WebAction::Token { renew } => {
             let mut settings = load(data_dir)?;
             if renew {
                 settings.token.clear();
             }
-            let settings = with_token(settings)?;
+            settings::complete(&mut settings).context(Problem::new(tr::save_failed, "PF1110"))?;
             save(data_dir, &settings)?;
             json!({ "ok": true, "token": settings.token })
         }
@@ -214,13 +303,52 @@ mod tests {
     }
 
     #[test]
+    fn the_entry_and_password_are_changed_from_this_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| execute(dir.path(), words(args).unwrap());
+        let shown = run(&["entry"]).unwrap();
+        let first = shown["entry"].as_str().unwrap().to_owned();
+        assert_eq!(first.len(), 16);
+        assert_eq!(run(&["entry"]).unwrap()["entry"], shown["entry"]);
+        assert_ne!(run(&["entry", "--new"]).unwrap()["entry"], shown["entry"]);
+        let set = run(&["entry", "--set", "my-own-entry"]).unwrap();
+        assert_eq!(set["entry"], json!("my-own-entry"));
+        assert!(run(&["entry", "--set", "a b"]).is_err());
+
+        let file = dir.path().join("password.txt");
+        let file_arg = file.to_str().unwrap();
+        std::fs::write(&file, "short\n").unwrap();
+        assert!(run(&["password", "--file", file_arg]).is_err());
+        std::fs::write(&file, "open sesame\n").unwrap();
+        let set = run(&["password", "--file", file_arg]).unwrap();
+        assert_eq!(set["passwordSet"], json!(true));
+        assert_eq!(run(&["status"]).unwrap()["passwordSet"], json!(true));
+        let stored = load(dir.path()).unwrap().password;
+        assert!(proxyfilter_core::password::verify_password(
+            "open sesame",
+            &stored
+        ));
+        let cleared = run(&["password", "--clear"]).unwrap();
+        assert_eq!(cleared["passwordSet"], json!(false));
+        assert_eq!(load(dir.path()).unwrap().entry, "my-own-entry");
+
+        assert_eq!(words(&["password", "open sesame"]), None);
+        assert_eq!(words(&["password", "--clear", "--file", "x"]), None);
+        assert_eq!(words(&["entry", "--new", "--set", "abcdefgh"]), None);
+    }
+
+    #[test]
     fn switching_on_and_off_is_saved_with_one_token() {
         let dir = std::env::temp_dir().join(format!("pf-web-cli-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let on = execute(&dir, words(&["on", "--port", "9123"]).unwrap()).unwrap();
         assert_eq!(on["addresses"], json!(["127.0.0.1:9123"]));
         let url = execute(&dir, WebAction::Url).unwrap()["url"].to_string();
-        assert!(url.contains("http://127.0.0.1:9123/#token="), "{url}");
+        let entry = load(&dir).unwrap().entry;
+        assert!(
+            url.contains(&format!("http://127.0.0.1:9123/{entry}/#token=")),
+            "{url}"
+        );
         let token = execute(&dir, WebAction::Token { renew: false }).unwrap()["token"].clone();
         assert!(url.contains(token.as_str().unwrap()));
         // A port that cannot be read is refused and nothing is written.

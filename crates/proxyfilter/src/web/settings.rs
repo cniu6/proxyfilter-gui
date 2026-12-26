@@ -1,9 +1,11 @@
 //! What the web console listens on, kept in `web.json` beside the profile.
 //!
-//! The file holds the access token, so only its owner may read it. It is not
-//! part of a profile: importing one never opens or moves this port.
+//! The file holds the access token and the entry path, so only its owner may
+//! read it. It is not part of a profile: importing one never opens or moves
+//! this port.
 
 pub(crate) use super::types::{Invalid, WebSettings, DEFAULT_PORT};
+use super::types::{MAX_ENTRY, MAX_PASSWORD_BYTES, MIN_ENTRY, MIN_PASSWORD_CHARS};
 use proxyfilter_core::NetworkInterfaceInfo;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
@@ -49,6 +51,72 @@ pub(crate) fn parse_ports(text: &str) -> Result<Vec<u16>, Invalid> {
         ports.push(DEFAULT_PORT);
     }
     Ok(ports)
+}
+
+/// The entry path as typed, without the slashes around it. Empty asks for a
+/// random one.
+pub(crate) fn parse_entry(text: &str) -> Result<String, Invalid> {
+    let entry = text.trim().trim_matches('/');
+    let plain = entry
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if entry.is_empty() || (plain && (MIN_ENTRY..=MAX_ENTRY).contains(&entry.len())) {
+        Ok(entry.to_owned())
+    } else {
+        Err(Invalid::Entry(text.trim().to_owned()))
+    }
+}
+
+/// 16 letters and digits, each equally likely.
+pub(crate) fn random_entry() -> std::io::Result<String> {
+    const LETTERS: &[u8; 36] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut entry = String::new();
+    while entry.len() < 16 {
+        let mut bytes = [0u8; 32];
+        getrandom::getrandom(&mut bytes)
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        // 252 is the last multiple of 36, so no letter is favoured.
+        entry.extend(
+            bytes
+                .iter()
+                .filter(|byte| **byte < 252)
+                .map(|byte| char::from(LETTERS[usize::from(*byte) % 36]))
+                .take(16 - entry.len()),
+        );
+    }
+    Ok(entry)
+}
+
+/// Give the console the token and entry path it cannot work without; whether
+/// anything was missing.
+pub(crate) fn complete(settings: &mut WebSettings) -> std::io::Result<bool> {
+    let mut changed = false;
+    if settings.token.is_empty() {
+        settings.token = super::auth::random_secret()?;
+        changed = true;
+    }
+    let entry = parse_entry(&settings.entry).unwrap_or_default();
+    let entry = if entry.is_empty() {
+        random_entry()?
+    } else {
+        entry
+    };
+    if entry != settings.entry {
+        settings.entry = entry;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// The hash to store for a newly chosen password; empty removes it.
+pub(crate) fn hash_password(password: &str) -> Result<String, Option<Invalid>> {
+    if password.is_empty() {
+        return Ok(String::new());
+    }
+    if password.chars().count() < MIN_PASSWORD_CHARS || password.len() > MAX_PASSWORD_BYTES {
+        return Err(Some(Invalid::Password));
+    }
+    proxyfilter_core::password::hash_password(password).map_err(|_| None)
 }
 
 fn parse_addresses(text: &str) -> Result<Vec<(IpAddr, Option<u16>)>, Invalid> {
@@ -145,10 +213,25 @@ pub(crate) fn load(data_dir: &Path) -> std::io::Result<WebSettings> {
 }
 
 /// Replace the file in one step, readable by its owner alone.
+///
+/// The staged file is always a new one: the boot service writes into a folder
+/// its user owns, where a link left under that name must not be followed.
 pub(crate) fn save(data_dir: &Path, settings: &WebSettings) -> std::io::Result<()> {
+    use std::io::Write;
     let bytes = serde_json::to_vec_pretty(settings).map_err(std::io::Error::other)?;
     let staged = data_dir.join("web.json.tmp");
-    crate::core::write_private(&staged, &bytes)?;
+    let _ = std::fs::remove_file(&staged);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&staged)?;
+    file.write_all(&bytes)?;
+    proxyfilter_core::config::give_to_folder_owner(&file, data_dir);
+    drop(file);
     std::fs::rename(staged, data_dir.join(FILE))
 }
 
@@ -256,6 +339,63 @@ mod tests {
             plan(&settings(&many.join(","), "", &[]), &[]),
             Err(Invalid::TooMany)
         );
+    }
+
+    #[test]
+    fn an_entry_path_is_long_enough_and_made_of_plain_characters() {
+        assert_eq!(parse_entry(" /my-Panel_01/ ").unwrap(), "my-Panel_01");
+        assert_eq!(parse_entry("  ").unwrap(), "");
+        for bad in [
+            "short",
+            "has space here",
+            "../../../etc",
+            "入口入口入口入口",
+            "a/b/c/d/e/f",
+        ] {
+            assert_eq!(parse_entry(bad), Err(Invalid::Entry(bad.into())), "{bad}");
+        }
+        assert!(parse_entry(&"a".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn what_is_missing_is_made_once() {
+        let mut wanted = WebSettings::default();
+        assert!(complete(&mut wanted).unwrap());
+        assert_eq!(wanted.token.len(), 64);
+        assert_eq!(wanted.entry.len(), 16);
+        assert_eq!(parse_entry(&wanted.entry).unwrap(), wanted.entry);
+        let made = wanted.clone();
+        assert!(!complete(&mut wanted).unwrap());
+        assert_eq!(wanted, made);
+        assert_ne!(random_entry().unwrap(), made.entry);
+    }
+
+    #[test]
+    fn a_password_is_stored_hashed_and_a_short_one_is_refused() {
+        assert_eq!(hash_password("").unwrap(), "");
+        assert_eq!(hash_password("1234567"), Err(Some(Invalid::Password)));
+        assert_eq!(
+            hash_password(&"a".repeat(1025)),
+            Err(Some(Invalid::Password))
+        );
+        let stored = hash_password("八个字符的密码哦").unwrap();
+        assert!(!stored.contains("密码"));
+        assert!(proxyfilter_core::password::verify_password(
+            "八个字符的密码哦",
+            &stored
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_left_under_the_staged_name_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        std::os::unix::fs::symlink(&victim, dir.path().join("web.json.tmp")).unwrap();
+        save(dir.path(), &WebSettings::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(victim).unwrap(), "keep");
+        assert_eq!(load(dir.path()).unwrap(), WebSettings::default());
     }
 
     #[test]

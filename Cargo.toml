@@ -44,6 +44,13 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# Password hashing is slow by design; unoptimized it takes many seconds, which
+# the console's sign-in tests run many times.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
 # Local builds that should be optimized but not slow to link; releases keep the
 # profile above. `cargo build --profile quick -p proxyfilter`.
 [profile.quick]

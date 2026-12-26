@@ -83,7 +83,8 @@ fn unreachable() -> anyhow::Error {
 fn begin(method: &str, params: &Value, wait: bool) -> Result<XmlHttpRequest> {
     let request = XmlHttpRequest::new().map_err(|_| unreachable())?;
     request
-        .open_with_async("POST", "/api/call", !wait)
+        // Relative: the page lives under the console's secret entry path.
+        .open_with_async("POST", "api/call", !wait)
         .and_then(|()| request.set_request_header("Content-Type", "application/json"))
         .and_then(|()| request.set_request_header("X-ProxyFilter", "1"))
         .map_err(|_| unreachable())?;

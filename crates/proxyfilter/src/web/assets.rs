@@ -41,9 +41,10 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
 pub(super) fn sign_in_text() -> Value {
     json!({
         "title": tr::login_title(),
-        "token": tr::token(),
+        "password": tr::password(),
         "submit": tr::login_submit(),
         "wrong": tr::login_wrong(),
+        "noPassword": tr::login_no_password(),
         "wait": tr::login_wait(),
         "signedIn": tr::login_done(),
         "signOut": tr::login_out(),

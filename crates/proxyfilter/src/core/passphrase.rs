@@ -89,17 +89,26 @@ pub(crate) fn resolve_cli_passphrase(service: bool) -> Result<Zeroizing<String>>
     Err(anyhow!(CryptoError::Locked))
 }
 
-fn prompt_tty_passphrase() -> Result<Zeroizing<String>> {
+/// Write `prompt` to standard error and read one line without echoing it,
+/// without its line ending.
+pub(crate) fn read_hidden_line(prompt: &str) -> io::Result<Zeroizing<String>> {
     let mut stderr = io::stderr();
-    let _ = stderr.write_all(crate::i18n::encryption::cli_prompt_passphrase().as_bytes());
+    let _ = stderr.write_all(prompt.as_bytes());
     let _ = stderr.flush();
     let _echo_guard = EchoGuard::disable();
     let mut line = Zeroizing::new(String::new());
-    io::stdin()
-        .read_line(&mut line)
-        .map_err(|_| anyhow!(CryptoError::Locked))?;
+    io::stdin().read_line(&mut line)?;
     let _ = stderr.write_all(b"\n");
     let _ = stderr.flush();
+    while line.ends_with(['\r', '\n']) {
+        line.pop();
+    }
+    Ok(line)
+}
+
+fn prompt_tty_passphrase() -> Result<Zeroizing<String>> {
+    let line = read_hidden_line(crate::i18n::encryption::cli_prompt_passphrase())
+        .map_err(|_| anyhow!(CryptoError::Locked))?;
     normalize_passphrase(line, CryptoError::InvalidPassphrase)
 }
 

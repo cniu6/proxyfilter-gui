@@ -4,14 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ProxyFilter</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
 <h1 id="title">ProxyFilter</h1>
 <form id="sign-in" hidden>
-<label for="token" id="token-label"></label>
-<input id="token" type="password" autocomplete="current-password" required>
+<p id="no-password" hidden></p>
+<label for="secret" id="secret-label"></label>
+<input id="secret" type="password" autocomplete="current-password" required>
 <button id="submit" type="submit"></button>
 <p id="error" role="alert"></p>
 </form>
@@ -20,8 +22,8 @@
 <button id="sign-out" type="button"></button>
 </section>
 </main>
-<script src="/login.js"></script>
+<script src="login.js"></script>
 <!-- Only browsers too old for modules run this one. -->
-<script nomodule src="/old.js"></script>
+<script nomodule src="old.js"></script>
 </body>
 </html>

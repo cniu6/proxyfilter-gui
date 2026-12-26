@@ -102,6 +102,13 @@ pub(crate) fn open_url(url: &str) -> io::Result<()> {
     new_tab(url)
 }
 
+/// Load the console's page under its new entry path.
+pub(crate) fn go_to_entry(entry: &str) {
+    if let Some(window) = web_sys::window() {
+        let _ = window.location().replace(&format!("/{entry}/"));
+    }
+}
+
 pub(crate) fn open_local_url(url: &str) -> io::Result<()> {
     if !url.starts_with("http://127.0.0.1:") {
         return Err(io::ErrorKind::InvalidInput.into());

@@ -51,6 +51,22 @@ const FILE_CHECK: Duration = Duration::from_secs(3);
 /// File checks between two looks at the chosen network cards' addresses.
 const CARD_CHECK_EVERY: u32 = 10;
 
+/// The address that signs a browser on this computer in, once: what follows
+/// '#' works a single time, so it does no harm on a command line.
+#[cfg(any(feature = "desktop", feature = "web-shell"))]
+pub(crate) fn local_link(url: &str, token: &str) -> std::io::Result<String> {
+    let ticket = auth::ticket(token, std::time::SystemTime::now())?;
+    Ok(format!("{url}#ticket={ticket}"))
+}
+
+fn access(settings: &WebSettings) -> auth::Access {
+    auth::Access {
+        token: settings.token.clone(),
+        password: settings.password.clone(),
+        entry: settings.entry.clone(),
+    }
+}
+
 /// What a signed-in browser may ask. `None` is an unknown method.
 pub(crate) trait Api: Send + Sync + 'static {
     /// `local` says the browser is on this computer.
@@ -80,6 +96,7 @@ impl State {
             return WebStatus::default();
         };
         WebStatus {
+            entry: self.settings.entry.clone(),
             listening: server.listening.clone(),
             failed: server.failed.clone(),
             missing_adapters: self.plan.missing.clone(),
@@ -95,10 +112,21 @@ impl State {
         closed: &AtomicBool,
         api: Arc<dyn Api>,
     ) -> Result<(), WebError> {
+        sessions.set_access(access(&self.settings));
+        let wanted = self.settings.enabled && !closed.load(Ordering::Acquire);
+        // Sockets that stay the same stay open, so that the browser which
+        // asked for a change still gets its answer.
+        let unchanged = self.plan == plan
+            && self
+                .server
+                .as_ref()
+                .is_some_and(|open| open.failed.is_empty());
+        if wanted && unchanged {
+            return Ok(());
+        }
         // The old sockets have to be free before the same ones are bound.
         self.server = None;
-        sessions.set_token(&self.settings.token);
-        if self.settings.enabled && !closed.load(Ordering::Acquire) {
+        if wanted {
             let server = server::Server::start(&plan.listen, sessions.clone(), api)
                 .map_err(|error| WebError::Start(error.to_string()))?;
             for addr in &server.listening {
@@ -143,10 +171,14 @@ impl WebControl {
         api: Arc<dyn Api>,
     ) -> Result<WebStatus, WebError> {
         settings = kept(settings);
+        settings.entry = settings::parse_entry(&settings.entry).map_err(WebError::Invalid)?;
+        // The page never sees the password's hash: only `set_password` changes it.
+        settings.password = settings::load(data_dir)
+            .map_or_else(|_| self.settings().password, |saved| saved.password);
         let plan = settings::plan(&settings, &adapters(&settings)).map_err(WebError::Invalid)?;
-        if settings.enabled && settings.token.is_empty() {
-            settings.token =
-                auth::random_secret().map_err(|error| WebError::Start(error.to_string()))?;
+        if settings.enabled {
+            settings::complete(&mut settings)
+                .map_err(|error| WebError::Start(error.to_string()))?;
         }
         let mut state = self.state.lock();
         settings::save(data_dir, &settings).map_err(|error| WebError::Save(error.to_string()))?;
@@ -155,10 +187,49 @@ impl WebControl {
         Ok(state.status())
     }
 
+    #[cfg(any(feature = "console", test))]
+    /// Choose the password for signing in from other devices; empty removes it.
+    /// `current` is asked of a browser that is not on this computer.
+    pub(crate) fn set_password(
+        &self,
+        data_dir: &Path,
+        current: Option<&str>,
+        new: &str,
+    ) -> Result<WebStatus, WebError> {
+        if let Some(current) = current {
+            let from = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+            self.sessions
+                .check_password(from, current, Instant::now())
+                .map_err(|_| WebError::Invalid(settings::Invalid::CurrentPassword))?;
+        }
+        let hash = settings::hash_password(new).map_err(|invalid| match invalid {
+            Some(invalid) => WebError::Invalid(invalid),
+            None => WebError::Save("password hash".into()),
+        })?;
+        let mut state = self.state.lock();
+        // Only the password is changed here; anything else another process
+        // saved is still noticed and applied by the file watcher.
+        let mut saved = settings::load(data_dir).unwrap_or_else(|_| state.settings.clone());
+        saved.password = hash.clone();
+        settings::save(data_dir, &saved).map_err(|error| WebError::Save(error.to_string()))?;
+        state.settings.password = hash;
+        self.sessions.set_access(access(&state.settings));
+        Ok(state.status())
+    }
+
     /// Open the console as last saved. A file that cannot be read leaves it off.
     pub(crate) fn restore(&self, data_dir: &Path, api: Arc<dyn Api>) -> Result<(), WebError> {
-        let settings =
+        let mut settings =
             kept(settings::load(data_dir).map_err(|error| WebError::Save(error.to_string()))?);
+        // A console that is on always has an entry path, also one saved
+        // before there were entry paths.
+        if settings.enabled
+            && settings::complete(&mut settings)
+                .map_err(|error| WebError::Start(error.to_string()))?
+        {
+            settings::save(data_dir, &settings)
+                .map_err(|error| WebError::Save(error.to_string()))?;
+        }
         let plan = settings::plan(&settings, &adapters(&settings)).map_err(WebError::Invalid)?;
         let mut state = self.state.lock();
         state.settings = settings;
@@ -292,6 +363,17 @@ impl UnifiedCore {
     ) -> Result<WebStatus, WebError> {
         self.web.apply(&self.data_dir, settings, api(self))
     }
+
+    /// Run on a background thread: hashing a password is slow on purpose.
+    pub(crate) fn set_web_password(
+        self: &Arc<Self>,
+        current: Option<String>,
+        new: String,
+    ) -> Result<WebStatus, WebError> {
+        let new = zeroize::Zeroizing::new(new);
+        self.web
+            .set_password(&self.data_dir, current.as_deref(), &new)
+    }
 }
 
 #[cfg(test)]
@@ -329,9 +411,15 @@ mod tests {
         let status = control
             .apply(&dir, wanted.clone(), Arc::new(Nothing))
             .unwrap();
+        let entry = control.settings().entry;
+        assert_eq!(
+            entry.len(),
+            16,
+            "an entry path is made with the first start"
+        );
         assert_eq!(
             status.local_url(),
-            Some(format!("http://127.0.0.1:{port}/"))
+            Some(format!("http://127.0.0.1:{port}/{entry}/"))
         );
         assert!(!status.exposed);
         let token = control.settings().token;
@@ -359,5 +447,69 @@ mod tests {
         assert_eq!(restored.settings(), control.settings());
         assert_eq!(restored.status(), WebStatus::default());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_password_is_kept_when_other_settings_are_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let control = WebControl::default();
+        let wanted = WebSettings {
+            enabled: true,
+            ports: free_port().to_string(),
+            ..WebSettings::default()
+        };
+        control
+            .apply(dir.path(), wanted, Arc::new(Nothing))
+            .unwrap();
+        assert!(matches!(
+            control.set_password(dir.path(), None, "short"),
+            Err(WebError::Invalid(Invalid::Password))
+        ));
+        control
+            .set_password(dir.path(), None, "open sesame")
+            .unwrap();
+        let hash = control.settings().password;
+        assert!(hash.starts_with("argon2id$"), "{hash}");
+        let file = std::fs::read_to_string(dir.path().join("web.json")).unwrap();
+        assert!(!file.contains("open sesame"));
+
+        // The page sends back what it was given, which is not the hash.
+        let mut from_page = control.settings().public();
+        assert_eq!(from_page.password, "set");
+        from_page.entry = " /chosen-entry/ ".into();
+        let status = control
+            .apply(dir.path(), from_page, Arc::new(Nothing))
+            .unwrap();
+        assert_eq!(status.entry, "chosen-entry");
+        assert_eq!(control.settings().password, hash);
+
+        // A browser elsewhere has to know the current password.
+        assert!(matches!(
+            control.set_password(dir.path(), Some("wrong"), "another one"),
+            Err(WebError::Invalid(Invalid::CurrentPassword))
+        ));
+        control
+            .set_password(dir.path(), Some("open sesame"), "another one")
+            .unwrap();
+        assert_ne!(control.settings().password, hash);
+        control.set_password(dir.path(), None, "").unwrap();
+        assert_eq!(control.settings().password, "");
+        control.stop();
+    }
+
+    #[test]
+    fn a_console_saved_without_an_entry_gets_one_before_it_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = format!(
+            r#"{{"enabled":true,"ports":"{}","token":"old"}}"#,
+            free_port()
+        );
+        std::fs::write(dir.path().join("web.json"), text).unwrap();
+        let control = WebControl::default();
+        control.restore(dir.path(), Arc::new(Nothing)).unwrap();
+        let entry = control.settings().entry;
+        assert_eq!(entry.len(), 16);
+        assert_eq!(settings::load(dir.path()).unwrap().entry, entry);
+        control.stop();
     }
 }

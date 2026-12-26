@@ -348,6 +348,16 @@ impl UnifiedCore {
         self.seen.read().web_status.clone()
     }
 
+    pub(crate) fn set_web_password(
+        self: &Arc<Self>,
+        current: Option<String>,
+        new: String,
+    ) -> Result<WebStatus, WebError> {
+        let params = json!([current.unwrap_or_default(), new]);
+        self.change::<Result<WebStatus, WebError>>("set_web_password", params)
+            .unwrap_or_else(|error| Err(WebError::Start(error.to_string())))
+    }
+
     pub(crate) fn save_web_settings(
         self: &Arc<Self>,
         settings: WebSettings,
