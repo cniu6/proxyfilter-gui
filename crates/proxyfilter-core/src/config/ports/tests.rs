@@ -235,3 +235,46 @@ fn a_second_port_cannot_take_an_extra_address() {
     cfg.proxy_ports = vec![first, second];
     assert!(cfg.validate().is_err());
 }
+
+#[test]
+fn port_nic_fields_reject_empty_and_malformed_nic_sets() {
+    let mut lan = port("192.0.2.10:8080");
+    lan.allowed_clients = vec!["192.0.2.0/24".into()];
+    for bad_listen in ["", "failover/", "failover/eth0/eth1", "eth0/eth1", " eth0 "] {
+        lan.listen_nic_id = Some(bad_listen.into());
+        assert_eq!(
+            lan.binding().unwrap_err().downcast_ref::<Issue>(),
+            Some(&Issue::PortClients),
+            "{bad_listen:?}"
+        );
+    }
+    lan.listen_nic_id = Some("eth0".into());
+    lan.binding().unwrap();
+
+    let mut cfg = AppConfig {
+        proxy_ports: vec![port("127.0.0.1:9002")],
+        ..Default::default()
+    };
+    for good in ["eth0", "failover/eth0/eth1", "balance/a/b", "random/a/b"] {
+        cfg.proxy_ports[0].outbound_nic_id = Some(good.into());
+        cfg.validate().unwrap();
+    }
+    for bad_outbound in [
+        "",
+        "failover/",
+        "balance/",
+        "random/",
+        "failover//a",
+        "failover/a//b",
+        "failover/a/",
+        "failover/1/2/3/4/5/6/7",
+        "other/a/b",
+    ] {
+        cfg.proxy_ports[0].outbound_nic_id = Some(bad_outbound.into());
+        assert_eq!(
+            cfg.validate().unwrap_err().downcast_ref::<Issue>(),
+            Some(&Issue::InterfaceId),
+            "{bad_outbound:?}"
+        );
+    }
+}

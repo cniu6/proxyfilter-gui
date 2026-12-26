@@ -414,3 +414,143 @@ fn flow_limit_defaults_for_old_files_and_rejects_out_of_range_values() {
         cfg.validate().unwrap();
     }
 }
+
+#[test]
+fn storage_read_rejects_symlinks_directories_and_unix_fifos() {
+    let dir = tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let cfg_path = dir.path().join("config.toml");
+
+    // Directory at config path is rejected.
+    fs::create_dir(&cfg_path).unwrap();
+    assert!(store.load_or_default().is_err());
+    fs::remove_dir(&cfg_path).unwrap();
+
+    // Symlink at config path is rejected without following.
+    let target = dir.path().join("target.toml");
+    fs::write(&target, sample()).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&target, &cfg_path).unwrap();
+        assert!(store.load_or_default().is_err());
+        fs::remove_file(&cfg_path).unwrap();
+
+        // FIFO must be rejected immediately without blocking for a writer.
+        if std::process::Command::new("mkfifo")
+            .arg(&cfg_path)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            assert!(store.load_or_default().is_err());
+            fs::remove_file(&cfg_path).unwrap();
+        }
+    }
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_file(&target, &cfg_path).is_ok() {
+            assert!(store.load_or_default().is_err());
+            fs::remove_file(&cfg_path).unwrap();
+        }
+    }
+}
+
+#[test]
+fn node_bind_nic_rejects_empty_and_malformed_nic_sets() {
+    use crate::issue::{Issue, Position};
+
+    let mut cfg = decode_toml(sample()).unwrap();
+    for good in ["eth0", "failover/eth0/eth1", "balance/a/b", "random/a/b"] {
+        cfg.proxies[0].bind_nic_id = Some(good.into());
+        cfg.validate().unwrap();
+    }
+    for bad in [
+        "",
+        "   ",
+        " eth0 ",
+        "failover/",
+        "balance/",
+        "random/",
+        "failover//a",
+        "failover/a//b",
+        "failover/a/",
+        "failover/1/2/3/4/5/6/7",
+        "unknown/a/b",
+    ] {
+        cfg.proxies[0].bind_nic_id = Some(bad.into());
+        let err = cfg.validate().unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<Issue>(),
+            Some(&Issue::ProxyInterface),
+            "{bad:?}"
+        );
+        assert_eq!(
+            err.downcast_ref::<Position>(),
+            Some(&Position::Node(1)),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn node_dns_rejects_builtin_dns_self_loop_and_fake_ip_pools() {
+    use crate::issue::{Issue, Position};
+
+    let mut cfg = decode_toml(sample()).unwrap();
+    cfg.dns_and_leak.server.enabled = true;
+    cfg.dns_and_leak.server.listen_port = 5300;
+    cfg.dns_and_leak.server.fake_ip_pool_v4 = "10.200.0.0/16".into();
+
+    // Valid node DNS outside pool and not targeting listen_port succeeds.
+    cfg.proxies[0].dns = vec![
+        "1.1.1.1".into(),
+        "127.0.0.1:5301".into(),
+        "https://dns.example/dns-query".into(),
+    ];
+    cfg.validate().unwrap();
+
+    // Pointing at built-in DNS listen_port on loopback (plain or DoH) is rejected as ProxyLoop.
+    for looping in [
+        "127.0.0.1:5300",
+        "[::1]:5300",
+        "[::ffff:127.0.0.1]:5300",
+        "https://127.0.0.1:5300/dns-query",
+        "https://[::1]:5300/dns-query",
+        "https://localhost:5300/dns-query",
+    ] {
+        cfg.proxies[0].dns = vec![looping.into()];
+        let err = cfg.validate().unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<Issue>(),
+            Some(&Issue::ProxyLoop),
+            "{looping}"
+        );
+        assert_eq!(
+            err.downcast_ref::<Position>(),
+            Some(&Position::Node(1)),
+            "{looping}"
+        );
+    }
+
+    // Pointing into the configured IPv4 or IPv6 FakeIP pool is rejected.
+    for fake in [
+        "10.200.0.5",
+        "10.200.1.9:5353",
+        "[::ffff:10.200.0.5]:53",
+        "https://10.200.0.5/dns-query",
+        "fdfe:dcba:9876::5",
+        "https://[fdfe:dcba:9876::5]/dns-query",
+    ] {
+        cfg.proxies[0].dns = vec![fake.into()];
+        let err = cfg.validate().unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<Issue>(),
+            Some(&Issue::InvalidFields),
+            "{fake}"
+        );
+        assert_eq!(
+            err.downcast_ref::<Position>(),
+            Some(&Position::Node(1)),
+            "{fake}"
+        );
+    }
+}

@@ -127,17 +127,28 @@ impl AppConfig {
                 Issue::ProxyUdp.at(Position::Node(i + 1))
             );
             ensure!(
-                node.bind_nic_id.as_deref().is_none_or(valid_text),
+                node.bind_nic_id
+                    .as_deref()
+                    .is_none_or(crate::nic_set::valid_nic_binding),
                 Issue::ProxyInterface.at(Position::Node(i + 1))
             );
             ensure!(
-                node.dns.len() <= crate::MAX_NODE_DNS
-                    && node
-                        .dns
-                        .iter()
-                        .all(|d| crate::parse_dns_upstream(d).is_some_and(|s| s.is_usable())),
+                node.dns.len() <= crate::MAX_NODE_DNS,
                 Issue::InvalidFields.at(Position::Node(i + 1))
             );
+            for raw_dns in &node.dns {
+                let upstream = crate::parse_dns_upstream(raw_dns)
+                    .filter(crate::DnsUpstream::is_usable)
+                    .ok_or_else(|| Issue::InvalidFields.at(Position::Node(i + 1)))?;
+                ensure!(
+                    !self.dns_and_leak.server.is_self_listener(&upstream),
+                    Issue::ProxyLoop.at(Position::Node(i + 1))
+                );
+                ensure!(
+                    !self.dns_and_leak.server.is_in_fake_pool(&upstream),
+                    Issue::InvalidFields.at(Position::Node(i + 1))
+                );
+            }
             ensure!(
                 crate::model::valid_tags(&node.tags),
                 Issue::InvalidFields.at(Position::Node(i + 1))

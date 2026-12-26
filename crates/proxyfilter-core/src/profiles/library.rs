@@ -275,15 +275,12 @@ impl ProfileLibrary {
     /// Caller must hold `ACCESS`.
     fn store(&self, id: &str, profile: &RoutingProfile, backup: bool) -> Result<()> {
         let old = read_file(&self.path(id))?;
-        let existing_bak = if backup {
-            read_file(&self.bak_path(id))?
-        } else {
-            None
-        };
+        let existing_bak = read_file(&self.bak_path(id))?;
         // Hold one session-key read lock across validation and encoding so a
         // concurrent shutdown/clear cannot downgrade an encrypted write to plaintext.
         let (to_backup, encoded) = self.session_key.with_key(|key| -> Result<_> {
             let mut to_backup = None;
+            let bak_encrypted = existing_bak.as_deref().is_some_and(is_encrypted_bytes);
             if let Some(ref old) = old {
                 if is_encrypted_bytes(old) {
                     let key = key.ok_or(CryptoError::Locked)?;
@@ -301,22 +298,30 @@ impl ProfileLibrary {
                     if is_future_profile_version(old) {
                         return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
                     }
-                    if backup {
-                        // Never overwrite an encrypted backup with plaintext while locked
-                        // or under a mismatched session key.
-                        if let Some(ref bak) = existing_bak {
-                            if is_encrypted_bytes(bak) {
-                                return Err(if key.is_none() {
-                                    CryptoError::Locked.into()
-                                } else {
-                                    CryptoError::AuthFailed.into()
-                                });
-                            }
-                        }
-                        if Self::decode_stored_with_key(old, key).is_ok() {
-                            to_backup = Some(old.as_slice());
-                        }
+                    // Never write plaintext or mix keys alongside an encrypted backup,
+                    // whether rotating `.bak` in `save` or mirroring live routing in `sync`.
+                    if bak_encrypted {
+                        return Err(if key.is_none() {
+                            CryptoError::Locked.into()
+                        } else {
+                            CryptoError::AuthFailed.into()
+                        });
                     }
+                    if backup && Self::decode_stored_with_key(old, key).is_ok() {
+                        to_backup = Some(old.as_slice());
+                    }
+                }
+            } else if let Some(ref bak) = existing_bak {
+                // When recreating a missing primary (e.g. `sync`), still honor an
+                // encrypted or future-version `.bak` so sync cannot downgrade or mix keys.
+                if bak_encrypted {
+                    let key = key.ok_or(CryptoError::Locked)?;
+                    let plain = decrypt_bytes(bak, DocKind::Profile, key)?;
+                    if is_future_profile_version(&plain) {
+                        return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
+                    }
+                } else if is_future_profile_version(bak) {
+                    return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
                 }
             }
             let encoded = Self::encode_with_key(profile, key)?;
@@ -494,17 +499,104 @@ pub fn toml_error_location(raw: &str) -> Option<(usize, usize)> {
     Some((line, col))
 }
 
-/// Read a profile file, rejecting symlinks, directories and oversized content
-/// before any decoding happens.
+#[cfg(unix)]
+const fn unix_open_flags() -> i32 {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        // O_NOFOLLOW | O_NONBLOCK
+        0x0100 | 0x0004
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        #[cfg(any(
+            target_arch = "arm",
+            target_arch = "aarch64",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+            target_arch = "m68k"
+        ))]
+        const O_NOFOLLOW: i32 = 0x8000;
+        #[cfg(not(any(
+            target_arch = "arm",
+            target_arch = "aarch64",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+            target_arch = "m68k"
+        )))]
+        const O_NOFOLLOW: i32 = 0x0002_0000;
+
+        #[cfg(any(target_arch = "mips", target_arch = "mips64"))]
+        const O_NONBLOCK: i32 = 0x0080;
+        #[cfg(any(target_arch = "sparc", target_arch = "sparc64"))]
+        const O_NONBLOCK: i32 = 0x4000;
+        #[cfg(not(any(
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "sparc",
+            target_arch = "sparc64"
+        )))]
+        const O_NONBLOCK: i32 = 0x0800;
+
+        O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+        target_os = "linux",
+        target_os = "android"
+    )))]
+    {
+        0
+    }
+}
+
+/// Read a profile file, rejecting symlinks, FIFOs, directories and oversized
+/// content via the opened handle before any decoding happens.
 fn read_file(path: &Path) -> Result<Option<Vec<u8>>> {
-    match path.symlink_metadata() {
-        Ok(meta) => ensure!(meta.is_file(), "档案路径不是普通文件"),
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Refuse symlinks atomically and prevent blocking on FIFOs.
+        options.custom_flags(unix_open_flags());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Open reparse points directly so symlink verification runs on the opened handle.
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
+    };
+    let meta = file.metadata()?;
+    ensure!(meta.is_file(), "档案路径不是普通文件");
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        ensure!(
+            meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "档案路径不是普通文件"
+        );
     }
     let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(MAX_ENCRYPTED_BYTES as u64 + 1)
+    file.take(MAX_ENCRYPTED_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
     if is_encrypted_bytes(&bytes) {
         ensure!(bytes.len() <= MAX_ENCRYPTED_BYTES, "档案文件超过 8 MiB");

@@ -498,3 +498,98 @@ fn udp_egress_needs_a_proxied_udp_action_and_a_valid_adapter() {
     r.udp_egress = Some(UdpEgress::Nic(" bad ".into()));
     assert!(validate_rules(std::slice::from_ref(&r), &nodes, &RuleAction::Block).is_err());
 }
+
+#[test]
+fn adapter_bindings_reject_empty_and_malformed_nic_sets() {
+    use crate::model::{ProxyGroup, ProxyGroupStrategy, UdpEgress};
+
+    let nodes = vec![node("a", Some(5))];
+    let bad_sets = [
+        "",
+        "failover/",
+        "balance/",
+        "random/",
+        "failover//a",
+        "failover/a//b",
+        "failover/a/",
+        "failover/1/2/3/4/5/6/7",
+        "other/a/b",
+    ];
+    let good_set = "failover/eth0/eth1";
+
+    // DirectNic on rule and default_action.
+    let mut r = rule("dn");
+    r.action = RuleAction::DirectNic(good_set.into());
+    validate_rules(
+        std::slice::from_ref(&r),
+        &nodes,
+        &RuleAction::DirectNic(good_set.into()),
+    )
+    .unwrap();
+    for bad in bad_sets {
+        r.action = RuleAction::DirectNic(bad.into());
+        assert_eq!(
+            validate_rules(std::slice::from_ref(&r), &nodes, &RuleAction::Direct)
+                .unwrap_err()
+                .downcast_ref::<Issue>(),
+            Some(&Issue::InterfaceId),
+            "DirectNic rule {bad:?}"
+        );
+        assert_eq!(
+            validate_rules(&[], &nodes, &RuleAction::DirectNic(bad.into()))
+                .unwrap_err()
+                .downcast_ref::<Issue>(),
+            Some(&Issue::InterfaceId),
+            "DirectNic default {bad:?}"
+        );
+    }
+
+    // Rule via_nic and udp_egress.
+    let mut r = rule("via");
+    r.action = RuleAction::Proxy("a".into());
+    r.udp_action = Some(RuleAction::Proxy("a".into()));
+    r.via_nic = Some(good_set.into());
+    r.udp_egress = Some(UdpEgress::Nic(good_set.into()));
+    validate_rules(std::slice::from_ref(&r), &nodes, &RuleAction::Direct).unwrap();
+    for bad in bad_sets {
+        let mut bad_via = r.clone();
+        bad_via.via_nic = Some(bad.into());
+        assert_eq!(
+            validate_rules(&[bad_via], &nodes, &RuleAction::Direct)
+                .unwrap_err()
+                .downcast_ref::<Issue>(),
+            Some(&Issue::ViaNicId),
+            "via_nic {bad:?}"
+        );
+        let mut bad_udp = r.clone();
+        bad_udp.udp_egress = Some(UdpEgress::Nic(bad.into()));
+        assert_eq!(
+            validate_rules(&[bad_udp], &nodes, &RuleAction::Direct)
+                .unwrap_err()
+                .downcast_ref::<Issue>(),
+            Some(&Issue::ViaNicId),
+            "udp_egress {bad:?}"
+        );
+    }
+
+    // ProxyGroup bind_nic_id.
+    let mut grp = ProxyGroup {
+        id: "g1".into(),
+        name: "G1".into(),
+        strategy: ProxyGroupStrategy::Manual,
+        members: vec!["a".into()],
+        bind_nic_id: Some(good_set.into()),
+        ..Default::default()
+    };
+    validate_routing(&[], &nodes, std::slice::from_ref(&grp), &RuleAction::Direct).unwrap();
+    for bad in bad_sets {
+        grp.bind_nic_id = Some(bad.into());
+        assert_eq!(
+            validate_routing(&[], &nodes, std::slice::from_ref(&grp), &RuleAction::Direct)
+                .unwrap_err()
+                .downcast_ref::<Issue>(),
+            Some(&Issue::ProxyInterface),
+            "group bind_nic_id {bad:?}"
+        );
+    }
+}

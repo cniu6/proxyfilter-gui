@@ -286,7 +286,30 @@ fn directory_and_symlink_at_profile_path_are_rejected() {
     let bak_after = fs::read_to_string(profiles_dir.join(format!("{id}.toml.bak"))).unwrap();
     assert_eq!(bak_after, bak_before);
     assert!(!bak_after.contains("draft"));
-    // Symlinked profile files are refused on read and write.
+    // Symlinked profile files and Unix FIFOs are refused on read and write.
+    #[cfg(unix)]
+    {
+        let target = dir.path().join("elsewhere.toml");
+        fs::write(&target, "x").unwrap();
+        let link_id = "p-link000000000000000000000000000";
+        let link = profiles_dir.join(format!("{link_id}.toml"));
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(library.load(link_id).is_err());
+        assert!(library.save(link_id, &profile("x")).is_err());
+        fs::remove_file(&link).unwrap();
+
+        let fifo_id = "p-fifo000000000000000000000000000";
+        let fifo = profiles_dir.join(format!("{fifo_id}.toml"));
+        if std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            assert!(library.load(fifo_id).is_err());
+            assert!(library.read_raw_bytes(fifo_id).is_err());
+            fs::remove_file(&fifo).unwrap();
+        }
+    }
     #[cfg(windows)]
     {
         let target = dir.path().join("elsewhere.toml");

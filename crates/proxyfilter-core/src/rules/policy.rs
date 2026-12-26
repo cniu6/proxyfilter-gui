@@ -33,7 +33,9 @@ fn validate_action(
 ) -> Result<()> {
     match action {
         RuleAction::Direct | RuleAction::Block => {}
-        RuleAction::DirectNic(id) => ensure!(valid_id(id), Issue::InterfaceId),
+        RuleAction::DirectNic(id) => {
+            ensure!(crate::nic_set::valid_nic_binding(id), Issue::InterfaceId)
+        }
         RuleAction::Proxy(id) => ensure!(targets.contains(id.as_str()), Issue::MissingProxy),
         RuleAction::AdaptiveGroup {
             candidates,
@@ -65,7 +67,7 @@ fn validate_extensions(
     targets: &HashSet<&str>,
 ) -> Result<()> {
     if let Some(nic) = &rule.via_nic {
-        ensure!(valid_id(nic), Issue::ViaNicId);
+        ensure!(crate::nic_set::valid_nic_binding(nic), Issue::ViaNicId);
         ensure!(
             proxied(&rule.action) || rule.udp_action.as_ref().is_some_and(proxied),
             Issue::ViaNicAction
@@ -84,7 +86,7 @@ fn validate_extensions(
             Issue::ViaNicAction
         );
         if let UdpEgress::Nic(id) = egress {
-            ensure!(valid_id(id), Issue::ViaNicId);
+            ensure!(crate::nic_set::valid_nic_binding(id), Issue::ViaNicId);
         }
     }
     ensure!(
@@ -176,7 +178,7 @@ pub(super) fn validate_actions(
             group
                 .bind_nic_id
                 .as_deref()
-                .is_none_or(|nic| !nic.trim().is_empty() && !nic.chars().any(char::is_control)),
+                .is_none_or(crate::nic_set::valid_nic_binding),
             Issue::ProxyInterface.at(pos)
         );
         ensure!(valid_note(&group.notes), Issue::InvalidFields.at(pos));

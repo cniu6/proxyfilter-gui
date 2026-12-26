@@ -243,6 +243,37 @@ impl DnsServerConfig {
             .collect()
     }
 
+    /// Whether `upstream` points at this built-in resolver's own loopback listener.
+    pub(crate) fn is_self_listener(&self, upstream: &DnsUpstream) -> bool {
+        if self.listen_port == 0 {
+            return false;
+        }
+        match upstream {
+            DnsUpstream::Plain(addr) => {
+                addr.port() == self.listen_port && addr.ip().to_canonical().is_loopback()
+            }
+            DnsUpstream::Https(url) => {
+                url.port == self.listen_port
+                    && (url.ip().is_some_and(|ip| ip.to_canonical().is_loopback())
+                        || url
+                            .host
+                            .trim_end_matches('.')
+                            .eq_ignore_ascii_case("localhost"))
+            }
+        }
+    }
+
+    /// Whether `upstream` has a numeric IP inside the configured FakeIP address pools.
+    pub(crate) fn is_in_fake_pool(&self, upstream: &DnsUpstream) -> bool {
+        let Some(ip) = upstream.ip().map(|ip| ip.to_canonical()) else {
+            return false;
+        };
+        match ip {
+            IpAddr::V4(v4) => self.pool_v4().is_ok_and(|pool| pool.contains(&v4)),
+            IpAddr::V6(v6) => self.pool_v6().is_ok_and(|pool| pool.contains(&v6)),
+        }
+    }
+
     pub fn validate(&self) -> anyhow::Result<()> {
         let pool_v4 = self.pool_v4()?;
         let pool_v6 = self.pool_v6()?;
@@ -287,6 +318,16 @@ impl DnsServerConfig {
                 anyhow::ensure!(
                     !self.doh_only || server.ip().is_some(),
                     "强制 DoH 时地址须写成 IP，例如 https://1.1.1.1/dns-query"
+                );
+                // A hostname-based DoH server requires at least one plain upstream
+                // so bootstrap resolution stays guarded instead of falling back to OS DNS.
+                anyhow::ensure!(
+                    server.ip().is_some() || !self.upstreams.is_empty(),
+                    "域名形式的 DoH 地址需要至少一个普通上游 DNS 用于引导解析"
+                );
+                anyhow::ensure!(
+                    !self.is_self_listener(&server),
+                    "上游 DNS 不能指向内置解析器自身"
                 );
                 let in_pool = match server.ip().map(|ip| ip.to_canonical()) {
                     Some(IpAddr::V4(v4)) => pool_v4.contains(&v4),
@@ -583,12 +624,37 @@ mod tests {
             };
             assert!(bad.validate().is_err(), "{urls:?}");
         }
-        // A named server is fine while plain DNS may still find it.
+        // A named server is fine while plain DNS may still find it,
+        // but without plain upstreams it would fall back to unguarded OS DNS.
         let named = DnsServerConfig {
             doh_urls: vec!["https://dns.example/dns-query".into()],
-            ..doh
+            ..doh.clone()
         };
         named.validate().unwrap();
+        let named_no_bootstrap = DnsServerConfig {
+            doh: true,
+            doh_only: false,
+            upstreams: vec![],
+            doh_urls: vec!["https://dns.example/dns-query".into()],
+            ..server()
+        };
+        assert!(named_no_bootstrap.validate().is_err());
+        // IP-literal DoH URLs need no plain bootstrap server even when doh_only is false.
+        let ip_doh_no_plain = DnsServerConfig {
+            doh: true,
+            doh_only: false,
+            upstreams: vec![],
+            doh_urls: vec!["https://1.1.1.1/dns-query".into()],
+            ..server()
+        };
+        ip_doh_no_plain.validate().unwrap();
+        // DoH pointing at the built-in resolver's own loopback listener is rejected.
+        let self_doh = DnsServerConfig {
+            listen_port: 5300,
+            doh_urls: vec!["https://127.0.0.1:5300/dns-query".into()],
+            ..doh
+        };
+        assert!(self_doh.validate().is_err());
         let app = DnsServerConfig {
             app_lookups: true,
             upstreams: vec![],

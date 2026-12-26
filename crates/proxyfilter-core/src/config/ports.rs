@@ -118,7 +118,9 @@ impl ProxyPort {
             return Ok((addr, Vec::new()));
         }
         ensure!(
-            self.listen_nic_id.as_deref().is_some_and(valid_id)
+            self.listen_nic_id
+                .as_deref()
+                .is_some_and(crate::nic_set::valid_single_nic)
                 && (1..=32).contains(&self.allowed_clients.len()),
             Issue::PortClients
         );
@@ -259,7 +261,9 @@ impl AppConfig {
                 }
             }
             ensure!(
-                port.outbound_nic_id.as_deref().is_none_or(valid_id),
+                port.outbound_nic_id
+                    .as_deref()
+                    .is_none_or(crate::nic_set::valid_nic_binding),
                 Issue::InterfaceId
             );
             if let Some(id) = &port.proxy_id {

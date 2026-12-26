@@ -90,12 +90,14 @@ impl AppConfig {
             return Vec::new();
         }
         // Leave alone what the file already gives to something else.
+        let dns_port = self.dns_and_leak.server.listen_port;
         let ports: Vec<u16> = self
             .proxy_ports
             .iter()
             .flat_map(|p| p.addresses())
             .map(|addr| addr.port())
             .chain(self.proxies.iter().map(|node| node.port))
+            .chain((dns_port != 0).then_some(dns_port))
             .collect();
         (DEFAULT_PORT + 1..=*PORT_RANGE.end())
             .chain(*PORT_RANGE.start()..DEFAULT_PORT)
@@ -132,7 +134,8 @@ impl AppConfig {
             .iter()
             .flat_map(|p| p.addresses())
             .any(|addr| addr.port() == DEFAULT_PORT)
-            || self.proxies.iter().any(|node| node.port == DEFAULT_PORT);
+            || self.proxies.iter().any(|node| node.port == DEFAULT_PORT)
+            || self.dns_and_leak.server.listen_port == DEFAULT_PORT;
         if !taken {
             self.mixed_listen_addr = format!("127.0.0.1:{DEFAULT_PORT}");
         }
@@ -196,10 +199,22 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(cfg.main_port_fallbacks()[0], 8767);
+        cfg.dns_and_leak.server.listen_port = 8767;
+        assert!(!cfg.main_port_fallbacks().contains(&8767));
+        assert_eq!(cfg.main_port_fallbacks()[0], 8768);
         for chosen in ["127.0.0.1:8766", "127.0.0.1:17890", "[::1]:8765"] {
             cfg.mixed_listen_addr = chosen.into();
             assert!(cfg.main_port_fallbacks().is_empty(), "{chosen}");
         }
+    }
+
+    #[test]
+    fn old_default_does_not_collide_with_builtin_dns_listen_port() {
+        let cfg = super::super::native::decode_toml(
+            "schema_version = 5\nmixed_listen_addr = '127.0.0.1:17890'\n[dns_and_leak.server]\nlisten_port = 8765\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.mixed_listen_addr, "127.0.0.1:17890");
     }
 
     #[test]

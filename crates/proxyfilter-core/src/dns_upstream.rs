@@ -1,7 +1,7 @@
 //! Resolver addresses as users write them: plain `ip[:port]`, or a
 //! DNS-over-HTTPS `https://host[:port]/path`.
 
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// Resolvers one node may list.
 pub const MAX_NODE_DNS: usize = 4;
@@ -86,6 +86,33 @@ pub fn parse_dns_upstream(text: &str) -> Option<DnsUpstream> {
     }
 }
 
+fn valid_doh_host(host: &str) -> bool {
+    if host.parse::<Ipv4Addr>().is_ok() {
+        return true;
+    }
+    // Allow at most one trailing FQDN dot; empty labels (`..` or bare `.`) fail below.
+    let trimmed = host.strip_suffix('.').unwrap_or(host);
+    if trimmed.is_empty() || trimmed.len() > 253 {
+        return false;
+    }
+    let mut last_label = "";
+    for label in trimmed.split('.') {
+        if !(1..=63).contains(&label.len())
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return false;
+        }
+        last_label = label;
+    }
+    // RFC 3696 / RFC 1123: reject all-numeric TLDs and malformed IPv4-like strings
+    // such as `999.999.999.999` or `1.2.3`.
+    !last_label.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn parse_doh(rest: &str) -> Option<DohUrl> {
     if rest.len() > MAX_URL_BYTES
         || !rest.bytes().all(|b| b.is_ascii_graphic())
@@ -109,14 +136,10 @@ fn parse_doh(rest: &str) -> Option<DohUrl> {
             Some(cut) => authority.split_at(cut),
             None => (authority, ""),
         };
-        let valid = !host.is_empty()
-            && host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
-        if !valid {
+        if !valid_doh_host(host) {
             return None;
         }
-        (host, parse_port(tail)?)
+        (host.strip_suffix('.').unwrap_or(host), parse_port(tail)?)
     };
     let path = match path {
         "" | "/" => "/dns-query".to_owned(),
@@ -165,6 +188,18 @@ mod tests {
             doh("dns.example", 443, "/dns-query")
         );
         assert_eq!(
+            parse_dns_upstream("https://dns.example./dns-query"),
+            doh("dns.example", 443, "/dns-query")
+        );
+        assert_eq!(
+            parse_dns_upstream("https://1dot1dot1dot1.cloudflare-dns.com/dns-query"),
+            doh("1dot1dot1dot1.cloudflare-dns.com", 443, "/dns-query")
+        );
+        assert_eq!(
+            parse_dns_upstream("https://xn--bcher-kva.example/dns-query"),
+            doh("xn--bcher-kva.example", 443, "/dns-query")
+        );
+        assert_eq!(
             parse_dns_upstream("https://[2606:4700:4700::1111]:8443/q?x=1"),
             doh("2606:4700:4700::1111", 8443, "/q?x=1")
         );
@@ -191,9 +226,24 @@ mod tests {
             "https://dns.example/#x",
             "https://dns example/",
             "https://::1/",
+            "https://999.999.999.999/dns-query",
+            "https://1.2.3/dns-query",
+            "https://1.2.3.4.5/dns-query",
+            "https://01.02.03.04/dns-query",
+            "https://12345/dns-query",
+            "https://example.123/dns-query",
+            "https://a..b/dns-query",
+            "https://.a.b/dns-query",
+            "https://a.b../dns-query",
+            "https://./dns-query",
+            "https://-a.example/dns-query",
+            "https://a-.example/dns-query",
+            "https://a_b.example/dns-query",
         ] {
             assert_eq!(parse_dns_upstream(bad), None, "{bad:?}");
         }
+        let overlong_label = format!("https://{}.example/dns-query", "a".repeat(64));
+        assert_eq!(parse_dns_upstream(&overlong_label), None);
         assert!(!parse_dns_upstream("https://0.0.0.0/").unwrap().is_usable());
         assert!(!parse_dns_upstream("224.0.0.1").unwrap().is_usable());
         assert!(parse_dns_upstream("https://dns.example/")

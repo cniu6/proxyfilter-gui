@@ -9,7 +9,7 @@ use super::native::{decode_toml, Corrupt};
 use super::AppConfig;
 use anyhow::{anyhow, ensure, Context, Result};
 use parking_lot::Mutex;
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
@@ -26,16 +26,102 @@ pub struct PersistenceStore {
     pub(super) session_key: SessionKeyHandle,
 }
 
+#[cfg(unix)]
+const fn unix_open_flags() -> i32 {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        // O_NOFOLLOW | O_NONBLOCK
+        0x0100 | 0x0004
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        #[cfg(any(
+            target_arch = "arm",
+            target_arch = "aarch64",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+            target_arch = "m68k"
+        ))]
+        const O_NOFOLLOW: i32 = 0x8000;
+        #[cfg(not(any(
+            target_arch = "arm",
+            target_arch = "aarch64",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+            target_arch = "m68k"
+        )))]
+        const O_NOFOLLOW: i32 = 0x0002_0000;
+
+        #[cfg(any(target_arch = "mips", target_arch = "mips64"))]
+        const O_NONBLOCK: i32 = 0x0080;
+        #[cfg(any(target_arch = "sparc", target_arch = "sparc64"))]
+        const O_NONBLOCK: i32 = 0x4000;
+        #[cfg(not(any(
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "sparc",
+            target_arch = "sparc64"
+        )))]
+        const O_NONBLOCK: i32 = 0x0800;
+
+        O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+        target_os = "linux",
+        target_os = "android"
+    )))]
+    {
+        0
+    }
+}
+
 pub(super) fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>> {
-    match path.symlink_metadata() {
-        Ok(meta) => ensure!(meta.is_file(), "数据路径不是普通文件"),
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Refuse symlinks atomically and prevent blocking on FIFOs.
+        options.custom_flags(unix_open_flags());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Open reparse points directly so symlink verification runs on the opened handle.
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
+    };
+    let meta = file.metadata()?;
+    ensure!(meta.is_file(), "数据路径不是普通文件");
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        ensure!(
+            meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "数据路径不是普通文件"
+        );
     }
     let mut value = Vec::new();
-    File::open(path)?
-        .take(max as u64 + 1)
-        .read_to_end(&mut value)?;
+    file.take(max as u64 + 1).read_to_end(&mut value)?;
     ensure!(value.len() <= max, "文件过大，拒绝读写");
     Ok(Some(value))
 }
@@ -112,15 +198,16 @@ impl<T: Default> Document<T> {
         let problem = match main {
             Some(ref bytes) => match self.parse_with_key(bytes, key) {
                 Ok(value) => return Ok((value, None)),
-                Err(err) if err.is::<Corrupt>() => Some(err),
                 Err(err) if main_encrypted => {
                     // Never fall back from an encrypted primary to a missing key or
-                    // a plaintext backup; only recover from a valid encrypted backup
-                    // that decrypts under the exact same session key.
-                    if let Some(crypto_err) = err.downcast_ref::<CryptoError>().copied() {
-                        if crypto_err == CryptoError::Locked {
-                            return Err(err);
-                        }
+                    // a plaintext backup (even when decryption succeeds and yields
+                    // corrupt TOML); only recover from a valid encrypted backup
+                    // under the exact same session key.
+                    let recoverable = err.is::<Corrupt>()
+                        || err
+                            .downcast_ref::<CryptoError>()
+                            .is_some_and(|e| *e != CryptoError::Locked);
+                    if recoverable {
                         if let Some(bak_bytes) = read(&backup, MAX_ENCRYPTED_BYTES)? {
                             if is_encrypted_bytes(&bak_bytes) {
                                 if let Ok(value) = self.parse_with_key(&bak_bytes, key) {
@@ -135,11 +222,17 @@ impl<T: Default> Document<T> {
                                         )),
                                     ));
                                 }
+                            } else {
+                                return Err(CryptoError::AuthFailed.into());
                             }
                         }
                     }
+                    if err.is::<Corrupt>() {
+                        return Err(err.context("文件损坏且没有可用备份"));
+                    }
                     return Err(err);
                 }
+                Err(err) if err.is::<Corrupt>() => Some(err),
                 Err(err) => return Err(err),
             },
             None => None,

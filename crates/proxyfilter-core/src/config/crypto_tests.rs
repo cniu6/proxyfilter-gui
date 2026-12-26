@@ -2,7 +2,9 @@ use super::crypto::{
     decrypt_bytes, encrypt_bytes, inspect_params, is_encrypted_bytes, unlock_from_bytes,
     Argon2Params, CryptoError, DocKind, SessionKey, ENVELOPE_MAGIC,
 };
-use super::encryption::fail_next_migration_at;
+use super::encryption::{
+    fail_next_marker_remove, fail_next_migration_at, fail_next_migration_sync_at,
+};
 use super::{AppConfig, PersistenceStore};
 use crate::model::{ProxyNode, ProxyProtocol, RuleAction};
 use crate::profiles::ProfileLibrary;
@@ -671,4 +673,255 @@ fn profile_library_protects_encrypted_backup_and_keeps_mutations_encrypted() {
     lib.delete(&pid).unwrap();
     assert!(!p_path.exists());
     assert!(!p_bak.exists());
+}
+
+#[test]
+fn sync_parent_dir_failure_rolls_back_the_persisted_file_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let lib = ProfileLibrary::with_session_key(dir.path(), store.session_key());
+
+    let c1 = sample_config("198.51.100.1");
+    let c2 = sample_config("198.51.100.2");
+    store.save_config(&c1).unwrap();
+    store.save_config(&c2).unwrap();
+    let pid = lib.create("SyncRb", &c1.routing_profile("SyncRb")).unwrap();
+    lib.save(&pid, &c2.routing_profile("SyncRb")).unwrap();
+
+    let paths = [
+        dir.path().join("config.toml"),
+        dir.path().join("config.toml.bak"),
+        dir.path().join("profiles").join(format!("{pid}.toml")),
+        dir.path().join("profiles").join(format!("{pid}.toml.bak")),
+    ];
+    let plain_snapshot: Vec<_> = paths.iter().map(|p| fs::read(p).unwrap()).collect();
+
+    // Fail parent-dir fsync on index 0 (the first persisted file) and index 2:
+    // the file whose sync failed must itself be rolled back, not left encrypted.
+    for fail_idx in [0usize, 2usize] {
+        fail_next_migration_sync_at(Some(fail_idx));
+        let err = store
+            .enable_encryption_with_params("pw-sync-rb", fast_params())
+            .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<CryptoError>(),
+            Some(&CryptoError::MigrationFailed)
+        );
+        assert!(!store.is_encrypted().unwrap());
+        assert!(!store.session_key().is_set());
+        assert!(!dir.path().join(".encryption-migration.pending").exists());
+        for (path, before) in paths.iter().zip(&plain_snapshot) {
+            assert_eq!(
+                &fs::read(path).unwrap(),
+                before,
+                "sync failure at {fail_idx} left {} unrolled",
+                path.display()
+            );
+        }
+    }
+
+    // Newly synthesized config.toml must also be removed if its sync fails.
+    let fresh_dir = tempfile::tempdir().unwrap();
+    let fresh_store = PersistenceStore::new(fresh_dir.path());
+    fail_next_migration_sync_at(Some(0));
+    assert!(fresh_store
+        .enable_encryption_with_params("pw-synth", fast_params())
+        .is_err());
+    assert!(!fresh_dir.path().join("config.toml").exists());
+    assert!(!fresh_dir
+        .path()
+        .join(".encryption-migration.pending")
+        .exists());
+
+    // Enable for real, then verify rotate and disable also roll back on sync failure.
+    store
+        .enable_encryption_with_params("pw-sync-rb", fast_params())
+        .unwrap();
+    let enc_snapshot: Vec<_> = paths.iter().map(|p| fs::read(p).unwrap()).collect();
+    fail_next_migration_sync_at(Some(2));
+    assert!(store
+        .change_passphrase_with_params("pw-sync-rb", "pw-next", fast_params())
+        .is_err());
+    for (path, before) in paths.iter().zip(&enc_snapshot) {
+        assert_eq!(&fs::read(path).unwrap(), before);
+    }
+    fail_next_migration_sync_at(Some(3));
+    assert!(store.disable_encryption("pw-sync-rb").is_err());
+    for (path, before) in paths.iter().zip(&enc_snapshot) {
+        assert_eq!(&fs::read(path).unwrap(), before);
+    }
+}
+
+#[test]
+fn marker_cleanup_failure_after_commit_still_updates_session_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    store.save_config(&sample_config("198.51.100.1")).unwrap();
+    let marker = dir.path().join(".encryption-migration.pending");
+
+    // Enable: marker removal fails after all files are persisted -> commit succeeds
+    // and in-memory session_key is installed so subsequent loads/saves work.
+    fail_next_marker_remove(true);
+    store
+        .enable_encryption_with_params("pw-clean-1", fast_params())
+        .unwrap();
+    assert!(store.session_key().is_set());
+    assert!(store.is_encrypted().unwrap());
+    assert_eq!(
+        store.load_or_default().unwrap().proxies[0].host,
+        "198.51.100.1"
+    );
+    store.save_config(&sample_config("198.51.100.2")).unwrap();
+    // Clear the simulated leftover marker before testing the next migration.
+    let _ = fs::remove_file(&marker);
+
+    // Rotate: marker removal fails after commit -> session_key updates to new key.
+    fail_next_marker_remove(true);
+    store
+        .change_passphrase_with_params("pw-clean-1", "pw-clean-2", fast_params())
+        .unwrap();
+    assert!(store.session_key().is_set());
+    assert_eq!(
+        store.load_or_default().unwrap().proxies[0].host,
+        "198.51.100.2"
+    );
+    store.save_config(&sample_config("198.51.100.3")).unwrap();
+    let _ = fs::remove_file(&marker);
+
+    // Disable: marker removal fails after commit -> session_key is cleared in sync with disk.
+    fail_next_marker_remove(true);
+    store.disable_encryption("pw-clean-2").unwrap();
+    assert!(!store.session_key().is_set());
+    assert!(!store.is_encrypted().unwrap());
+    assert_eq!(
+        store.load_or_default().unwrap().proxies[0].host,
+        "198.51.100.3"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir_meta = fs::metadata(dir.path()).unwrap();
+        let cfg_meta = fs::metadata(dir.path().join("config.toml")).unwrap();
+        assert_eq!(cfg_meta.uid(), dir_meta.uid());
+        assert_eq!(cfg_meta.permissions().mode() & 0o077, 0);
+    }
+}
+
+#[test]
+fn encrypted_primary_decrypting_to_corrupt_toml_never_falls_back_to_plaintext_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    store.save_config(&sample_config("198.51.100.1")).unwrap();
+    store.save_config(&sample_config("198.51.100.2")).unwrap();
+    store
+        .enable_encryption_with_params("pw-corrupt", fast_params())
+        .unwrap();
+
+    let cfg_path = dir.path().join("config.toml");
+    let bak_path = dir.path().join("config.toml.bak");
+    let valid_enc_bak = fs::read(&bak_path).unwrap();
+
+    // Encrypt corrupt TOML under the valid active session key so AEAD passes
+    // and TOML decoding returns `Corrupt`.
+    let corrupt_enc = store
+        .session_key()
+        .with_key(|k| encrypt_bytes(b"[broken = {{{", DocKind::Config, k.unwrap()))
+        .unwrap();
+    fs::write(&cfg_path, &corrupt_enc).unwrap();
+
+    // Plant a valid plaintext backup: must fail closed and never load plaintext.
+    let plain_bak = toml::to_string_pretty(&sample_config("203.0.113.9")).unwrap();
+    fs::write(&bak_path, plain_bak.as_bytes()).unwrap();
+    let err = store.load_config_with_warning().unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<CryptoError>(),
+        Some(&CryptoError::AuthFailed)
+    );
+
+    // With a valid encrypted backup under the same session key, recovery succeeds.
+    fs::write(&bak_path, &valid_enc_bak).unwrap();
+    let (cfg, warning) = store.load_config_with_warning().unwrap();
+    assert!(warning.is_some());
+    assert_eq!(cfg.proxies[0].host, "198.51.100.1");
+
+    // An encrypted primary decrypting to a future schema must NOT roll back to
+    // the older encrypted backup.
+    let future_enc = store
+        .session_key()
+        .with_key(|k| encrypt_bytes(b"schema_version = 999\n", DocKind::Config, k.unwrap()))
+        .unwrap();
+    fs::write(&cfg_path, &future_enc).unwrap();
+    let err = store.load_config_with_warning().unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<crate::issue::Issue>(),
+        Some(&crate::issue::Issue::FutureVersion)
+    );
+}
+
+#[test]
+fn profile_sync_respects_encrypted_backup_when_primary_is_missing_or_plaintext() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let lib = ProfileLibrary::with_session_key(dir.path(), store.session_key());
+
+    let c1 = sample_config("198.51.100.1");
+    let c2 = sample_config("198.51.100.2");
+    store.save_config(&c1).unwrap();
+    let pid = lib
+        .create("SyncEnc", &c1.routing_profile("SyncEnc"))
+        .unwrap();
+    lib.save(&pid, &c2.routing_profile("SyncEnc")).unwrap();
+    store
+        .enable_encryption_with_params("pw-sync-bak", fast_params())
+        .unwrap();
+
+    let p_path = dir.path().join("profiles").join(format!("{pid}.toml"));
+    let p_bak = dir.path().join("profiles").join(format!("{pid}.toml.bak"));
+    assert!(is_encrypted_bytes(&fs::read(&p_bak).unwrap()));
+    let routing = c2.routing_profile("SyncEnc");
+
+    // 1. Missing primary + encrypted `.bak`: locked sync must fail with Locked
+    //    without recreating a plaintext file.
+    fs::remove_file(&p_path).unwrap();
+    let locked_lib = ProfileLibrary::new(dir.path());
+    let err = locked_lib.sync(&pid, &routing).unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<CryptoError>(),
+        Some(&CryptoError::Locked)
+    );
+    assert!(!p_path.exists());
+
+    // 2. Missing primary + encrypted `.bak` under wrong session key: fails AuthFailed.
+    let wrong_store = PersistenceStore::new(dir.path());
+    wrong_store
+        .session_key()
+        .set(SessionKey::generate("different-pw", fast_params()).unwrap());
+    let wrong_lib = ProfileLibrary::with_session_key(dir.path(), wrong_store.session_key());
+    let err = wrong_lib.sync(&pid, &routing).unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<CryptoError>(),
+        Some(&CryptoError::AuthFailed)
+    );
+    assert!(!p_path.exists());
+
+    // 3. Missing primary + encrypted `.bak` under the matching session key:
+    //    recreates an encrypted primary cleanly.
+    lib.sync(&pid, &routing).unwrap();
+    assert!(is_encrypted_bytes(&fs::read(&p_path).unwrap()));
+
+    // 4. Plaintext primary planted next to encrypted `.bak`: sync refuses both
+    //    when locked (Locked) and when unlocked (AuthFailed).
+    let plain_toml = crate::encode_profile_toml(&routing).unwrap();
+    fs::write(&p_path, plain_toml.as_bytes()).unwrap();
+    let err = locked_lib.sync(&pid, &routing).unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<CryptoError>(),
+        Some(&CryptoError::Locked)
+    );
+    let err = lib.sync(&pid, &routing).unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<CryptoError>(),
+        Some(&CryptoError::AuthFailed)
+    );
 }
