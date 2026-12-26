@@ -455,7 +455,6 @@
 "macOS tray": "macOS menü çubuğu",
 "nftables redirect": "nftables yönlendirme",
 "none available": "uygun üye yok",
-"of": "/",
 "online": "çevrimiçi",
 "pf and Network Extension are still experimental; the system extension needs your own Apple developer signature.": "pf ve Network Extension hâlâ deneysel; uzantı için kendi Apple geliştirici imzanız gerekir.",
 "ports": "noktalar",
@@ -472,6 +471,7 @@
 "system": "sistem",
 "total": "toplam",
 "traffic goes": "nereden çıkacağına karar verin",
+"{on} of {all} rules enabled": "{all} kuraldan {on} etkin",
 "{proc} → {target} matches {rule}: {action}.": "{proc} → {target}, {rule} ile eşleşti: {action}.",
 "“{what}” needs the app; the web demo cannot do it.": "“{what}” uygulama gerektirir; web demosu yapamaz."
 };

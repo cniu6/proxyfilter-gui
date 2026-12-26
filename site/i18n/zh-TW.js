@@ -455,7 +455,6 @@
 "macOS tray": "macOS 托盤",
 "nftables redirect": "nftables 按程式重定向",
 "none available": "無可用成員",
-"of": "共",
 "online": "線上",
 "pf and Network Extension are still experimental; the system extension needs your own Apple developer signature.": "pf 和 Network Extension 仍是實驗功能；系統擴充套件需要你自己的 Apple 開發者簽名。",
 "ports": "執行埠",
@@ -472,6 +471,7 @@
 "system": "跟隨系統",
 "total": "本次累計",
 "traffic goes": "流量從哪裡出去",
+"{on} of {all} rules enabled": "已啟用 {on} / 共 {all} 項",
 "{proc} → {target} matches {rule}: {action}.": "{proc} 訪問 {target}，命中 {rule}，走{action}。",
 "“{what}” needs the app; the web demo cannot do it.": "網頁演示裡做不了「{what}」，應用裡可以。"
 };

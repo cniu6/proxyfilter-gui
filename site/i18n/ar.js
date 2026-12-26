@@ -455,7 +455,6 @@
 "macOS tray": "شريط قوائم macOS",
 "nftables redirect": "إعادة توجيه nftables",
 "none available": "لا يوجد متاح",
-"of": "من",
 "online": "متصلة",
 "pf and Network Extension are still experimental; the system extension needs your own Apple developer signature.": "pf وNetwork Extension ما زالا تجريبيين؛ وتحتاج الإضافة إلى توقيع مطوّر Apple الخاص بك.",
 "ports": "المنافذ",
@@ -472,6 +471,7 @@
 "system": "النظام",
 "total": "الإجمالي",
 "traffic goes": "بيانات كل برنامج",
+"{on} of {all} rules enabled": "القواعد المفعّلة: {on} من {all}",
 "{proc} → {target} matches {rule}: {action}.": "{proc} ← {target} يطابق {rule}: {action}.",
 "“{what}” needs the app; the web demo cannot do it.": "«{what}» يحتاج إلى التطبيق؛ العرض على الويب لا يستطيع ذلك."
 };

@@ -455,7 +455,6 @@
 "macOS tray": "Меню macOS",
 "nftables redirect": "Перенаправление nftables",
 "none available": "нет доступных",
-"of": "из",
 "online": "в сети",
 "pf and Network Extension are still experimental; the system extension needs your own Apple developer signature.": "pf и Network Extension экспериментальны; расширению нужна ваша подпись разработчика Apple.",
 "ports": "порты",
@@ -472,6 +471,7 @@
 "system": "системная",
 "total": "всего",
 "traffic goes": "каждой программы",
+"{on} of {all} rules enabled": "Включено правил: {on} из {all}",
 "{proc} → {target} matches {rule}: {action}.": "{proc} → {target}: правило {rule}, {action}.",
 "“{what}” needs the app; the web demo cannot do it.": "«{what}» — только в приложении; веб-демо это не умеет."
 };

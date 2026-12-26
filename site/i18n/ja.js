@@ -455,7 +455,6 @@
 "macOS tray": "macOS トレイ",
 "nftables redirect": "nftables リダイレクト",
 "none available": "使えるメンバーなし",
-"of": "/",
 "online": "オンライン",
 "pf and Network Extension are still experimental; the system extension needs your own Apple developer signature.": "pf と Network Extension はまだ実験的です。システム拡張には自分の Apple 開発者署名が必要です。",
 "ports": "稼働ポート",
@@ -472,6 +471,7 @@
 "system": "システム",
 "total": "累計",
 "traffic goes": "どこへ出すかを決める",
+"{on} of {all} rules enabled": "{all} 件中 {on} 件が有効",
 "{proc} → {target} matches {rule}: {action}.": "{proc} → {target} は {rule} に一致: {action}。",
 "“{what}” needs the app; the web demo cannot do it.": "「{what}」はアプリで使えます。Web デモではできません。"
 };
