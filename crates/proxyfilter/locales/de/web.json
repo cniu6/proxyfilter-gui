@@ -32,6 +32,7 @@
   "token_summary": "Nach dem Einschalten hier den Anmeldelink oder das Token kopieren.",
   "unreachable": "Das Programm antwortet nicht. Läuft es noch?",
   "local_only": "Das geht nur in einem Browser auf dem Computer, auf dem das Programm läuft.",
+  "service_restricted": "Solange das Programm mit Administratorrechten läuft, geht das nicht im Browser. Bitte im Programmfenster erledigen.",
   "old_browser": "Dieser Browser ist zu alt, um das Fenster anzuzeigen. Installieren Sie Google Chrome 109 oder neuer (109 ist die letzte Version für Windows 7) und öffnen Sie ProxyFilterGUI erneut.",
   "no_font": "Auf dem Computer, auf dem ProxyFilterGUI läuft, fehlt eine Schriftart, die diese Seite verwenden kann.",
   "clipboard_blocked": "Der Browser lässt diese Seite die Zwischenablage nicht lesen. Klicken Sie in das Feld und drücken Sie Strg+V.",
