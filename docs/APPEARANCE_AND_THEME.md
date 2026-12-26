@@ -1,6 +1,6 @@
 # 外观、主题与 Windows 11 磨砂窗口
 
-[文档索引](INDEX.md) · [界面与组件复用](UI_DESIGN_SYSTEM.md) · [界面风格研究](STYLE_STUDY_AND_REMAINING_WORK.md) · [验证方法](TESTING.md)
+[文档索引](INDEX.md) · [界面与组件复用](UI_DESIGN_SYSTEM.md) · [界面风格研究](archive/STYLE_STUDY_AND_REMAINING_WORK.md) · [验证方法](TESTING.md)
 
 ## 磨砂模糊材质与系统探测
 
