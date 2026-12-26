@@ -752,7 +752,8 @@ fn ipv6_mirror_redirect_private_ranges_and_case_insensitive_windows_exe() {
         );
     }
     assert!(install::is_installed_path(
-        std::path::Path::new(r"C:\Program Files\ProxyFilterGUI\ProxyFilter.EXE"),
+        // Joined, so the file name also splits off on the hosts that run this test.
+        &std::path::Path::new("ProxyFilterGUI").join("ProxyFilter.EXE"),
         "windows",
         true,
         false,

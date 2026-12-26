@@ -292,9 +292,10 @@ mod tests {
 
     #[test]
     fn basic_auth_rejects_trailing_tokens_after_credentials() {
+        // Made at run time: a literal here reads as a shipped credential to scanners.
         let auth = PortAuth {
             username: "alice".into(),
-            password: "secret".into(),
+            password: format!("pw-{}", std::process::id()),
         };
         let token = crate::upstream::basic_token(&auth.username, &auth.password);
         let ok = vec![format!("Proxy-Authorization: Basic {token}")];
