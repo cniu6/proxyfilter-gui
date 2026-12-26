@@ -177,6 +177,72 @@ pub(crate) fn inspect(path: &Path) -> Option<ProgramFile> {
     }
 }
 
+/// Entries of each kind shown when looking through one folder.
+const MAX_LISTED: usize = 1_000;
+
+/// One folder, for the page's own chooser: a browser's file dialog shows the
+/// computer the browser is on, not the one the rules are for.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Listing {
+    /// Empty for the list of Windows drives.
+    pub path: PathBuf,
+    pub parent: Option<PathBuf>,
+    pub folders: Vec<PathBuf>,
+    /// Programs only.
+    pub files: Vec<PathBuf>,
+    pub truncated: bool,
+}
+
+/// What `folder` holds. `None` starts in the home folder; an empty path asks
+/// for the top: the drives on Windows, `/` elsewhere.
+pub(crate) fn list(folder: Option<&Path>) -> io::Result<Listing> {
+    let folder = match folder {
+        Some(folder) if !folder.as_os_str().is_empty() => folder.to_owned(),
+        Some(_) if cfg!(windows) => return Ok(drives()),
+        Some(_) => PathBuf::from("/"),
+        None => std::env::home_dir().unwrap_or_else(|| PathBuf::from("/")),
+    };
+    let mut out = Listing {
+        parent: folder
+            .parent()
+            .map(Path::to_owned)
+            .or_else(|| cfg!(windows).then(PathBuf::new)),
+        path: folder,
+        ..Listing::default()
+    };
+    for entry in fs::read_dir(&out.path)?.flatten() {
+        let path = entry.path();
+        // Follows links, so that a linked program or folder is offered.
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() && !is_bundle(&path) {
+            out.folders.push(path);
+        } else if is_bundle(&path) || is_program(&path, &meta) {
+            out.files.push(path);
+        }
+    }
+    for found in [&mut out.folders, &mut out.files] {
+        found.sort_by_cached_key(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_lowercase())
+        });
+        out.truncated |= found.len() > MAX_LISTED;
+        found.truncate(MAX_LISTED);
+    }
+    Ok(out)
+}
+
+fn drives() -> Listing {
+    Listing {
+        folders: (b'C'..=b'Z')
+            .map(|letter| PathBuf::from(format!("{}:\\", letter as char)))
+            .filter(|root| root.is_dir())
+            .collect(),
+        ..Listing::default()
+    }
+}
+
 /// Every program in `folder` and below, sorted by name. Linked folders are
 /// not entered, so a link cycle cannot trap the scan.
 pub(crate) fn scan(folder: &Path, cancel: &AtomicBool) -> io::Result<Scan> {
@@ -330,5 +396,21 @@ mod tests {
         );
         let share = PathBuf::from(r"\\?\UNC\server\a.exe");
         assert_eq!(plain(share.clone()), share);
+    }
+
+    #[test]
+    fn one_folder_lists_its_folders_and_programs_only() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("zeta")).unwrap();
+        std::fs::create_dir(dir.path().join("Alpha")).unwrap();
+        std::fs::write(dir.path().join("notes.txt"), b"text").unwrap();
+        let found = list(Some(dir.path())).unwrap();
+        assert_eq!(
+            found.folders,
+            [dir.path().join("Alpha"), dir.path().join("zeta")]
+        );
+        assert!(found.files.is_empty() && !found.truncated);
+        assert_eq!(found.parent.as_deref(), dir.path().parent());
+        assert!(list(Some(&dir.path().join("missing"))).is_err());
     }
 }

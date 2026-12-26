@@ -1,6 +1,29 @@
 // Fetch the fonts and start the window's own interface.
 import init, { start } from '/pkg/proxyfilter_web.js';
 
+// Browsers give a page the clipboard only on 127.0.0.1 or HTTPS. Elsewhere copy
+// through a hidden box, and say that pasting is blocked.
+if (!navigator.clipboard) {
+  Object.defineProperty(navigator, 'clipboard', {
+    value: {
+      writeText(text) {
+        const focused = document.activeElement;
+        const box = document.createElement('textarea');
+        box.value = text;
+        box.style.position = 'fixed';
+        box.style.opacity = '0';
+        document.body.append(box);
+        box.select();
+        document.execCommand('copy');
+        box.remove();
+        focused?.focus();
+        return Promise.resolve();
+      },
+      read: () => Promise.reject(new DOMException('blocked', 'NotAllowedError')),
+    },
+  });
+}
+
 const session = await (await fetch('/api/session')).json();
 if (!session.signedIn) {
   location.replace('/');

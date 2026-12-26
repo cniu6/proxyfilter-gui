@@ -9,6 +9,8 @@ mod apply;
 mod connections;
 mod dialog;
 mod folder;
+#[cfg(target_arch = "wasm32")]
+mod host;
 mod rows;
 mod running;
 pub(in crate::ui) mod select;

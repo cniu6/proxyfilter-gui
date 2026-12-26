@@ -220,6 +220,11 @@ pub(super) fn table(
     let Some(family) = &modal.family else {
         let (title, detail) = match modal.access {
             Availability::Ready => (tr::window_empty_title(), tr::window_empty_detail()),
+            // A page stands in for Wayland: it sees no other windows either.
+            Availability::Wayland if cfg!(target_arch = "wasm32") => (
+                crate::i18n::web::window_pick_title(),
+                crate::i18n::web::window_pick_detail(),
+            ),
             Availability::Wayland => (tr::wayland_title(), tr::wayland_detail()),
         };
         return dt::frame(cx)

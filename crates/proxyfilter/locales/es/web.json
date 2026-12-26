@@ -33,5 +33,8 @@
   "unreachable": "El programa no responde. Comprueba que siga en marcha.",
   "local_only": "Solo un navegador del equipo que ejecuta el programa puede hacer esto.",
   "old_browser": "Este navegador es demasiado antiguo para mostrar la ventana. Instale Google Chrome 109 o posterior (la 109 es la última para Windows 7) y vuelva a abrir ProxyFilterGUI.",
-  "no_font": "El equipo que ejecuta ProxyFilterGUI no tiene ninguna fuente de interfaz que esta página pueda usar."
+  "no_font": "El equipo que ejecuta ProxyFilterGUI no tiene ninguna fuente de interfaz que esta página pueda usar.",
+  "clipboard_blocked": "El navegador no permite que esta página lea el portapapeles. Haga clic en el cuadro y pulse Ctrl+V.",
+  "window_pick_title": "El navegador no puede señalar ventanas",
+  "window_pick_detail": "No ve las ventanas de otros programas. Elija entre los programas en ejecución, las conexiones o una carpeta."
 }

@@ -11,9 +11,7 @@ pub(crate) use diagnostics::{format_diagnostics, DiagnosticReport};
 pub(crate) mod entries;
 #[cfg(all(feature = "desktop", target_os = "linux"))]
 pub(crate) mod portal;
-#[cfg(feature = "desktop")]
 pub(crate) mod programs;
-#[cfg(feature = "desktop")]
 pub(crate) mod reveal;
 #[cfg(not(windows))]
 mod unix;

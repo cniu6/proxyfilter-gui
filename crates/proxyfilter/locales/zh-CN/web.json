@@ -33,5 +33,8 @@
   "unreachable": "程序没有响应，请确认它仍在运行。",
   "local_only": "只有运行本程序的电脑上的浏览器可以做这个操作。",
   "old_browser": "这个浏览器太旧，显示不了界面。请安装 Google Chrome 109 或更新版本（Windows 7 最高支持 109），然后重新打开 ProxyFilterGUI。",
-  "no_font": "运行 ProxyFilterGUI 的电脑上没有本页面能用的界面字体。"
+  "no_font": "运行 ProxyFilterGUI 的电脑上没有本页面能用的界面字体。",
+  "clipboard_blocked": "浏览器不让本页面读取剪贴板。请点一下输入框，按 Ctrl+V 粘贴。",
+  "window_pick_title": "浏览器里不能指向窗口",
+  "window_pick_detail": "浏览器看不到别的程序的窗口。请从运行中的程序、连接或文件夹里选。"
 }

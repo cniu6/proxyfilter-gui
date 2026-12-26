@@ -33,5 +33,8 @@
   "unreachable": "Program yanıt vermiyor. Hâlâ çalıştığını kontrol edin.",
   "local_only": "Bunu yalnızca programın çalıştığı bilgisayardaki tarayıcı yapabilir.",
   "old_browser": "Bu tarayıcı pencereyi gösteremeyecek kadar eski. Google Chrome 109 veya daha yenisini kurun (Windows 7 için son sürüm 109) ve ProxyFilterGUI’yi yeniden açın.",
-  "no_font": "ProxyFilterGUI’nin çalıştığı bilgisayarda bu sayfanın kullanabileceği bir arayüz yazı tipi yok."
+  "no_font": "ProxyFilterGUI’nin çalıştığı bilgisayarda bu sayfanın kullanabileceği bir arayüz yazı tipi yok.",
+  "clipboard_blocked": "Tarayıcı bu sayfanın panoyu okumasına izin vermiyor. Kutuya tıklayıp Ctrl+V’ye basın.",
+  "window_pick_title": "Tarayıcıda pencere gösterilemez",
+  "window_pick_detail": "Diğer programların pencerelerini göremez. Çalışan programlardan, bağlantılardan veya bir klasörden seçin."
 }

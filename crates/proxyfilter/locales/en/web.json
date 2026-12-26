@@ -33,5 +33,8 @@
   "unreachable": "The program did not answer. Check that it is still running.",
   "local_only": "Only a browser on the computer that runs the program may do this.",
   "old_browser": "This browser is too old to show the window. Install Google Chrome 109 or newer (109 is the last for Windows 7), then open ProxyFilterGUI again.",
-  "no_font": "The computer running ProxyFilterGUI has no interface font this page can use."
+  "no_font": "The computer running ProxyFilterGUI has no interface font this page can use.",
+  "clipboard_blocked": "The browser does not let this page read the clipboard. Click in the box and press Ctrl+V.",
+  "window_pick_title": "A browser cannot point at windows",
+  "window_pick_detail": "It cannot see other programs' windows. Choose from the running programs, the connections or a folder."
 }

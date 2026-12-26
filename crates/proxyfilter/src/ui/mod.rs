@@ -5,6 +5,7 @@ mod app_names;
 pub(crate) mod appearance;
 pub(crate) mod assets;
 mod chain_draft;
+mod clipboard;
 mod components;
 mod controls;
 pub(crate) mod d3d_guard;

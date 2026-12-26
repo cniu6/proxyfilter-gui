@@ -549,9 +549,10 @@ fn service(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opt
     })
 }
 
-/// The parts that need the window's own system code; the command line build
-/// answers none of them, and the page then shows the defaults.
-#[cfg(feature = "desktop")]
+/// The parts that need system code of the builds with a window, their own or a
+/// browser's; the command line build answers none of them, and the page then
+/// shows the defaults.
+#[cfg(any(feature = "desktop", feature = "web-shell"))]
 fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Option<Result<Value>> {
     use crate::system;
     let result = |result: std::io::Result<()>| result.map_err(anyhow::Error::from).and_then(value);
@@ -574,6 +575,18 @@ fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opti
             let found = system::programs::inspect(&arg::<PathBuf>(params, 0)?);
             value(found.map(program))
         }),
+        // The page's chooser, in place of the file dialog.
+        "list_folder" => require_local(local).and_then(|()| {
+            let folder: Option<PathBuf> = arg(params, 0)?;
+            let found = system::programs::list(folder.as_deref())?;
+            value(json!({
+                "path": found.path,
+                "parent": found.parent,
+                "folders": found.folders,
+                "files": found.files,
+                "truncated": found.truncated,
+            }))
+        }),
         "scan_programs" => require_local(local).and_then(|()| {
             let folder: PathBuf = arg(params, 0)?;
             let found = system::programs::scan(&folder, &Default::default())?;
@@ -587,7 +600,7 @@ fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opti
     })
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "web-shell"))]
 fn program(found: crate::system::programs::ProgramFile) -> Value {
     json!({
         "name": found.name,
@@ -597,7 +610,7 @@ fn program(found: crate::system::programs::ProgramFile) -> Value {
     })
 }
 
-#[cfg(not(feature = "desktop"))]
+#[cfg(not(any(feature = "desktop", feature = "web-shell")))]
 fn system(_: &UnifiedCore, _: &str, _: &Value, _: bool) -> Option<Result<Value>> {
     None
 }

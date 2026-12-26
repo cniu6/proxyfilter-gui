@@ -33,5 +33,8 @@
   "unreachable": "Das Programm antwortet nicht. Läuft es noch?",
   "local_only": "Das geht nur in einem Browser auf dem Computer, auf dem das Programm läuft.",
   "old_browser": "Dieser Browser ist zu alt, um das Fenster anzuzeigen. Installieren Sie Google Chrome 109 oder neuer (109 ist die letzte Version für Windows 7) und öffnen Sie ProxyFilterGUI erneut.",
-  "no_font": "Auf dem Computer, auf dem ProxyFilterGUI läuft, fehlt eine Schriftart, die diese Seite verwenden kann."
+  "no_font": "Auf dem Computer, auf dem ProxyFilterGUI läuft, fehlt eine Schriftart, die diese Seite verwenden kann.",
+  "clipboard_blocked": "Der Browser lässt diese Seite die Zwischenablage nicht lesen. Klicken Sie in das Feld und drücken Sie Strg+V.",
+  "window_pick_title": "Im Browser lassen sich keine Fenster anzeigen",
+  "window_pick_detail": "Er sieht die Fenster anderer Programme nicht. Wählen Sie aus laufenden Programmen, Verbindungen oder einem Ordner."
 }

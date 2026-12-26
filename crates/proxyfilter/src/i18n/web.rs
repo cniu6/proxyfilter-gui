@@ -38,4 +38,7 @@ crate::i18n::catalog! {
     login_out;
     old_browser;
     no_font;
+    clipboard_blocked;
+    window_pick_title;
+    window_pick_detail;
 }

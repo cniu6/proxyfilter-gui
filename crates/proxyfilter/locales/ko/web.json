@@ -33,5 +33,8 @@
   "unreachable": "프로그램이 응답하지 않습니다. 실행 중인지 확인하세요.",
   "local_only": "이 작업은 프로그램이 실행 중인 컴퓨터의 브라우저에서만 할 수 있습니다.",
   "old_browser": "이 브라우저는 너무 오래되어 화면을 표시할 수 없습니다. Google Chrome 109 이상(Windows 7은 109가 마지막)을 설치한 뒤 ProxyFilterGUI를 다시 여세요.",
-  "no_font": "ProxyFilterGUI를 실행 중인 컴퓨터에 이 페이지에서 쓸 수 있는 화면 글꼴이 없습니다."
+  "no_font": "ProxyFilterGUI를 실행 중인 컴퓨터에 이 페이지에서 쓸 수 있는 화면 글꼴이 없습니다.",
+  "clipboard_blocked": "브라우저가 이 페이지의 클립보드 읽기를 허용하지 않습니다. 입력란을 클릭하고 Ctrl+V를 누르세요.",
+  "window_pick_title": "브라우저에서는 창을 가리킬 수 없습니다",
+  "window_pick_detail": "다른 프로그램의 창을 볼 수 없습니다. 실행 중인 프로그램, 연결 또는 폴더에서 선택하세요."
 }

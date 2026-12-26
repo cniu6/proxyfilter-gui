@@ -880,35 +880,38 @@ fn render_right_pane(
                         .text_label(tr::paste_clipboard())
                         .disabled(modal.busy)
                         .on_click(cx.listener(|this, _, window, cx| {
-                            let Some(raw) = cx
-                                .read_from_clipboard()
-                                .and_then(|c| c.text())
-                                .filter(|s| !s.trim().is_empty())
-                            else {
-                                this.error(tr::empty_clipboard());
-                                cx.notify();
-                                return;
-                            };
-                            match import_any_to_toml(&raw, None, "Clipboard") {
-                                Ok((toml_text, notes)) => {
-                                    let report = !notes.is_empty();
-                                    if let Some(m) = &mut this.profile_modal {
-                                        m.editor.update(cx, |ed, cx| {
-                                            ed.replace_all(toml_text.clone(), window, cx)
-                                        });
-                                        m.dirty = true;
-                                        m.check = check_toml(&toml_text);
-                                        m.import_notes = notes;
+                            crate::ui::clipboard::paste(
+                                this,
+                                window,
+                                cx,
+                                |this, text, window, cx| {
+                                    let Some(raw) = text.filter(|s| !s.trim().is_empty()) else {
+                                        this.error(tr::empty_clipboard());
+                                        cx.notify();
+                                        return;
+                                    };
+                                    match import_any_to_toml(&raw, None, "Clipboard") {
+                                        Ok((toml_text, notes)) => {
+                                            let report = !notes.is_empty();
+                                            if let Some(m) = &mut this.profile_modal {
+                                                m.editor.update(cx, |ed, cx| {
+                                                    ed.replace_all(toml_text.clone(), window, cx)
+                                                });
+                                                m.dirty = true;
+                                                m.check = check_toml(&toml_text);
+                                                m.import_notes = notes;
+                                            }
+                                            if report {
+                                                this.message(tr::ready_with_report());
+                                            } else {
+                                                this.message(tr::ready());
+                                            }
+                                        }
+                                        Err(err) => this.problem(&err),
                                     }
-                                    if report {
-                                        this.message(tr::ready_with_report());
-                                    } else {
-                                        this.message(tr::ready());
-                                    }
-                                }
-                                Err(err) => this.problem(&err),
-                            }
-                            cx.notify();
+                                    cx.notify();
+                                },
+                            );
                         })),
                 )
                 .child(
