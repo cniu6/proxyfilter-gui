@@ -19,9 +19,10 @@ mod protected;
 pub(crate) use protected::pending as pending_changes;
 pub(crate) use protected::{admin_only, dir as protected_dir};
 
-/// The hidden command behind the copied administrator command line.
-#[cfg(any(unix, test))]
-const INSTALL_FLAG: &str = "--install-boot-service";
+/// The hidden commands behind the copied administrator command lines, and what
+/// the elevated copy of the program is started with to change the service.
+pub(crate) const INSTALL_FLAG: &str = "--install-boot-service";
+pub(crate) const UNINSTALL_FLAG: &str = "--uninstall-boot-service";
 
 #[cfg(windows)]
 pub(crate) const SERVICE_NAME: &str = "ProxyFilterService";
@@ -251,33 +252,78 @@ fn shell_single_quote(text: &str) -> String {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
-fn manual_command(program: &Path, data_dir: &Path) -> String {
+fn manual_command(program: &Path, flag: &str, data_dir: &Path) -> String {
     format!(
-        "sudo {} {INSTALL_FLAG} {}",
+        "sudo {} {flag} {}",
         shell_single_quote(&program.to_string_lossy()),
         shell_single_quote(&data_dir.to_string_lossy()),
     )
 }
 
-/// `--install-boot-service <data folder>`: install and start as root.
-#[cfg(unix)]
-pub(crate) fn run_install_command(args: &[std::ffi::OsString]) -> Option<anyhow::Result<()>> {
+/// `--install-boot-service <data folder>` installs and starts the service,
+/// `--uninstall-boot-service <data folder>` removes it. Both need administrator
+/// or root rights and touch nothing of the calling account's.
+pub(crate) fn run_admin_command(args: &[std::ffi::OsString]) -> Option<anyhow::Result<()>> {
     let [flag, data_dir] = args else { return None };
-    if flag.to_str()? != INSTALL_FLAG {
-        return None;
-    }
-    let installed = std::path::absolute(data_dir)
-        .map_err(ServiceError::Io)
-        .and_then(|dir| install_and_start(&dir));
-    Some(installed.map_err(|_| {
+    let outcome = match flag.to_str()? {
+        INSTALL_FLAG => std::path::absolute(data_dir)
+            .map_err(ServiceError::Io)
+            .and_then(|dir| install_and_start(&dir)),
+        UNINSTALL_FLAG => uninstall(),
+        _ => return None,
+    };
+    Some(outcome.map_err(|_| {
         crate::problem::Problem::new(crate::i18n::cli::service_install_failed, "PF5304").into()
     }))
+}
+
+/// How long a freed folder is left alone before the service takes it: the
+/// program restarting itself with administrator rights lets go of it for a
+/// moment, and has to get it back.
+const HANDOVER_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Open the profile once nothing else holds its folder: a service installed
+/// from the running program takes over when that program closes, and no second
+/// listener ever starts. `None` when asked to stop while waiting. The flag says
+/// whether it had to wait.
+fn boot_when_free(
+    data_dir: &Path,
+    passphrase: Option<&str>,
+    stopped: &dyn Fn() -> bool,
+) -> anyhow::Result<Option<(std::sync::Arc<crate::core::UnifiedCore>, bool)>> {
+    let mut waited = false;
+    loop {
+        match crate::core::UnifiedCore::boot_process_with_passphrase(
+            data_dir.to_path_buf(),
+            passphrase,
+        ) {
+            Ok(core) => return Ok(Some((core, waited))),
+            // Another instance holds the folder.
+            Err(error) if crate::problem::Problem::from_error(&error).code() == "PF1001" => {
+                waited = true;
+                loop {
+                    if stopped() {
+                        return Ok(None);
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    if crate::core::directory_is_free(data_dir) {
+                        break;
+                    }
+                }
+                std::thread::sleep(HANDOVER_GRACE);
+                // An update may have asked for a stop during the pause.
+                if stopped() {
+                    return Ok(None);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 #[cfg(unix)]
 mod unix_common {
     use super::ServiceError;
-    use crate::core::UnifiedCore;
     use std::io::{self, Read, Write};
     use std::path::{Path, PathBuf};
     use std::process::{Command, ExitStatus, Stdio};
@@ -408,12 +454,12 @@ mod unix_common {
         if pw.is_none() && super::is_encrypted_profile(&data_dir) {
             pw = Some(crate::core::passphrase::resolve_cli_passphrase(true)?);
         }
-        let boot = UnifiedCore::boot_process_with_passphrase(
-            data_dir.clone(),
-            pw.as_deref().map(String::as_str),
-        );
+        // A stop signal ends the wait: nothing is open yet.
+        let boot = super::boot_when_free(&data_dir, pw.as_deref().map(String::as_str), &|| false);
         drop(pw);
-        let core = boot?;
+        let Some((core, waited)) = boot? else {
+            return Ok(());
+        };
         let weak = Arc::downgrade(&core);
         let server = crate::ipc::serve(
             &core,
@@ -424,7 +470,11 @@ mod unix_common {
                 }
             }),
         );
-        crate::core::startup_scripts::spawn_boot_scripts(data_dir, true);
+        // Boot scripts belong to the start of the computer, not to taking
+        // over from a program the user just closed.
+        if !waited {
+            crate::core::startup_scripts::spawn_boot_scripts(data_dir, true);
+        }
         let wait_result = core.wait_for_exit(None);
         drop(server);
         let shutdown_result = core.shutdown();
@@ -439,7 +489,6 @@ mod imp {
         is_encrypted_profile, protected, service_command, ServiceError, ServiceState,
         SERVICE_DISPLAY, SERVICE_NAME,
     };
-    use crate::core::UnifiedCore;
     use std::io;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -772,7 +821,8 @@ mod imp {
         Ok(())
     }
 
-    pub(crate) fn manual_install_command(_data_dir: &Path) -> Option<String> {
+    /// Windows asks for administrator rights itself; there is nothing to copy.
+    pub(crate) fn admin_command(_: &str, _: &Path) -> Option<String> {
         None
     }
 
@@ -864,17 +914,28 @@ mod imp {
                 }
             }
         }
-        let boot = UnifiedCore::boot_process_with_passphrase(
-            ctx.data_dir.clone(),
+        // Running from here on, so a stop control can end a wait for the folder.
+        set_state(handle, SERVICE_RUNNING, 0);
+        let boot = super::boot_when_free(
+            &ctx.data_dir,
             passphrase.as_deref().map(String::as_str),
+            &|| ctx.stop_flag.load(Ordering::Acquire),
         );
         drop(passphrase);
-        let Ok(core) = boot else {
-            set_state(handle, SERVICE_STOPPED, 1);
-            return;
+        let (core, waited) = match boot {
+            Ok(Some(found)) => found,
+            Ok(None) => {
+                set_state(handle, SERVICE_STOPPED, 0);
+                return;
+            }
+            Err(_) => {
+                set_state(handle, SERVICE_STOPPED, 1);
+                return;
+            }
         };
-        set_state(handle, SERVICE_RUNNING, 0);
-        crate::core::startup_scripts::spawn_boot_scripts(ctx.data_dir.clone(), true);
+        if !waited {
+            crate::core::startup_scripts::spawn_boot_scripts(ctx.data_dir.clone(), true);
+        }
 
         // A remote shutdown ends the service the same way a stop control does.
         let server = crate::ipc::serve(
@@ -1088,7 +1149,7 @@ mod imp {
         Ok(())
     }
 
-    pub(crate) fn manual_install_command(data_dir: &Path) -> Option<String> {
+    pub(crate) fn admin_command(flag: &str, data_dir: &Path) -> Option<String> {
         let exe = std::env::current_exe().ok()?;
         // Root cannot read inside this user's AppImage mount: run the image.
         #[cfg(feature = "desktop")]
@@ -1098,7 +1159,7 @@ mod imp {
             std::env::var_os("APPDIR"),
         )
         .unwrap_or(exe);
-        Some(manual_command(&exe, data_dir))
+        Some(manual_command(&exe, flag, data_dir))
     }
 
     pub(crate) fn run_dispatcher(
@@ -1243,9 +1304,9 @@ mod imp {
         Ok(())
     }
 
-    pub(crate) fn manual_install_command(data_dir: &Path) -> Option<String> {
+    pub(crate) fn admin_command(flag: &str, data_dir: &Path) -> Option<String> {
         let exe = std::env::current_exe().ok()?;
-        Some(manual_command(&exe, data_dir))
+        Some(manual_command(&exe, flag, data_dir))
     }
 
     pub(crate) fn run_dispatcher(
@@ -1284,7 +1345,7 @@ mod imp {
     pub(crate) fn uninstall() -> Result<(), ServiceError> {
         Err(ServiceError::Unsupported)
     }
-    pub(crate) fn manual_install_command(_: &Path) -> Option<String> {
+    pub(crate) fn admin_command(_: &str, _: &Path) -> Option<String> {
         None
     }
     pub(crate) fn run_dispatcher(_: PathBuf, _: Option<Zeroizing<String>>) -> anyhow::Result<()> {
@@ -1314,7 +1375,10 @@ pub(crate) fn uninstall() -> Result<(), ServiceError> {
     imp::uninstall()
 }
 pub(crate) fn manual_install_command(data_dir: &Path) -> Option<String> {
-    imp::manual_install_command(data_dir)
+    imp::admin_command(INSTALL_FLAG, data_dir)
+}
+pub(crate) fn manual_uninstall_command(data_dir: &Path) -> Option<String> {
+    imp::admin_command(UNINSTALL_FLAG, data_dir)
 }
 pub(crate) fn run_dispatcher(
     data_dir: PathBuf,
@@ -1371,9 +1435,30 @@ mod tests {
     }
 
     #[test]
+    fn a_held_folder_is_waited_for_and_never_shared() {
+        let dir = std::env::temp_dir().join(format!("pf-standby-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let held = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(".proxyfilter.lock"))
+            .unwrap();
+        held.try_lock().unwrap();
+        assert!(!crate::core::directory_is_free(&dir));
+        // Asked to stop while waiting: nothing was opened.
+        assert!(boot_when_free(&dir, None, &|| true).unwrap().is_none());
+        drop(held);
+        assert!(crate::core::directory_is_free(&dir));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn manual_command_quotes_single_quotes_safely() {
         let command = manual_command(
             &PathBuf::from("/opt/it's/proxyfilter"),
+            INSTALL_FLAG,
             &PathBuf::from("/var/lib/pf"),
         );
         assert_eq!(

@@ -143,6 +143,7 @@ fn known(word: &str) -> bool {
             | "NetworkManager"
             | "Polkit"
             | "Agent"
+            | "autostart"
             | "config"
             | "connections"
             | "encryption"

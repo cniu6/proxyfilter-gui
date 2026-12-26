@@ -38,5 +38,9 @@
   "lost": "與背景執行個體的連線已中斷（{code}）。",
   "done": "已完成。",
   "failed_with": "命令執行失敗（{code}）。",
-  "window_title": "ProxyFilterGUI 遠端控制"
+  "window_title": "ProxyFilterGUI 遠端控制",
+  "tray_exit_client": "結束系統匣（代理繼續執行）",
+  "full_ui": "開啟完整介面",
+  "full_ui_hint": "在瀏覽器裡開啟，會啟用僅限本機的網頁主控台。",
+  "boot_removed": "背景服務已移除。結束系統匣後重新開啟程式，代理就在本程式裡執行。"
 }

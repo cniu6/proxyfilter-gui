@@ -55,6 +55,10 @@ pub(crate) fn manual_install_command(_: &Path) -> Option<String> {
     remote::get("service_manual_command", json!(null))
 }
 
+pub(crate) fn manual_uninstall_command(_: &Path) -> Option<String> {
+    remote::get("service_uninstall_command", json!(null))
+}
+
 pub(crate) fn install(_: &Path) -> Result<(), ServiceError> {
     act("install")
 }

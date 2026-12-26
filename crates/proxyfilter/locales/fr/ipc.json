@@ -38,5 +38,9 @@
   "lost": "Connexion à l’instance en arrière-plan perdue ({code}).",
   "done": "Terminé.",
   "failed_with": "La commande a échoué ({code}).",
-  "window_title": "Contrôle à distance de ProxyFilterGUI"
+  "window_title": "Contrôle à distance de ProxyFilterGUI",
+  "tray_exit_client": "Quitter l’icône (le proxy continue)",
+  "full_ui": "Ouvrir l’interface complète",
+  "full_ui_hint": "S’ouvre dans le navigateur et active la console web pour cet ordinateur seulement.",
+  "boot_removed": "Le service est supprimé. Quittez l’icône et relancez le programme pour exécuter le proxy dans la fenêtre."
 }

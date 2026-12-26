@@ -35,7 +35,11 @@
 
 ## 开机启动与命令行标志
 
-- 设置页“开机自动启动”只写当前用户条目，不请求管理员权限：Windows 写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ProxyFilterGUI`；Linux 写 `$XDG_CONFIG_HOME/autostart/proxyfilter-gui.desktop`（默认 `~/.config/autostart/`）；macOS 写 `~/Library/LaunchAgents/com.proxyfiltergui.desktop.plist`（标签与 Bundle ID 相同，统一定义在 `installer/unix/identifiers.sh`；旧版写的 `com.proxyfiltergui.app.plist` 会被识别，在下次切换开关时自动清除并改写为新条目）。命令均带 `--minimized`。
+- 设置页“开机自动启动”是一个开关，管两件事：登录前就在后台运行的开机服务，和当前账户登录后以 `--minimized` 启动的托盘程序。开启或关闭服务需要管理员/root 权限（Windows 弹 UAC；Linux/macOS 复制界面给出的 `sudo … --install-boot-service` / `--uninstall-boot-service` 命令）。
+- 登录项只写当前用户：Windows 写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ProxyFilterGUI`；Linux 写 `$XDG_CONFIG_HOME/autostart/proxyfilter-gui.desktop`（默认 `~/.config/autostart/`）；macOS 写 `~/Library/LaunchAgents/com.proxyfiltergui.desktop.plist`（标签与 Bundle ID 相同，统一定义在 `installer/unix/identifiers.sh`；旧版写的 `com.proxyfiltergui.app.plist` 会被识别，在下次切换开关时自动清除并改写为新条目）。命令均带 `--minimized`。
+- 登录时服务已在运行，托盘程序只进托盘、不开窗口、不再开监听；点“打开”进客户端窗口（启停监听、切换引擎和档案、开关自启、在浏览器里打开完整界面）。退出托盘后服务继续运行。服务没起来时，登录启动的程序照常自己运行代理。
+- 在程序窗口里开启时，代理仍由该窗口运行，服务原地等待数据目录，退出程序后接管。
+- 老版本只开了登录项的用户保持原样，界面标“仅登录后启动”并给“改为登录前运行”按钮，不自动弹权限框。配置加密时服务无法无人值守启动，只能登录后启动。安装包里的“开机自动启动”组件仍只写登录项。
 - 网页控制台的访问口令保存在数据目录。当程序的权限高于能写这个目录的账户时（开机服务读用户的数据目录，或 `sudo` 运行用户的配置），浏览器里只能查看状态、改分流配置和档案、启停监听；运行或修改自启动脚本、安装与更新、开机自启和服务操作、浏览本机文件、Wi-Fi 一律拒绝（`PF1113`），请在程序窗口里做。
 - 仅当使用自定义数据目录时附带 `--data-dir`；写入被策略拒绝时开关自动恢复并记录 `PF5301`。
 - 支持的命令行入口包括 `--minimized`、`--headless`、`--run-for <secs>`、`--service`（不可与 `--run-for` 同时使用，冲突返回 `PF1108`）与 `--ipc-status`（只读查询当前数据目录控制通道并输出单行 JSON，不打开锁或配置文件，不可与其他运行模式组合）。

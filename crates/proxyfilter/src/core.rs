@@ -486,6 +486,12 @@ fn start_sampler(
     })
 }
 
+/// Whether nothing holds `dir` right now. The boot service looks before it
+/// takes a folder over.
+pub(crate) fn directory_is_free(dir: &Path) -> bool {
+    lock_directory(dir).is_ok()
+}
+
 /// Two different failures that need two different answers from the user:
 /// another instance holds the directory, or it cannot be written.
 fn lock_directory(dir: &Path) -> Result<File> {

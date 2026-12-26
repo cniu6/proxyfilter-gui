@@ -85,6 +85,9 @@ const SHARED_FOLDER_METHODS: &[&str] = &[
     "service_enabled",
     "service_pending_changes",
     "service_manual_command",
+    "service_uninstall_command",
+    "read_ui_file",
+    "write_ui_file",
     "scripts_load",
     "scripts_results",
 ];
@@ -468,7 +471,12 @@ fn run(
         // The window's own two small files.
         "read_ui_file" => arg::<String>(params, 0).and_then(|name| {
             let path = ui_file(core, &name)?;
-            match std::fs::read_to_string(path) {
+            let read = if page.restricted {
+                read_plain_file(&path)
+            } else {
+                std::fs::read_to_string(&path)
+            };
+            match read {
                 Ok(text) => value(Some(text)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => value(None::<String>),
                 Err(error) => Err(error.into()),
@@ -480,9 +488,18 @@ fn run(
             ensure!(text.len() <= MAX_UI_FILE, "size");
             if path.ends_with("ui_prefs.toml") {
                 // Where the window stands is the window's to keep.
-                text = keep_geometry(&std::fs::read_to_string(&path).unwrap_or_default(), &text);
+                let old = if page.restricted {
+                    read_plain_file(&path)
+                } else {
+                    std::fs::read_to_string(&path)
+                };
+                text = keep_geometry(&old.unwrap_or_default(), &text);
             }
-            std::fs::write(path, text)?;
+            if page.restricted {
+                replace_file(&core.data_dir, &path, &text)?;
+            } else {
+                std::fs::write(path, text)?;
+            }
             value(())
         })(),
 
@@ -513,6 +530,49 @@ fn submit(core: &UnifiedCore, params: &Value) -> Result<Value> {
     };
     let task = core.try_submit(command, arg(params, 1)?)?;
     value(core.wait(task)?)
+}
+
+/// Read a file that is nobody else's: a link there could name a file only this
+/// process may read.
+fn read_plain_file(path: &std::path::Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let refused = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(refused());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if file.metadata()?.nlink() != 1 {
+            return Err(refused());
+        }
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// Put a new file in place of `path`; a link there is replaced, not followed.
+fn replace_file(dir: &std::path::Path, path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let staged = path.with_extension("new");
+    let _ = std::fs::remove_file(&staged);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&staged)?;
+    file.write_all(text.as_bytes())?;
+    proxyfilter_core::config::give_to_folder_owner(&file, dir);
+    drop(file);
+    std::fs::rename(&staged, path)
 }
 
 fn keep_geometry(old: &str, new: &str) -> String {
@@ -629,6 +689,7 @@ fn service(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opt
         "service_enabled" => value(service::is_boot_service_enabled()),
         "service_pending_changes" => value(service::pending_changes(&core.data_dir)),
         "service_manual_command" => value(service::manual_install_command(&core.data_dir)),
+        "service_uninstall_command" => value(service::manual_uninstall_command(&core.data_dir)),
         "service_action" => require_local(local).and_then(|()| {
             let outcome = match arg::<String>(params, 0)?.as_str() {
                 "install" => service::install(&core.data_dir),
@@ -878,8 +939,6 @@ mod tests {
             "service_action",
             "set_autostart",
             "save_web_settings",
-            "read_ui_file",
-            "write_ui_file",
             "open_folder",
             "reveal_file",
             "list_folder",
@@ -892,6 +951,25 @@ mod tests {
             assert_eq!(ask(method)["error"]["code"], "PF1113", "{method}");
         }
         assert!(ask("list_profiles")["ok"].is_array());
+
+        #[cfg(unix)]
+        {
+            let secret = dir.path().join("secret");
+            std::fs::write(&secret, "root only").unwrap();
+            let link = dir.path().join("ui_prefs.toml");
+            std::os::unix::fs::symlink(&secret, &link).unwrap();
+            let call = |method: &str, params: serde_json::Value| {
+                super::answer(&core, &page, method, &params, true).unwrap()
+            };
+            let read = call("read_ui_file", serde_json::json!(["ui_prefs.toml"]));
+            assert!(read["error"].is_object(), "{read}");
+            call(
+                "write_ui_file",
+                serde_json::json!(["ui_prefs.toml", "theme = 1"]),
+            );
+            assert_eq!(std::fs::read_to_string(&secret).unwrap(), "root only");
+            assert!(!std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        }
         core.shutdown().unwrap();
     }
 }

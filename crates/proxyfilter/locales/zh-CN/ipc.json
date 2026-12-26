@@ -38,5 +38,9 @@
   "lost": "与后台实例的连接已断开（{code}）。",
   "done": "已完成。",
   "failed_with": "命令执行失败（{code}）。",
-  "window_title": "ProxyFilterGUI 远程控制"
+  "window_title": "ProxyFilterGUI 远程控制",
+  "tray_exit_client": "退出托盘（代理继续运行）",
+  "full_ui": "打开完整界面",
+  "full_ui_hint": "在浏览器里打开，会开启仅限本机的网页控制台。",
+  "boot_removed": "后台服务已移除。退出托盘后重新打开程序，代理就在本程序里运行。"
 }
