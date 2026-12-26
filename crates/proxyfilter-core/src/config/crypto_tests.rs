@@ -672,3 +672,96 @@ fn profile_library_protects_encrypted_backup_and_keeps_mutations_encrypted() {
     assert!(!p_path.exists());
     assert!(!p_bak.exists());
 }
+
+#[test]
+fn locked_sync_refuses_to_write_plaintext_next_to_encrypted_profile_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let lib = ProfileLibrary::with_session_key(dir.path(), store.session_key());
+    store.save_config(&sample_config("198.51.100.1")).unwrap();
+    store
+        .enable_encryption_with_params("prof-sync-pw", fast_params())
+        .unwrap();
+
+    let routing = sample_config("198.51.100.42").routing_profile("SyncVault");
+    let pid = lib.create("SyncVault", &routing).unwrap();
+    lib.rename(&pid, "SyncVaultRenamed").unwrap();
+    let p_path = dir.path().join("profiles").join(format!("{pid}.toml"));
+    let p_bak = dir.path().join("profiles").join(format!("{pid}.toml.bak"));
+    assert!(is_encrypted_bytes(&fs::read(&p_bak).unwrap()));
+
+    // Remove primary while `.bak` remains encrypted; a locked ProfileLibrary::sync must refuse.
+    fs::remove_file(&p_path).unwrap();
+    let locked_lib = ProfileLibrary::new(dir.path());
+    let err = locked_lib.sync(&pid, &routing).unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<CryptoError>(),
+        Some(&CryptoError::Locked)
+    );
+    assert!(!p_path.exists());
+}
+
+#[test]
+fn encrypted_corrupt_toml_primary_never_falls_back_to_plaintext_backup_but_recovers_encrypted_backup(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    store.save_config(&sample_config("198.51.100.1")).unwrap();
+    store
+        .enable_encryption_with_params("pw-corrupt-inner", fast_params())
+        .unwrap();
+
+    let cfg_path = dir.path().join("config.toml");
+    let bak_path = dir.path().join("config.toml.bak");
+    let valid_enc_bak = fs::read(&cfg_path).unwrap();
+
+    // Seal corrupt TOML inside a valid authenticated PFENC\0 envelope.
+    let sealed_corrupt = store
+        .session_key()
+        .with_key(|k| super::crypto::encrypt_bytes(b"broken = {{{", DocKind::Config, k.unwrap()))
+        .unwrap();
+    fs::write(&cfg_path, &sealed_corrupt).unwrap();
+
+    // Plaintext `.bak` must NEVER be loaded when primary is encrypted!
+    let plain_bak = toml::to_string_pretty(&sample_config("198.51.100.99")).unwrap();
+    fs::write(&bak_path, plain_bak).unwrap();
+    assert!(store.load_config_with_warning().is_err());
+
+    // Valid encrypted `.bak` under the same session key recovers read-only with warning.
+    fs::write(&bak_path, &valid_enc_bak).unwrap();
+    let (recovered, warning) = store.load_config_with_warning().unwrap();
+    assert!(warning.is_some());
+    assert_eq!(recovered.proxies[0].host, "198.51.100.1");
+    assert_eq!(fs::read(&cfg_path).unwrap(), sealed_corrupt);
+}
+
+#[test]
+fn post_persist_dir_sync_failure_rolls_back_already_persisted_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let lib = ProfileLibrary::with_session_key(dir.path(), store.session_key());
+    let c1 = sample_config("198.51.100.1");
+    store.save_config(&c1).unwrap();
+    let pid = lib.create("P1", &c1.routing_profile("P1")).unwrap();
+    let paths = [
+        dir.path().join("config.toml"),
+        dir.path().join("profiles").join(format!("{pid}.toml")),
+    ];
+    let originals: Vec<_> = paths.iter().map(|p| fs::read(p).unwrap()).collect();
+
+    // Fail AFTER `temp.persist(&path)` succeeded for index 1 (`profiles/<pid>.toml`).
+    super::encryption::fail_next_post_persist_at(Some(1));
+    assert!(store
+        .enable_encryption_with_params("pw-post-persist", fast_params())
+        .is_err());
+
+    for (path, before) in paths.iter().zip(&originals) {
+        assert_eq!(
+            &fs::read(path).unwrap(),
+            before,
+            "post-persist rollback failed to restore {}",
+            path.display()
+        );
+    }
+    assert!(!dir.path().join(".encryption-migration.pending").exists());
+}

@@ -244,6 +244,29 @@ impl Policy {
                 )
             })
     }
+
+    /// Preview the route action without bumping rule hit counters or group cursors.
+    pub fn preview_action(
+        &self,
+        session: &Session,
+        target: &Target,
+        announced: Option<&str>,
+    ) -> MatchOutcome {
+        let ip = target.ip();
+        super::super::port::evaluate(
+            session.published.ctx.port.as_deref(),
+            &self.rules,
+            &FlowQuery {
+                process_name: &session.process.name,
+                process_path: &session.process.path,
+                dst_domain: ip.is_none().then_some(&*target.host).or(announced),
+                dst_ip: ip,
+                dst_port: target.port,
+                protocol: TransportProtocol::Udp,
+            },
+            false,
+        )
+    }
 }
 
 impl Route {

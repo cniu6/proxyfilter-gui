@@ -121,7 +121,12 @@ pub(super) fn is_installed_path(
     has_mac_sysx: bool,
 ) -> bool {
     match os {
-        "windows" => exe.ends_with("proxyfilter.exe") && has_win_uninstaller,
+        "windows" => {
+            exe.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("proxyfilter.exe"))
+                && has_win_uninstaller
+        }
         "macos" => {
             // The portable build is the same app bundle unpacked anywhere else;
             // copies in /Applications (ProxyFilterGUI.app, or the legacy name of the

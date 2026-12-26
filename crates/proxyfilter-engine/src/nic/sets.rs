@@ -123,8 +123,12 @@ pub async fn connect_tcp_interface(
                     record(member, &failed);
                     return Ok(Ok(stream));
                 }
-                // The destination answered, so the adapter works.
-                Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => return Ok(Err(err)),
+                // The destination answered, so the adapter works; still demote any earlier
+                // members that failed before reaching this adapter.
+                Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => {
+                    record(member, &failed);
+                    return Ok(Err(err));
+                }
                 Err(err) => {
                     failed.push(*member);
                     error = Some(err);

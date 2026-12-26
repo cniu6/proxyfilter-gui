@@ -111,7 +111,7 @@ impl TunModalState {
         format!("{fields:?} {choices:?}")
     }
 
-    fn edited(&self, cx: &App) -> bool {
+    pub(in crate::ui) fn edited(&self, cx: &App) -> bool {
         self.values(cx) != self.opened
     }
 
@@ -455,8 +455,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .accessibility_label(common::close())
                 .tooltip(common::close())
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.tun_modal = None;
-                    cx.notify();
+                    this.request_close_tun_modal(cx);
                 })),
         );
 
@@ -761,8 +760,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                     Button::new("tun-modal-cancel")
                         .text_label(common::cancel())
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.tun_modal = None;
-                            cx.notify();
+                            this.request_close_tun_modal(cx);
                         })),
                 )
                 .child(

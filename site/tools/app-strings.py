@@ -3,23 +3,29 @@
 
 演示里的按钮、标题和提示直接用应用自己的译文，应用改了字，网页跟着改。
 """
-import glob
 import json
-import os
+import pathlib
 import sys
 
-root, out = sys.argv[1], sys.argv[2]
-os.makedirs(out, exist_ok=True)
-for folder in sorted(glob.glob(os.path.join(root, 'crates/proxyfilter/locales/*'))):
-    name = os.path.basename(folder)
+root = pathlib.Path(sys.argv[1])
+out = pathlib.Path(sys.argv[2])
+out.mkdir(parents=True, exist_ok=True)
+locales_dir = root / 'crates' / 'proxyfilter' / 'locales'
+folders = sorted(p for p in locales_dir.iterdir() if p.is_dir())
+if not folders:
+    raise SystemExit(f'no locale directories found under {locales_dir}')
+for folder in folders:
+    name = folder.name
     lang = {'ja-JP': 'ja'}.get(name, name)
     table = {}
-    for path in sorted(glob.glob(os.path.join(folder, '*.json'))):
-        space = os.path.basename(path)[:-5]
-        with open(path, encoding='utf-8') as f:
-            for key, value in json.load(f).items():
-                if isinstance(value, str):
-                    table[f'{space}.{key}'] = value
-    with open(os.path.join(out, f'app-{lang}.js'), 'w', encoding='utf-8') as f:
-        body = json.dumps(table, ensure_ascii=False, separators=(',', ':'))
-        f.write(f'(window.PFApp = window.PFApp || {{}})[{json.dumps(lang)}] = {body};\n')
+    for path in sorted(folder.glob('*.json')):
+        space = path.stem
+        data = json.loads(path.read_text(encoding='utf-8'))
+        for key, value in data.items():
+            if isinstance(value, str):
+                table[f'{space}.{key}'] = value
+    body = json.dumps(table, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
+    (out / f'app-{lang}.js').write_text(
+        f'(window.PFApp = window.PFApp || {{}})[{json.dumps(lang)}] = {body};\n',
+        encoding='utf-8',
+    )

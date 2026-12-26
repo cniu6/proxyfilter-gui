@@ -136,7 +136,11 @@ unsafe fn ns_data(obj: Id) -> Option<Vec<u8>> {
     if obj.is_null() {
         return Some(Vec::new());
     }
-    let len = valid_ssid_data_len(send_usize(obj, sel(c"length")))?;
+    let raw_len = send_usize(obj, sel(c"length"));
+    if raw_len == 0 {
+        return Some(Vec::new());
+    }
+    let len = valid_ssid_data_len(raw_len)?;
     let bytes = objc_msgSend(obj, sel(c"bytes")) as *const u8;
     if bytes.is_null() {
         return None;
@@ -328,18 +332,8 @@ unsafe fn saved_profiles(interface: Id) -> Result<Vec<(String, Vec<u8>)>, Unavai
     // CWConfiguration.networkProfiles is an NSOrderedSet with objectAtIndex:.
     for profile in collection_objects(profiles, CollectionCall::SavedProfiles) {
         let text = ns_string(objc_msgSend(profile, sel(c"ssid")));
-        let Some(bytes) = ns_data(objc_msgSend(profile, sel(c"ssidData"))) else {
-            continue;
-        };
-        let key = match valid_ssid_data_len(bytes.len()) {
-            Some(_) => bytes,
-            None => text
-                .as_ref()
-                .and_then(|fallback| valid_ssid_data_len(fallback.len()).map(|_| fallback))
-                .map(|fallback| fallback.as_bytes().to_vec())
-                .unwrap_or_default(),
-        };
-        if valid_ssid_data_len(key.len()).is_some() {
+        let data = ns_data(objc_msgSend(profile, sel(c"ssidData")));
+        if let Some(key) = super::resolve_profile_ssid_bytes(data, text.as_deref()) {
             // Display names can collide after lossy UTF-8 conversion. Bind only by the raw bytes.
             let id = key
                 .iter()
@@ -404,27 +398,37 @@ pub(super) fn snapshot() -> Result<WifiSnapshot, UnavailableReason> {
         let powered = unsafe {
             send_bool(interface, sel(c"powerOn")) && send_bool(interface, sel(c"serviceActive"))
         };
+        let mut iface_err = None;
         let (saved, visible) = if powered {
-            (unsafe { saved_profiles(interface)? }, unsafe {
-                visible_networks(interface, None)?
-            })
+            match unsafe {
+                saved_profiles(interface)
+                    .and_then(|s| visible_networks(interface, None).map(|v| (s, v)))
+            } {
+                Ok(pair) => pair,
+                Err(reason) => {
+                    iface_err = Some(reason);
+                    (Vec::new(), Vec::new())
+                }
+            }
         } else {
             (Vec::new(), Vec::new())
         };
         let networks = intersect_saved_with_visible(&saved, &visible);
-        let connected_ssid = if powered {
+        let connected_ssid = if powered && iface_err.is_none() {
             unsafe { ns_string(objc_msgSend(interface, sel(c"ssid"))) }.filter(|s| !s.is_empty())
         } else {
             None
         };
         let state = if !powered {
             AdapterState::Unavailable(UnavailableReason::AdapterDisabled)
+        } else if let Some(reason) = iface_err {
+            AdapterState::Unavailable(reason)
         } else if connected_ssid.is_some() {
             AdapterState::Connected
         } else {
             AdapterState::Disconnected
         };
-        let visible_networks = if powered {
+        let visible_networks = if powered && iface_err.is_none() {
             visible_network_rows(&saved, &visible, connected_ssid.as_deref())
         } else {
             Vec::new()

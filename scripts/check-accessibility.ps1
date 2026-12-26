@@ -46,7 +46,7 @@ auto_start_listener = false
 default_action = "Block"
 "@ | Set-Content -LiteralPath $config -Encoding ascii
 }
-$hash = (Get-FileHash $config).Hash
+$hash = (Get-FileHash -LiteralPath $config).Hash
 'language = "en"' | Set-Content -LiteralPath (Join-Path $root 'preferences.toml') -Encoding ascii
 @'
 onboarded = "yes"
@@ -75,6 +75,7 @@ function Invoke-Control($Control) {
     $Control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+$bodySucceeded = $false
 $app = Start-Process -FilePath $binary -ArgumentList "--data-dir `"$root`"" -PassThru
 try {
     for ($i = 0; $i -lt 100 -and $app.MainWindowHandle -eq 0; $i++) {
@@ -126,16 +127,17 @@ try {
         $null = Wait-Control 'GitHub|stable release|PF54|is available' StatusBar
     }
     Write-Output 'UI Automation checks passed'
+    $bodySucceeded = $true
 } finally {
     $cleanupError = $null
-    if (-not $app.HasExited) { [void]$app.CloseMainWindow() }
-    if (-not $app.WaitForExit(15000)) {
+    if ($app -and -not $app.HasExited) { [void]$app.CloseMainWindow() }
+    if ($app -and -not $app.WaitForExit(15000)) {
         Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
         [void]$app.WaitForExit(5000)
         $cleanupError = 'The isolated window did not close'
-    } elseif ($app.ExitCode -ne 0 -or (Get-FileHash $config).Hash -ne $hash) {
+    } elseif ($app -and ($app.ExitCode -ne 0 -or (Get-FileHash -LiteralPath $config).Hash -ne $hash)) {
         $cleanupError = 'Unexpected exit or routing change'
     }
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
-    if ($cleanupError) { throw $cleanupError }
+    if ($cleanupError -and $bodySucceeded) { throw $cleanupError }
 }

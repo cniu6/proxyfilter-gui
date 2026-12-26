@@ -98,21 +98,23 @@ impl Counts {
     }
 
     fn open(&mut self, eval_ns: u64, proto: TransportProtocol) {
-        self.active += 1;
+        self.active = self.active.saturating_add(1);
         match proto {
-            TransportProtocol::Tcp => self.active_tcp += 1,
-            TransportProtocol::Udp | TransportProtocol::Quic => self.active_udp += 1,
+            TransportProtocol::Tcp => self.active_tcp = self.active_tcp.saturating_add(1),
+            TransportProtocol::Udp | TransportProtocol::Quic => {
+                self.active_udp = self.active_udp.saturating_add(1);
+            }
             TransportProtocol::Icmp | TransportProtocol::Any => {}
         }
         // A rejection before rule matching is reported with no evaluation time.
         if eval_ns > 0 {
-            self.eval_ns += u128::from(eval_ns);
-            self.evaluated += 1;
+            self.eval_ns = self.eval_ns.saturating_add(u128::from(eval_ns));
+            self.evaluated = self.evaluated.saturating_add(1);
         }
     }
 
     fn finish(&mut self, state: ConnectionState, proto: TransportProtocol, retry: bool) {
-        self.active -= 1;
+        self.active = self.active.saturating_sub(1);
         match proto {
             TransportProtocol::Tcp => self.active_tcp = self.active_tcp.saturating_sub(1),
             TransportProtocol::Udp | TransportProtocol::Quic => {
@@ -121,10 +123,10 @@ impl Counts {
             TransportProtocol::Icmp | TransportProtocol::Any => {}
         }
         match state {
-            ConnectionState::Closed => self.closed += 1,
+            ConnectionState::Closed => self.closed = self.closed.saturating_add(1),
             ConnectionState::Blocked if retry => {}
-            ConnectionState::Blocked => self.blocked += 1,
-            ConnectionState::Error => self.failed += 1,
+            ConnectionState::Blocked => self.blocked = self.blocked.saturating_add(1),
+            ConnectionState::Error => self.failed = self.failed.saturating_add(1),
             ConnectionState::Active => unreachable!("terminal state required"),
         }
     }
@@ -181,7 +183,7 @@ impl State {
         };
         let at = record.timestamp_ms;
         if let Some(seen) = self.blocked_attempts.iter_mut().find(|(k, _)| *k == key) {
-            let repeat = at.saturating_sub(seen.1) <= BLOCK_RETRY_MS;
+            let repeat = at.abs_diff(seen.1) <= BLOCK_RETRY_MS;
             seen.1 = at;
             if repeat {
                 return true;

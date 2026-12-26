@@ -14,7 +14,8 @@ struct IndexedRule {
 #[derive(Debug, Default)]
 pub(super) struct RuleIndex {
     ranked: Vec<IndexedRule>,
-    by_process: HashMap<Box<str>, Ranks>,
+    by_process_name: HashMap<Box<str>, Ranks>,
+    by_process_path: HashMap<Box<str>, Ranks>,
     name_globs: HashMap<[u8; 3], Ranks>,
     path_globs: HashMap<[u8; 3], Ranks>,
     short_name_globs: Vec<usize>,
@@ -26,6 +27,13 @@ pub(super) struct RuleIndex {
 }
 
 impl RuleIndex {
+    fn file_exact_process(&mut self, pattern: &str, rank: usize) {
+        if pattern.contains('/') {
+            file_str(&mut self.by_process_path, pattern, rank);
+        } else {
+            file_str(&mut self.by_process_name, pattern, rank);
+        }
+    }
     /// Compare the actual source fields (not just a hash). Actions, protocol and node
     /// health are read from the new snapshot, never from the cached index.
     pub fn reusable(old: &[RoutingRule], new: &[RoutingRule]) -> bool {
@@ -62,12 +70,12 @@ impl RuleIndex {
                 index.global.insert(rank, &filters);
             } else if !filters.has_glob {
                 for process in std::mem::take(&mut filters.processes) {
-                    file_str(&mut index.by_process, &process, rank);
+                    index.file_exact_process(&process, rank);
                 }
             } else {
                 for pattern in &filters.processes {
                     if !pattern.contains(['*', '?']) {
-                        file_str(&mut index.by_process, pattern, rank);
+                        index.file_exact_process(pattern, rank);
                     } else if pattern.contains('/') {
                         match best_trigram(pattern) {
                             Some(tri) => file_trigram(&mut index.path_globs, tri, rank),
@@ -84,7 +92,10 @@ impl RuleIndex {
             index.ranked.push(IndexedRule { source, filters });
         }
         index.ranked.shrink_to_fit();
-        for r in index.by_process.values_mut() {
+        for r in index.by_process_name.values_mut() {
+            r.shrink();
+        }
+        for r in index.by_process_path.values_mut() {
             r.shrink();
         }
         for r in index.name_globs.values_mut() {
@@ -161,12 +172,12 @@ impl RuleIndex {
         };
 
         if !norm.name.is_empty() {
-            if let Some(ranks) = self.by_process.get(norm.name.as_ref()) {
+            if let Some(ranks) = self.by_process_name.get(norm.name.as_ref()) {
                 check_slice(ranks.as_slice());
             }
         }
         if !norm.path.is_empty() {
-            if let Some(ranks) = self.by_process.get(norm.path.as_ref()) {
+            if let Some(ranks) = self.by_process_path.get(norm.path.as_ref()) {
                 check_slice(ranks.as_slice());
             }
         }
@@ -450,5 +461,35 @@ mod tests {
             index.winner(&rules, &queries[3]).map(|r| r.id.as_str()),
             Some("kw-tie-first")
         );
+    }
+
+    #[test]
+    fn exact_name_and_path_buckets_do_not_cross_match() {
+        let mut r = RoutingRule {
+            id: "name-only".into(),
+            name: "name-only".into(),
+            enabled: true,
+            priority: 10,
+            processes: vec!["curl.exe".into()],
+            ..Default::default()
+        };
+        r.action = RuleAction::Block;
+        let rules = vec![r];
+        let index = RuleIndex::compile(&rules).unwrap();
+        let query = FlowQuery {
+            process_name: "wrapper.exe",
+            process_path: "curl.exe",
+            dst_domain: None,
+            dst_ip: None,
+            dst_port: 443,
+            protocol: TransportProtocol::Tcp,
+        };
+        assert!(!super::super::program_matches(
+            &rules[0].processes,
+            query.process_name,
+            query.process_path
+        ));
+        assert_eq!(linear(&rules, &query).map(|r| r.id.as_str()), None);
+        assert_eq!(index.winner(&rules, &query).map(|r| r.id.as_str()), None);
     }
 }

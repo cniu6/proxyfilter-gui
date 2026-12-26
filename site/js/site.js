@@ -81,7 +81,9 @@
     const select = form.elements.proc;
     if (!select.options.length) select.innerHTML = demo.processes().map((p) => `<option>${esc(p)}</option>`).join('');
     $('#try-hosts').innerHTML = demo.targets().map((t) => `<option value="${esc(t.host)}">${esc(t.proc)}</option>`).join('');
-    const conn = { proc: select.value, host: form.elements.host.value.trim(), port: +form.elements.port.value || 443, proto: form.elements.proto.value };
+    const rawPort = Math.trunc(+form.elements.port.value);
+    const port = rawPort >= 1 && rawPort <= 65535 ? rawPort : 443;
+    const conn = { proc: select.value, host: form.elements.host.value.trim(), port, proto: form.elements.proto.value };
     const r = demo.evaluate(conn);
     const cls = r.ok ? 'ok' : 'bad';
     const hop = (label, value, c) => `<div class="hop ${c || ''}"><small>${label}</small><b>${esc(value)}</b></div>`;

@@ -170,3 +170,31 @@ async fn read_host_returns_every_byte_it_took() {
     assert_eq!(read_host(&mut rx, 9_999).await, (None, vec![]));
     assert!(begun.elapsed() < Duration::from_secs(2));
 }
+
+#[test]
+fn tls13_coalesced_ccs_and_early_data_keep_sni_and_complete_no_ext_hello_returns_nothing() {
+    // TLS 1.3 0-RTT / middlebox-compat coalesces ClientHello (0x16), ChangeCipherSpec (0x14),
+    // and early ApplicationData (0x17) in the first flight.
+    let mut flight = records(&client_hello(Some("early.example.org"), 32), 4096);
+    flight.extend_from_slice(&[0x14, 0x03, 0x03, 0x00, 0x01, 0x01]);
+    flight.extend_from_slice(&[0x17, 0x03, 0x03, 0x00, 0x04, 0xaa, 0xbb, 0xcc, 0xdd]);
+    assert_eq!(tcp_host(&flight), host("early.example.org"));
+
+    // RFC 5246 TLS 1.2 ClientHello without extensions omits the extensions length completely.
+    // Because the handshake message is complete, it must return Nothing (not More, which stalls 2s).
+    let mut body = vec![3, 3];
+    body.extend([9; 32]);
+    body.push(0); // empty session_id
+    body.extend(len16(&[0x00, 0x2f]));
+    body.extend([1, 0]); // compression_methods, no extensions field
+    let mut no_ext_hello = vec![1, 0];
+    no_ext_hello.extend(len16(&body));
+    assert_eq!(tcp_host(&records(&no_ext_hello, 512)), Found::Nothing);
+
+    // Complete ClientHello whose internal extension length overflows the message must also be Nothing.
+    let mut bad_body = body;
+    bad_body.extend([0, 8, 0, 21, 0, 99, 1, 2, 3, 4]);
+    let mut bad_hello = vec![1, 0];
+    bad_hello.extend(len16(&bad_body));
+    assert_eq!(tcp_host(&records(&bad_hello, 512)), Found::Nothing);
+}

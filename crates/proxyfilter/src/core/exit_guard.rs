@@ -162,7 +162,6 @@ mod logon {
 
     #[cfg(windows)]
     pub(super) fn set(data_dir: Option<&Path>) -> std::io::Result<()> {
-        use super::RECOVER;
         use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
         use windows_sys::Win32::System::Registry::{
             RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ,
@@ -173,11 +172,7 @@ mod logon {
         let code = match data_dir {
             Some(dir) => {
                 let exe = std::env::current_exe()?;
-                let value = wide(&format!(
-                    "\"{}\" {RECOVER} \"{}\"",
-                    exe.display(),
-                    dir.display()
-                ));
+                let value = wide(&super::windows_recover_command(&exe, dir));
                 // SAFETY: every string is NUL-terminated and the size is in bytes.
                 unsafe {
                     RegSetKeyValueW(
@@ -225,13 +220,23 @@ mod logon {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(path, entry)
+        proxyfilter_core::config::atomic_write(&path, entry.as_bytes())
+            .map_err(std::io::Error::other)
     }
 
     #[cfg(not(any(unix, windows)))]
     pub(super) fn set(_: Option<&Path>) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+#[cfg(any(windows, test))]
+fn windows_recover_command(exe: &Path, dir: &Path) -> String {
+    format!(
+        "{} {RECOVER} {}",
+        crate::service::quote_windows_arg(&exe.to_string_lossy()),
+        crate::service::quote_windows_arg(&dir.to_string_lossy()),
+    )
 }
 
 /// XDG autostart entry, quoted as the desktop entry specification asks.
@@ -241,6 +246,7 @@ fn desktop_entry(exe: &Path, data_dir: &Path) -> String {
         let mut out = String::from("\"");
         for c in path.to_string_lossy().chars() {
             match c {
+                '\r' | '\n' | '\0' => {}
                 '"' | '`' | '$' | '\\' => {
                     out.push_str("\\\\");
                     out.push(c);
@@ -263,6 +269,9 @@ fn desktop_entry(exe: &Path, data_dir: &Path) -> String {
 fn launch_agent(exe: &Path, data_dir: &Path) -> String {
     let xml = |path: &Path| {
         path.to_string_lossy()
+            .chars()
+            .filter(|c| !matches!(c, '\0' | '\r' | '\n'))
+            .collect::<String>()
             .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
@@ -296,5 +305,21 @@ mod tests {
         assert!(run_hidden_command(&args(&["--headless"])).is_none());
         assert!(run_hidden_command(&args(&["--data-dir", "/tmp/x"])).is_none());
         assert!(run_hidden_command(&args(&[])).is_none());
+    }
+
+    #[test]
+    fn recover_entries_quote_trailing_backslashes_and_strip_newlines() {
+        let exe = Path::new("/opt/app/proxyfilter");
+        let bad_dir = Path::new("/home/u/line1\nExec=evil");
+        let desktop = desktop_entry(exe, bad_dir);
+        assert_eq!(
+            desktop.lines().filter(|l| l.starts_with("Exec=")).count(),
+            1,
+            "newline in path must never inject a second Exec= line: {desktop}"
+        );
+        assert_eq!(
+            windows_recover_command(Path::new(r"C:\App\proxyfilter.exe"), Path::new(r"D:\")),
+            r#""C:\App\proxyfilter.exe" --recover "D:\\""#
+        );
     }
 }

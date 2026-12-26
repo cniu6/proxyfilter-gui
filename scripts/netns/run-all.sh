@@ -16,13 +16,13 @@ import json, sys
 for line in sys.stdin:
     msg = json.loads(line)
     if msg.get("reason") == "compiler-artifact" and msg.get("executable") and msg["profile"]["test"]:
-        print(msg["target"]["name"], msg["executable"])
+        print(msg["target"]["name"], msg["executable"], sep="\t")
 ')
 
 failed=()
 run() {
   local name=$1 script=$2 bin
-  bin=$(awk -v n="$name" '$1 == n { print $2 }' <<<"$binaries")
+  bin=$(awk -F'\t' -v n="$name" '$1 == n { print $2; exit }' <<<"$binaries")
   [[ -n $bin ]] || { echo "no $name test binary" >&2; exit 1; }
   echo "== $name"
   # Run every suite even after a failure, so one report shows them all.

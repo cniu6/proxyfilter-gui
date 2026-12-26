@@ -96,6 +96,11 @@ unsafe fn entries<'a, T>(first: *const T, count: usize) -> &'a [T] {
     unsafe { std::slice::from_raw_parts(first, count) }
 }
 
+/// Reject a null allocation pointer even if a `Wlan*` call returned `ERROR_SUCCESS`.
+unsafe fn require_wlan_list<T>(ptr: *mut T) -> Result<WlanBox<T>, UnavailableReason> {
+    unsafe { WlanBox::from_raw(ptr) }.ok_or(UnavailableReason::InvalidOutput)
+}
+
 /// Read-only snapshot of every wireless adapter and its saved networks.
 fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
     let client = Client::open()?;
@@ -104,9 +109,7 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
     if code != ERROR_SUCCESS {
         return Err(map_code(code));
     }
-    let Some(list) = (unsafe { WlanBox::from_raw(raw.assume_init()) }) else {
-        return Err(map_code(code));
-    };
+    let list = unsafe { require_wlan_list(raw.assume_init()) }?;
     let header = unsafe { list.as_ref() };
     let count = header.dwNumberOfItems as usize;
     let mut adapters = Vec::new();
@@ -235,9 +238,7 @@ fn available_networks(
     if code != ERROR_SUCCESS {
         return Err(map_code(code));
     }
-    let Some(list) = (unsafe { WlanBox::from_raw(raw.assume_init()) }) else {
-        return Err(map_code(code));
-    };
+    let list = unsafe { require_wlan_list(raw.assume_init()) }?;
     let header = unsafe { list.as_ref() };
     let count = header.dwNumberOfItems as usize;
     let mut saved_out = Vec::new();
@@ -742,5 +743,11 @@ mod tests {
             super::match_nlm_profile_name("OPPO FindX8 * | (略有磨损) 3", &profiles).as_deref(),
             Some("OPPO FindX8 * | (略有磨损)")
         );
+    }
+
+    #[test]
+    fn null_wlan_list_after_error_success_maps_to_invalid_output() {
+        let res = unsafe { super::require_wlan_list::<u8>(std::ptr::null_mut()) };
+        assert!(matches!(res, Err(UnavailableReason::InvalidOutput)));
     }
 }

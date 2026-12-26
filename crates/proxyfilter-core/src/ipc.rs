@@ -352,15 +352,55 @@ pub fn decode_response(bytes: &[u8]) -> Result<Response, ProtocolError> {
 }
 
 /// 16 hex characters identifying a data directory. Case is folded on
-/// Windows, where paths are case-insensitive, so both sides agree.
+/// Windows, where paths are case-insensitive, so both sides agree even when one
+/// side inspects the path before the leaf directory exists on disk.
 pub fn endpoint_tag(data_dir: &Path) -> String {
-    let canonical = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
-    let mut text = canonical.to_string_lossy().into_owned();
-    if cfg!(windows) {
-        text = text.to_lowercase().replace('/', "\\");
-    }
+    let text = normalize_endpoint_path(data_dir);
     let digest = Sha256::digest(text.as_bytes());
     digest[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn normalize_endpoint_path(data_dir: &Path) -> String {
+    let abs = std::path::absolute(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+    let mut tail = Vec::new();
+    let mut cursor = abs.as_path();
+    let resolved = loop {
+        if let Ok(canon) = std::fs::canonicalize(cursor) {
+            let mut full = canon;
+            for part in tail.into_iter().rev() {
+                full.push(part);
+            }
+            break full;
+        }
+        match (cursor.file_name(), cursor.parent()) {
+            (Some(name), Some(parent)) if parent != cursor => {
+                tail.push(name.to_os_string());
+                cursor = parent;
+            }
+            _ => break abs,
+        }
+    };
+    let mut text = resolved.to_string_lossy().into_owned();
+    if cfg!(windows) {
+        text = text.replace('/', "\\");
+        if let Some(unc) = text
+            .strip_prefix(r"\\?\UNC\")
+            .or_else(|| text.strip_prefix(r"\\?\unc\"))
+        {
+            text = format!(r"\\{unc}");
+        } else if let Some(plain) = text.strip_prefix(r"\\?\") {
+            text = plain.to_owned();
+        }
+        while text.len() > 3 && text.ends_with('\\') {
+            text.pop();
+        }
+        text = text.to_lowercase();
+    } else {
+        while text.len() > 1 && text.ends_with('/') {
+            text.pop();
+        }
+    }
+    text
 }
 
 pub fn pipe_name(tag: &str) -> String {
@@ -542,6 +582,21 @@ mod tests {
         assert_ne!(endpoint_tag(a.path()), endpoint_tag(b.path()));
         assert_eq!(endpoint_tag(a.path()).len(), 16);
         assert!(pipe_name("abc").starts_with(r"\\.\pipe\ProxyFilterGUI-"));
+    }
+
+    #[test]
+    fn endpoint_tag_matches_before_and_after_directory_creation_and_trailing_slashes() {
+        let dir = tempfile::tempdir().unwrap();
+        let child = dir.path().join("not-created-yet").join("sub");
+        let with_slash = std::path::PathBuf::from(format!("{}/", child.display()));
+        let before = endpoint_tag(&child);
+        let before_slash = endpoint_tag(&with_slash);
+        std::fs::create_dir_all(&child).unwrap();
+        let after = endpoint_tag(&child);
+        let after_slash = endpoint_tag(&with_slash);
+        assert_eq!(before, after);
+        assert_eq!(before_slash, after);
+        assert_eq!(after_slash, after);
     }
 
     #[test]

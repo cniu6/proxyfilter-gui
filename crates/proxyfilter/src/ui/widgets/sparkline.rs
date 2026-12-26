@@ -197,10 +197,16 @@ pub(in crate::ui) fn dual_sparkline(
 /// whose samples span the whole width of `bounds`.
 pub(in crate::ui) fn sample_at(bounds: Bounds<Pixels>, x: Pixels, len: usize) -> Option<usize> {
     let w = f32::from(bounds.size.width);
-    if len == 0 || w <= 4.0 {
+    let left = f32::from(bounds.left());
+    let x = f32::from(x);
+    if len == 0 || !w.is_finite() || w <= 4.0 || !left.is_finite() || !x.is_finite() {
         return None;
     }
-    let rel = (f32::from(x - bounds.left()) / w).clamp(0.0, 1.0);
+    let dx = x - left;
+    if !dx.is_finite() {
+        return None;
+    }
+    let rel = (dx / w).clamp(0.0, 1.0);
     Some((rel * (len - 1) as f32).round() as usize)
 }
 
@@ -327,6 +333,16 @@ mod tests {
         assert_eq!(sample_at(b, px(500.), 11), Some(10));
         assert_eq!(sample_at(b, px(50.), 0), None);
         assert_eq!(sample_at(Bounds::default(), px(0.), 3), None);
+    }
+
+    #[test]
+    fn non_finite_sparkline_coordinates_return_none() {
+        let b = Bounds::new(point(px(10.), px(0.)), size(px(100.), px(40.)));
+        assert_eq!(sample_at(b, px(f32::NAN), 11), None);
+        let inf_w = Bounds::new(point(px(0.), px(0.)), size(px(f32::INFINITY), px(40.)));
+        assert_eq!(sample_at(inf_w, px(20.), 11), None);
+        let nan_origin = Bounds::new(point(px(f32::NAN), px(0.)), size(px(100.), px(40.)));
+        assert_eq!(sample_at(nan_origin, px(20.), 11), None);
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub(in crate::ui) enum Invalid {
     ProxyConflict,
     ProxyMissing,
     DupAddr,
+    PortMixed,
     MaxPorts,
     NicNoAddress,
     Auth,
@@ -45,6 +46,7 @@ impl Invalid {
             Self::ProxyConflict => tr::err_proxy_conflict(),
             Self::ProxyMissing => tr::err_proxy_missing(),
             Self::DupAddr => tr::err_dup_addr(),
+            Self::PortMixed => crate::i18n::problem::port_mixed(),
             Self::MaxPorts => tr::err_max_ports(),
             Self::NicNoAddress => tr::err_nic_no_address(),
             Self::Auth => crate::i18n::problem::port_auth(),
@@ -210,6 +212,20 @@ fn check_clients(
     Ok(normalized)
 }
 
+fn primary_mixed_addr(cfg: &AppConfig) -> Option<std::net::SocketAddr> {
+    if cfg.active_engine != proxyfilter_core::EngineMode::MixedInbound {
+        return None;
+    }
+    let raw = cfg.mixed_listen_addr.trim();
+    if let Some(port) = raw.strip_prefix("localhost:") {
+        let port: u16 = port.parse().ok()?;
+        return (port > 0)
+            .then(|| std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port)));
+    }
+    let addr = raw.parse::<std::net::SocketAddr>().ok()?;
+    (addr.port() > 0).then(|| std::net::SocketAddr::new(addr.ip().to_canonical(), addr.port()))
+}
+
 /// Validate a draft against the committed config. `skip_address` is the id
 /// being edited, so its own address does not collide with itself.
 pub(in crate::ui) fn validate(
@@ -219,6 +235,7 @@ pub(in crate::ui) fn validate(
     skip_id: Option<&str>,
 ) -> Result<Vec<String>, Invalid> {
     if port.name.trim().is_empty()
+        || port.name.trim() != port.name
         || port.name.len() > 256
         || port.name.chars().any(char::is_control)
     {
@@ -247,6 +264,11 @@ pub(in crate::ui) fn validate(
         check_listen(*ip, *nic_id, nics)?;
         if !own.insert(*ip) {
             return Err(Invalid::DupAddr);
+        }
+    }
+    if let Some(primary) = primary_mixed_addr(cfg) {
+        if primary.port() == number && own.contains(&primary.ip()) {
+            return Err(Invalid::PortMixed);
         }
     }
     let normalized = check_clients(&port.allowed_clients, &listens)?;

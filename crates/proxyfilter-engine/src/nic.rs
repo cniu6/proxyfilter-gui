@@ -153,7 +153,8 @@ pub async fn bind_udp_interface(target: SocketAddr, id: &str) -> Result<UdpSocke
 /// is a GUID, so nothing is foreign there and missing adapters keep the
 /// rule's own policy.
 pub fn is_foreign_adapter_id(id: &str) -> bool {
-    nic_members(id).into_iter().all(is_foreign_member)
+    let members = nic_members(id);
+    !members.is_empty() && members.into_iter().all(is_foreign_member)
 }
 
 fn is_foreign_member(id: &str) -> bool {

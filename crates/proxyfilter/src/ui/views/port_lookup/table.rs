@@ -237,6 +237,7 @@ fn header(
             let active = app.port_lookup.sort == col;
             let mut head = Head::new(col.label());
             head.sorted = active.then_some(app.port_lookup.sort_desc);
+            head.held = active && app.port_lookup.order_held();
             head.click = Some(std::rc::Rc::new(move |this: &mut ProxyFilterApp| {
                 this.port_lookup.release_order();
                 if this.port_lookup.sort == col {

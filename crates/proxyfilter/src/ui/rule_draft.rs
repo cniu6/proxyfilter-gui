@@ -80,12 +80,12 @@ impl ProxyFilterApp {
                 Ok(id) => (id, cfg),
             }
         };
-        self.apply_async(frame, cfg, tr::saved(), window, cx, move |app, ok, _| {
+        self.apply_async(frame, cfg, tr::saved(), window, cx, move |app, ok, cx| {
             if ok {
                 if let Some(id) = saved {
-                    app.reveal_saved_rule(&id);
+                    app.reveal_saved_rule(&id, cx);
                 } else {
-                    app.reveal_saved_rule(proxyfilter_core::DEFAULT_RULE_ID);
+                    app.reveal_saved_rule(proxyfilter_core::DEFAULT_RULE_ID, cx);
                 }
                 app.close_rule_editor();
             } else if let Some(draft) = &mut app.rule {

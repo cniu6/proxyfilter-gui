@@ -200,9 +200,7 @@ impl ProxyFilterApp {
                 .set_width(drag.table, drag.column, Some(width));
             cx.notify();
         } else if let Some((start, width)) = self.desk.details_drag {
-            let wanted = f32::from(width + (start - event.position.x)).round();
-            let (low, high) = (*prefs::DETAILS_W.start(), *prefs::DETAILS_W.end());
-            self.desk.details_width = Some((wanted.max(0.) as u16).clamp(low, high));
+            self.desk.details_width = Some(details_width_at(width, start, event.position.x));
             cx.notify();
         } else if let Some(drag) = self.desk.dialog_drag {
             let size = drag.size_at(event.position, self.desk.view);
@@ -256,10 +254,36 @@ impl ProxyFilterApp {
     }
 }
 
+fn details_width_at(width: Pixels, start: Pixels, x: Pixels) -> u16 {
+    let (low, high) = (*prefs::DETAILS_W.start(), *prefs::DETAILS_W.end());
+    let base = f32::from(width);
+    let fallback = if base.is_finite() {
+        base
+    } else {
+        f32::from(low)
+    };
+    let delta = f32::from(start - x);
+    let wanted = if delta.is_finite() {
+        base + delta
+    } else {
+        fallback
+    };
+    let target = if wanted.is_finite() { wanted } else { fallback };
+    target.clamp(f32::from(low), f32::from(high)).round() as u16
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Desk;
+    use super::{details_width_at, Desk};
     use crate::ui::prefs::UiPrefs;
+    use gpui_kit::px;
+
+    #[test]
+    fn non_finite_details_drag_keeps_current_width() {
+        assert_eq!(details_width_at(px(360.), px(800.), px(760.)), 400);
+        assert_eq!(details_width_at(px(360.), px(800.), px(f32::NAN)), 360);
+        assert_eq!(details_width_at(px(360.), px(800.), px(f32::INFINITY)), 360);
+    }
 
     #[test]
     fn a_slower_interval_skips_seconds_and_a_pause_skips_them_all() {

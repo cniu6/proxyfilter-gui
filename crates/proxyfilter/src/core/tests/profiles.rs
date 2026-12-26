@@ -452,3 +452,29 @@ fn profile_apis_fail_after_shutdown() {
         .is_err());
     assert_eq!(core.active_profile(), None);
 }
+
+#[test]
+fn unarchived_disabled_default_rule_earns_pre_switch_backup() {
+    let (dir, core, _) = fixture();
+    let library = ProfileLibrary::new(dir.path());
+    let mut cfg = core.config.read().clone();
+    cfg.default_action = RuleAction::Direct;
+    cfg.default_rule_enabled = false;
+    core.apply_config(cfg).unwrap();
+    assert_eq!(core.active_profile(), None);
+
+    let target = core
+        .import_profile("target", AppConfig::default().routing_profile("target"))
+        .unwrap();
+    let report = core.switch_profile(&target).unwrap();
+    let backup_name = report
+        .backup_name
+        .expect("disabled default rule must be backed up before switching");
+    let backup_info = core
+        .list_profiles()
+        .unwrap()
+        .into_iter()
+        .find(|i| i.name == backup_name)
+        .unwrap();
+    assert!(!library.load(&backup_info.id).unwrap().default_rule_enabled);
+}

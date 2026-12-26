@@ -417,11 +417,9 @@ pub(crate) fn owners_batch(
     root: &Path,
     flows: &[(TransportProtocol, SocketAddr, SocketAddr)],
 ) -> Vec<Option<RunningProcessInfo>> {
-    let needs = |udp: bool| {
-        flows
-            .iter()
-            .any(|(p, ..)| (*p == TransportProtocol::Udp) == udp)
-    };
+    let is_dgram =
+        |p: TransportProtocol| matches!(p, TransportProtocol::Udp | TransportProtocol::Quic);
+    let needs = |udp: bool| flows.iter().any(|(p, ..)| is_dgram(*p) == udp);
     let tcp = if needs(false) {
         tcp_rows(root)
     } else {
@@ -437,7 +435,7 @@ pub(crate) fn owners_batch(
         .iter()
         .map(|&(proto, local, remote)| {
             let (local, remote) = (canonical(local), canonical(remote));
-            if proto == TransportProtocol::Udp {
+            if is_dgram(proto) {
                 select_udp_candidates(udp.clone(), local, remote)
             } else {
                 tcp.iter()

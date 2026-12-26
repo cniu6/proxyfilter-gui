@@ -67,6 +67,9 @@ pub(crate) fn desktop_exec_arg(arg: &str) -> String {
     }
     let mut out = String::from("\"");
     for c in arg.chars() {
+        if matches!(c, '\r' | '\n' | '\0') {
+            continue;
+        }
         if matches!(c, '"' | '`' | '$' | '\\') {
             out.push('\\');
         }

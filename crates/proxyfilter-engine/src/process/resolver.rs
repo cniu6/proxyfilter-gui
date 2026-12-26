@@ -160,11 +160,11 @@ pub(crate) fn lookup_batch(flows: &[Flow]) -> Vec<Option<RunningProcessInfo>> {
 
 #[cfg(target_os = "linux")]
 fn plausible((proto, local, remote): Flow) -> bool {
-    let tcp_ok = !remote.ip().is_unspecified()
-        && remote.port() != 0
-        && !local.ip().is_unspecified()
-        && local.ip().to_canonical().is_ipv4() == remote.ip().to_canonical().is_ipv4();
-    local.port() != 0 && (proto == TransportProtocol::Udp || tcp_ok)
+    let same_family = local.ip().to_canonical().is_ipv4() == remote.ip().to_canonical().is_ipv4();
+    let is_dgram = matches!(proto, TransportProtocol::Udp | TransportProtocol::Quic);
+    let tcp_ok =
+        !remote.ip().is_unspecified() && remote.port() != 0 && !local.ip().is_unspecified();
+    local.port() != 0 && same_family && (is_dgram || tcp_ok)
 }
 
 #[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
@@ -237,16 +237,22 @@ mod tests {
             udp.local_addr().unwrap(),
             "127.0.0.1:9".parse().unwrap(),
         );
+        let quic_flow = (
+            TransportProtocol::Quic,
+            udp.local_addr().unwrap(),
+            "127.0.0.1:443".parse().unwrap(),
+        );
         let bogus = (
             TransportProtocol::Tcp,
             "127.0.0.1:0".parse().unwrap(),
             "127.0.0.1:1".parse().unwrap(),
         );
-        let got = lookup_batch(&[tcp_flow, udp_flow, bogus]);
+        let got = lookup_batch(&[tcp_flow, udp_flow, quic_flow, bogus]);
         let me = std::process::id();
         assert_eq!(got[0].as_ref().map(|p| p.pid), Some(me));
         assert_eq!(got[1].as_ref().map(|p| p.pid), Some(me));
-        assert!(got[2].is_none());
+        assert_eq!(got[2].as_ref().map(|p| p.pid), Some(me));
+        assert!(got[3].is_none());
     }
 
     #[tokio::test]

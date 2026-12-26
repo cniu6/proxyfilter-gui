@@ -360,14 +360,42 @@ LangString LANGDLL_INFO ${LANG_HEBREW} "בחרו שפה:"
 LangString LANGDLL_INFO ${LANG_UKRAINIAN} "Виберіть мову:"
 LangString LANGDLL_INFO ${LANG_ARABIC} "اختر لغة:"
 
-; Refuse to replace or remove a running copy rather than killing a live proxy.
+Var WasServiceRunning
+
+; Refuse to replace or remove a running user-session copy rather than killing a
+; live proxy. Use full System32 paths so neither Downloads-folder binaries nor a
+; UNIX find.exe on PATH can hijack or bypass the check, and ignore Session 0 so
+; an isolated ProxyFilterService copy never blocks per-user updates or uninstall.
 !macro RefuseIfRunning
-  nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq ${APP_EXE}" /NH | find /I "${APP_EXE}"'
+  nsExec::ExecToStack '"$SYSDIR\cmd.exe" /d /s /c ""$SYSDIR\tasklist.exe" /FI "IMAGENAME eq ${APP_EXE}" /FI "SESSION ne 0" /NH | "$SYSDIR\find.exe" /I "${APP_EXE}""'
   Pop $0
   Pop $1
   ${If} $0 == 0
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(RUNNING)" /SD IDOK
     Abort
+  ${EndIf}
+!macroend
+
+; Stop ProxyFilterService when elevated and wait up to 10s for STOPPED so
+; in-place Program Files binaries and protected copies unlock before file edits.
+!macro StopServiceAndWait OUT_STOPPED
+  StrCpy ${OUT_STOPPED} 0
+  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop ProxyFilterService'
+  Pop $0
+  Pop $1
+  ${If} $0 == 0
+    StrCpy ${OUT_STOPPED} 1
+    StrCpy $2 0
+    ${DoWhile} $2 < 20
+      Sleep 500
+      IntOp $2 $2 + 1
+      nsExec::ExecToStack '"$SYSDIR\cmd.exe" /d /s /c ""$SYSDIR\sc.exe" query ProxyFilterService | "$SYSDIR\find.exe" "STOPPED""'
+      Pop $0
+      Pop $1
+      ${If} $0 == 0
+        ${ExitDo}
+      ${EndIf}
+    ${Loop}
   ${EndIf}
 !macroend
 
@@ -461,14 +489,6 @@ FunctionEnd
 Function un.onInit
   !insertmacro PrepareLanguageDialog
   !insertmacro MUI_UNGETLANGUAGE
-  ; Stop the background service before checking for running proxyfilter.exe
-  ; instances so the service (same executable image) does not block uninstall.
-  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop ProxyFilterService'
-  Pop $0
-  Pop $1
-  ${If} $0 == 0
-    Sleep 1000
-  ${EndIf}
   !insertmacro RefuseIfRunning
 FunctionEnd
 
@@ -501,6 +521,7 @@ FunctionEnd
 
 Section "$(SEC_CORE)" SecCore
   SectionIn RO
+  !insertmacro StopServiceAndWait $WasServiceRunning
   SetOutPath "$INSTDIR"
   !insertmacro DeletePayloadExtras
   ; x64 embeds its verified drivers in the program. The other payloads carry
@@ -521,6 +542,11 @@ Section "$(SEC_CORE)" SecCore
   WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+  ${If} $WasServiceRunning == 1
+    nsExec::ExecToStack '"$SYSDIR\sc.exe" start ProxyFilterService'
+    Pop $0
+    Pop $1
+  ${EndIf}
 SectionEnd
 
 Section "$(SEC_START)" SecStart
@@ -557,12 +583,13 @@ Section "Uninstall"
     ${EndIf}
   ${EndIf}
   ; Best-effort service cleanup when an elevated uninstall removes an installed service.
-  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop ProxyFilterService'
-  Pop $0
-  Pop $1
+  !insertmacro StopServiceAndWait $WasServiceRunning
   nsExec::ExecToStack '"$SYSDIR\sc.exe" delete ProxyFilterService'
   Pop $0
   Pop $1
+  ${If} $0 == 0
+    RMDir /r "$PROGRAMFILES64\ProxyFilterGUI Service"
+  ${EndIf}
   Delete "$INSTDIR\${APP_EXE}"
   !insertmacro DeletePayloadExtras
   Delete "$INSTDIR\agent-readme.md"

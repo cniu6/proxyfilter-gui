@@ -494,8 +494,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                         .icon(IconName::Close)
                         .accessibility_label(common::close())
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.batch_io = None;
-                            cx.notify();
+                            this.request_close_batch_io(cx);
                         })),
                 ),
         )
@@ -530,8 +529,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                     Button::new("batch-io-cancel")
                         .text_label(common::cancel())
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.batch_io = None;
-                            cx.notify();
+                            this.request_close_batch_io(cx);
                         })),
                 )
                 .child(
@@ -565,7 +563,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                     if this
                         .batch_io
                         .as_ref()
-                        .is_some_and(|modal| matches!(modal.status, BatchCheck::Empty))
+                        .is_some_and(|modal| modal.editor.read(cx).value().trim().is_empty())
                     {
                         this.batch_io = None;
                         cx.notify();

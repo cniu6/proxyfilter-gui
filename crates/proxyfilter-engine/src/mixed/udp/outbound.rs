@@ -100,7 +100,7 @@ impl Flow {
             target: target.clone(),
             named: route.named,
             action: route.outcome.action,
-            expires: start + policy.idle(),
+            expires: Instant::now() + policy.idle(),
             socket,
             relay,
             guard: Some(guard),
@@ -175,22 +175,22 @@ impl Flow {
         listener: &UdpSocket,
         client: SocketAddr,
         raw: &[u8],
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut owned;
         let (frame, n) = match &self.relay {
             connect::Relay::Socks5(_) => {
                 let Some(reply) = Datagram::parse_raw(raw) else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 if !self.upstream().accepts_reply(&reply.target) {
-                    return Ok(());
+                    return Ok(false);
                 }
                 let len = reply.payload.len();
                 if self.named.is_some() {
                     // The client only knows the address it sent to, not the
                     // one the proxy found for the name.
                     let Some(hdr) = wire::target_header(&self.target) else {
-                        return Ok(());
+                        return Ok(false);
                     };
                     owned = [&hdr, reply.payload].concat();
                     (owned.as_slice(), len)
@@ -200,11 +200,11 @@ impl Flow {
             }
             connect::Relay::Shadowsocks(ss) => {
                 let Some(((host, port), payload)) = ss.open(raw) else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 let target = Target { host, port };
                 if !self.upstream().accepts_reply(&target) {
-                    return Ok(());
+                    return Ok(false);
                 }
                 let source = if self.named.is_some() {
                     &self.target
@@ -212,7 +212,7 @@ impl Flow {
                     &target
                 };
                 let Some(mut hdr) = wire::target_header(source) else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 let len = payload.len();
                 hdr.extend_from_slice(&payload);
@@ -234,8 +234,9 @@ impl Flow {
             if let Some(guard) = &self.guard {
                 guard.add_bytes(0, n as u64);
             }
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     pub fn fail(mut self) {

@@ -105,13 +105,19 @@ pub(super) fn list() -> Option<Vec<RunningProcessInfo>> {
 }
 
 pub(super) const MAX_RETAINED_TABLE_WORDS: usize = 256 * 1024;
-static TCP_TABLE_BUF: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static TCP4_TABLE_BUF: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static TCP6_TABLE_BUF: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static PATH_SCRATCH: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
-/// Reuses a bounded scratch buffer (ProxyBridge g_pidtbl_buf style) so normal
-/// lookups hit a single Win32 GetExtendedTcpTable call with zero heap churn.
+/// Reuses a bounded per-family scratch buffer (ProxyBridge g_pidtbl_buf style)
+/// so normal lookups hit a single Win32 GetExtendedTcpTable call with zero heap churn.
 fn with_table<R>(family: u32, inspect: impl FnOnce(&[u32]) -> Option<R>) -> Option<R> {
-    let mut words = std::mem::take(&mut *TCP_TABLE_BUF.lock());
+    let scratch = if family == u32::from(AF_INET6.0) {
+        &TCP6_TABLE_BUF
+    } else {
+        &TCP4_TABLE_BUF
+    };
+    let mut words = std::mem::take(&mut *scratch.lock());
     let mut result_val = None;
     for _ in 0..4 {
         let mut bytes = (words.len() * size_of::<u32>()) as u32;
@@ -137,7 +143,7 @@ fn with_table<R>(family: u32, inspect: impl FnOnce(&[u32]) -> Option<R>) -> Opti
         words.resize((bytes as usize).div_ceil(size_of::<u32>()), 0);
     }
     if words.capacity() <= MAX_RETAINED_TABLE_WORDS {
-        let mut slot = TCP_TABLE_BUF.lock();
+        let mut slot = scratch.lock();
         if slot.capacity() < words.capacity() {
             *slot = words;
         }
@@ -215,6 +221,19 @@ pub(super) fn query_pid(pid: u32) -> Option<RunningProcessInfo> {
     info
 }
 
+fn matches_v4_mapped_in_v6(
+    rows: &[MIB_TCP6ROW_OWNER_PID],
+    client: SocketAddrV4,
+    server: SocketAddrV4,
+    allow_syn_sent: bool,
+) -> Option<u32> {
+    let client_v6 = SocketAddrV6::new(client.ip().to_ipv6_mapped(), client.port(), 0, 0);
+    let server_v6 = SocketAddrV6::new(server.ip().to_ipv6_mapped(), server.port(), 0, 0);
+    rows.iter()
+        .find(|row| matches_v6(row, client_v6, server_v6, allow_syn_sent))
+        .map(|row| row.dwOwningPid)
+}
+
 fn find_pid(local: SocketAddr, remote: SocketAddr, allow_syn_sent: bool) -> Option<u32> {
     match (local, remote) {
         (SocketAddr::V4(client), SocketAddr::V4(server)) => with_table(AF_INET.0.into(), |data| {
@@ -224,6 +243,16 @@ fn find_pid(local: SocketAddr, remote: SocketAddr, allow_syn_sent: bool) -> Opti
             rows.iter()
                 .find(|row| matches_v4(row, client, server, allow_syn_sent))
                 .map(|row| row.dwOwningPid)
+        })
+        .or_else(|| {
+            // Dual-stack AF_INET6 TCP sockets connected to IPv4-mapped peers may
+            // be recorded in the AF_INET6 table instead of AF_INET.
+            with_table(AF_INET6.0.into(), |data| {
+                let rows = unsafe {
+                    rows::<MIB_TCP6ROW_OWNER_PID>(data, offset_of!(MIB_TCP6TABLE_OWNER_PID, table))?
+                };
+                matches_v4_mapped_in_v6(rows, client, server, allow_syn_sent)
+            })
         }),
         (SocketAddr::V6(client), SocketAddr::V6(server)) => with_table(AF_INET6.0.into(), |data| {
             let rows = unsafe {
@@ -276,17 +305,26 @@ pub(crate) fn lookup_tcp_batch(
             Some(())
         });
     }
-    if any_v6 {
+    let need_v6_fallback = queries.iter().zip(&pids).any(|((l, r, _), pid)| {
+        pid.is_none() && matches!((l, r), (SocketAddr::V4(_), SocketAddr::V4(_)))
+    });
+    if any_v6 || need_v6_fallback {
         let _ = with_table(AF_INET6.0.into(), |data| {
             let rows = unsafe {
                 rows::<MIB_TCP6ROW_OWNER_PID>(data, offset_of!(MIB_TCP6TABLE_OWNER_PID, table))?
             };
             for (slot, &(local, remote, allow_syn)) in pids.iter_mut().zip(queries) {
-                if let (SocketAddr::V6(c), SocketAddr::V6(s)) = (local, remote) {
-                    *slot = rows
-                        .iter()
-                        .find(|row| matches_v6(row, c, s, allow_syn))
-                        .map(|row| row.dwOwningPid);
+                match (local, remote) {
+                    (SocketAddr::V6(c), SocketAddr::V6(s)) => {
+                        *slot = rows
+                            .iter()
+                            .find(|row| matches_v6(row, c, s, allow_syn))
+                            .map(|row| row.dwOwningPid);
+                    }
+                    (SocketAddr::V4(c), SocketAddr::V4(s)) if slot.is_none() => {
+                        *slot = matches_v4_mapped_in_v6(rows, c, s, allow_syn);
+                    }
+                    _ => {}
                 }
             }
             Some(())
@@ -423,5 +461,65 @@ mod tests {
         if let Ok(listener) = TcpListener::bind("[::1]:0") {
             check_lookup(listener);
         }
+    }
+
+    #[tokio::test]
+    async fn dual_stack_v6_client_to_v4_listener_resolves_via_v6_table_fallback() {
+        use std::os::windows::io::AsRawSocket;
+        use windows_sys::Win32::Networking::WinSock::{setsockopt, IPPROTO_IPV6, IPV6_V6ONLY};
+
+        let client_v4: SocketAddrV4 = "127.0.0.1:50123".parse().unwrap();
+        let server_v4_synthetic: SocketAddrV4 = "127.0.0.1:2189".parse().unwrap();
+        let mapped_row = MIB_TCP6ROW_OWNER_PID {
+            ucLocalAddr: client_v4.ip().to_ipv6_mapped().octets(),
+            dwLocalScopeId: 0,
+            dwLocalPort: u32::from(client_v4.port().to_be()),
+            ucRemoteAddr: server_v4_synthetic.ip().to_ipv6_mapped().octets(),
+            dwRemoteScopeId: 0,
+            dwRemotePort: u32::from(server_v4_synthetic.port().to_be()),
+            dwState: MIB_TCP_STATE_ESTAB.0 as u32,
+            dwOwningPid: 7777,
+        };
+        assert_eq!(
+            matches_v4_mapped_in_v6(&[mapped_row], client_v4, server_v4_synthetic, false),
+            Some(7777)
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = listener.local_addr().unwrap();
+        let Ok(sock) = tokio::net::TcpSocket::new_v6() else {
+            return;
+        };
+        let zero: i32 = 0;
+        let rc = unsafe {
+            setsockopt(
+                sock.as_raw_socket() as _,
+                IPPROTO_IPV6,
+                IPV6_V6ONLY,
+                (&raw const zero).cast(),
+                size_of::<i32>() as i32,
+            )
+        };
+        if rc != 0 {
+            return;
+        }
+        let SocketAddr::V4(server_v4) = server else {
+            unreachable!()
+        };
+        let mapped_target = SocketAddr::V6(SocketAddrV6::new(
+            server_v4.ip().to_ipv6_mapped(),
+            server_v4.port(),
+            0,
+            0,
+        ));
+        let Ok(_client) = sock.connect(mapped_target).await else {
+            return;
+        };
+        let (_accepted, peer) = listener.accept().unwrap();
+        assert!(peer.is_ipv4());
+        let owner = lookup_tcp_peer(peer, server).expect("dual-stack AF_INET6 client must resolve");
+        assert_eq!(owner.pid, std::process::id());
+        let batch = lookup_tcp_batch(&[(peer, server, false)]);
+        assert_eq!(batch[0].as_ref().map(|p| p.pid), Some(std::process::id()));
     }
 }

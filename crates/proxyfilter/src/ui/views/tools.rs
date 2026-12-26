@@ -46,7 +46,12 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         &options,
         app.tool_tab,
         app.content_w,
-        |app, next, _, _| app.show_tool(next),
+        |app, next, _, cx| {
+            app.show_tool(next);
+            if next == ToolTab::StartupScripts {
+                app.refresh_startup_boot_status(cx);
+            }
+        },
         cx,
     );
     let body = match app.tool_tab {

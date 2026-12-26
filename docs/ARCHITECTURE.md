@@ -30,7 +30,7 @@ flowchart TD
 
 桌面有九个侧栏页签。独立端口由运行时的[端口管理器](../crates/proxyfilter/src/core/ports.rs)维护，各自启动 Mixed 工作线程。每个线程共用规则、遥测和防回环状态，另有端口级入口限制与计量。新套接字先预留，事务成功后才允许处理请求。按端口 ID 复用计量器，改名和排序不清零。停止系统接管不关闭独立端口。用量按本次会话累计。
 
-配置版本 5 新增 `proxy_ports` 与 `tun_ipv6`，缺省为空和关闭。未标版本的文件按旧配置解析。导入共享档案保留本机端口和 IPv6 接管设置，导出省略两者。恢复备份会暂停独立端口和 IPv6 接管。桌面启动按各端口的 `enabled` 决定监听，主引擎由 `auto_start_listener` 控制。无窗口模式下已有独立端口列表、主引擎不是旧 Mixed 且未选择主引擎自启时，只启动已启用的独立端口。其他无窗口配置保留立即启动主引擎的行为。`--no-default-features` 构建不含 GPUI。
+配置版本 5 新增 `proxy_ports` 与 `tun_ipv6`（缺省为空和关闭）；版本 6 将未改过的旧默认监听 `127.0.0.1:17890` 迁至 `127.0.0.1:8765`，并支持主端口认证 `mixed_auth`、协议限定 `mixed_protocol` 与叠加引擎 `stacked_engines`。未标版本的文件按旧配置解析。导入共享档案保留本机端口和 IPv6 接管设置，导出省略两者。恢复备份会暂停独立端口和 IPv6 接管。桌面启动按各端口的 `enabled` 决定监听，主引擎由 `auto_start_listener` 控制。无窗口模式下已有独立端口列表、主引擎不是旧 Mixed 且未选择主引擎自启时，只启动已启用的独立端口。其他无窗口配置保留立即启动主引擎的行为。`--no-default-features` 构建不含 GPUI。
 
 [无线网络策略](WIFI.md)使用机器本地独立配置，在桌面程序运行期间调度。端口查询与离线计算不使用公网。服务器地址和[公网出口](IP_INFO.md)分别缓存，后者只在用户明确刷新时连接第三方。
 
@@ -68,7 +68,7 @@ flowchart TD
 [默认数据目录](../crates/proxyfilter/src/core/cli.rs)在 Windows 取 `%LOCALAPPDATA%\ProxyFilterGUI`（未设置时退回 `HOME` 或当前目录）；Linux 遵守 XDG Base Directory，优先 `$XDG_DATA_HOME/proxyfiltergui`，否则 `~/.local/share/proxyfiltergui`；macOS 取 `~/Library/Application Support/ProxyFilterGUI`。安装版和便携版共用这个目录。Linux 与 macOS 启动时（`Options::settle_data_dir`，只在未传 `--data-dir` 时）把旧的 `~/ProxyFilterGUI` 整目录移到新位置：新目录已存在、旧目录不是目录或旧目录的锁被其他进程持有时保持不动，移动失败时继续用旧目录。`--data-dir` 直接指定目录。每个目录仅允许一个活动实例。
 
 - `config.toml`（最多 8 MiB）保存运行设置，`wifi.toml` 保存本机无线网络偏好。两者均可能包含敏感元数据，如进程路径、节点标识和地址。使用个人可控目录，避免公开分享。
-- [原生格式](../crates/proxyfilter-core/src/config/native.rs)当前 `schema_version` 为 **5**，含独立代理端口和 TUN IPv6 开关。未标版本和兼容旧版在内存中迁移，旧文件保留至显式保存。未来版本、未知字段、非法规则与不支持的凭据不会因存在备份而自动降级。
+- [原生格式](../crates/proxyfilter-core/src/config/native.rs)当前 `schema_version` 为 **6**，含独立代理端口、TUN IPv6 开关、主端口认证与协议限定、叠加引擎（`stacked_engines`）及默认端口 `8765` 迁移。未标版本和兼容旧版在内存中迁移，旧文件保留至显式保存。未来版本、未知字段、非法规则与不支持的凭据不会因存在备份而自动降级。
 - [持久化](../crates/proxyfilter-core/src/config/storage.rs)通过同目录临时文件替换，正常保存前把可用原件备份为同名 `.bak`。主文件缺失或语法损坏时尝试读取有效备份并提示。只有主文件和备份均不存在时才用初始值。恢复前先保留原件，以便复核。
 - [从备份启动](../crates/proxyfilter/src/core.rs)会停用独立端口并关闭 TUN IPv6 开关。有效的 Mixed 备份仍会尝试启动监听。旧备份可能采用直连作为未匹配动作，或重新打开直连明细。看到恢复提示后，请先暂停客户端接入并核对监听、规则、默认动作和隐私设置。
 

@@ -346,9 +346,8 @@ mod tests {
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        // In one piece: `write!` on a socket sends the body separately, and a
-        // server that answers from the head alone then closes with it unread,
-        // which resets the connection on macOS.
+        // One write: the server refuses some calls on their headers alone, and a
+        // body still on its way when it closes turns the reply into a reset.
         let request = format!(
             "{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()

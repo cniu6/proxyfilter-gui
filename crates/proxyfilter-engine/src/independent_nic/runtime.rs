@@ -101,6 +101,14 @@ impl Controller {
             .any(|s| s.state == PathState::Active || s.state == PathState::Pending)
     }
 
+    pub fn has_unsupported(&self) -> bool {
+        self.policy
+            .lock()
+            .status()
+            .iter()
+            .any(|s| s.state == PathState::Unsupported)
+    }
+
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(handle) = self.poller.take() {

@@ -15,7 +15,8 @@ function Lab-Route { Get-NetRoute -DestinationPrefix '203.0.113.0/24' -ErrorActi
 
 $default = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1
 $guid = (Get-NetAdapter -InterfaceIndex $default.ifIndex).InterfaceGuid
-$dir = Join-Path $env:RUNNER_TEMP 'pf-app-check'
+$tempBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
+$dir = Join-Path $tempBase 'pf-app-check'
 New-Item -ItemType Directory -Force $dir | Out-Null
 @"
 schema_version = 6
@@ -70,7 +71,7 @@ try {
     Write-Host 'host app check passed'
 }
 finally {
-    if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+    if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }
     Lab-Route | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
 }
 

@@ -97,6 +97,33 @@ fn yaml_indicators_are_rejected_unless_quoted_inside_a_scalar() {
 }
 
 #[test]
+fn clash_round_trips_unquoted_passwords_with_indicators_and_blocks_adjacent_flow_aliases() {
+    let mut cfg = profile();
+    cfg.proxies[0].protocol = ProxyProtocol::Http;
+    cfg.proxies[0].username = Some("alice".into());
+    // No spaces, ':' or '#', so YAML 1.2 serializes this as an unquoted plain scalar.
+    cfg.proxies[0].password = Some("MyPass!123&45*6".into());
+    let exported = export_config_string(&cfg, YAML).unwrap();
+    let imported = import_config_from_str(&exported, YAML).unwrap();
+    assert_eq!(
+        imported.proxies[0].password.as_deref(),
+        Some("MyPass!123&45*6")
+    );
+
+    // Adjacent flow colons and unquoted mid-scalar quotes must still never smuggle anchors/aliases.
+    for hostile in [
+        "{\"mode\":\"rule\",\"rules\":*x}",
+        "{\"mode\":\"rule\",\"rules\":&x [\"MATCH,DIRECT\"]}",
+        "mode: rule\nproxies:\n  - name: p\n    type: http\n    server: a.com\n    port: 80\n    password: foo:\"bar\nrules: &a\n  - *a\n",
+    ] {
+        assert!(
+            import_config_from_str(hostile, YAML).is_err(),
+            "hostile YAML must be rejected: {hostile}"
+        );
+    }
+}
+
+#[test]
 fn ppx_authentication_is_strict_and_disabled_blocks_carry_nothing() {
     let doc = |auth: &str| {
         format!(
