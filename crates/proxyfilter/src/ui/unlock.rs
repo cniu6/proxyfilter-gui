@@ -3,7 +3,7 @@
 use super::shell::frame::TitleDrag;
 use super::startup_error::StartupErrorView;
 use super::widgets::control::{input, ControlExt};
-use super::{assets, palette, prefs, tokens, typography};
+use super::{palette, prefs, tokens, typography};
 use crate::core::UnifiedCore;
 use crate::i18n::encryption as tr;
 use crate::problem::Problem;
