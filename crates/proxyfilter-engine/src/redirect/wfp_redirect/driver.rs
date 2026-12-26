@@ -239,7 +239,9 @@ impl Drop for Device {
 
 /// The driver's `PFR_CONTEXT` for an accepted connection, or `None` for a
 /// connection the driver did not redirect.
-pub(super) fn redirect_context(socket: u64) -> Option<[u8; abi::CONTEXT_LEN]> {
+pub(super) fn redirect_context(
+    socket: std::os::windows::io::RawSocket,
+) -> Option<[u8; abi::CONTEXT_LEN]> {
     let mut buf = [0u8; abi::CONTEXT_LEN];
     let mut returned = 0u32;
     // SAFETY: valid socket from an accepted stream; `buf` is writable for its length.

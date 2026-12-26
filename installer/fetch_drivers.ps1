@@ -67,12 +67,12 @@ function Copy-VerifiedMembers([string]$Archive, [string[]]$Urls, [string]$Expect
         try { Assert-Sha256 (Join-Path $archOut $_.Name) $_.Hash; return $false } catch { return $true }
     })
     if (-not $missing.Count) { return }
-    $cached = Join-Path $env:TEMP "proxyfilter-driver-cache\$Archive"
+    $cached = Join-Path ([IO.Path]::GetTempPath()) "proxyfilter-driver-cache\$Archive"
     $zip = $null
     if (-not $Force -and (Test-Path -LiteralPath $cached)) {
         try { Assert-Sha256 $cached $ExpectedSha; $zip = $cached } catch { $zip = $null }
     }
-    $stage = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("pf-drivers-" + [guid]::NewGuid()))
+    $stage = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("pf-drivers-" + [guid]::NewGuid()))
     try {
         if (-not $zip) {
             foreach ($url in $Urls) {

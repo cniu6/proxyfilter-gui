@@ -14,6 +14,20 @@
 | Windows | 设置 → 系统 → 系统信息 → 系统类型 | “基于 x64”选 `windows-x64`，“基于 ARM”选 `windows-arm64` |
 | Linux | 终端执行 `uname -m` | `x86_64` 选 `linux-x64`，`aarch64` 选 `linux-arm64` |
 
+### 系统要求与旧电脑
+
+| 电脑 | 能用什么 |
+| --- | --- |
+| Windows 10 1703 及以后、Windows 11（64 位） | 图形界面版：`windows-x64` 或 `windows-arm64` |
+| Windows 7 SP1、8、8.1（64 位或 32 位） | 只有命令行版：`windows7-x64-cli-portable.zip` 或 `windows7-x86-cli-portable.zip`，没有图形窗口 |
+| 32 位的 Windows 10 | 只有命令行版 `windows7-x86-cli-portable.zip` |
+
+图形界面依赖 Windows 10 1703 才有的系统组件（如 `IDWriteFactory5`、`icuuc.dll`），所以旧系统装不了；安装程序会直接提示原因。命令行版的用法见压缩包里的 `README-windows7.txt`。它只检查过导入表、在 Wine 里试跑过，**还没有在真实的 Windows 7 / 8.1 上验证**。Windows 7 需要 SP1 和 SHA-2 签名更新（KB4474419），否则驱动可能加载不了。
+
+显卡需要 Direct3D 10.1 或更高；Windows 10 上没有合适显卡时系统一般会改用软件渲染（按代码判断，未实机验证）。
+
+安装程序启动时会校验自身，下载不完整或文件损坏会弹出 `Installer integrity check has failed`（NSIS 内置提示，只有英文），请重新下载。这只能发现意外损坏，不能防篡改；要确认来源请核对 `SHA256SUMS.txt`。
+
 ### macOS
 
 三种文件任选一种，装的都是同一个 `ProxyFilterGUI.app`：
@@ -44,7 +58,7 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 
 ### Windows
 
-- **安装版** `-setup.exe`：双击安装，按当前用户安装，不需要管理员。
+- **安装版** `-setup.exe`：双击安装，按当前用户安装，不需要管理员。首次安装会让你选语言（14 种，含简体和繁体中文）。
 - **免安装版** `-portable.zip`：解压后运行 `proxyfilter.exe`。
 - 未签名时 SmartScreen 会提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”。
 
@@ -70,6 +84,20 @@ Releases are on [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/relea
 | macOS | Apple menu → About This Mac. "Chip Apple M…" is Apple Silicon; "Processor Intel…" is Intel | `macos-arm64` for Apple Silicon, `macos-x64` for Intel |
 | Windows | Settings → System → About → System type | `windows-x64` for "x64-based", `windows-arm64` for "ARM-based" |
 | Linux | Run `uname -m` | `linux-x64` for `x86_64`, `linux-arm64` for `aarch64` |
+
+### System requirements and old computers
+
+| Computer | What runs |
+| --- | --- |
+| Windows 10 1703 or later, Windows 11 (64-bit) | The graphical app: `windows-x64` or `windows-arm64` |
+| Windows 7 SP1, 8, 8.1 (64-bit or 32-bit) | Command line only: `windows7-x64-cli-portable.zip` or `windows7-x86-cli-portable.zip`, with no window |
+| 32-bit Windows 10 | Command line only: `windows7-x86-cli-portable.zip` |
+
+The window depends on system components that arrived in Windows 10 1703 (such as `IDWriteFactory5` and `icuuc.dll`), so the installer refuses older systems and says why. See `README-windows7.txt` inside the command-line package. It has passed an import-table check and a trial run under Wine; **it has not been verified on a real Windows 7 or 8.1 computer**. Windows 7 needs SP1 and the SHA-2 signing update (KB4474419), or the drivers may not load.
+
+The window needs a GPU with Direct3D 10.1 or later; on Windows 10 without one, the system should fall back to software rendering (read from the code, not tested on hardware).
+
+The installer verifies itself when it starts. An incomplete or damaged download shows `Installer integrity check has failed` (built into NSIS, English only); download it again. This catches accidental damage, not tampering; compare `SHA256SUMS.txt` to check where a file came from.
 
 ### macOS
 
@@ -101,7 +129,7 @@ If the `.pkg` itself is blocked, use Open Anyway in Privacy & Security the same 
 
 ### Windows
 
-- **Installer** `-setup.exe`: installs for the current user, no administrator rights needed.
+- **Installer** `-setup.exe`: installs for the current user, no administrator rights needed. The first run asks for a language (14, including Simplified and Traditional Chinese).
 - **Portable** `-portable.zip`: unzip and run `proxyfilter.exe`.
 - While unsigned, SmartScreen shows "Windows protected your PC"; click More info → Run anyway.
 

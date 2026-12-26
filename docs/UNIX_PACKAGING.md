@@ -123,6 +123,6 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist \
 | macOS Intel | `macos-15-intel` | `.pkg`、`.dmg` | `.zip`、原始文件 |
 | macOS Apple Silicon | `macos-15` | `.pkg`、`.dmg` | `.zip`、原始文件 |
 
-Linux 两个目标另有 `.AppImage`，所以六个目标共 24 个文件。汇总步骤会核对文件清单，多一个或少一个都失败。
+Linux 两个目标另有 `.AppImage`，所以六个目标共 24 个文件；再加两个 [Windows 7 命令行包](INSTALL.md#系统要求与旧电脑)，共 26 个。汇总步骤会核对文件清单，多一个或少一个都失败。
 
-推送 `v*` 版本标签（例如 `v0.01`，必须等于 `Cargo.toml` 的产品版本）也会触发同样的检查和打包，之后 `draft-release` 任务把 24 个文件、`SHA256SUMS.txt` 和 `agent-readme.md` 上传到同名的**草稿** Release。草稿不公开，应用内更新也看不到，维护者核对后在 GitHub 上手动点发布。写权限只给这一个任务。工作流不签名、不公证。Linux 选 Ubuntu 22.04 构建，使包只要求 glibc 2.35。
+推送 `v*` 版本标签（例如 `v0.01`，必须等于 `Cargo.toml` 的产品版本）也会触发同样的检查和打包，之后 `draft-release` 任务把 26 个文件、`SHA256SUMS.txt` 和 `agent-readme.md` 上传到同名的**草稿** Release。草稿不公开，应用内更新也看不到，维护者核对后在 GitHub 上手动点发布。写权限只给这一个任务。工作流不签名、不公证。Linux 选 Ubuntu 22.04 构建，使包只要求 glibc 2.35。

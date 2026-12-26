@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Command-line portable ZIP for Windows 7 SP1 / 8.1, 64-bit and 32-bit.
+#
+# The window needs Windows 10 1703 or later (see installer/ProxyFilterGUI.nsi), so
+# these packages hold the windowless core only. Rust's *-win7-windows-gnu targets
+# are tier 3 and ship no standard library, so a pinned nightly builds std from
+# source. MinGW links against msvcrt.dll, which old systems already have.
+#
+# Needs: the pinned nightly with rust-src, mingw-w64, zip. Drivers come from
+# installer/fetch_drivers.ps1 -OutDir <dir> -Arch amd64|x86, passed as --drivers.
+# Nothing is signed, uploaded or published here.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+source "$here/unix/version.sh"
+
+toolchain=${PROXYFILTER_WIN7_TOOLCHAIN:-nightly-2026-12-26}
+arch=x64
+out=$root/dist
+drivers=
+skip_drivers=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        --arch) arch=$2; shift 2 ;;
+        --out) out=$2; shift 2 ;;
+        --drivers) drivers=$2; shift 2 ;;
+        --skip-drivers) skip_drivers=1; shift ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+case $arch in
+    x64) triple=x86_64-win7-windows-gnu; cross=x86_64-w64-mingw32; driver_arch=amd64; sys=WinDivert64.sys ;;
+    x86) triple=i686-win7-windows-gnu; cross=i686-w64-mingw32; driver_arch=x86; sys=WinDivert32.sys ;;
+    *) echo "--arch must be x64 or x86" >&2; exit 2 ;;
+esac
+if [ "$skip_drivers" -eq 0 ] && [ -z "$drivers" ]; then
+    echo "pass --drivers <dir> (from fetch_drivers.ps1) or --skip-drivers" >&2
+    exit 2
+fi
+proxyfilter_versions "$root/Cargo.toml"
+
+env_triple=${triple//-/_}
+target=${CARGO_TARGET_DIR:-$root/target}
+(
+    cd "$root"
+    export "CC_$env_triple=$cross-gcc" "AR_$env_triple=$cross-ar"
+    cargo "+$toolchain" build --locked --release -p proxyfilter --no-default-features \
+        --bin proxyfilter -Z build-std=std,panic_abort --target "$triple"
+)
+exe=$target/$triple/release/proxyfilter.exe
+
+# A single import that Windows 7 lacks stops the program before it starts, so
+# check the finished file rather than trusting the target name.
+"$here/check-win7-imports.sh" "$cross-objdump" "$exe"
+
+name=ProxyFilterGUI-$PF_DISPLAY_VERSION-windows7-$arch-cli-portable
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+dir=$stage/$name
+mkdir -p "$dir"
+cp "$exe" "$dir/proxyfilter.exe"
+cp "$root/agent-readme.md" "$dir/agent-readme.md"
+cp "$root/LICENSE" "$dir/LICENSE.txt"
+cp "$here/README-windows7.txt" "$dir/README-windows7.txt"
+if [ "$skip_drivers" -eq 0 ]; then
+    mkdir -p "$dir/drivers/$driver_arch"
+    for file in wintun.dll WinDivert.dll "$sys"; do
+        cp "$drivers/$driver_arch/$file" "$dir/drivers/$driver_arch/$file"
+    done
+    cp "$drivers/$driver_arch/Wintun-LICENSE.txt" "$drivers/$driver_arch/WinDivert-LICENSE.txt" "$dir/"
+fi
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+rm -f "$out/$name.zip"
+(cd "$stage" && zip -q -r -X "$out/$name.zip" "$name")
+sha256sum "$out/$name.zip"

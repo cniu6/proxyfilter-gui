@@ -153,6 +153,46 @@ jobs:
             LICENSE
           if-no-files-found: error
 
+  # Windows 7 SP1 / 8.1: the windowless core only, 64- and 32-bit. Tier-3 Rust
+  # targets need a pinned nightly that builds std; MinGW links to msvcrt.dll.
+  release-windows7:
+    name: Package Windows 7 ${{ matrix.arch }} command line
+    needs: [portable, dataplane, desktop, unix-desktop]
+    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            drivers: amd64
+          - arch: x86
+            drivers: x86
+    env:
+      PROXYFILTER_WIN7_TOOLCHAIN: nightly-2026-12-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install MinGW and the pinned nightly
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mingw-w64 zip
+          rustup toolchain install "$PROXYFILTER_WIN7_TOOLCHAIN" --profile minimal -c rust-src
+      - name: Fetch the verified drivers
+        shell: pwsh
+        run: ./installer/fetch_drivers.ps1 -OutDir "$PWD/dist/drivers" -Arch ${{ matrix.drivers }}
+      - name: Package Windows 7 ${{ matrix.arch }} portable copy
+        run: bash installer/build-win7.sh --arch ${{ matrix.arch }} --drivers dist/drivers
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proxyfilter-windows7-${{ matrix.arch }}
+          path: |
+            dist/ProxyFilterGUI-*-windows7-${{ matrix.arch }}-cli-portable.zip
+            LICENSE
+          if-no-files-found: error
+
   release-unix:
     name: Package ${{ matrix.target }}
     needs: [portable, dataplane, desktop, unix-desktop]
@@ -227,7 +267,7 @@ jobs:
 
   checksums:
     name: SHA256SUMS
-    needs: [release, release-unix]
+    needs: [release, release-windows7, release-unix]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
     steps:
@@ -246,13 +286,14 @@ jobs:
         run: |
           mkdir dist
           find artifacts -type f -name 'ProxyFilterGUI-*' -exec mv -t dist {} +
-      - name: Require exactly the expected 24 packages
+      - name: Require exactly the expected 26 packages
         working-directory: dist
         run: |
           source ../src/installer/unix/version.sh
           proxyfilter_versions ../src/Cargo.toml
           v=$PF_DISPLAY_VERSION
-          expected=()
+          expected=("ProxyFilterGUI-$v-windows7-x64-cli-portable.zip"
+            "ProxyFilterGUI-$v-windows7-x86-cli-portable.zip")
           for arch in x64 arm64; do
             expected+=("ProxyFilterGUI-$v-windows-$arch-setup.exe" "ProxyFilterGUI-$v-windows-$arch-portable.zip"
               "ProxyFilterGUI-$v-windows-$arch-portable.exe"
@@ -305,7 +346,7 @@ jobs:
           find artifacts -type f \( -name 'ProxyFilterGUI-*' -o -name SHA256SUMS.txt -o -name agent-readme.md \) \
             -exec mv -t dist {} +
           cd dist
-          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 24 ]
+          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 26 ]
           sha256sum -c --strict SHA256SUMS.txt
       - name: Check the tag matches the workspace version
         env:

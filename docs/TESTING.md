@@ -474,7 +474,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | 触发 | 检查 | 结果 |
 | --- | --- | --- |
 | 手动 `test`（默认） | 三平台无窗口和引擎特性。Windows 桌面格式、Clippy、工作区测试与版本核对。Ubuntu 22.04 x64、24.04 ARM64、macOS 15 Apple Silicon / Intel 原生桌面验证，以及 `dataplane`（Ubuntu 24.04 网络命名空间实测） | 不打包，无制品 |
-| 手动 `build` | 先执行相同检查，全部通过才打包六个目标 | 本次运行的 **Artifacts** 里有六个目标各自的制品和 `proxyfilter-sha256sums`，共 24 个安装版和便携版文件，清单见 [Unix 桌面打包](UNIX_PACKAGING.md#六个目标一起打包)。汇总时核对文件清单 |
+| 手动 `build` | 先执行相同检查，全部通过才打包六个目标 | 本次运行的 **Artifacts** 里有六个目标各自的制品和 `proxyfilter-sha256sums`，另有两个 Windows 7 命令行便携包，共 26 个安装版和便携版文件，清单见 [Unix 桌面打包](UNIX_PACKAGING.md#六个目标一起打包)。汇总时核对文件清单 |
 | 推送 `v*` 标签 | 与 `build` 相同 | 另外由 `draft-release` 任务把全部文件上传到同名草稿 Release。标签必须等于 `v` 加 `Cargo.toml` 的产品版本，否则失败 |
 
 只有 `draft-release` 任务有 `contents: write`，它只创建草稿，不发布、不设为最新版。维护者在 GitHub 上核对草稿后手动发布，应用内更新才能看到。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
@@ -1036,3 +1036,11 @@ cargo run --locked --release -p proxyfilter-engine --example engine_bench
 - **本机检查**：`cargo fmt --all -- --check`；默认特性与 `--no-default-features` 的 `cargo clippy --locked --workspace --all-targets -- -D warnings` 和 `cargo test --locked --workspace`，全部通过。
 - **真实窗口实测**（Linux X11，Xvfb + openbox，软件渲染，深浅主题，1360×860 与 760×560）：拖列边改宽、双击适应内容、横向滚动、重开保留；弹窗拖角改大小、双击恢复；看过选择程序、配置与档案、批量导入、TUN 设置、加密、删除确认、快捷键、欢迎页。
 - **未覆盖**：Windows 与 macOS 真机（由 CI 编译和测试）；更新可用、更新下载、系统代理确认、提权和代理端口确认这几个弹窗在本机触发不了或没有点到，只经过编译和测试。
+
+## Windows 旧系统与安装包（2026-12-26）
+
+- **环境**：Ubuntu 24.04，stable 1.100.1 与 nightly-2026-12-26，MinGW-w64 13，NSIS 3.09，Wine 9.0。没有 Windows 机器。
+- **导入表**：MinGW 交叉构建的图形版依赖 `bcryptprimitives!ProcessPrng`、`dcomp.dll`、`icuuc.dll`、`GetDpiForWindow` 等，Windows 7/8.1 无法加载；`DWriteCreateFactory(IDWriteFactory5)` 要求 Windows 10 1703（build 15063）。无图形版按 `*-win7-windows-gnu` 构建，`installer/check-win7-imports.sh` 通过（x64、x86）。
+- **命令行版试跑**（Wine 的 Windows 7 模式，x64）：切换引擎、加阻断规则、导出配置、无窗口监听、HTTP 与 SOCKS5 转发、阻断返回 403、`status`、按时退出，均正常。x86 只跑了 `--version` 与 `--help`。
+- **安装包**（Wine，内装的是命令行版程序）：静默安装、旧安装包覆盖升级（默认和自定义目录）、静默卸载保留配置；Windows 7、8.1、32 位下拒绝安装且退出码为 2；改一个字节或截断后弹出完整性错误，带 `/NCRC` 也不安装；中文环境的语言选择与欢迎页。
+- **未覆盖**：真实 Windows 7/8.1/10/11、ARM64 上的系统检查、WinDivert/Wintun/WFP 在旧系统上的加载与拦截、x86 转发、`release-windows7` 工作流任务（尚未运行）、MSVC 构建出的安装包。
