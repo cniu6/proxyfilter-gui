@@ -313,3 +313,34 @@ fn windows7_import_check_reads_every_row() {
     assert!(!passes("ordinal", "\t11f85b8\t   23  <none>"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn windows_programs_carry_an_icon_every_windows_can_draw() {
+    // Explorer, shortcuts and download lists show a blank page for small sizes
+    // stored as PNG; only the 256-pixel one may be.
+    let ico: &[u8] = include_bytes!("../resources/icons/icon.ico");
+    let number = |at: usize| u32::from_le_bytes(ico[at..at + 4].try_into().unwrap()) as usize;
+    let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
+    let mut sizes = Vec::new();
+    for entry in 0..count {
+        let at = 6 + 16 * entry;
+        let side = match ico[at] {
+            0 => 256,
+            side => u32::from(side),
+        };
+        let png = ico[number(at + 12)..].starts_with(b"\x89PNG");
+        assert_eq!(png, side == 256, "{side} pixels");
+        sizes.push(side);
+    }
+    for side in [16, 32, 48, 256] {
+        assert!(sizes.contains(&side), "no {side}-pixel icon");
+    }
+    // MinGW builds have no rc.exe; without windres they shipped with no icon.
+    let script = include_str!("../build.rs");
+    assert!(script.contains("-w64-mingw32-windres"));
+    let build = include_str!("../../../installer/build-win7.sh");
+    assert!(build.contains("has no icon resource"));
+    // The release job looks into the programs it packs and the installer it made.
+    let setup = include_str!("../../../installer/build-setup.sh");
+    assert_eq!(setup.matches("check-windows-icon.py").count(), 2);
+}

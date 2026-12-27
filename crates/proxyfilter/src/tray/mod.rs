@@ -70,6 +70,8 @@ pub(crate) struct TrayLabels {
     pub(crate) exit: &'static str,
 }
 
+// The browser-window version finds a running copy through its saved settings.
+#[cfg_attr(not(feature = "desktop"), allow(unused_imports))]
 pub(crate) use imp::{wake_existing, TrayHandle};
 
 /// Process-global wake channel registered when the tray spawns, so a Dock-icon

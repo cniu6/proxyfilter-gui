@@ -34,6 +34,7 @@
   "local_only": "Solo un navegador del equipo que ejecuta el programa puede hacer esto.",
   "service_restricted": "No disponible en el navegador mientras el programa se ejecuta con permisos de administrador. Hazlo en la ventana del programa.",
   "old_browser": "Este navegador es demasiado antiguo para mostrar la ventana. Instale Google Chrome 109 o posterior (la 109 es la última para Windows 7) y vuelva a abrir ProxyFilterGUI.",
+  "needs_browser": "La ventana necesita Google Chrome o Microsoft Edge y no se encontró ninguno. Instala la versión 109 (la última para Windows 7) y haz clic en el icono de ProxyFilterGUI junto al reloj.",
   "no_font": "El equipo que ejecuta ProxyFilterGUI no tiene ninguna fuente de interfaz que esta página pueda usar.",
   "clipboard_blocked": "El navegador no permite que esta página lea el portapapeles. Haga clic en el cuadro y pulse Ctrl+V.",
   "window_pick_title": "El navegador no puede señalar ventanas",

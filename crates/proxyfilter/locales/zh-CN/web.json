@@ -34,6 +34,7 @@
   "local_only": "只有运行本程序的电脑上的浏览器可以做这个操作。",
   "service_restricted": "程序以管理员权限运行时，浏览器里不能做这个操作，请在程序窗口里操作。",
   "old_browser": "这个浏览器太旧，显示不了界面。请安装 Google Chrome 109 或更新版本（Windows 7 最高支持 109），然后重新打开 ProxyFilterGUI。",
+  "needs_browser": "此窗口需要 Google Chrome 或 Edge 浏览器，这台电脑上没有找到。请安装 109 版（Windows 7 支持的最后版本），然后点任务栏右下角的 ProxyFilterGUI 图标打开。",
   "no_font": "运行 ProxyFilterGUI 的电脑上没有本页面能用的界面字体。",
   "clipboard_blocked": "浏览器不让本页面读取剪贴板。请点一下输入框，按 Ctrl+V 粘贴。",
   "window_pick_title": "浏览器里不能指向窗口",

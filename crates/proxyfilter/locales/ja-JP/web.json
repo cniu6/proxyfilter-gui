@@ -34,6 +34,7 @@
   "local_only": "この操作は、アプリを実行しているコンピューターのブラウザーからのみ行えます。",
   "service_restricted": "アプリが管理者権限で動作している間は、ブラウザーからこの操作はできません。アプリのウィンドウで操作してください。",
   "old_browser": "このブラウザーは古いため画面を表示できません。Google Chrome 109 以降（Windows 7 は 109 が最後）をインストールしてから、ProxyFilterGUI をもう一度開いてください。",
+  "needs_browser": "このウィンドウには Google Chrome か Microsoft Edge が必要ですが、見つかりません。バージョン 109（Windows 7 対応の最終版）をインストールしてから、時計の横の ProxyFilterGUI アイコンをクリックしてください。",
   "no_font": "ProxyFilterGUI を実行しているコンピューターに、このページで使える画面用フォントがありません。",
   "clipboard_blocked": "ブラウザーがこのページにクリップボードの読み取りを許可していません。入力欄をクリックして Ctrl+V を押してください。",
   "window_pick_title": "ブラウザーではウィンドウを指せません",
