@@ -2,16 +2,15 @@
 //! (`--headless` / `--service`) through its control channel while that
 //! instance keeps the data directory.
 
-use super::boot_start::{service_step, BootStart};
 use super::shell::frame::TitleDrag;
 use super::startup_error::StartupErrorView;
-use super::views::settings::ServiceOp;
 use super::widgets::control::ControlExt;
 use super::{palette, tokens, typography};
 use crate::i18n::ipc as tr;
 use crate::i18n::settings as settings_tr;
 use crate::ipc::{self, Failure, CONTROL_TIMEOUT, QUERY_TIMEOUT};
-use crate::service::ServiceState;
+use crate::problem::Problem;
+use crate::service::{BootStart, ServiceState};
 use crate::ui::widgets::prose::prose;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -113,41 +112,6 @@ fn open_console(data_dir: &std::path::Path) -> Result<(), &'static str> {
         std::thread::sleep(Duration::from_secs(4));
     }
     crate::system::open_local_url(&link).map_err(|_| "PF1107")
-}
-
-/// Run on a background thread. The error is a diagnostic code.
-fn change_boot_start(
-    data_dir: &std::path::Path,
-    on: bool,
-    step: Option<ServiceOp>,
-) -> Result<(), &'static str> {
-    let entry = || crate::system::set_autostart(on, data_dir).map_err(|_| "PF5301");
-    let Some(op) = step else {
-        return entry();
-    };
-    if crate::system::is_elevated() {
-        entry()?;
-        return match op {
-            ServiceOp::Uninstall => crate::service::uninstall(),
-            _ => crate::service::install_and_start(data_dir),
-        }
-        .map_err(|_| "PF5304");
-    }
-    // Windows asks for the rights; the entry follows only when that worked.
-    #[cfg(windows)]
-    {
-        let flag = match op {
-            ServiceOp::Uninstall => crate::service::UNINSTALL_FLAG,
-            _ => crate::service::INSTALL_FLAG,
-        };
-        if !crate::elevation::run_service_command(flag, data_dir) {
-            return Err("PF5304");
-        }
-        entry()
-    }
-    // Elsewhere the window shows the command to run for the service.
-    #[cfg(not(windows))]
-    entry()
 }
 
 fn format_uptime(secs: u64) -> String {
@@ -311,26 +275,26 @@ impl RemoteView {
             return;
         }
         let dir = self.data_dir.clone();
-        let encrypted = proxyfilter_core::PersistenceStore::new(&dir)
-            .is_encrypted()
-            .unwrap_or(false);
-        let step = service_step(on, self.service).filter(|_| !(on && encrypted));
         self.pending = true;
         self.message = None;
         let task = cx
             .background_executor()
-            .spawn(async move { change_boot_start(&dir, on, step) });
+            .spawn(async move { crate::service::set_boot_start(on, &dir) });
         cx.spawn(async move |weak, cx| {
             let done = task.await;
             let _ = weak.update(cx, |this, cx| {
                 this.pending = false;
                 this.sign_in = crate::system::autostart_enabled();
                 this.service = crate::service::query_status();
-                this.message = Some(match done {
-                    Ok(()) if step == Some(ServiceOp::Uninstall) => CommandNotice::BootRemoved,
-                    Ok(()) => CommandNotice::Done,
-                    Err(code) => CommandNotice::Failed(code.to_owned()),
-                });
+                this.message = match done {
+                    // The command to run is shown under the switch.
+                    Ok(BootStart::NeedsAdmin) => None,
+                    Ok(BootStart::Done) if !on => Some(CommandNotice::BootRemoved),
+                    Ok(_) => Some(CommandNotice::Done),
+                    Err(error) => Some(CommandNotice::Failed(
+                        Problem::from_error(&error.report()).code().to_owned(),
+                    )),
+                };
                 cx.notify();
             });
         })
@@ -357,18 +321,12 @@ impl RemoteView {
 
     /// The switch, what is in place, and the command left for a terminal.
     fn boot_start_section(&self, cx: &mut Context<Self>) -> Div {
-        let state = BootStart::of(self.sign_in, self.service);
+        let installed = self.service != ServiceState::NotInstalled;
         let muted = cx.theme().muted_foreground;
-        let level = match state {
-            BootStart::Off => tr::label_none(),
-            BootStart::SignInOnly => settings_tr::autostart_sign_in_only(),
-            BootStart::ServiceOnly => settings_tr::autostart_no_tray(),
-            BootStart::BeforeSignIn => settings_tr::autostart_before_login(),
-        };
-        let command = match state {
-            BootStart::SignInOnly => crate::service::manual_install_command(&self.data_dir)
+        let command = match (self.sign_in, installed) {
+            (true, false) => crate::service::manual_install_command(&self.data_dir)
                 .map(|command| (settings_tr::service_manual_hint(), command)),
-            BootStart::ServiceOnly => crate::service::manual_uninstall_command(&self.data_dir)
+            (false, true) => crate::service::manual_uninstall_command(&self.data_dir)
                 .map(|command| (settings_tr::autostart_remove_hint(), command)),
             _ => None,
         }
@@ -395,19 +353,13 @@ impl RemoteView {
                             .child(settings_tr::autostart()),
                     )
                     .child(
-                        h_flex()
-                            .items_center()
-                            .gap_3()
-                            .child(line(level.to_owned()))
-                            .child(
-                                Switch::new("remote-autostart")
-                                    .accessibility_label(settings_tr::autostart())
-                                    .checked(state != BootStart::Off)
-                                    .disabled(self.pending)
-                                    .on_change(cx.listener(|this, next: &bool, _, cx| {
-                                        this.set_boot_start(*next, cx);
-                                    })),
-                            ),
+                        Switch::new("remote-autostart")
+                            .accessibility_label(settings_tr::autostart())
+                            .checked(self.sign_in || installed)
+                            .disabled(self.pending)
+                            .on_change(cx.listener(|this, next: &bool, _, cx| {
+                                this.set_boot_start(*next, cx);
+                            })),
                     ),
             )
             .child(line(settings_tr::autostart_summary().to_owned()))

@@ -118,9 +118,7 @@ fn boot_status_card(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> D
                 .icon(AssetIcon::ShieldCheck)
                 .text_label(tr::enable_boot_service())
                 .disabled(app.service_pending)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.set_boot_start(true, window, cx);
-                })),
+                .on_click(cx.listener(|this, _, _, cx| this.set_boot_start(true, cx))),
         );
     }
     actions = actions.child(
@@ -189,9 +187,7 @@ fn pending_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
             .icon(AssetIcon::ShieldCheck)
             .text_label(tr::boot_apply())
             .disabled(app.service_pending)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.enable_boot_service(window, cx);
-            })),
+            .on_click(cx.listener(|this, _, _, cx| this.set_boot_start(true, cx))),
     };
     h_flex()
         .w_full()

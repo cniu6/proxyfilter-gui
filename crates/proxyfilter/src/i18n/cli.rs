@@ -27,7 +27,7 @@ crate::i18n::catalog! {
     service_no_duration;
     unknown_option;
     #[cfg_attr(windows, allow(dead_code))]
-    service_install_failed;
+    service_failed;
     #[cfg(feature = "console")]
     startup_title;
     #[cfg(feature = "console")]

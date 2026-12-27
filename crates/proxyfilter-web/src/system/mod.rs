@@ -31,10 +31,6 @@ pub(crate) fn autostart_enabled() -> bool {
     remote::get("autostart_enabled", json!(null))
 }
 
-pub(crate) fn set_autostart(enabled: bool, _: &Path) -> io::Result<()> {
-    on_server("set_autostart", json!(enabled))
-}
-
 pub(crate) fn is_elevated() -> bool {
     crate::core::host().elevated
 }

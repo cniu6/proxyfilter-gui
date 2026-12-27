@@ -16,7 +16,6 @@ pub(in crate::ui) use encryption::{
     close_modal as close_encryption_modal, render_modal as render_encryption_modal, EncryptionModal,
 };
 pub(in crate::ui) use rail::Screen;
-pub(crate) use service::ServiceOp;
 pub(in crate::ui) use web::WebForm;
 
 use crate::i18n::{self, desk, settings as tr, shell as shell_tr};
@@ -320,10 +319,7 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
         )
         .with_keywords("autostart")
         .with_keywords("boot")
-        .with_keywords("SCM")
-        .with_keywords(tr::service_tier_windows())
-        .with_keywords(tr::service_tier_linux())
-        .with_keywords(tr::service_tier_macos()),
+        .with_keywords("SCM"),
         Row::new(tr::close_to_tray(), tr::close_to_tray_summary(), tray_row),
     ];
     // Hide background memory trimming only on targets without a heap trim API.

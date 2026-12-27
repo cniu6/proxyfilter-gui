@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::entries::{LAUNCH_AGENT_LABEL, LEGACY_LAUNCH_AGENT_LABEL};
+use super::entries::LAUNCH_AGENT_LABEL;
 
 #[cfg(all(feature = "desktop", target_os = "linux"))]
 mod linux_window;
@@ -22,14 +22,6 @@ fn launch_agent_file(label: &str) -> Option<PathBuf> {
         home.join("Library/LaunchAgents")
             .join(format!("{label}.plist")),
     )
-}
-
-/// The entry an earlier build wrote under its old label (macOS only).
-fn legacy_autostart_file() -> Option<PathBuf> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
-    launch_agent_file(LEGACY_LAUNCH_AGENT_LABEL)
 }
 
 fn autostart_file() -> Option<PathBuf> {
@@ -56,7 +48,7 @@ fn entry_enabled(path: Option<PathBuf>) -> bool {
 }
 
 pub(crate) fn autostart_enabled() -> bool {
-    entry_enabled(autostart_file()) || entry_enabled(legacy_autostart_file())
+    entry_enabled(autostart_file())
 }
 
 fn remove_entry(path: &Path) -> io::Result<()> {
@@ -71,13 +63,8 @@ pub(crate) fn set_autostart(enabled: bool, data_dir: &Path) -> io::Result<()> {
         return Err(io::Error::from(io::ErrorKind::Unsupported));
     }
     let path = autostart_file().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-    let legacy = legacy_autostart_file();
     if !enabled {
-        let current = remove_entry(&path);
-        if let Some(legacy) = &legacy {
-            remove_entry(legacy)?;
-        }
-        return current;
+        return remove_entry(&path);
     }
     let exe = std::env::current_exe()?;
     let target = if cfg!(target_os = "linux") {
@@ -100,10 +87,6 @@ pub(crate) fn set_autostart(enabled: bool, data_dir: &Path) -> io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::write(&path, text)?;
-    // The new entry replaces any earlier one so sign-in never starts two copies.
-    if let Some(legacy) = &legacy {
-        let _ = remove_entry(legacy);
-    }
     Ok(())
 }
 

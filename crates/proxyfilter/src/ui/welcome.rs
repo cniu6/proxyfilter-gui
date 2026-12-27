@@ -75,12 +75,9 @@ impl ProxyFilterApp {
             "welcome-autostart",
             AssetIcon::Power,
             tr::autostart(),
-            tr::autostart_welcome_summary(),
-            self.autostart,
-            cx.listener(|app, next: &bool, _, cx| {
-                app.set_autostart(*next);
-                cx.notify();
-            }),
+            tr::autostart_summary(),
+            self.boot_start_on(),
+            cx.listener(|app, next: &bool, _, cx| app.set_boot_start(*next, cx)),
             cx,
         );
         let close_tray = setting_icon_switch_row(
