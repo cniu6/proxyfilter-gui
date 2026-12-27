@@ -303,8 +303,9 @@ pub(crate) fn restore_placement(window: &gpui_kit::Window, placement: gpui_kit::
     let Some(move_resize) = intern_atom(&conn, b"_NET_MOVERESIZE_WINDOW") else {
         return;
     };
-    let device =
-        |value: gpui_kit::Pixels| (f32::from(value) * window.scale_factor()).round() as i32;
+    // A place on the screen, so without the zoom the window's scale includes.
+    let scale = window.scale_factor() / crate::ui::zoom::factor();
+    let device = |value: gpui_kit::Pixels| (f32::from(value) * scale).round() as i32;
     // Static gravity, x and y given, sent on the user's behalf.
     const FLAGS: u32 = 10 | (1 << 8) | (1 << 9) | (2 << 12);
     let message = ClientMessageEvent::new(

@@ -15,7 +15,7 @@ console = ["dep:reqwest", "dep:semver", "dep:tempfile", "tokio/fs", "dep:tokio-r
 web-shell = ["console"]
 desktop = [
     "console",
-    "dep:gpui-kit", "dep:image", "dep:ksni", "dep:raw-window-handle", "dep:x11rb", "dep:zbus", "dep:wayland-client", "dep:wayland-protocols",
+    "dep:gpui-kit", "dep:futures-channel", "dep:gpui-windows", "dep:smallvec", "dep:image", "dep:ksni", "dep:raw-window-handle", "dep:x11rb", "dep:zbus", "dep:wayland-client", "dep:wayland-protocols",
 ]
 
 [dependencies]
@@ -33,6 +33,9 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 webpki-roots = { version = "1", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 gpui-kit = { workspace = true, optional = true }
+# Named by the signatures of GPUI's platform traits, which `ui::zoom` wraps.
+futures-channel = { version = "0.3", optional = true }
+smallvec = { version = "1", optional = true }
 # Only used to wrap the pre-switch window capture as a GPU image for the theme reveal.
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 parking_lot.workspace = true
@@ -73,6 +76,8 @@ raw-window-handle = { version = "0.6", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = { version = "0.6", optional = true }
+# The `windows` GPUI is built on: its window trait hands out that crate's HWND.
+gpui-windows = { package = "windows", version = "0.62", features = ["Win32_Foundation"], optional = true }
 windows = { version = "0.61", features = ["UI_ViewManagement", "Devices_Geolocation", "Foundation", "Win32_System_WinRT"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",

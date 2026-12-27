@@ -1,6 +1,8 @@
 //! Desktop lifecycle: Windows tray icon integration, minimize-to-tray memory
 //! reclaim, live appearance/backdrop switches, always-on-top pin and SCM actions.
-use super::{appearance, prefs, prefs::BackdropChoice, Confirm, NavTab, ProxyFilterApp, ToolTab};
+use super::{
+    appearance, prefs, prefs::BackdropChoice, zoom, Confirm, NavTab, ProxyFilterApp, ToolTab,
+};
 use crate::elevation::{self, ElevationModal, ElevationTarget};
 #[cfg(windows)]
 use crate::elevation::{ElevationPhase, UacLaunchOutcome};
@@ -417,7 +419,8 @@ impl ProxyFilterApp {
         }
         self.ui_scale = scale;
         self.save_ui_prefs();
-        appearance::apply_scale(scale, window, cx);
+        zoom::apply(scale, window, cx);
+        self.sync_scale_slider(window, cx);
         self.message(settings_tr::saved());
         cx.notify();
     }

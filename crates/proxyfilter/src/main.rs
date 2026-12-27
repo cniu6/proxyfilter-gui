@@ -481,7 +481,7 @@ fn desktop_remote(
     i18n::activate(language);
     let launch_error = Rc::new(RefCell::new(None));
     let failure = Rc::clone(&launch_error);
-    let application = gpui_kit::application()
+    let application = ui::zoom::application()
         .with_assets(ui::assets::ProductAssets)
         .with_quit_mode(gpui_kit::QuitMode::Explicit);
     application.on_reopen(|_| crate::tray::request_show());
@@ -825,8 +825,10 @@ fn unlock_window_bounds(cx: &gpui_kit::App) -> gpui_kit::Bounds<gpui_kit::Pixels
             (f32::from(b.size.width), f32::from(b.size.height))
         })
         .unwrap_or((1920., 1080.));
-    let w = 600.0_f32.min((sw - 48.).max(360.));
-    let h = 440.0_f32.min((sh - 64.).max(300.));
+    // The window grows with the interface zoom so its form still fits.
+    let zoom = ui::zoom::factor().max(1.);
+    let w = (600.0_f32 * zoom).min((sw - 48.).max(360.));
+    let h = (440.0_f32 * zoom).min((sh - 64.).max(300.));
     Bounds::centered(None, size(px(w), px(h)), cx)
 }
 
@@ -851,6 +853,8 @@ fn open_main_window(
         std::future::ready(())
     })
     .detach();
+    // Before the window opens, so its first frame is already zoomed.
+    ui::zoom::set(prefs.ui_scale);
     let options = main_window_options(&prefs, cx);
     let boot_scripts_dir = minimized.then(|| core.data_dir.clone());
     let title = "ProxyFilterGUI";
@@ -860,7 +864,7 @@ fn open_main_window(
         ui::appearance::frame(window, dark);
         ui::appearance::apply_window_icon(window);
         ui::appearance::always_on_top(window, prefs.always_on_top);
-        ui::appearance::apply_scale(prefs.ui_scale, window, cx);
+        ui::zoom::apply(prefs.ui_scale, window, cx);
         window.set_window_title(title);
         #[cfg(target_os = "linux")]
         ui::claim_x11_frame(window, prefs.system_frame);
@@ -898,7 +902,7 @@ fn desktop_unlock(
     let unlocked_core: Rc<RefCell<Option<std::sync::Arc<UnifiedCore>>>> =
         Rc::new(RefCell::new(None));
     let unlocked_slot = Rc::clone(&unlocked_core);
-    let application = gpui_kit::application()
+    let application = ui::zoom::application()
         .with_assets(ui::assets::ProductAssets)
         .with_quit_mode(gpui_kit::QuitMode::Explicit);
     application.on_reopen(|_| crate::tray::request_show());
@@ -939,6 +943,7 @@ fn desktop_unlock(
             .detach();
 
             let title = "ProxyFilterGUI";
+            ui::zoom::set(prefs.ui_scale);
             let mut options = main_window_options(&prefs, cx);
             options.window_bounds = Some(WindowBounds::Windowed(unlock_window_bounds(cx)));
             small_title_row(&mut options);
@@ -952,7 +957,7 @@ fn desktop_unlock(
                 ui::appearance::apply_backdrop(window, view_prefs.backdrop, cx);
                 ui::appearance::frame(window, dark);
                 ui::appearance::apply_window_icon(window);
-                ui::appearance::apply_scale(view_prefs.ui_scale, window, cx);
+                ui::zoom::apply(view_prefs.ui_scale, window, cx);
                 window.set_window_title(title);
                 #[cfg(target_os = "linux")]
                 ui::claim_x11_frame(window, view_prefs.system_frame);
@@ -1029,7 +1034,7 @@ fn desktop(
 
     let launch_error = Rc::new(RefCell::new(None));
     let failure = Rc::clone(&launch_error);
-    let application = gpui_kit::application()
+    let application = ui::zoom::application()
         .with_assets(ui::assets::ProductAssets)
         .with_quit_mode(gpui_kit::QuitMode::Explicit);
     // Dock icon / relaunch with no visible windows brings the window back from

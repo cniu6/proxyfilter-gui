@@ -8,6 +8,7 @@ mod encryption;
 mod logs;
 pub(in crate::ui) mod migrate;
 mod rail;
+mod scale;
 mod service;
 mod web;
 
@@ -16,6 +17,7 @@ pub(in crate::ui) use encryption::{
     close_modal as close_encryption_modal, render_modal as render_encryption_modal, EncryptionModal,
 };
 pub(in crate::ui) use rail::Screen;
+pub(in crate::ui) use scale::scale_slider;
 pub(in crate::ui) use web::WebForm;
 
 use crate::i18n::{self, desk, settings as tr, shell as shell_tr};
@@ -23,7 +25,7 @@ use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     appearance,
     components::{choice_group, language_picker, setting_icon_row, setting_icon_switch_row},
-    prefs::{BandMode, NavPlace, ThemeChoice, REFRESH_CHOICES, UI_SCALES},
+    prefs::{BandMode, NavPlace, ThemeChoice, REFRESH_CHOICES},
     Confirm, ProxyFilterApp, SettingsTab,
 };
 use gpui_kit::assets::IconName as AssetIcon;
@@ -147,21 +149,7 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
         cx,
     );
 
-    let scales = UI_SCALES.map(|scale| (scale, SharedString::from(format!("{scale}%"))));
-    let scale_row = setting_icon_row(
-        AssetIcon::SlidersHorizontal,
-        tr::ui_scale(),
-        tr::ui_scale_summary(),
-        choice_group(
-            "settings-ui-scale",
-            None,
-            &scales,
-            app.ui_scale,
-            move |app, scale, window, cx| app.set_ui_scale(scale, window, cx),
-            cx,
-        ),
-        cx,
-    );
+    let scale_row = scale::row(app, cx);
 
     // Desktops without a tray say so instead of offering a dead switch: there
     // closing the window always quits.
@@ -298,7 +286,14 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
             backdrop_row,
         ));
     }
-    look.push(Row::new(tr::ui_scale(), tr::ui_scale_summary(), scale_row));
+    look.push(
+        Row::new(
+            tr::ui_scale(),
+            &tr::ui_scale_summary(scale::RESET_KEY),
+            scale_row,
+        )
+        .with_keywords("zoom"),
+    );
     look.push(Row::new(
         tr::animations(),
         tr::animations_summary(),

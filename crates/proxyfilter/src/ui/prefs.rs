@@ -2,6 +2,7 @@
 //! The file is a flat `key = "value"` list; anything unreadable resets to
 //! defaults rather than blocking startup, and writes are best-effort.
 use super::table_prefs::{read_dialog, DialogSizes, TablePrefs};
+use super::zoom;
 use std::path::{Path, PathBuf};
 
 /// Three-state appearance preference. `System` follows Windows app mode.
@@ -133,17 +134,6 @@ fn parse_refresh(value: &str) -> u8 {
 /// Width range of the details panel; its default is `tokens::SIDE_PANEL_W`.
 pub(crate) const DETAILS_W: std::ops::RangeInclusive<u16> = 260..=560;
 
-/// Supported desktop scale presets (percentage).
-pub(crate) const UI_SCALES: [u16; 4] = [85, 100, 115, 125];
-
-fn parse_scale(value: &str) -> u16 {
-    value
-        .parse::<u16>()
-        .ok()
-        .filter(|scale| UI_SCALES.contains(scale))
-        .unwrap_or(100)
-}
-
 fn parse_flag(value: &str, default: bool) -> bool {
     match value {
         "yes" => true,
@@ -249,7 +239,7 @@ impl Default for UiPrefs {
             animations: true,
             close_to_tray: true,
             always_on_top: false,
-            ui_scale: 100,
+            ui_scale: zoom::DEFAULT,
             onboarded: false,
             trim_memory: true,
             custom_locale: String::new(),
@@ -304,7 +294,7 @@ impl UiPrefs {
                 "animations" => prefs.animations = parse_flag(inner, true),
                 "close_to_tray" => prefs.close_to_tray = parse_flag(inner, true),
                 "always_on_top" => prefs.always_on_top = parse_flag(inner, false),
-                "ui_scale" => prefs.ui_scale = parse_scale(inner),
+                "ui_scale" => prefs.ui_scale = zoom::parse(inner),
                 "onboarded" => prefs.onboarded = parse_flag(inner, false),
                 "trim_memory" => prefs.trim_memory = parse_flag(inner, true),
                 "custom_locale" => prefs.custom_locale = inner.trim().to_owned(),
@@ -404,7 +394,7 @@ mod tests {
             animations: false,
             close_to_tray: false,
             always_on_top: true,
-            ui_scale: 115,
+            ui_scale: 130,
             onboarded: true,
             trim_memory: false,
             custom_locale: "ko-KR".into(),

@@ -28,8 +28,11 @@ pub const SMALL_TITLEBAR_HEIGHT: Pixels = px(36.);
 pub const NAVBAR_HEIGHT: Pixels = px(40.);
 pub const SEARCH_WIDTH: Pixels = px(400.);
 /// macOS native traffic lights sit at the window's top-left; titlebar content
-/// starts right of them.
-pub const TRAFFIC_LIGHT_INSET: Pixels = px(76.);
+/// starts right of them. They do not zoom, so the room for them is divided by
+/// the zoom.
+pub fn traffic_light_inset() -> Pixels {
+    px(76. / super::zoom::factor())
+}
 pub const STATUSBAR_HEIGHT: Pixels = px(30.);
 pub const CAPTION_WIDTH: Pixels = px(44.);
 pub const CAPTION_HEIGHT: Pixels = px(34.);

@@ -42,6 +42,7 @@ mod views;
 mod welcome;
 mod widgets;
 pub(crate) mod window_open;
+pub(crate) mod zoom;
 
 use crate::core::{AppCommand, CommandState, UnifiedCore};
 use crate::{
@@ -51,7 +52,7 @@ use crate::{
 use chain_draft::ChainDraft;
 use fields::Field;
 use gate::{Frame, Gate};
-use gpui_kit::component::{input::InputEvent, theme::ActiveTheme};
+use gpui_kit::component::{input::InputEvent, slider::SliderState, theme::ActiveTheme};
 use gpui_kit::*;
 use node_draft::{GroupDraft, NodeDraft};
 use proxyfilter_core::{
@@ -338,6 +339,8 @@ pub struct ProxyFilterApp {
     /// frame, where the app owns title dragging).
     title_drag: bool,
     ui_scale: u16,
+    scale_slider: Entity<SliderState>,
+    _scale_slider_sub: Subscription,
     /// Last normal window frame, written back to `ui_prefs.toml` at most once
     /// per couple of seconds while the user resizes or moves the window.
     window_geometry: Option<prefs::WindowGeometry>,
@@ -477,7 +480,7 @@ fn open_hidden_window(
         appearance::frame(window, dark);
         appearance::apply_window_icon(window);
         appearance::always_on_top(window, prefs.always_on_top);
-        appearance::apply_scale(prefs.ui_scale, window, cx);
+        zoom::apply(prefs.ui_scale, window, cx);
         window.set_window_title(title);
         #[cfg(target_os = "linux")]
         claim_x11_frame(window, prefs.system_frame);
@@ -582,6 +585,8 @@ impl ProxyFilterApp {
                 }
             });
         let desk = shell::Desk::new(&ui_prefs);
+        let scale_slider = views::settings::scale_slider(ui_prefs.ui_scale, cx);
+        let _scale_slider_sub = cx.subscribe_in(&scale_slider, window, Self::on_scale_slider);
         let (conn_sort, conn_sort_desc) = views::connections::ConnSort::saved(&ui_prefs.tables);
         let profile_order = views::profiles::model::load_order(&core.data_dir);
         let host_env = probe_host(Some(&core.data_dir));
@@ -691,6 +696,8 @@ impl ProxyFilterApp {
             always_on_top: ui_prefs.always_on_top,
             title_drag: false,
             ui_scale: ui_prefs.ui_scale,
+            scale_slider,
+            _scale_slider_sub,
             window_geometry: ui_prefs.window_geometry,
             last_geometry_write: web_time::Instant::now(),
             ripple_epoch: 0,

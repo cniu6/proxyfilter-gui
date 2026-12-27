@@ -32,6 +32,7 @@
   "k_search": "Rechercher dans cette page ou aller à « Connexions »",
   "k_help": "Ouvrir cette fenêtre",
   "k_hold": "Maintenir pour suspendre l’actualisation (Aperçu, Connexions)",
+  "k_zoom_reset": "Remettre l’échelle de l’interface à 100 %",
   "k_escape": "Effacer la recherche, puis la sélection",
   "k_move": "Déplacer la sélection",
   "k_extend": "Sélectionner une plage",

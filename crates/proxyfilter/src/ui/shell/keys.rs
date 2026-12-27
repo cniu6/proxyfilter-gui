@@ -4,7 +4,7 @@
 //! menu keeps all keys, and a text field keeps everything that types or edits.
 use super::{navbar::TABS, NavTab};
 use crate::ui::views::connections::{self, Step};
-use crate::ui::ProxyFilterApp;
+use crate::ui::{zoom, ProxyFilterApp};
 use gpui_kit::*;
 
 /// Containers that handle their own keys while focus is inside.
@@ -13,6 +13,13 @@ const OWNERS: [&str; 3] = ["PopupMenu", "PopoverContent", "Dialog"];
 pub(in crate::ui) fn install(cx: &mut Context<ProxyFilterApp>) -> Subscription {
     let app = cx.weak_entity();
     cx.intercept_keystrokes(move |event, window, cx| {
+        // Before everyone else: at a small zoom this is the way back, whatever
+        // has focus.
+        if is_zoom_reset(&event.keystroke, cx) {
+            let _ = app.update(cx, |app, cx| app.set_ui_scale(zoom::DEFAULT, window, cx));
+            cx.stop_propagation();
+            return;
+        }
         let within = |name: &str| event.context_stack.iter().any(|ctx| ctx.contains(name));
         if OWNERS.iter().any(|name| within(name)) {
             return;
@@ -27,6 +34,12 @@ pub(in crate::ui) fn install(cx: &mut Context<ProxyFilterApp>) -> Subscription {
             cx.stop_propagation();
         }
     })
+}
+
+/// Ctrl+0, Cmd+0 on macOS.
+fn is_zoom_reset(stroke: &Keystroke, cx: &App) -> bool {
+    let keys = &stroke.modifiers;
+    keys.secondary(cx) && !keys.shift && !keys.alt && stroke.key == "0"
 }
 
 /// `1`..`9` as an index into the tabs.

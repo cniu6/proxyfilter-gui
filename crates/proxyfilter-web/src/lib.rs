@@ -46,7 +46,7 @@ pub fn start(fonts: Vec<js_sys::Uint8Array>) -> Result<(), wasm_bindgen::JsValue
         gpui_kit::web::WebBackendPreference::Auto,
         gpui_kit::web::CanvasFontFallback::EmojiAndCjk,
     );
-    gpui_kit::Application::with_platform(std::rc::Rc::new(platform))
+    gpui_kit::Application::with_platform(ui::zoom::platform(std::rc::Rc::new(platform)))
         .with_assets(ui::assets::ProductAssets)
         .run(move |cx| open(core, fonts, cx));
     Ok(())
@@ -68,12 +68,13 @@ fn open(
     }
     let prefs = ui::initial_prefs(&core);
     ui::appearance::apply(prefs.theme, None, cx);
+    ui::zoom::set(prefs.ui_scale);
     let options = main_window_options(&prefs, cx);
     let shown = core.clone();
     let build = move |window: &mut Window, cx: &mut App| {
         ui::appearance::apply(prefs.theme, Some(window), cx);
         ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
-        ui::appearance::apply_scale(prefs.ui_scale, window, cx);
+        ui::zoom::apply(prefs.ui_scale, window, cx);
         cx.new(|cx| ui::ProxyFilterApp::new(shown, None, window, cx))
     };
     ui::window_open::open_then(options, cx, build, |opened, cx| {

@@ -8,7 +8,7 @@ use gpui_kit::{
     px, relative, transparent_black, App, Context, Div, IntoElement, Render, Stateful,
     StyleRefinement, Styled, Window, WindowAppearance, WindowBackgroundAppearance,
 };
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 #[cfg(windows)]
 use std::sync::OnceLock;
 
@@ -16,8 +16,6 @@ use std::sync::OnceLock;
 /// glass cards and transparent `Root` stay synchronized with the active window.
 static BACKDROP_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ACRYLIC_ACTIVE: AtomicBool = AtomicBool::new(false);
-/// Persisted interface scale factor (percent) read by `ProductSurface::prepare`.
-static UI_SCALE_PCT: AtomicU16 = AtomicU16::new(100);
 /// Tracks the last platform appearance override pushed to GPUI so repeated
 /// `follow_system` updates never re-trigger AppKit appearance KVO loops.
 static PLATFORM_APPEARANCE: AtomicU8 = AtomicU8::new(0);
@@ -296,12 +294,6 @@ pub(super) fn follow_system(window: &mut Window, cx: &mut App) -> bool {
     apply(ThemeChoice::System, Some(window), cx)
 }
 
-/// Apply interface zoom (`ui_scale` percent) via GPUI root `rem_size`.
-pub(crate) fn apply_scale(scale: u16, window: &mut Window, _cx: &mut App) {
-    UI_SCALE_PCT.store(scale, Ordering::Relaxed);
-    window.set_rem_size(px(16. * f32::from(scale) / 100.));
-}
-
 /// Pin or unpin the window above standard windows.
 #[cfg(windows)]
 pub(crate) fn always_on_top(window: &Window, on: bool) {
@@ -458,8 +450,8 @@ impl Render for ProductSurface {
 impl gpui_kit::base::RootPlugin for ProductSurface {
     fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         palette::keep_scrollbars(cx);
-        let scale = f32::from(UI_SCALE_PCT.load(Ordering::Relaxed));
-        window.set_rem_size(px(16. * scale / 100.));
+        // The interface zoom is `ui::zoom`'s; the em stays what it was.
+        window.set_rem_size(px(16.));
     }
 
     fn style(&self, surface: &mut Stateful<Div>, _: &mut Window, _: &mut App) {
