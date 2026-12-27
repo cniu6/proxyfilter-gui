@@ -73,6 +73,7 @@ crate::i18n::catalog! {
     needs_http;
     reserved_layer;
     layers_title;
+    capture_off;
     stacked_badge;
     stacked_hint;
     switch_engine;
@@ -112,7 +113,6 @@ crate::i18n::catalog! {
     sys_proxy_restored;
     sys_proxy_need_running;
     sys_proxy_not_from_service;
-    default_layer;
     engine_title;
     no_port_note;
     stacked_port_note(address);

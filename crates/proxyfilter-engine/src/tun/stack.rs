@@ -1605,6 +1605,23 @@ pub(crate) fn preview_flow_target(
     eval_flow_target(dns, snapshot, guard, proc_info, domain, dst, proto, false)
 }
 
+/// This process, or another one of the same program: with the boot service
+/// running the engine, the window is a second process of it.
+fn is_own_program(pid: u32, path: &str) -> bool {
+    static EXE: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    if pid != 0 && pid == std::process::id() {
+        return true;
+    }
+    let exe = EXE.get_or_init(|| std::env::current_exe().ok());
+    exe.as_deref().and_then(|p| p.to_str()).is_some_and(|exe| {
+        if cfg!(windows) {
+            exe.eq_ignore_ascii_case(path)
+        } else {
+            exe == path
+        }
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn eval_flow_target(
     dns: &DnsAndLeakConfig,
@@ -1620,7 +1637,7 @@ fn eval_flow_target(
     // the policy only through engines that cannot skip a process at the hook
     // (TUN, nftables, pf); they always go direct. Mixed requests are explicit
     // and follow the rules.
-    let own = (proc_pid != 0 && proc_pid == std::process::id())
+    let own = is_own_program(proc_pid, proc_path)
         .then_some(proxyfilter_core::AutoBypassReason::OwnProcess);
     if let Some(reason) =
         own.or_else(|| guard.auto_bypass(dns, snapshot, proc_pid, proc_name, proc_path, dst.port()))

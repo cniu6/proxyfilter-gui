@@ -37,7 +37,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::{EngineMode, ImplementationStage, DEFAULT_ENGINE};
+use proxyfilter_core::{EngineMode, ImplementationStage};
 use proxyfilter_engine::{
     assess_engine, probe_host, EngineDescriptor, EngineStatus, ReadinessLevel,
 };
@@ -212,6 +212,9 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .when(mode != EngineMode::MixedInbound, |page| {
             page.child(listener::render(app, view, &address, auto_start, cx))
         })
+        .when(mode == EngineMode::MixedInbound, |page| {
+            page.child(capture_off(cx))
+        })
         .when(mode == EngineMode::Tun, |page| {
             page.child(ipv6_control(app, view, cx))
         })
@@ -220,6 +223,29 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         })
         .child(layers(app, view, cx))
         .child(matrix::render(app, view, cx))
+}
+
+/// Every mode switched off: say so, and where the local port is started.
+fn capture_off(cx: &Context<ProxyFilterApp>) -> Div {
+    card(cx).child(
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(hint(tr::capture_off(), cx).flex_1().min_w_0())
+            .child(
+                Button::new("capture-off-ports")
+                    .icon(AssetIcon::EthernetPort)
+                    .text_label(crate::i18n::shell::ports())
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.navigate(crate::ui::NavTab::Ports);
+                        cx.notify();
+                    })),
+            ),
+    )
 }
 
 pub(in crate::ui) fn legacy_port(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
@@ -333,35 +359,18 @@ fn ipv6_control(app: &ProxyFilterApp, view: View, cx: &Context<ProxyFilterApp>) 
 /// Whether a mode's switch is on, and whether the user can flip it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LayerSwitch {
-    /// A mode that runs on its own. Turning it off returns to the fallback.
+    /// A mode that runs on its own. Turning it off leaves only the local port.
     Exclusive { mode: EngineMode, on: bool },
-    /// The fallback mode while it is selected: there is nothing to turn back to.
-    Default,
     /// Runs beside the selected engine instead of replacing it.
     Stacked { mode: EngineMode, on: bool },
     /// Not implemented yet: off, and cannot be turned on.
     Reserved,
 }
 
-/// The mode a switch returns to when the user turns the current one off:
-/// the default when it is built here, otherwise the always-available local port.
-fn fallback(app: &ProxyFilterApp) -> EngineMode {
-    let built = app
-        .descriptors
-        .iter()
-        .any(|d| d.mode == DEFAULT_ENGINE && d.stage.runnable());
-    if built && platform::offered(DEFAULT_ENGINE, platform::HostOs::current()) {
-        DEFAULT_ENGINE
-    } else {
-        EngineMode::MixedInbound
-    }
-}
-
 fn layer_switch(
     mode: EngineMode,
     stage: ImplementationStage,
     view: View,
-    fallback: EngineMode,
     stack: &[EngineMode],
 ) -> LayerSwitch {
     if !stage.runnable() {
@@ -374,21 +383,9 @@ fn layer_switch(
             on: stack.contains(&mode),
         };
     }
-    if mode == fallback && view.mode == mode {
-        LayerSwitch::Default
-    } else {
-        LayerSwitch::Exclusive {
-            mode,
-            on: view.mode == mode,
-        }
-    }
-}
-
-fn switch_action(mode: EngineMode) -> Action {
-    if mode == EngineMode::MixedInbound {
-        Action::Mixed
-    } else {
-        Action::Switch(mode)
+    LayerSwitch::Exclusive {
+        mode,
+        on: view.mode == mode,
     }
 }
 
@@ -411,17 +408,14 @@ fn listed(app: &ProxyFilterApp, view: View) -> Vec<&EngineDescriptor> {
 /// The switches only: what each mode does is explained in the guide below,
 /// under the same numbers.
 fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) -> Div {
-    let back = fallback(app);
     let theme = cx.theme().clone();
     let stack = app.core.config.read().stacked_engines.clone();
     let rows = listed(app, view).into_iter().enumerate().map(|(i, desc)| {
-        let switch = layer_switch(desc.mode, desc.stage, view, back, &stack);
+        let switch = layer_switch(desc.mode, desc.stage, view, &stack);
         let readiness = assess_engine(desc.mode, &app.host_env);
         let on = matches!(
             switch,
-            LayerSwitch::Default
-                | LayerSwitch::Exclusive { on: true, .. }
-                | LayerSwitch::Stacked { on: true, .. }
+            LayerSwitch::Exclusive { on: true, .. } | LayerSwitch::Stacked { on: true, .. }
         );
         let implemented = desc.stage.runnable();
         let title = descriptor::title(desc.mode);
@@ -429,9 +423,8 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
             .accessibility_label(title)
             .checked(on)
             .map(|s| match switch {
-                LayerSwitch::Default => s.disabled(true).tooltip(tr::default_layer()),
                 LayerSwitch::Exclusive { mode, .. } => {
-                    s.on_change(toggle(view, switch_action(mode), switch_action(back), cx))
+                    s.on_change(toggle(view, Action::Switch(mode), Action::Mixed, cx))
                 }
                 LayerSwitch::Stacked { mode, .. } => s.tooltip(tr::stacked_hint()).on_change(
                     cx.listener(move |app, on: &bool, window, cx| {
@@ -634,24 +627,15 @@ mod tests {
     }
 
     #[test]
-    fn tun_is_the_default_and_local_port_switches_exclusively() {
+    fn every_mode_can_be_switched_off() {
         let tun = EngineMode::Tun;
         let mixed = EngineMode::MixedInbound;
-        let sw = |mode, stage, v| layer_switch(mode, stage, v, tun, &[]);
-        // The default mode cannot be switched off: there is nothing to return to.
-        assert_eq!(sw(tun, Real, view(tun)), LayerSwitch::Default);
-        // The local port is off by default and switches on like any other mode.
+        let sw = |mode, stage, v| layer_switch(mode, stage, v, &[]);
+        // The default mode switches off like any other: the local port is left.
         assert_eq!(
-            sw(mixed, Real, view(tun)),
+            sw(tun, Real, view(tun)),
             LayerSwitch::Exclusive {
-                mode: mixed,
-                on: false
-            }
-        );
-        assert_eq!(
-            sw(mixed, Real, view(mixed)),
-            LayerSwitch::Exclusive {
-                mode: mixed,
+                mode: tun,
                 on: true
             }
         );
@@ -677,18 +661,13 @@ mod tests {
                 on: false
             }
         );
-        // Where TUN is not built, the local port is the fallback and stays on.
-        assert_eq!(
-            layer_switch(mixed, Real, view(mixed), mixed, &[]),
-            LayerSwitch::Default
-        );
     }
 
     #[test]
     fn a_mode_that_stacks_is_switched_beside_the_selected_one() {
         let (tun, wfp) = (EngineMode::Tun, EngineMode::WfpFirewall);
         assert_eq!(
-            layer_switch(wfp, Real, view(tun), tun, &[wfp]),
+            layer_switch(wfp, Real, view(tun), &[wfp]),
             LayerSwitch::Stacked {
                 mode: wfp,
                 on: true
@@ -696,7 +675,7 @@ mod tests {
         );
         // Alone, it is a mode of its own.
         assert_eq!(
-            layer_switch(wfp, Real, view(wfp), tun, &[wfp]),
+            layer_switch(wfp, Real, view(wfp), &[wfp]),
             LayerSwitch::Exclusive {
                 mode: wfp,
                 on: true
@@ -704,7 +683,7 @@ mod tests {
         );
         // Two capture engines never stack.
         assert!(matches!(
-            layer_switch(EngineMode::WinDivert, Real, view(tun), tun, &[]),
+            layer_switch(EngineMode::WinDivert, Real, view(tun), &[]),
             LayerSwitch::Exclusive { .. }
         ));
     }
