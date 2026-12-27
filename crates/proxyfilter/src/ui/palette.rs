@@ -324,7 +324,13 @@ pub(super) fn apply(cx: &mut App) {
         c.popover_foreground = c.foreground;
         c.selection = accent_fill.opacity(if dark { 0.22 } else { 0.18 });
         c.progress_bar = accent_fill;
-        c.chart_1 = accent_fill;
+        // `chart_2` (direct traffic) is teal, so a green accent would draw
+        // proxied and direct traffic alike: the proxy series stays blue then.
+        c.chart_1 = if accent::choice() == AccentChoice::Green {
+            color(p.primary)
+        } else {
+            accent_fill
+        };
         c.chart_2 = color(p.teal);
         c.chart_3 = color(p.warning);
         c.chart_4 = color(p.success);
