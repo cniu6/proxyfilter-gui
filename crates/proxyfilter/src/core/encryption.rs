@@ -14,7 +14,9 @@ impl UnifiedCore {
     pub fn enable_encryption(&self, passphrase: &str) -> Result<()> {
         self.sync(CommandState::Applying, |state, _session| {
             state.persistence.enable_encryption(passphrase)
-        })
+        })?;
+        self.reseal_addresses();
+        Ok(())
     }
 
     /// Confirm `current_passphrase`, then atomically decrypt all configuration
@@ -22,7 +24,9 @@ impl UnifiedCore {
     pub fn disable_encryption(&self, current_passphrase: &str) -> Result<()> {
         self.sync(CommandState::Applying, |state, _session| {
             state.persistence.disable_encryption(current_passphrase)
-        })
+        })?;
+        self.reseal_addresses();
+        Ok(())
     }
 
     /// Re-encrypt all configuration files, profiles, and backups atomically
@@ -32,6 +36,14 @@ impl UnifiedCore {
             state
                 .persistence
                 .change_passphrase(current_passphrase, new_passphrase)
-        })
+        })?;
+        self.reseal_addresses();
+        Ok(())
+    }
+
+    /// The kept addresses follow the profile's encryption.
+    fn reseal_addresses(&self) {
+        #[cfg(feature = "console")]
+        self.lifecycle.ip_info.rewrite();
     }
 }

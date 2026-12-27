@@ -1,21 +1,26 @@
 //! Explicit HTTPS lookups. Server addresses belong to TCP probes; the exit
 //! address here is observed through a separate, interface-bound proxy tunnel.
+mod book;
 mod cache;
 mod core_impl;
 mod model;
 mod node;
+mod places;
 mod providers;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use model::IpCache;
-pub(crate) use model::{Attribution, CountryCode, Lookup, LookupState, NodeIps, OwnIps};
+pub(crate) use model::{
+    short_name, Attribution, Carrier, CountryCode, Lookup, LookupState, NodeIps, OwnIps, Place,
+};
 // Internal types shared between submodules through `use super::*`.
+use book::{print, Book};
 use model::{Cached, CachedExit, Endpoint, ManualState, NodeSlot, ProviderState};
 use node::exit_through_node;
 #[cfg(test)]
 use providers::GeoPayload;
-use providers::{fetch_echo, is_local, lookup_attribution};
+use providers::{fetch_echo, is_local, local_place, lookup_attribution};
 
 use super::{notices, UnifiedCore};
 use crate::{i18n::ip_info as tr, problem::Problem};

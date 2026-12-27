@@ -5,12 +5,14 @@
 //! Rows reorder by dragging the leading grip or with Ctrl+Up/Down.
 use super::rows::{self, Health, Kind, ProxyRow, TypeTone};
 use super::{batch, tr};
+use crate::core::ip_info::Place;
 use crate::format::format_bytes;
 use crate::i18n::{common, connections as conn_tr};
 use crate::ui::chain_draft::ChainDraft;
 use crate::ui::controls::deletion_icon;
 use crate::ui::node_draft::{GroupDraft, NodeDraft};
 use crate::ui::search::Terms;
+use crate::ui::views::ip_places::{self, TipRow};
 use crate::ui::widgets::columns::{self, Column, Head, Natural, Shown, Table};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::dashed_group::{self, Edge};
@@ -28,6 +30,7 @@ use gpui_kit::*;
 use proxyfilter_core::ProxyGroup;
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 #[derive(Clone, Copy)]
 enum Field {
@@ -55,9 +58,11 @@ const COLUMNS: [(Field, Column); 9] = [
     // Room for the longest type badge.
     (Field::Type, column("kind", Col::fixed(124.), 4)),
     // The port stays whole however short the host gets.
-    (Field::Target, column("target", Col::grow_by(130., 1.4), 2)),
-    (Field::Server, column("server", Col::grow(116.), 3)),
-    (Field::Exit, column("exit", Col::grow(116.), 5)),
+    (Field::Target, column("target", Col::grow_by(111., 1.4), 2)),
+    // Wide enough for a flag and "country province city carrier", with every
+    // column still there at the default window size.
+    (Field::Server, column("server", Col::grow(133.), 3)),
+    (Field::Exit, column("exit", Col::grow(133.), 5)),
     (Field::Status, column("status", Col::fixed(102.), 1)),
     (Field::Traffic, column("traffic", Col::fixed(92.).end(), 6)),
     (Field::Actions, column("actions", Col::fixed(126.).end(), 0)),
@@ -141,6 +146,15 @@ fn natural(rows: &[ProxyRow], cx: &App) -> Natural {
             rows.iter().map(|r| Cow::Owned(addresses(r, exits))),
             0.,
         );
+        columns::content(
+            &mut natural,
+            cx,
+            key,
+            rows.iter()
+                .filter_map(|r| shown_place(r, exits))
+                .map(|place| Cow::Owned(ip_places::text(place))),
+            ip_places::FLAG_ROOM,
+        );
     }
     columns::content(
         &mut natural,
@@ -221,7 +235,21 @@ pub(super) fn visible(app: &ProxyFilterApp) -> Vec<ProxyRow> {
             server_ips,
         },
     );
-    searched(rows, &Terms::new(&app.proxy_terms), &cfg.proxy_groups)
+    let mut rows = searched(rows, &Terms::new(&app.proxy_terms), &cfg.proxy_groups);
+    drop(cfg);
+    for row in &mut rows {
+        row.places = [
+            row.server_v4.map(IpAddr::V4),
+            row.server_v6.map(IpAddr::V6),
+            row.v4.map(IpAddr::V4),
+            row.v6.map(IpAddr::V6),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|ip| (ip, app.core.ip_place(ip)))
+        .collect();
+    }
+    rows
 }
 
 /// Payload for dragging a row. Dropped on a row of the same kind it reorders
@@ -771,7 +799,12 @@ fn row_el(
         }));
     let is_member = member_of.is_some();
     for &(field, shown) in cols {
-        line = line.child(dt::cell(shown.col).child(cell(
+        let mut slot = dt::cell(shown.col);
+        // A flag and its place need more of the column than plain text does.
+        if matches!(field, Field::Server | Field::Exit) {
+            slot = slot.px(px(4.));
+        }
+        line = line.child(slot.child(cell(
             app,
             row,
             field,
@@ -963,7 +996,21 @@ fn cell(
             member_picker(row, member_of, cx).into_any_element()
         }
         Field::Target if row.kind == Kind::Node => {
+            // The host is often cut off; the panel has it whole, to copy.
+            let listed = vec![TipRow {
+                family: "",
+                address: row.target.clone(),
+                place: None,
+            }];
             crate::ui::views::connections::table::endpoint_cell(&row.target)
+                .id(SharedString::from(format!(
+                    "proxy-endpoint-{}-{}",
+                    member_of.unwrap_or(""),
+                    row.id
+                )))
+                .hoverable_tooltip(move |window, cx| {
+                    ip_places::tip(title(Field::Target).into(), listed.clone(), window, cx)
+                })
                 .text_color(theme.muted_foreground)
                 .into_any_element()
         }
@@ -1058,6 +1105,27 @@ fn addresses(row: &ProxyRow, exits: bool) -> String {
     parts.join(" · ")
 }
 
+/// The place of the address a cell shows, when it shows one.
+fn shown_place(row: &ProxyRow, exits: bool) -> Option<&Place> {
+    if exits && (row.ip_running || row.ip_failed) {
+        return None;
+    }
+    let (v4, v6) = if exits {
+        (row.v4, row.v6)
+    } else {
+        (row.server_v4, row.server_v6)
+    };
+    let shown = v4.map(IpAddr::V4).or(v6.map(IpAddr::V6))?;
+    place_of(row, shown)
+}
+
+fn place_of(row: &ProxyRow, ip: IpAddr) -> Option<&Place> {
+    row.places
+        .iter()
+        .find(|(address, _)| *address == ip)
+        .map(|(_, place)| place)
+}
+
 fn address_cell(row: &ProxyRow, exits: bool, member_of: Option<&str>, cx: &App) -> Stateful<Div> {
     let full = addresses(row, exits);
     let label = if exits {
@@ -1065,38 +1133,72 @@ fn address_cell(row: &ProxyRow, exits: bool, member_of: Option<&str>, cx: &App) 
     } else {
         tr::col_server()
     };
-    let tip = format!("{label} · {full}");
     let (v4, v6) = if exits {
         (row.v4, row.v6)
     } else {
         (row.server_v4, row.server_v6)
     };
     let text = if exits && (row.ip_running || row.ip_failed) {
-        full
+        full.clone()
     } else {
         match (v4, v6) {
             (Some(a), Some(_)) => format!("{a} +1"),
             (Some(a), None) => a.to_string(),
             (None, Some(a)) => a.to_string(),
-            _ => full,
+            _ => full.clone(),
         }
     };
-    div()
+    let listed: Vec<TipRow> = [
+        v4.map(|ip| ("IPv4", IpAddr::V4(ip))),
+        v6.map(|ip| ("IPv6", IpAddr::V6(ip))),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|(family, address)| TipRow {
+        family,
+        address: address.to_string(),
+        place: place_of(row, address).cloned(),
+    })
+    .collect();
+    let shown = shown_place(row, exits);
+    let spoken = match shown {
+        Some(place) => format!("{label} · {full} · {}", ip_places::text(place)),
+        None => format!("{label} · {full}"),
+    };
+    let cell = div()
         .id(SharedString::from(format!(
             "proxy-address-{exits}-{}-{}",
             member_of.unwrap_or(""),
             row.id
         )))
         .role(Role::Label)
-        .aria_value(tr::server_a11y(row.name.clone(), tip.clone()))
+        .aria_value(tr::server_a11y(row.name.clone(), spoken.clone()))
         .min_w_0()
-        .truncate()
-        .text_ellipsis_middle()
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .w_full()
         .when(v4.is_none() && v6.is_none(), |el| {
             el.text_color(cx.theme().muted_foreground)
+        });
+    let cell = match shown {
+        // Two lines in one row: the address, then its flag and place.
+        Some(place) => cell
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_ellipsis_middle()
+                    .line_height(px(14.))
+                    .child(text),
+            )
+            .child(ip_places::line(place, cx)),
+        None => cell.truncate().text_ellipsis_middle().child(text),
+    };
+    if listed.is_empty() || (exits && (row.ip_running || row.ip_failed)) {
+        cell.tooltip(move |window, cx| Tooltip::new(spoken.clone()).build(window, cx))
+    } else {
+        cell.hoverable_tooltip(move |window, cx| {
+            ip_places::tip(label.into(), listed.clone(), window, cx)
         })
-        .child(text)
+    }
 }
 
 fn status(row: &ProxyRow, cx: &App) -> Div {

@@ -97,7 +97,7 @@
   "choose_group": "Gruppe wählen",
   "refresh_ips": "Ausgangs-IP prüfen",
   "refresh_ips_all": "Ausgewählte IPs prüfen",
-  "exit_ip_hint": "Die Ausgangs-IP wird nur auf Klick abgefragt. IPv4/IPv6 zeigen das letzte Ergebnis dieser Sitzung.",
+  "exit_ip_hint": "Ausgangs-IPs werden nur beim Aktualisieren abgefragt; das letzte Ergebnis wird 30 Tage angezeigt.",
   "exit_third_party_notice": "Zum Prüfen der Ausgangs-IPs wird über die gewählten Knoten ein Echo-Dienst eines Drittanbieters kontaktiert. Die Serveradresse wird dabei nicht übermittelt.",
   "exit_v4": "IPv4 {address}",
   "exit_v6": "IPv6 {address}",

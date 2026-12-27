@@ -577,7 +577,8 @@ impl UnifiedCore {
         &self,
         id: &str,
     ) -> (Option<std::net::Ipv4Addr>, Option<std::net::Ipv6Addr>) {
-        self.loop_guard.server_ips(id)
+        let live = self.loop_guard.server_ips(id);
+        self.lifecycle.ip_info.server_ips(id, live)
     }
 
     /// The server IP actually reached by the last successful probe, never an exit IP.

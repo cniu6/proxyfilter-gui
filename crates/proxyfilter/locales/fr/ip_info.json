@@ -1,5 +1,5 @@
 {
-  "privacy_notice": "Une recherche envoie l’adresse à un service tiers, qui peut la journaliser. Rien n’est envoyé avant d’appuyer sur un bouton, et une recherche via un nœud ne bascule jamais en connexion directe.",
+  "privacy_notice": "Les adresses publiques des listes de nœuds sont envoyées à des services de localisation tiers, qui peuvent les journaliser ; les réponses sont conservées 30 jours. Les adresses privées et réservées ne sont jamais envoyées. Les adresses de sortie ne sont interrogées qu’au clic, sans repli en connexion directe.",
   "section_lookup": "Rechercher une adresse",
   "lookup_hint": "Saisissez une adresse IP publique. Les adresses privées, de bouclage et réservées sont reconnues localement et jamais envoyées.",
   "input_placeholder": "Adresse IPv4 ou IPv6",
@@ -40,5 +40,15 @@
   "exit_v6_only": "IPv6 seul",
   "server_ip": "Adresse du serveur · {ip}",
   "err_queue_full": "Le cache contient 256 nœuds. Actualisez un lot plus petit.",
-  "state_checked": "Vérifié"
+  "state_checked": "Vérifié",
+  "place_lan": "Réseau local",
+  "place_loopback": "Cet ordinateur",
+  "place_reserved": "Adresse réservée",
+  "place_pending": "Localisation en cours…",
+  "place_failed": "Échec de la localisation",
+  "isp_telecom": "China Telecom",
+  "isp_unicom": "China Unicom",
+  "isp_mobile": "China Mobile",
+  "isp_broadnet": "China Broadnet",
+  "isp_cernet": "CERNET"
 }

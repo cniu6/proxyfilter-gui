@@ -97,7 +97,7 @@
   "choose_group": "グループを選択",
   "refresh_ips": "出口 IP を更新",
   "refresh_ips_all": "選択した IP を更新",
-  "exit_ip_hint": "出口 IP は更新ボタンを押したときだけ照会します。IPv4/IPv6 はこのセッションの最新結果です。",
+  "exit_ip_hint": "出口 IP は更新をクリックしたときだけ照会します。直近の結果を 30 日間表示します。",
   "exit_third_party_notice": "出口 IP の更新は選択したノード経由でサードパーティのエコーサービスに接続します。リクエストにサーバーアドレスは送信されません。",
   "exit_v4": "IPv4 {address}",
   "exit_v6": "IPv6 {address}",

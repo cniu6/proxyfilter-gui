@@ -354,6 +354,14 @@ impl UnifiedCore {
         let ports = Arc::new(ports::Ports::default());
         let sampler = start_sampler(Arc::clone(&telemetry), ports.clone(), &runtime);
         let session_key = persistence.session_key();
+        #[cfg(feature = "console")]
+        let ip_info = {
+            // What earlier runs found out about the nodes' addresses.
+            let cache = Arc::new(ip_info::IpCache::new(Arc::clone(telemetry.mem_logs())));
+            cache.keep_in(&data_dir, session_key.clone());
+            cache.retain(&cfg);
+            cache
+        };
         let lifecycle = Arc::new(Lifecycle {
             config: ConfigView(Arc::new(RwLock::new(cfg))),
             revision: AtomicU64::new(1),
@@ -365,7 +373,7 @@ impl UnifiedCore {
             strict: Default::default(),
             system_port: RwLock::new(None),
             #[cfg(feature = "console")]
-            ip_info: Arc::new(ip_info::IpCache::new(Arc::clone(telemetry.mem_logs()))),
+            ip_info,
             persistence,
             session: Arc::new(Mutex::new(Some(Session {
                 _lock: lock,

@@ -1,5 +1,5 @@
 {
-  "privacy_notice": "A consulta envia o endereço a um serviço de terceiros, que pode registrá-la. Nada é enviado até você clicar em um botão, e a consulta de um nó nunca recorre a uma conexão direta.",
+  "privacy_notice": "Os endereços públicos das listas de nós são enviados a serviços de localização de terceiros, que podem registrá-los; as respostas ficam guardadas por 30 dias. Endereços privados e reservados nunca são enviados. Os de saída só são consultados quando você clica e nunca usam conexão direta.",
   "section_lookup": "Consultar um endereço",
   "lookup_hint": "Insira um endereço IP público. Endereços privados, de loopback e reservados são reconhecidos localmente e nunca enviados.",
   "input_placeholder": "Endereço IPv4 ou IPv6",
@@ -40,5 +40,15 @@
   "exit_v6_only": "Só IPv6",
   "server_ip": "Endereço do servidor · {ip}",
   "err_queue_full": "O cache comporta 256 nós. Atualize um lote menor.",
-  "state_checked": "Consultado"
+  "state_checked": "Consultado",
+  "place_lan": "Rede local",
+  "place_loopback": "Este computador",
+  "place_reserved": "Endereço reservado",
+  "place_pending": "Localizando…",
+  "place_failed": "Falha ao localizar",
+  "isp_telecom": "China Telecom",
+  "isp_unicom": "China Unicom",
+  "isp_mobile": "China Mobile",
+  "isp_broadnet": "China Broadnet",
+  "isp_cernet": "CERNET"
 }

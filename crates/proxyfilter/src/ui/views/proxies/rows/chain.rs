@@ -69,5 +69,6 @@ pub(super) fn row(chain: &ProxyChain, ctx: &Context<'_>) -> ProxyRow {
         ip_failed: false,
         server_v4,
         server_v6,
+        places: Vec::new(),
     }
 }

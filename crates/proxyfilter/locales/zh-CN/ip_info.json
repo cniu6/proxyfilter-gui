@@ -1,5 +1,5 @@
 {
-  "privacy_notice": "查询会把地址发送给第三方服务，对方可能记录请求。不点击按钮就不会发起任何外部请求；节点查询绝不回退直连。",
+  "privacy_notice": "节点列表里的公网地址会发送给第三方归属地服务查询，对方可能记录请求；结果保存 30 天。私网和保留地址不会发出。出口地址只有点击后才查询，且绝不回退直连。",
   "section_lookup": "查询地址",
   "lookup_hint": "输入公网 IP 地址。私网、回环和保留地址只在本地识别，不会发出。",
   "input_placeholder": "IPv4 或 IPv6 地址",
@@ -40,5 +40,15 @@
   "exit_v6_only": "仅 IPv6",
   "server_ip": "服务器地址 · {ip}",
   "err_queue_full": "最多缓存 256 个节点。请分批刷新。",
-  "state_checked": "已检查"
+  "state_checked": "已检查",
+  "place_lan": "局域网",
+  "place_loopback": "本机",
+  "place_reserved": "保留地址",
+  "place_pending": "归属地查询中",
+  "place_failed": "归属地查询失败",
+  "isp_telecom": "电信",
+  "isp_unicom": "联通",
+  "isp_mobile": "移动",
+  "isp_broadnet": "广电",
+  "isp_cernet": "教育网"
 }

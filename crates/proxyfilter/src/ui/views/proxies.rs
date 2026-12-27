@@ -537,6 +537,9 @@ impl ProxyFilterApp {
         if node_ids.is_empty() {
             self.message(tr::no_nodes());
         } else {
+            if let Err(err) = self.core.relocate_servers(&node_ids) {
+                self.problem(&err);
+            }
             match self.core.probe_all_nodes(&node_ids) {
                 Ok(count) => self.message(tr::probe_all_started(count)),
                 Err(err) => self.problem(&err),

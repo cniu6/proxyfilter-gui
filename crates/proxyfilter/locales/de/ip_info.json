@@ -1,5 +1,5 @@
 {
-  "privacy_notice": "Eine Abfrage sendet die Adresse an einen Drittanbieterdienst, der sie protokollieren kann. Ohne Klick auf eine Schaltfläche wird nichts gesendet, und eine Knotenabfrage weicht nie auf eine direkte Verbindung aus.",
+  "privacy_notice": "Öffentliche Adressen in den Knotenlisten werden an Standortdienste Dritter gesendet, die sie protokollieren können; die Antworten werden 30 Tage aufbewahrt. Private und reservierte Adressen werden nie gesendet. Ausgangsadressen werden nur auf Klick abgefragt, nie über eine Direktverbindung.",
   "section_lookup": "Adresse nachschlagen",
   "lookup_hint": "Öffentliche IP-Adresse eingeben. Private, Loopback- und reservierte Adressen werden lokal erkannt und nie gesendet.",
   "input_placeholder": "IPv4- oder IPv6-Adresse",
@@ -40,5 +40,15 @@
   "exit_v6_only": "Nur IPv6",
   "server_ip": "Serveradresse · {ip}",
   "err_queue_full": "Der Cache fasst 256 Knoten. Weniger Knoten auf einmal aktualisieren.",
-  "state_checked": "Geprüft"
+  "state_checked": "Geprüft",
+  "place_lan": "Lokales Netz",
+  "place_loopback": "Dieser Computer",
+  "place_reserved": "Reservierte Adresse",
+  "place_pending": "Standort wird abgefragt…",
+  "place_failed": "Standortabfrage fehlgeschlagen",
+  "isp_telecom": "China Telecom",
+  "isp_unicom": "China Unicom",
+  "isp_mobile": "China Mobile",
+  "isp_broadnet": "China Broadnet",
+  "isp_cernet": "CERNET"
 }

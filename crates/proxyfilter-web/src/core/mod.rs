@@ -66,7 +66,9 @@ pub(crate) mod net_check {
     pub(crate) use super::shared::{parse_host_port, Reached, Resolved, DEFAULT_CHECK_TARGET};
 }
 pub(crate) mod ip_info {
-    pub(crate) use super::shared::{Attribution, CountryCode, LookupState, NodeIps, OwnIps};
+    pub(crate) use super::shared::{
+        short_name, Attribution, Carrier, CountryCode, LookupState, NodeIps, OwnIps, Place,
+    };
 }
 pub(crate) mod cli {
     pub(crate) fn default_data_dir() -> std::path::PathBuf {

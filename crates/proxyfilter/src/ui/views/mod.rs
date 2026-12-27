@@ -3,6 +3,7 @@ pub mod confirm_modal;
 pub mod connections;
 pub mod engines;
 pub mod ip_info;
+pub(in crate::ui) mod ip_places;
 pub mod overview;
 pub mod port_lookup;
 pub mod port_system;

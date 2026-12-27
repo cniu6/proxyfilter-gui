@@ -72,6 +72,8 @@ const MAX_ARGON2_COST: u64 = 1_048_576; // mem_kib * iterations ceiling (~5x DEF
 pub enum DocKind {
     Config = 1,
     Profile = 2,
+    /// Kept lookups that can be rebuilt; no backup or migration covers them.
+    Cache = 3,
 }
 
 impl DocKind {
@@ -79,6 +81,7 @@ impl DocKind {
         match value {
             1 => Some(Self::Config),
             2 => Some(Self::Profile),
+            3 => Some(Self::Cache),
             _ => None,
         }
     }

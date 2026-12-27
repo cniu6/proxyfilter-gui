@@ -1,4 +1,7 @@
 use super::*;
+use crate::i18n::Locale;
+use china::{china_detail, WITH_DETAIL};
+mod china;
 #[cfg(test)]
 mod tests;
 
@@ -56,6 +59,30 @@ pub(super) fn is_public(ip: IpAddr) -> bool {
 /// Addresses that must never be sent to a third party.
 pub(super) fn is_local(ip: IpAddr) -> bool {
     !is_public(ip)
+}
+
+/// What to call an address that is never looked up.
+pub(super) fn local_place(ip: IpAddr) -> Option<Place> {
+    if is_public(ip) {
+        return None;
+    }
+    let lan = match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_private() || v4.is_link_local() || (o[0] == 100 && (64..=127).contains(&o[1]))
+        }
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+        }
+    };
+    Some(if ip.is_loopback() {
+        Place::Loopback
+    } else if lan {
+        Place::Lan
+    } else {
+        Place::Reserved
+    })
 }
 
 #[derive(Deserialize)]
@@ -151,17 +178,58 @@ fn client() -> reqwest::ClientBuilder {
         .timeout(REQUEST_TIMEOUT)
 }
 
+/// The provider that only answers in English.
+pub(super) const ENGLISH_ONLY: &str = GEO_PROVIDERS[0].0;
+/// The language to ask for, out of those the services can answer in.
+pub(super) fn language(locale: Locale) -> &'static str {
+    match locale {
+        Locale::Zh | Locale::ZhTw => "zh-CN",
+        Locale::Ja => "ja",
+        Locale::Es => "es",
+        Locale::De => "de",
+        Locale::Fr => "fr",
+        Locale::Ru => "ru",
+        Locale::PtBr => "pt-BR",
+        _ => "en",
+    }
+}
+
+/// The fixed provider name a kept answer came from.
+pub(super) fn provider_name(kept: &str) -> &'static str {
+    [GEO_PROVIDERS[0].0, GEO_PROVIDERS[1].0, WITH_DETAIL]
+        .into_iter()
+        .find(|name| *name == kept)
+        .unwrap_or(GEO_PROVIDERS[1].0)
+}
+
 /// Query fixed HTTPS providers in order, each with an independent cooldown.
 /// Only a validated address is appended; no cookies, credentials or local data
-/// are added, and raw provider errors never reach the user.
+/// are added, and raw provider errors never reach the user. A language other
+/// than English goes first to the service that answers in it.
 pub(super) async fn lookup_attribution(
     ip: IpAddr,
     providers: Arc<ProviderState>,
+    lang: &'static str,
 ) -> Result<Attribution, Problem> {
     let client = client()
         .build()
         .map_err(|_| Problem::new(tr::err_no_provider, "PF7002"))?;
-    request_geo(ip, &providers, &client, &GEO_PROVIDERS).await
+    let [english, localized] = GEO_PROVIDERS;
+    let url = format!("{}?lang={lang}", localized.1);
+    let services = if lang == "en" {
+        GEO_PROVIDERS
+    } else {
+        [(localized.0, url.as_str()), english]
+    };
+    let mut found = request_geo(ip, &providers, &client, &services).await?;
+    let mainland = found.country_code.is_some_and(|c| c.as_str() == "CN");
+    if lang == "zh-CN" && mainland && providers.ready(china::NAME, Instant::now()) {
+        match china_detail(ip, &client).await {
+            Some(detail) => detail.apply(&mut found),
+            None => providers.cool_down(china::NAME),
+        }
+    }
+    Ok(found)
 }
 
 async fn request_geo(
