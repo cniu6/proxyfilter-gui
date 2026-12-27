@@ -44,6 +44,12 @@ for arch in x64 x86; do
     unpack "$name.zip" "cli-$arch" "$name"
 done
 
+# The programs the installer carries, and then the installer, must show the icon.
+python3 -I "$here/check-windows-icon.py" \
+    "$stage/gui-x64/proxyfilter.exe" "$stage/gui-arm64/proxyfilter.exe" \
+    "$stage/cli-x64/ProxyFilterGUI-$version-windows7-x64-web-portable/proxyfilter.exe" \
+    "$stage/cli-x86/ProxyFilterGUI-$version-windows7-x86-web-portable/proxyfilter.exe"
+
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 setup=$out/ProxyFilterGUI-$version-windows-setup.exe
@@ -53,4 +59,5 @@ makensis -V2 -INPUTCHARSET UTF8 \
     "-DCLI_X64=$stage/cli-x64/ProxyFilterGUI-$version-windows7-x64-web-portable" \
     "-DCLI_X86=$stage/cli-x86/ProxyFilterGUI-$version-windows7-x86-web-portable" \
     "-DOUT_FILE=$setup" "$here/ProxyFilterGUI.nsi"
+python3 -I "$here/check-windows-icon.py" "$setup"
 sha256sum "$setup"

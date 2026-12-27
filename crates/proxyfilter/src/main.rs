@@ -22,7 +22,7 @@ mod service;
 mod shell;
 #[cfg(any(feature = "desktop", feature = "web-shell"))]
 mod system;
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", all(windows, feature = "web-shell")))]
 mod tray;
 #[cfg(feature = "desktop")]
 mod ui;

@@ -34,6 +34,7 @@
   "local_only": "Bunu yalnızca programın çalıştığı bilgisayardaki tarayıcı yapabilir.",
   "service_restricted": "Program yönetici haklarıyla çalışırken bu işlem tarayıcıda yapılamaz. Program penceresinden yapın.",
   "old_browser": "Bu tarayıcı pencereyi gösteremeyecek kadar eski. Google Chrome 109 veya daha yenisini kurun (Windows 7 için son sürüm 109) ve ProxyFilterGUI’yi yeniden açın.",
+  "needs_browser": "Pencere için Google Chrome veya Microsoft Edge gerekiyor, ikisi de bulunamadı. 109 sürümünü (Windows 7 için son sürüm) kurun, sonra saatin yanındaki ProxyFilterGUI simgesine tıklayın.",
   "no_font": "ProxyFilterGUI’nin çalıştığı bilgisayarda bu sayfanın kullanabileceği bir arayüz yazı tipi yok.",
   "clipboard_blocked": "Tarayıcı bu sayfanın panoyu okumasına izin vermiyor. Kutuya tıklayıp Ctrl+V’ye basın.",
   "window_pick_title": "Tarayıcıda pencere gösterilemez",

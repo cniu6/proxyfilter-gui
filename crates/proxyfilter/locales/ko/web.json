@@ -34,6 +34,7 @@
   "local_only": "이 작업은 프로그램이 실행 중인 컴퓨터의 브라우저에서만 할 수 있습니다.",
   "service_restricted": "프로그램이 관리자 권한으로 실행 중일 때는 브라우저에서 이 작업을 할 수 없습니다. 프로그램 창에서 해 주세요.",
   "old_browser": "이 브라우저는 너무 오래되어 화면을 표시할 수 없습니다. Google Chrome 109 이상(Windows 7은 109가 마지막)을 설치한 뒤 ProxyFilterGUI를 다시 여세요.",
+  "needs_browser": "이 창에는 Google Chrome 또는 Microsoft Edge가 필요하지만 찾을 수 없습니다. 버전 109(Windows 7용 마지막 버전)를 설치한 다음 시계 옆의 ProxyFilterGUI 아이콘을 클릭하세요.",
   "no_font": "ProxyFilterGUI를 실행 중인 컴퓨터에 이 페이지에서 쓸 수 있는 화면 글꼴이 없습니다.",
   "clipboard_blocked": "브라우저가 이 페이지의 클립보드 읽기를 허용하지 않습니다. 입력란을 클릭하고 Ctrl+V를 누르세요.",
   "window_pick_title": "브라우저에서는 창을 가리킬 수 없습니다",

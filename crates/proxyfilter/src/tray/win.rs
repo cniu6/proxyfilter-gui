@@ -154,7 +154,12 @@ fn theme_popup_menus(dark: bool) {
         unsafe extern "system" fn(),
     );
     static FNS: std::sync::OnceLock<Option<ThemeFns>> = std::sync::OnceLock::new();
-    if crate::ui::appearance::os_build().is_none_or(|build| build < 18362) {
+    // The browser-window version only runs on Windows too old for dark menus.
+    #[cfg(not(feature = "desktop"))]
+    let build: Option<u32> = None;
+    #[cfg(feature = "desktop")]
+    let build = crate::ui::appearance::os_build();
+    if build.is_none_or(|build| build < 18362) {
         return;
     }
     if let Some((set, flush)) = FNS.get_or_init(load_uxtheme_menu_fns) {
@@ -223,6 +228,14 @@ fn fill_tip(buf: &mut [u16; 128], text: &str) {
     }
 }
 
+/// The tip as the structure holds it. On 32-bit Windows the structure is packed,
+/// so its field is assigned rather than borrowed.
+fn tip_of(text: &str) -> [u16; 128] {
+    let mut tip = [0u16; 128];
+    fill_tip(&mut tip, text);
+    tip
+}
+
 unsafe fn push_notify_icon(hwnd: HWND, tip: &str, icon: HICON, icon_added: &AtomicBool) {
     if icon_added.load(Ordering::Acquire) {
         let mut modify = NOTIFYICONDATAW {
@@ -233,7 +246,7 @@ unsafe fn push_notify_icon(hwnd: HWND, tip: &str, icon: HICON, icon_added: &Atom
             hIcon: icon,
             ..Default::default()
         };
-        fill_tip(&mut modify.szTip, tip);
+        modify.szTip = tip_of(tip);
         if unsafe { Shell_NotifyIconW(NIM_MODIFY, &modify) } != 0 {
             return;
         }
@@ -247,7 +260,7 @@ unsafe fn push_notify_icon(hwnd: HWND, tip: &str, icon: HICON, icon_added: &Atom
         hIcon: icon,
         ..Default::default()
     };
-    fill_tip(&mut add.szTip, tip);
+    add.szTip = tip_of(tip);
     let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &add) } != 0;
     icon_added.store(ok, Ordering::Release);
 }
@@ -301,7 +314,9 @@ fn show_menu(hwnd: HWND, labels: &TrayLabels) {
         let hide = wide(labels.hide);
         let exit = wide(labels.exit);
         AppendMenuW(menu, MF_STRING, CMD_OPEN, open.as_ptr());
-        AppendMenuW(menu, MF_STRING, CMD_HIDE, hide.as_ptr());
+        if !labels.hide.is_empty() {
+            AppendMenuW(menu, MF_STRING, CMD_HIDE, hide.as_ptr());
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(menu, MF_STRING, CMD_EXIT, exit.as_ptr());
         let mut pt = POINT { x: 0, y: 0 };
