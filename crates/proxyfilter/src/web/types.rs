@@ -32,7 +32,8 @@ pub(crate) struct WebSettings {
     /// Ids of the adapters whose own addresses are listened on as well.
     pub adapters: Vec<String>,
     /// Secret behind the program's own sign-in links, which work only on this
-    /// computer. Made when the console is first enabled.
+    /// computer. Made when the console is first enabled. A browser elsewhere is
+    /// only told that there is one; saving it empty asks for a new one.
     pub token: String,
     /// The secret first part of every address of the console. Without it the
     /// server answers nothing at all.
@@ -56,14 +57,25 @@ impl Default for WebSettings {
     }
 }
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+/// Stands for a secret the page is not told.
+const HIDDEN: &str = "set";
+
 impl WebSettings {
-    /// What the page is given: whether there is a password, not its hash.
-    pub(crate) fn public(mut self) -> Self {
-        if !self.password.is_empty() {
-            self.password = "set".into();
+    /// What the page is given: whether there is a password, not its hash, and
+    /// the token only on this computer, where alone it works.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn public(mut self, local: bool) -> Self {
+        for (secret, told) in [(&mut self.password, false), (&mut self.token, local)] {
+            if !told && !secret.is_empty() {
+                *secret = HIDDEN.into();
+            }
         }
         self
+    }
+
+    /// Whether `token` is the token itself, to copy or put in a link.
+    pub(crate) fn token_known(&self) -> bool {
+        !self.token.is_empty() && self.token != HIDDEN
     }
 }
 

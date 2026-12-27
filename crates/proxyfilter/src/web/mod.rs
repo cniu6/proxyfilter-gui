@@ -9,6 +9,7 @@ mod assets;
 mod auth;
 pub(crate) mod cli;
 mod fonts;
+mod origin;
 mod server;
 pub(crate) mod settings;
 mod types;
@@ -87,6 +88,8 @@ struct State {
     settings: WebSettings,
     plan: Plan,
     server: Option<server::Server>,
+    /// Saved settings that could not be applied, reported once.
+    refused: Option<WebSettings>,
 }
 
 impl State {
@@ -172,9 +175,13 @@ impl WebControl {
     ) -> Result<WebStatus, WebError> {
         settings = kept(settings);
         settings.entry = settings::parse_entry(&settings.entry).map_err(WebError::Invalid)?;
-        // The page never sees the password's hash: only `set_password` changes it.
-        settings.password = settings::load(data_dir)
-            .map_or_else(|_| self.settings().password, |saved| saved.password);
+        // The page never sees the password's hash: only `set_password` changes
+        // it. Nor does every page see the token, which can only be renewed.
+        let saved = settings::load(data_dir).unwrap_or_else(|_| self.settings());
+        settings.password = saved.password;
+        if !settings.token.is_empty() {
+            settings.token = saved.token;
+        }
         let plan = settings::plan(&settings, &adapters(&settings)).map_err(WebError::Invalid)?;
         if settings.enabled {
             settings::complete(&mut settings)
@@ -241,8 +248,30 @@ impl WebControl {
         let Ok(saved) = settings::load(data_dir) else {
             return;
         };
-        if kept(saved) != self.settings() && self.restore(data_dir, api()).is_err() {
+        let wanted = kept(saved);
+        if wanted == self.settings() {
+            return;
+        }
+        let refused = self.restore(data_dir, api()).is_err();
+        let mut state = self.state.lock();
+        if refused && state.refused.as_ref() != Some(&wanted) {
             tracing::warn!("web console settings could not be applied");
+        }
+        state.refused = refused.then_some(wanted);
+    }
+
+    /// Open what could not be opened before, once its address exists or its
+    /// port is free. At the start of the computer both may still take a while.
+    fn retry_failed(&self, api: impl FnOnce() -> Arc<dyn Api>) {
+        let mut state = self.state.lock();
+        // Reopening closes every connection, so first see that it helps.
+        let works = state.server.as_ref().is_some_and(|server| {
+            let free = |addr: std::net::SocketAddr| std::net::TcpListener::bind(addr).is_ok();
+            server.failed.iter().any(|(addr, _)| free(*addr))
+        });
+        if works {
+            let plan = state.plan.clone();
+            let _ = state.open(plan, &self.sessions, &self.closed, api());
         }
     }
 
@@ -339,6 +368,7 @@ pub(crate) fn start(core: &Arc<UnifiedCore>) {
                     return;
                 }
                 core.web.follow_file(&core.data_dir, || api(&core));
+                core.web.retry_failed(|| api(&core));
                 if tick % CARD_CHECK_EVERY == 0 {
                     core.web.follow_adapters(|| api(&core));
                 }
@@ -474,14 +504,25 @@ mod tests {
         assert!(!file.contains("open sesame"));
 
         // The page sends back what it was given, which is not the hash.
-        let mut from_page = control.settings().public();
+        let token = control.settings().token;
+        assert_eq!(control.settings().public(true).token, token);
+        let mut from_page = control.settings().public(false);
         assert_eq!(from_page.password, "set");
+        assert!(!from_page.token_known() && !from_page.token.contains(&token));
         from_page.entry = " /chosen-entry/ ".into();
         let status = control
             .apply(dir.path(), from_page, Arc::new(Nothing))
             .unwrap();
         assert_eq!(status.entry, "chosen-entry");
         assert_eq!(control.settings().password, hash);
+        assert_eq!(control.settings().token, token);
+        let mut renewed = control.settings().public(false);
+        renewed.token.clear();
+        control
+            .apply(dir.path(), renewed, Arc::new(Nothing))
+            .unwrap();
+        assert_eq!(control.settings().token.len(), 64);
+        assert_ne!(control.settings().token, token);
 
         // A browser elsewhere has to know the current password.
         assert!(matches!(
@@ -494,6 +535,30 @@ mod tests {
         assert_ne!(control.settings().password, hash);
         control.set_password(dir.path(), None, "").unwrap();
         assert_eq!(control.settings().password, "");
+        control.stop();
+    }
+
+    #[test]
+    fn a_port_that_was_taken_is_opened_once_it_is_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let control = WebControl::default();
+        let wanted = WebSettings {
+            enabled: true,
+            ports: port.to_string(),
+            ..WebSettings::default()
+        };
+        let status = control
+            .apply(dir.path(), wanted, Arc::new(Nothing))
+            .unwrap();
+        assert_eq!((status.listening.len(), status.failed.len()), (0, 1));
+        control.retry_failed(|| Arc::new(Nothing));
+        assert_eq!(control.status(), status, "still taken");
+        drop(taken);
+        control.retry_failed(|| Arc::new(Nothing));
+        let status = control.status();
+        assert_eq!((status.listening.len(), status.failed.len()), (1, 0));
         control.stop();
     }
 

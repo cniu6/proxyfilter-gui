@@ -8,6 +8,7 @@
 //! block without stalling the proxy. Calls run on the blocking pool.
 
 use super::auth::{host_allowed, same, Refused, Sessions};
+use super::origin::{self, Slots};
 use super::{assets, Api};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -19,11 +20,14 @@ use serde_json::{json, Value};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{watch, OnceCell};
 
-const MAX_CONNECTIONS: usize = 64;
 const MAX_BODY: usize = 4 * 1024 * 1024;
+/// Before signing in, a request holds a password and nothing else.
+const MAX_LOGIN_BODY: usize = 16 * 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(15);
+/// For all of a request's body, however slowly it comes.
+const BODY_TIMEOUT: Duration = Duration::from_secs(60);
 /// Only a page of this server can set it without a preflight, which is refused.
 const CSRF_HEADER: &str = "x-proxyfilter";
 
@@ -39,6 +43,35 @@ pub(crate) struct Server {
 struct Shared {
     sessions: Arc<Sessions>,
     api: Arc<dyn Api>,
+    relayed: origin::Relayed,
+}
+
+/// One accepted connection.
+struct Caller {
+    peer: SocketAddr,
+    here: SocketAddr,
+    /// Looked up when a request first depends on it.
+    origin: OnceCell<IpAddr>,
+}
+
+impl Caller {
+    /// Who is asking, as `Sessions` counts and trusts them: a loopback address
+    /// only for a program on this computer that asks for itself.
+    async fn origin(&self, shared: &Shared, request_relayed: bool) -> IpAddr {
+        if request_relayed {
+            return origin::of(self.peer.ip(), || true);
+        }
+        let (peer, here, relayed) = (self.peer, self.here, shared.relayed);
+        *self
+            .origin
+            .get_or_init(|| async move {
+                // The socket table is read from the system, which may block.
+                tokio::task::spawn_blocking(move || origin::of(peer.ip(), || relayed(peer, here)))
+                    .await
+                    .unwrap_or_else(|_| origin::of(peer.ip(), || true))
+            })
+            .await
+    }
 }
 
 impl Server {
@@ -46,6 +79,15 @@ impl Server {
         wanted: &[SocketAddr],
         sessions: Arc<Sessions>,
         api: Arc<dyn Api>,
+    ) -> std::io::Result<Self> {
+        Self::start_with(wanted, sessions, api, origin::relayed_by_proxy)
+    }
+
+    fn start_with(
+        wanted: &[SocketAddr],
+        sessions: Arc<Sessions>,
+        api: Arc<dyn Api>,
+        relayed: origin::Relayed,
     ) -> std::io::Result<Self> {
         let mut sockets = Vec::new();
         let mut listening = Vec::new();
@@ -81,7 +123,11 @@ impl Server {
                 .max_blocking_threads(8)
                 .thread_name("proxyfilter-web-call")
                 .build()?;
-            let shared = Arc::new(Shared { sessions, api });
+            let shared = Arc::new(Shared {
+                sessions,
+                api,
+                relayed,
+            });
             Some(
                 std::thread::Builder::new()
                     .name("proxyfilter-web".into())
@@ -119,7 +165,7 @@ async fn serve(
     shared: Arc<Shared>,
     mut stopped: watch::Receiver<bool>,
 ) {
-    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let slots = Arc::new(Slots::default());
     for socket in sockets {
         let Ok(socket) = tokio::net::TcpListener::from_std(socket) else {
             continue;
@@ -128,19 +174,27 @@ async fn serve(
         let slots = slots.clone();
         tokio::spawn(async move {
             loop {
-                let Ok(slot) = slots.clone().acquire_owned().await else {
-                    return;
-                };
                 let Ok((stream, peer)) = socket.accept().await else {
                     // Out of file handles, or the adapter went away.
                     tokio::time::sleep(Duration::from_millis(200)).await;
                     continue;
                 };
+                let Ok(here) = stream.local_addr() else {
+                    continue;
+                };
+                let Some(slot) = slots.take(peer.ip()) else {
+                    continue;
+                };
                 let shared = shared.clone();
+                let caller = Arc::new(Caller {
+                    peer,
+                    here,
+                    origin: OnceCell::new(),
+                });
                 tokio::spawn(async move {
                     let service = service_fn(move |request| {
-                        let shared = shared.clone();
-                        async move { respond(&shared, peer.ip(), request).await.ok_or(Unanswered) }
+                        let (shared, caller) = (shared.clone(), caller.clone());
+                        async move { respond(&shared, &caller, request).await.ok_or(Unanswered) }
                     });
                     let _ = hyper::server::conn::http1::Builder::new()
                         .timer(TokioTimer::new())
@@ -247,7 +301,11 @@ fn session<'a>(request: &'a Request<Incoming>, name: &str) -> Option<&'a str> {
 }
 
 /// `None` closes the connection without an answer.
-async fn respond(shared: &Arc<Shared>, peer: IpAddr, request: Request<Incoming>) -> Option<Answer> {
+async fn respond(
+    shared: &Arc<Shared>,
+    caller: &Caller,
+    request: Request<Incoming>,
+) -> Option<Answer> {
     let host = header_text(&request, "host").map(str::to_owned)?;
     if !host_allowed(&host) {
         return None;
@@ -261,12 +319,12 @@ async fn respond(shared: &Arc<Shared>, peer: IpAddr, request: Request<Incoming>)
         return Some(response);
     };
     let path = format!("/{rest}");
-    Some(serve_path(shared, peer, request, &host, &entry, path).await)
+    Some(serve_path(shared, caller, request, &host, &entry, path).await)
 }
 
 async fn serve_path(
     shared: &Arc<Shared>,
-    peer: IpAddr,
+    caller: &Caller,
     request: Request<Incoming>,
     host: &str,
     entry: &str,
@@ -274,9 +332,10 @@ async fn serve_path(
 ) -> Answer {
     let cookie = cookie_name(host);
     let signed_in = session(&request, &cookie).is_some_and(|id| shared.sessions.valid(id));
-    let local = peer.to_canonical().is_loopback();
+    let relayed = origin::names_a_relay(request.headers());
     if request.method() == Method::GET {
         if path == "/api/session" {
+            let local = caller.origin(shared, relayed).await.is_loopback();
             return reply(
                 StatusCode::OK,
                 &json!({
@@ -317,16 +376,22 @@ async fn serve_path(
     {
         return refuse(StatusCode::FORBIDDEN, "origin");
     }
-    if path != "/api/login" && !signed_in {
-        return refuse(StatusCode::UNAUTHORIZED, "signed_out");
-    }
+    let largest = match (signed_in, path.as_str()) {
+        (true, _) => MAX_BODY,
+        (false, "/api/login") => MAX_LOGIN_BODY,
+        (false, _) => return refuse(StatusCode::UNAUTHORIZED, "signed_out"),
+    };
     let current = session(&request, &cookie).map(str::to_owned);
-    let Ok(body) = Limited::new(request.into_body(), MAX_BODY).collect().await else {
-        return refuse(StatusCode::PAYLOAD_TOO_LARGE, "body");
+    let body = Limited::new(request.into_body(), largest).collect();
+    let body = match tokio::time::timeout(BODY_TIMEOUT, body).await {
+        Ok(Ok(body)) => body,
+        Ok(Err(_)) => return refuse(StatusCode::PAYLOAD_TOO_LARGE, "body"),
+        Err(_) => return refuse(StatusCode::REQUEST_TIMEOUT, "body"),
     };
     let Ok(body) = serde_json::from_slice::<Value>(&body.to_bytes()) else {
         return refuse(StatusCode::BAD_REQUEST, "json");
     };
+    let peer = caller.origin(shared, relayed).await;
     match path.as_str() {
         "/api/login" => {
             let secret = body["secret"].as_str().unwrap_or_default().to_owned();
@@ -365,6 +430,7 @@ async fn serve_path(
             };
             let params = body.get("params").cloned().unwrap_or(Value::Null);
             let api = shared.api.clone();
+            let local = peer.is_loopback();
             match tokio::task::spawn_blocking(move || api.call(&method, params, local)).await {
                 Ok(Some(result)) => reply(StatusCode::OK, &result),
                 Ok(None) => refuse(StatusCode::NOT_FOUND, "method"),
@@ -384,21 +450,32 @@ mod tests {
     struct Echo;
 
     impl Api for Echo {
-        fn call(&self, method: &str, params: Value, _: bool) -> Option<Value> {
-            (method == "echo").then(|| json!({ "result": params }))
+        fn call(&self, method: &str, params: Value, local: bool) -> Option<Value> {
+            match method {
+                "echo" => Some(json!({ "result": params })),
+                "local" => Some(json!({ "local": local })),
+                _ => None,
+            }
         }
     }
 
     const ENTRY: &str = "secret-entry";
 
+    /// These tests ask from the process the console is in, as this program's
+    /// own proxy does, so they say themselves whether that counts as one.
     fn start() -> Server {
+        start_seeing(|_, _| false)
+    }
+
+    fn start_seeing(relayed: origin::Relayed) -> Server {
         let sessions = Arc::new(Sessions::default());
         sessions.set_access(Access {
             token: "right".into(),
             entry: ENTRY.into(),
             password: proxyfilter_core::password::hash_password("open sesame").unwrap(),
         });
-        Server::start(&["127.0.0.1:0".parse().unwrap()], sessions, Arc::new(Echo)).unwrap()
+        let any = ["127.0.0.1:0".parse().unwrap()];
+        Server::start_with(&any, sessions, Arc::new(Echo), relayed).unwrap()
     }
 
     /// Everything the server sends before it closes, which may be nothing.
@@ -467,6 +544,43 @@ mod tests {
             assert_eq!(post(addr, "/api/logout", &cookie, "{}").0, 200);
             assert_eq!(post(addr, "/api/call", &cookie, CALL).0, 401);
         }
+    }
+
+    #[test]
+    fn a_browser_behind_a_proxy_is_not_this_computer() {
+        let ask = |addr: SocketAddr, extra: &str| {
+            let cookie = signed_in_cookie(addr, "open sesame");
+            let extra = format!("\r\nCookie: {cookie}{extra}");
+            post(addr, "/api/call", &extra, r#"{"method":"local"}"#).1
+        };
+        let direct = start();
+        let addr = direct.listening[0];
+        assert!(ask(addr, "").ends_with(r#"{"local":true}"#));
+        // A reverse proxy in front of the console says who it asks for.
+        let forwarded = ask(addr, "\r\nX-Forwarded-For: 192.168.1.9");
+        assert!(forwarded.ends_with(r#"{"local":false}"#), "{forwarded}");
+
+        // The connection comes from this very process, like the proxy's own.
+        let relayed = start_seeing(origin::relayed_by_proxy);
+        let addr = relayed.listening[0];
+        assert!(ask(addr, "").ends_with(r#"{"local":false}"#));
+        let session = get(addr, &format!("/{ENTRY}/api/session")).1;
+        assert!(session.contains(r#""local":false"#), "{session}");
+        // The token works on this computer only.
+        assert_eq!(post(addr, "/api/login", "", r#"{"secret":"right"}"#).0, 401);
+    }
+
+    #[test]
+    fn a_large_body_is_only_read_from_a_signed_in_browser() {
+        let server = start();
+        let addr = server.listening[0];
+        let large = json!({ "method": "echo", "params": "x".repeat(32 * 1024) }).to_string();
+        let head = format!("POST /{ENTRY}/api/login HTTP/1.1\r\nHost: {addr}\r\nX-ProxyFilter: 1");
+        // Closing with the rest unread may reset the connection first.
+        let text = exchange(addr, &head, &large);
+        assert!(text.is_empty() || text.contains(" 413 "), "{text}");
+        let cookie = format!("\r\nCookie: {}", signed_in_cookie(addr, "right"));
+        assert_eq!(post(addr, "/api/call", &cookie, &large).0, 200);
     }
 
     #[test]
