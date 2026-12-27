@@ -76,7 +76,11 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div
         .child(format!("{}%", zoom::MAX));
     let track = v_flex()
         .w(px(220.))
-        .child(Slider::new(&app.scale_slider).accessibility_label(tr::ui_scale()))
+        .child(
+            Slider::new(&app.scale_slider)
+                .bg(theme.primary)
+                .accessibility_label(tr::ui_scale()),
+        )
         .child(ends);
     let figure = h_flex()
         .w(px(52.))
