@@ -150,7 +150,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
+    create_folder(dir)?;
     ensure!(!path.is_symlink(), "不允许写入符号链接");
     let mut file = NamedTempFile::new_in(dir)?;
     give_to_folder_owner(file.as_file(), dir);

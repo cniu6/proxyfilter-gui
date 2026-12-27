@@ -30,9 +30,10 @@ pub(crate) fn probe_tcp_blocking(target: &str, guard: &LoopGuard) -> Result<u32,
         .enable_time()
         .build()
         .map_err(|_| ())?;
-    rt.block_on(reach(&host, port, guard))
-        .map(|r| r.ms)
-        .map_err(|_| ())
+    let reached = rt.block_on(reach(&host, port, guard));
+    // Dropping the runtime would wait for a name lookup that already timed out.
+    rt.shutdown_background();
+    reached.map(|r| r.ms).map_err(|_| ())
 }
 
 impl UnifiedCore {
