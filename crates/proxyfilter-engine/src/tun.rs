@@ -3,8 +3,6 @@
 //! user-space IPv4/IPv6 TCP+UDP stack.
 
 pub mod buffer;
-#[cfg(any(target_os = "macos", all(test, unix)))]
-mod connected;
 pub mod device;
 pub(crate) mod fragments;
 #[cfg(test)]
