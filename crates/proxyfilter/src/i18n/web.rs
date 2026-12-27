@@ -39,6 +39,8 @@ crate::i18n::catalog! {
     login_done;
     login_out;
     old_browser;
+    #[cfg_attr(not(all(windows, feature = "web-shell")), allow(dead_code))]
+    needs_browser;
     no_font;
     clipboard_blocked;
     entry;

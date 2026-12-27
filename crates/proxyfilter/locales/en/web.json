@@ -34,6 +34,7 @@
   "local_only": "Only a browser on the computer that runs the program may do this.",
   "service_restricted": "Not available in the browser while the program runs with administrator rights. Do this in the program window.",
   "old_browser": "This browser is too old to show the window. Install Google Chrome 109 or newer (109 is the last for Windows 7), then open ProxyFilterGUI again.",
+  "needs_browser": "The window needs Google Chrome or Microsoft Edge, and neither was found. Install version 109 (the last for Windows 7), then click the ProxyFilterGUI icon next to the clock.",
   "no_font": "The computer running ProxyFilterGUI has no interface font this page can use.",
   "clipboard_blocked": "The browser does not let this page read the clipboard. Click in the box and press Ctrl+V.",
   "window_pick_title": "A browser cannot point at windows",

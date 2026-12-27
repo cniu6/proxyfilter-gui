@@ -59,6 +59,9 @@ exe=$target/$triple/release/proxyfilter.exe
 # A single import that Windows 7 lacks stops the program before it starts, so
 # check the finished file rather than trusting the target name.
 "$here/check-win7-imports.sh" "$cross-objdump" "$exe"
+# The shortcut, the taskbar and the list of installed programs show the icon
+# compiled into the program.
+"$cross-objdump" -h "$exe" | grep -q ' \.rsrc ' || { echo "$exe has no icon resource" >&2; exit 1; }
 
 name=ProxyFilterGUI-$PF_DISPLAY_VERSION-windows7-$arch-web-portable
 stage=$(mktemp -d)

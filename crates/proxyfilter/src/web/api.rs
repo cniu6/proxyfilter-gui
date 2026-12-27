@@ -257,9 +257,9 @@ fn host(core: &UnifiedCore) -> HostFacts {
                 .is_file()
         }),
         locale: sys_locale::get_locale(),
-        #[cfg(feature = "desktop")]
+        #[cfg(any(feature = "desktop", all(windows, feature = "web-shell")))]
         tray: crate::tray::tray_supported(),
-        #[cfg(not(feature = "desktop"))]
+        #[cfg(not(any(feature = "desktop", all(windows, feature = "web-shell"))))]
         tray: false,
         exe: crate::core::cli_cmd::current_exe_display(),
         data_dir: core.data_dir.clone(),

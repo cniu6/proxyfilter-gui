@@ -34,6 +34,7 @@
   "local_only": "Seul un navigateur sur l’ordinateur qui exécute le programme peut faire cela.",
   "service_restricted": "Indisponible dans le navigateur quand le programme s’exécute avec les droits d’administrateur. Faites-le dans la fenêtre du programme.",
   "old_browser": "Ce navigateur est trop ancien pour afficher la fenêtre. Installez Google Chrome 109 ou une version ultérieure (la 109 est la dernière pour Windows 7), puis rouvrez ProxyFilterGUI.",
+  "needs_browser": "La fenêtre a besoin de Google Chrome ou de Microsoft Edge, et aucun n’a été trouvé. Installez la version 109 (la dernière pour Windows 7), puis cliquez sur l’icône ProxyFilterGUI à côté de l’horloge.",
   "no_font": "L’ordinateur qui exécute ProxyFilterGUI n’a aucune police d’interface utilisable par cette page.",
   "clipboard_blocked": "Le navigateur ne permet pas à cette page de lire le presse-papiers. Cliquez dans le champ et appuyez sur Ctrl+V.",
   "window_pick_title": "Un navigateur ne peut pas viser des fenêtres",
