@@ -93,6 +93,7 @@
   "sys_proxy_enabled": "Systemproxy aktiviert. Die vorherigen Einstellungen werden beim Stoppen oder Beenden wiederhergestellt.",
   "sys_proxy_restored": "Systemproxy deaktiviert und vorherige Einstellungen wiederhergestellt.",
   "sys_proxy_need_running": "Den lokalen Port starten, bevor er als Systemproxy gesetzt wird.",
+  "sys_proxy_not_from_service": "Der Startdienst kann den Systemproxy des angemeldeten Benutzers nicht ändern. TUN-Modus verwenden oder die Proxyadresse in den Systemeinstellungen eintragen.",
   "default_layer": "Dies ist der Standardmodus. Zum Wechseln einen anderen Modus aktivieren.",
   "engine_title": "Aktueller Modus",
   "no_port_note": "Dieser Modus öffnet keinen lokalen Port. „Starten“ übernimmt den Traffic transparent.",

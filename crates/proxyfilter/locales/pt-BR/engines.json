@@ -93,6 +93,7 @@
   "sys_proxy_enabled": "Proxy do sistema ativado. As configurações anteriores serão restauradas ao parar ou sair.",
   "sys_proxy_restored": "Proxy do sistema desativado e configurações anteriores restauradas.",
   "sys_proxy_need_running": "Inicie a porta local antes de aplicá-la ao proxy do sistema.",
+  "sys_proxy_not_from_service": "O serviço de inicialização não pode alterar o proxy do sistema do usuário conectado. Use o modo TUN ou informe o endereço do proxy nas configurações do sistema.",
   "default_layer": "Este é o modo padrão. Ative outro modo para deixar de usá-lo.",
   "engine_title": "Modo atual",
   "no_port_note": "Este modo não abre porta local. Clique em Iniciar para assumir o tráfego de forma transparente.",

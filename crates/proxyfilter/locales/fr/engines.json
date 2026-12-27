@@ -93,6 +93,7 @@
   "sys_proxy_enabled": "Proxy système activé. Les réglages précédents seront rétablis à l’arrêt ou à la fermeture.",
   "sys_proxy_restored": "Proxy système désactivé et réglages précédents rétablis.",
   "sys_proxy_need_running": "Démarrez le port local avant de l’appliquer au proxy système.",
+  "sys_proxy_not_from_service": "Le service de démarrage ne peut pas modifier le proxy système de l’utilisateur connecté. Utilisez le mode TUN ou saisissez l’adresse du proxy dans les réglages du système.",
   "default_layer": "C’est le mode par défaut. Activez un autre mode pour en changer.",
   "engine_title": "Mode actuel",
   "no_port_note": "Ce mode n’ouvre aucun port local. Appuyez sur « Démarrer » pour capturer le trafic de façon transparente.",
