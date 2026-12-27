@@ -203,6 +203,9 @@ fn windows_installer_checks_itself_the_system_and_speaks_every_language() {
     let nsis = include_str!("../../../installer/ProxyFilterGUI.nsi");
     // A damaged download must stop, even when /NCRC is passed.
     assert!(nsis.contains("CRCCheck force"));
+    // Every program carries the same page; the compression window has to reach
+    // from one copy to the next, or the installer stores each of them.
+    assert!(nsis.contains("\nSetCompressorDictSize 64"));
     // The window needs Windows 10 1803; older systems are told why.
     assert!(nsis.contains("!define GUI_MIN_BUILD 17134"));
     // Windows 7 and later install something; the installer picks what runs.
