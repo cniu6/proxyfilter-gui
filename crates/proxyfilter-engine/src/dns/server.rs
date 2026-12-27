@@ -1,6 +1,7 @@
 //! Loopback UDP/TCP listeners and the TCP-in-channel bridge used by TUN.
 
 use super::service::{DnsService, LocalDecision};
+use super::wire;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -101,7 +102,7 @@ pub(super) async fn serve_udp(socket: Arc<UdpSocket>, service: Arc<DnsService>) 
                 let (data, socket, service) =
                     (buf[..n].to_vec(), Arc::clone(&socket), Arc::clone(&service));
                 tokio::spawn(async move {
-                    let reply = service.forward(&data, &query).await;
+                    let reply = wire::fit_udp(&data, service.forward(&data, &query).await);
                     send_udp_reply(&socket, &reply, peer).await;
                     drop(permit);
                 });
@@ -202,7 +203,7 @@ pub(crate) async fn serve_datagrams(
         let Some(reply) = service.handle(&data).await else {
             continue;
         };
-        if let Some(packet) = wrap(&reply) {
+        if let Some(packet) = wrap(&wire::fit_udp(&data, reply)) {
             if to_client.send(packet).await.is_err() {
                 return;
             }

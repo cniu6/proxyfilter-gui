@@ -124,6 +124,25 @@ pub fn give_to_folder_owner(file: &fs::File, folder: &Path) {
 #[cfg(not(unix))]
 pub fn give_to_folder_owner(_: &fs::File, _: &Path) {}
 
+/// Create `folder` with its parents. One that root makes inside a user's folder
+/// goes to that user, who otherwise could not save anything there later.
+pub fn create_folder(folder: &Path) -> std::io::Result<()> {
+    match fs::create_dir(folder) {
+        #[cfg(unix)]
+        Ok(()) => {
+            // Opened without following a link, so a name swapped in the
+            // meantime cannot hand over something else.
+            if let (Ok(made), Some(parent)) = (open_no_follow_nonblock(folder), folder.parent()) {
+                give_to_folder_owner(&made, parent);
+            }
+            Ok(())
+        }
+        #[cfg(not(unix))]
+        Ok(()) => Ok(()),
+        Err(_) => fs::create_dir_all(folder),
+    }
+}
+
 /// Replace `path` with `bytes` through a synced temporary file next to it, so a
 /// failure leaves the old content. Refuses to write through a symbolic link.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -131,7 +150,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
+    create_folder(dir)?;
     ensure!(!path.is_symlink(), "不允许写入符号链接");
     let mut file = NamedTempFile::new_in(dir)?;
     give_to_folder_owner(file.as_file(), dir);
@@ -366,5 +385,20 @@ mod open_flag_tests {
         let link = dir.path().join("link.toml");
         std::os::unix::fs::symlink(&file, &link).unwrap();
         assert!(open_no_follow_nonblock(&link).is_err());
+    }
+
+    /// Only root can hand a folder to someone else, so elsewhere this checks
+    /// nothing.
+    #[test]
+    fn a_folder_root_makes_for_a_user_belongs_to_that_user() {
+        use std::os::unix::fs::{chown, MetadataExt};
+        let dir = tempfile::tempdir().unwrap();
+        if chown(dir.path(), Some(1234), Some(1234)).is_err() {
+            return;
+        }
+        let made = dir.path().join("leftovers");
+        super::create_folder(&made).unwrap();
+        super::create_folder(&made).unwrap();
+        assert_eq!(std::fs::metadata(&made).unwrap().uid(), 1234);
     }
 }
