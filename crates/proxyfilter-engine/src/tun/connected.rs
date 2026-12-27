@@ -54,11 +54,11 @@ fn connected_networks() -> Vec<Network> {
     if unsafe { libc::getifaddrs(&mut list) } != 0 {
         return out;
     }
-    let mut next = list;
-    while !next.is_null() {
-        // SAFETY: a live node of the chain returned by `getifaddrs`.
-        let entry = unsafe { &*next };
-        next = entry.ifa_next;
+    // SAFETY: the head of the chain `getifaddrs` returned, or null.
+    let mut next = unsafe { list.as_ref() };
+    while let Some(entry) = next {
+        // SAFETY: each link is another node of the same chain, or null.
+        next = unsafe { entry.ifa_next.as_ref() };
         let flags = entry.ifa_flags as libc::c_int;
         if flags & libc::IFF_UP == 0
             || flags & (libc::IFF_LOOPBACK | libc::IFF_POINTOPOINT) != 0
