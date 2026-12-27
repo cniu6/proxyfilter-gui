@@ -22,6 +22,13 @@ crate::i18n::catalog! {
     saved;
     cleared;
     appearance_summary;
+    accent;
+    accent_summary(name);
+    accent_blue;
+    accent_purple;
+    accent_pink;
+    accent_orange;
+    accent_green;
     autostart;
     autostart_summary;
     autostart_failed;

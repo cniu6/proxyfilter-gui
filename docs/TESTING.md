@@ -2,6 +2,20 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 主题色默认蓝色并可自选（2026-12-27）
+
+分支 `feat/accent-choice`，已合入 `main` 的 `b7cb570`。Ubuntu 24.04，rustc 1.100.1。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings` | 通过 |
+| `cargo test --locked --workspace` | 通过，0 失败 |
+| `cargo check --locked --target wasm32-unknown-unknown -p proxyfilter-web` | 通过，只证明能编译 |
+
+**界面实测（Linux，Xvfb + openbox，软件渲染）。** 新设备首次启动页默认蓝色；切深色、选绿色立即生效，重启后保留。没有 `accent` 键的旧设置在系统强调色设为灰色时仍是蓝色，选“跟随系统”才变灰。德语 620×520 窄窗口下色块行没有越界。绿色主题色下“代理”曲线色与“直连”的青色几乎分不清，改为代理曲线保持蓝色。
+
+**未覆盖。** Windows 与 macOS 实窗；网页控制台页面没有在浏览器里看过。
+
 ## 补齐 14 种界面语言（2026-12-24）
 
 分支 `claude/more-languages`，基于 `main` 的 `66cbf9f`。语言与从右往左的处理见[本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md)。

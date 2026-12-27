@@ -72,6 +72,7 @@ gpui_kit::assets::icon_assets!(
         MousePointer2,
         Moon,
         Network,
+        Paintbrush,
         Palette,
         PanelRight,
         Pause,

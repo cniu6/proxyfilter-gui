@@ -1,15 +1,48 @@
-//! The Windows accent colour, used as the app's primary fill and subtle links.
+//! The accent colour, used as the app's primary fill and subtle links.
 //!
-//! Reads the user's Windows Personalization palette through WinRT
-//! `UISettings::GetColorValue`: `AccentLight2` in dark mode (bright, airy over
-//! dark Mica) and `AccentDark1` in light mode (rich, legible on light glass),
-//! falling back to `GetSysColor(COLOR_HIGHLIGHT)` if WinRT is unavailable.
+//! The user picks it (`AccentChoice`); blue is the default. `System` reads the
+//! OS: on Windows the WinRT `UISettings` palette (`AccentLight2` in dark mode,
+//! bright over dark Mica, and `AccentDark1` in light mode, legible on light
+//! glass), falling back to `GetSysColor(COLOR_HIGHLIGHT)`; on macOS and Linux
+//! the desktop's accent. The web page shows the accent of the computer that
+//! serves it.
 //!
 //! Two rules keep any chosen accent usable rather than merely faithful:
 //! - A primary fill must carry its own label at 4.5:1, and must stay visible
 //!   against the surface behind it at 3:1.
 //! - The label is chosen from the fill's luminance (`#101010` or `#ffffff`).
 use super::palette::contrast_ratio;
+use super::prefs::AccentChoice;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// The running windows' choice, as an index into [`AccentChoice::ALL`].
+static CHOICE: AtomicU8 = AtomicU8::new(0);
+
+/// Remember the choice for the next `palette::apply`.
+pub(crate) fn set_choice(choice: AccentChoice) {
+    let index = AccentChoice::ALL.iter().position(|c| *c == choice);
+    CHOICE.store(index.unwrap_or(0) as u8, Ordering::Relaxed);
+}
+
+pub(super) fn choice() -> AccentChoice {
+    AccentChoice::ALL
+        .get(usize::from(CHOICE.load(Ordering::Relaxed)))
+        .copied()
+        .unwrap_or_default()
+}
+
+/// The colour of a built-in choice. `Blue` is the theme's own primary and
+/// `System` comes from the OS, so neither has an entry here.
+pub(super) fn preset(choice: AccentChoice, dark: bool) -> Option<u32> {
+    let (light, night) = match choice {
+        AccentChoice::Purple => (0x744da9, 0xb4a0ff),
+        AccentChoice::Pink => (0xbf0077, 0xff8fc7),
+        AccentChoice::Orange => (0xb34a00, 0xff9e45),
+        AccentChoice::Green => (0x0f7b0f, 0x6ccb5f),
+        AccentChoice::Blue | AccentChoice::System => return None,
+    };
+    Some(if dark { night } else { light })
+}
 
 /// A primary fill and the colour its label must use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +95,7 @@ pub(super) fn legible(accent: u32, dark: bool, backdrop: u32) -> Accent {
 /// Mode-tuned Windows accent colour (`AccentLight2` in dark mode, `AccentDark1`
 /// in light mode), falling back to classic `COLOR_HIGHLIGHT` if needed.
 #[cfg(windows)]
-pub(super) fn system(dark: bool) -> Option<u32> {
+pub(crate) fn system(dark: bool) -> Option<u32> {
     use windows::UI::ViewManagement::{UIColorType, UISettings};
     use windows_sys::Win32::Graphics::Gdi::GetSysColor;
 
@@ -139,7 +172,7 @@ fn parse_kde_accent(text: &str) -> Option<u32> {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn system(_dark: bool) -> Option<u32> {
+pub(crate) fn system(_dark: bool) -> Option<u32> {
     use objc2_app_kit::{NSColor, NSColorSpace};
 
     let accent = NSColor::controlAccentColor();
@@ -152,7 +185,7 @@ pub(super) fn system(_dark: bool) -> Option<u32> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn system(_dark: bool) -> Option<u32> {
+pub(crate) fn system(_dark: bool) -> Option<u32> {
     // The desktop portal covers GNOME 47+, KDE 6 and others, and also reports
     // live changes; KDE's own config file remains the fallback for older Plasma.
     if let Some(accent) = crate::system::portal::cached_accent() {
@@ -170,9 +203,20 @@ pub(super) fn system(_dark: bool) -> Option<u32> {
     parse_kde_accent(&text)
 }
 
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-pub(super) fn system(_dark: bool) -> Option<u32> {
+#[cfg(not(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_arch = "wasm32"
+)))]
+pub(crate) fn system(_dark: bool) -> Option<u32> {
     None
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn system(dark: bool) -> Option<u32> {
+    let [light, night] = crate::core::host().accent?;
+    Some(if dark { night } else { light })
 }
 
 #[cfg(test)]
@@ -234,6 +278,21 @@ mod tests {
         assert_eq!(super::srgb_to_rgb24(0.0, 0.48, 1.0), Some(0x007aff));
         assert_eq!(super::srgb_to_rgb24(0.0, 0.0, 0.0), None);
         assert_eq!(super::srgb_to_rgb24(f64::NAN, 0.5, 0.5), None);
+    }
+
+    #[test]
+    fn every_preset_is_readable_in_both_modes_without_adjustment() {
+        use crate::ui::prefs::AccentChoice;
+        for choice in AccentChoice::ALL {
+            for (dark, panel) in [(false, 0xfbfbfb), (true, 0x2a2a2b)] {
+                let Some(colour) = super::preset(choice, dark) else {
+                    continue;
+                };
+                let accent = legible(colour, dark, panel);
+                assert_eq!(accent.fill, colour, "{choice:?} dark={dark}");
+                assert!(contrast_ratio(accent.label, accent.fill) >= 4.5);
+            }
+        }
     }
 
     #[cfg(windows)]
