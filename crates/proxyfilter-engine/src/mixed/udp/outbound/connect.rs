@@ -95,7 +95,12 @@ async fn resolve(
     };
     for addr in addrs.into_iter().take(16) {
         let ip = addr.ip().to_canonical();
-        if let Some(reason) = session.loop_check(&ip.to_string(), port) {
+        let local = || {
+            let (client, listener) = (session.client.ip(), session.listener);
+            crate::mixed::port::refuse_local_service(client, listener, ip)
+                .filter(|_| node.is_none())
+        };
+        if let Some(reason) = session.loop_check(&ip.to_string(), port).or_else(local) {
             rejected = Some(Blocked(reason));
         } else if policy.invalid_address(ip) || !permits(ip) {
             rejected = Some(Blocked("UDP destination rejected after resolution"));
