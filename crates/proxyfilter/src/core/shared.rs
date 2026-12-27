@@ -749,6 +749,9 @@ pub(crate) struct HostFacts {
     /// The system language tag, as the window reads it.
     pub locale: Option<String>,
     pub tray: bool,
+    /// The system accent colour, `[light mode, dark mode]` as `0xRRGGBB`.
+    #[serde(default)]
+    pub accent: Option<[u32; 2]>,
     pub exe: String,
     pub data_dir: std::path::PathBuf,
     pub default_data_dir: std::path::PathBuf,

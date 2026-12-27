@@ -296,6 +296,7 @@ fn adopt(
     cx: &mut Context<ProxyFilterApp>,
 ) {
     app.set_theme(saved.theme, window, cx);
+    app.set_accent(saved.accent, cx);
     app.set_backdrop(saved.backdrop, window, cx);
     app.set_animations(saved.animations);
     app.set_close_to_tray(saved.close_to_tray);

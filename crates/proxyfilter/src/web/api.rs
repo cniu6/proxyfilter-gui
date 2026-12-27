@@ -276,6 +276,12 @@ fn host(core: &UnifiedCore) -> HostFacts {
         tray: crate::tray::tray_supported(),
         #[cfg(not(any(feature = "desktop", all(windows, feature = "web-shell"))))]
         tray: false,
+        #[cfg(feature = "desktop")]
+        accent: crate::ui::accent::system(false)
+            .zip(crate::ui::accent::system(true))
+            .map(Into::into),
+        #[cfg(not(feature = "desktop"))]
+        accent: None,
         exe: crate::core::cli_cmd::current_exe_display(),
         data_dir: core.data_dir.clone(),
         default_data_dir: crate::core::cli::default_data_dir(),
