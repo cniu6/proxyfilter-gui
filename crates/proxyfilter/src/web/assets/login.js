@@ -27,12 +27,14 @@
     }
   }
 
-  function signIn(secret) {
+  function signIn(secret, already) {
     return post('api/login', { secret: secret }).then(function (response) {
       return response.json().then(function (answer) {
         if (response.ok) {
           $('secret').value = '';
           $('error').textContent = '';
+          enter();
+        } else if (already) {
           enter();
         } else {
           $('error').textContent = answer.error === 'wait' ? text.wait : text.wrong;
@@ -53,7 +55,7 @@
   // A link from the program carries a one-time ticket or the token after '#',
   // which is never sent to the server with the address. Take it out of the
   // address bar at once.
-  var link = /^#(?:ticket|token)=(.+)$/.exec(location.hash);
+  var link = /^#(?:ticket:|token=)(.+)$/.exec(location.hash);
   var given = link ? link[1] : '';
   if (given) {
     history.replaceState(null, '', location.pathname);
@@ -69,12 +71,13 @@
     $('submit').textContent = text.submit;
     $('signed-in-text').textContent = text.signedIn;
     $('sign-out').textContent = text.signOut;
-    // A ticket works once, so a browser that is already in does not use it.
-    if (session.signedIn) {
+    // A browser that is already in needs no ticket, unless it counts as another
+    // device because it goes through a proxy: the ticket shows it is not.
+    if (session.signedIn && (session.local || !given)) {
       return enter();
     }
     if (given) {
-      return signIn(given);
+      return signIn(given, session.signedIn);
     }
     show(false);
   });

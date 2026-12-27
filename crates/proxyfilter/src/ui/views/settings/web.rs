@@ -121,6 +121,8 @@ fn apply(
     }
     #[cfg(target_arch = "wasm32")]
     let entry_before = app.core.web_settings().entry;
+    #[cfg(not(target_arch = "wasm32"))]
+    let turned_on = enabled && !app.core.web_settings().enabled;
     app.web_form.saving = true;
     app.web_form.error = None;
     let core = app.core.clone();
@@ -149,6 +151,10 @@ fn apply(
                     }
                     app.web_form.access.set_entry(entry, window, cx);
                     app.message(settings_tr::saved());
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if turned_on {
+                        open_console(app);
+                    }
                 }
                 Err(error) => app.web_form.error = Some(explain(&error)),
             }
@@ -337,16 +343,24 @@ fn shareable(status: &WebStatus, cards: &[NetworkInterfaceInfo]) -> Option<Strin
 /// Open the console in a browser of this computer, signed in. The link holds a
 /// ticket that works once.
 #[cfg(not(target_arch = "wasm32"))]
-fn open_button(url: String, token: String, cx: &mut Context<ProxyFilterApp>) -> Option<Button> {
+fn open_console(app: &mut ProxyFilterApp) {
+    let Some(url) = app.core.web_status().local_url() else {
+        return;
+    };
+    let opened = crate::web::local_link(&url, &app.core.web_settings().token)
+        .and_then(|link| crate::system::open_local_url(&link));
+    if let Err(error) = opened {
+        app.problem(&error.into());
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_button(cx: &mut Context<ProxyFilterApp>) -> Option<Button> {
     let button = Button::new("settings-web-open")
         .icon(AssetIcon::Globe)
         .text_label(tr::open())
-        .on_click(cx.listener(move |app, _, _, cx| {
-            let opened = crate::web::local_link(&url, &token)
-                .and_then(|link| crate::system::open_local_url(&link));
-            if let Err(error) = opened {
-                app.problem(&error.into());
-            }
+        .on_click(cx.listener(|app, _, _, cx| {
+            open_console(app);
             cx.notify();
         }));
     Some(button)
@@ -354,7 +368,7 @@ fn open_button(url: String, token: String, cx: &mut Context<ProxyFilterApp>) -> 
 
 /// A browser showing this page is already there.
 #[cfg(target_arch = "wasm32")]
-fn open_button(_: String, _: String, _: &mut Context<ProxyFilterApp>) -> Option<Button> {
+fn open_button(_: &mut Context<ProxyFilterApp>) -> Option<Button> {
     None
 }
 
@@ -382,7 +396,7 @@ pub(super) fn actions_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
             // The token travels after '#', which a browser never sends.
             let link = format!("{url}#token={}", saved.token);
             let token = saved.token.clone();
-            row.children(open_button(url, saved.token.clone(), cx))
+            row.children(open_button(cx))
                 .child(
                     Button::new("settings-web-copy-address")
                         .icon(AssetIcon::Link)

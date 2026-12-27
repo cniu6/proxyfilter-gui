@@ -221,16 +221,33 @@ pub(crate) fn validate_https_url(url: &str) -> Result<&str, &'static str> {
 pub(crate) fn open_url(url: &str) -> io::Result<()> {
     let safe =
         validate_https_url(url).map_err(|msg| io::Error::new(io::ErrorKind::InvalidInput, msg))?;
+    open_in_browser(safe)
+}
+
+/// Hand a checked address to the default browser.
+fn open_in_browser(url: &str) -> io::Result<()> {
     #[cfg(windows)]
-    let opener = "explorer";
-    #[cfg(target_os = "macos")]
-    let opener = "/usr/bin/open";
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let opener = "xdg-open";
-    std::process::Command::new(opener)
-        .arg(safe)
-        .spawn()
-        .map(|_| ())
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer splits an unquoted argument at '=' and ',', and then opens
+        // a folder instead. Neither caller lets a quote through.
+        std::process::Command::new("explorer")
+            .raw_arg(format!("\"{url}\""))
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(not(windows))]
+    {
+        let opener = if cfg!(target_os = "macos") {
+            "/usr/bin/open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(opener)
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+    }
 }
 
 /// Open this program's own web console. Nothing but the local machine is
@@ -247,16 +264,7 @@ pub(crate) fn open_local_url(url: &str) -> io::Result<()> {
     {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    #[cfg(windows)]
-    let opener = "explorer";
-    #[cfg(target_os = "macos")]
-    let opener = "/usr/bin/open";
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let opener = "xdg-open";
-    std::process::Command::new(opener)
-        .arg(url)
-        .spawn()
-        .map(|_| ())
+    open_in_browser(url)
 }
 
 #[cfg(test)]
