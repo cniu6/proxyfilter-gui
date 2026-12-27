@@ -8,7 +8,9 @@
 //! computer may also use the token in `web.json`, either as it is or as a
 //! one-time ticket made from it, which is what the program puts in the links it
 //! opens: a command line that other accounts can read then holds nothing that
-//! still works.
+//! still works. A browser here that goes through a proxy looks like another
+//! device; a ticket shows that the program opened it, so it is trusted as this
+//! computer's from then on.
 //!
 //! Browsers are kept from being used against the user by checking the `Host`
 //! they ask for (DNS rebinding) and by a cookie plus a custom header that
@@ -112,6 +114,13 @@ pub(crate) enum Refused {
     Wait(u64),
 }
 
+/// A signed-in browser.
+struct Session {
+    id: String,
+    /// The program on this computer opened it, or it knew the token.
+    opened_here: bool,
+}
+
 /// Signed-in browsers and recent wrong tries. Outlives a listener restart.
 #[derive(Default)]
 pub(crate) struct Sessions {
@@ -122,7 +131,7 @@ pub(crate) struct Sessions {
 struct Inner {
     access: Access,
     /// Oldest first.
-    sessions: Vec<String>,
+    sessions: Vec<Session>,
     failures: HashMap<IpAddr, (u32, Instant)>,
     /// Every password try not yet proven right, oldest first.
     tries: VecDeque<Instant>,
@@ -189,22 +198,26 @@ impl Inner {
         self.tries.pop_back();
     }
 
-    fn admit(&mut self) -> Result<String, Refused> {
-        let session = random_secret().map_err(|_| Refused::Wrong)?;
+    fn admit(&mut self, opened_here: bool) -> Result<String, Refused> {
+        let id = random_secret().map_err(|_| Refused::Wrong)?;
         if self.sessions.len() >= MAX_SESSIONS {
             self.sessions.remove(0);
         }
-        self.sessions.push(session.clone());
-        Ok(session)
+        self.sessions.push(Session {
+            id: id.clone(),
+            opened_here,
+        });
+        Ok(id)
     }
 
-    /// Whether `secret` is the token, or an unspent ticket made from it.
-    fn by_token(&mut self, secret: &str, now: SystemTime) -> bool {
+    fn by_token(&self, secret: &str) -> bool {
+        !self.access.token.is_empty() && same(&self.access.token, secret)
+    }
+
+    /// Whether `secret` is an unspent ticket made from the token.
+    fn by_ticket(&mut self, secret: &str, now: SystemTime) -> bool {
         if self.access.token.is_empty() {
             return false;
-        }
-        if same(&self.access.token, secret) {
-            return true;
         }
         let Some(expires) = ticket_expiry(&self.access.token, secret, now) else {
             return false;
@@ -235,19 +248,23 @@ impl Sessions {
     }
 
     /// Sign in with the password, or from this computer with the token or a
-    /// ticket. Checking a password takes a while: call it off the web thread.
+    /// ticket; a ticket also works through a proxy on this computer. Checking a password takes a while: call it off the web thread.
     pub(crate) fn login(
         &self,
         peer: IpAddr,
         secret: &str,
         now: Instant,
     ) -> Result<String, Refused> {
-        let local = peer.to_canonical().is_loopback();
+        let direct = peer.to_canonical().is_loopback();
+        // What `origin::of` makes of a proxy on this computer.
+        let relayed = peer.is_unspecified();
         {
             let mut inner = self.inner.lock();
             // Neither can be guessed, so wrong passwords never lock them out.
-            if local && inner.by_token(secret, SystemTime::now()) {
-                return inner.admit();
+            if (direct && inner.by_token(secret))
+                || ((direct || relayed) && inner.by_ticket(secret, SystemTime::now()))
+            {
+                return inner.admit(true);
             }
         }
         let hash = self.check_password(peer, secret, now)?;
@@ -256,7 +273,7 @@ impl Sessions {
         if inner.access.password != hash {
             return Err(Refused::Wrong);
         }
-        inner.admit()
+        inner.admit(false)
     }
 
     /// The stored hash `password` matches, counting wrong tries against `peer`.
@@ -282,19 +299,22 @@ impl Sessions {
         Ok(hash)
     }
 
-    pub(crate) fn valid(&self, session: &str) -> bool {
+    /// Whether the signed-in browser `session` was opened by the program on
+    /// this computer; `None` when nobody is signed in with it.
+    pub(crate) fn opened_here(&self, session: &str) -> Option<bool> {
         self.inner
             .lock()
             .sessions
             .iter()
-            .any(|known| same(known, session))
+            .find(|known| same(&known.id, session))
+            .map(|known| known.opened_here)
     }
 
     pub(crate) fn logout(&self, session: &str) {
         self.inner
             .lock()
             .sessions
-            .retain(|known| !same(known, session));
+            .retain(|known| !same(&known.id, session));
     }
 }
 
@@ -349,6 +369,10 @@ mod tests {
         }
     }
 
+    fn signed_in(sessions: &Sessions, session: &str) -> bool {
+        sessions.opened_here(session).is_some()
+    }
+
     #[test]
     fn the_token_works_only_from_this_computer() {
         let sessions = Sessions::default();
@@ -360,7 +384,7 @@ mod tests {
         let mapped = "::ffff:127.0.0.1".parse().unwrap();
         assert!(sessions.login(mapped, "right", now).is_ok());
         let session = sessions.login(PEER, "right", now).unwrap();
-        assert!(sessions.valid(&session));
+        assert!(signed_in(&sessions, &session));
     }
 
     #[test]
@@ -373,9 +397,9 @@ mod tests {
         let session = sessions.login(AWAY, "open sesame", now).unwrap();
         assert!(sessions.login(PEER, "open sesame", now).is_ok());
         sessions.set_access(chosen);
-        assert!(sessions.valid(&session), "nothing changed");
+        assert!(signed_in(&sessions, &session), "nothing changed");
         sessions.set_access(access("token", "another one"));
-        assert!(!sessions.valid(&session));
+        assert!(!signed_in(&sessions, &session));
         assert_eq!(
             sessions.login(AWAY, "open sesame", now),
             Err(Refused::Wrong)
@@ -399,6 +423,23 @@ mod tests {
         // A later expiry written into a genuine ticket breaks its seal.
         let stretched = old.replacen("t1.", "t1.9", 1);
         assert_eq!(sessions.login(PEER, &stretched, now), Err(Refused::Wrong));
+    }
+
+    #[test]
+    fn a_ticket_also_works_through_a_proxy_on_this_computer() {
+        const RELAYED: IpAddr = IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+        let sessions = Sessions::default();
+        let now = Instant::now();
+        let (token, password) = (random_secret().unwrap(), random_secret().unwrap());
+        sessions.set_access(access(&token, &password));
+        assert_eq!(sessions.login(RELAYED, &token, now), Err(Refused::Wrong));
+        let made = ticket(&token, SystemTime::now()).unwrap();
+        let session = sessions.login(RELAYED, &made, now).unwrap();
+        assert_eq!(sessions.opened_here(&session), Some(true));
+        assert_eq!(sessions.login(RELAYED, &made, now), Err(Refused::Wrong));
+        // The password says nothing about where the browser is.
+        let session = sessions.login(RELAYED, &password, now).unwrap();
+        assert_eq!(sessions.opened_here(&session), Some(false));
     }
 
     #[test]
@@ -459,8 +500,8 @@ mod tests {
         sessions.set_access(access("right", ""));
         let session = sessions.login(PEER, "right", Instant::now()).unwrap();
         sessions.logout(&session);
-        assert!(!sessions.valid(&session));
-        assert!(!sessions.valid(""));
+        assert!(!signed_in(&sessions, &session));
+        assert!(!signed_in(&sessions, ""));
     }
 
     #[test]

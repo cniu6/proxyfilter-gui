@@ -53,11 +53,12 @@ const FILE_CHECK: Duration = Duration::from_secs(3);
 const CARD_CHECK_EVERY: u32 = 10;
 
 /// The address that signs a browser on this computer in, once: what follows
-/// '#' works a single time, so it does no harm on a command line.
+/// '#' works a single time, so it does no harm on a command line. It has no
+/// '=', at which Windows Explorer would split it and open a folder instead.
 #[cfg(any(feature = "desktop", feature = "web-shell"))]
 pub(crate) fn local_link(url: &str, token: &str) -> std::io::Result<String> {
     let ticket = auth::ticket(token, std::time::SystemTime::now())?;
-    Ok(format!("{url}#ticket={ticket}"))
+    Ok(format!("{url}#ticket:{ticket}"))
 }
 
 fn access(settings: &WebSettings) -> auth::Access {
@@ -477,6 +478,14 @@ mod tests {
         assert_eq!(restored.settings(), control.settings());
         assert_eq!(restored.status(), WebStatus::default());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(any(feature = "desktop", feature = "web-shell"))]
+    #[test]
+    fn the_link_the_program_opens_reaches_the_browser_whole() {
+        let link = local_link("http://127.0.0.1:8765/entry/", "token").unwrap();
+        assert!(link.starts_with("http://127.0.0.1:8765/entry/#ticket:t1."));
+        assert!(!link.contains(['=', ',', '"', ' ']), "{link}");
     }
 
     #[test]

@@ -331,11 +331,17 @@ async fn serve_path(
     path: String,
 ) -> Answer {
     let cookie = cookie_name(host);
-    let signed_in = session(&request, &cookie).is_some_and(|id| shared.sessions.valid(id));
+    let opened_here = session(&request, &cookie).and_then(|id| shared.sessions.opened_here(id));
+    let signed_in = opened_here.is_some();
+    // Through a proxy on this computer, a browser that the program opened is
+    // still this computer's.
+    let ours = |origin: IpAddr| {
+        origin.is_loopback() || (origin.is_unspecified() && opened_here == Some(true))
+    };
     let relayed = origin::names_a_relay(request.headers());
     if request.method() == Method::GET {
         if path == "/api/session" {
-            let local = caller.origin(shared, relayed).await.is_loopback();
+            let local = ours(caller.origin(shared, relayed).await);
             return reply(
                 StatusCode::OK,
                 &json!({
@@ -430,7 +436,7 @@ async fn serve_path(
             };
             let params = body.get("params").cloned().unwrap_or(Value::Null);
             let api = shared.api.clone();
-            let local = peer.is_loopback();
+            let local = ours(peer);
             match tokio::task::spawn_blocking(move || api.call(&method, params, local)).await {
                 Ok(Some(result)) => reply(StatusCode::OK, &result),
                 Ok(None) => refuse(StatusCode::NOT_FOUND, "method"),
@@ -568,6 +574,23 @@ mod tests {
         assert!(session.contains(r#""local":false"#), "{session}");
         // The token works on this computer only.
         assert_eq!(post(addr, "/api/login", "", r#"{"secret":"right"}"#).0, 401);
+    }
+
+    /// The link the program opens signs in without a password and keeps this
+    /// computer's rights, whatever proxy the browser goes through.
+    #[test]
+    fn a_browser_the_program_opened_stays_this_computers_behind_a_proxy() {
+        let relayed = start_seeing(origin::relayed_by_proxy);
+        let addr = relayed.listening[0];
+        let link = crate::web::auth::ticket("right", std::time::SystemTime::now()).unwrap();
+        let cookie = format!("\r\nCookie: {}", signed_in_cookie(addr, &link));
+        for extra in ["", "\r\nX-Forwarded-For: 127.0.0.1"] {
+            let head = format!("{cookie}{extra}");
+            let answer = post(addr, "/api/call", &head, r#"{"method":"local"}"#).1;
+            assert!(answer.ends_with(r#"{"local":true}"#), "{answer}");
+        }
+        let secret = json!({ "secret": link }).to_string();
+        assert_eq!(post(addr, "/api/login", "", &secret).0, 401, "used up");
     }
 
     #[test]
