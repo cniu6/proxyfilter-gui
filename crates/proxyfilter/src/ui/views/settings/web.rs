@@ -391,22 +391,25 @@ pub(super) fn actions_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
                             cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
                         }),
                 )
-                .child(
-                    Button::new("settings-web-copy-link")
-                        .icon(AssetIcon::Link)
-                        .text_label(tr::copy_link())
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
-                        }),
-                )
-                .child(
-                    Button::new("settings-web-copy-token")
-                        .icon(AssetIcon::Copy)
-                        .text_label(tr::token())
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(token.clone()));
-                        }),
-                )
+                // A browser on another device is not told the token.
+                .when(saved.token_known(), |row| {
+                    row.child(
+                        Button::new("settings-web-copy-link")
+                            .icon(AssetIcon::Link)
+                            .text_label(tr::copy_link())
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                            }),
+                    )
+                    .child(
+                        Button::new("settings-web-copy-token")
+                            .icon(AssetIcon::Copy)
+                            .text_label(tr::token())
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(token.clone()));
+                            }),
+                    )
+                })
                 .child(
                     Button::new("settings-web-new-token")
                         .icon(AssetIcon::RefreshCcw)

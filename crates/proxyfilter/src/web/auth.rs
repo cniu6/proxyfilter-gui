@@ -132,7 +132,7 @@ struct Inner {
 
 /// One machine for counting wrong tries: an IPv4 address, or an IPv6 /64,
 /// which a single host can pick addresses from at will.
-fn source(peer: IpAddr) -> IpAddr {
+pub(super) fn source(peer: IpAddr) -> IpAddr {
     match peer.to_canonical() {
         IpAddr::V6(v6) => {
             let mut parts = v6.segments();

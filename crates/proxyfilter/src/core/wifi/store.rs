@@ -164,6 +164,7 @@ impl WifiStore {
             return Err(SaveError::Encode);
         }
         let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|_| SaveError::Io)?;
+        proxyfilter_core::config::give_to_folder_owner(file.as_file(), dir);
         file.write_all(text.as_bytes()).map_err(|_| SaveError::Io)?;
         file.as_file().sync_all().map_err(|_| SaveError::Io)?;
         file.persist(&self.path).map_err(|_| SaveError::Io)?;

@@ -177,7 +177,7 @@ pub(super) fn answer(
     })
 }
 
-fn mirror(core: &UnifiedCore, known: u64) -> Result<Mirror> {
+fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
     let (revision, config) = core.config_snapshot();
     let ids: Vec<&str> = config.proxies.iter().map(|node| node.id.as_str()).collect();
     let port_stats = config
@@ -237,7 +237,7 @@ fn mirror(core: &UnifiedCore, known: u64) -> Result<Mirror> {
         own_ips: core.own_ips(),
         ip_lookup: core.ip_lookup(),
         exit_check: core.exit_ip(),
-        web_settings: core.web_settings().public(),
+        web_settings: core.web_settings().public(local),
         web_status: core.web_status(),
     })
 }
@@ -284,7 +284,7 @@ fn run(
     }
     Some(match method {
         "mirror" => arg::<u64>(params, 0)
-            .and_then(|known| mirror(core, known))
+            .and_then(|known| mirror(core, known, local))
             .and_then(value),
 
         // The routing profile and the listener.
