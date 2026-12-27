@@ -93,6 +93,7 @@
   "sys_proxy_enabled": "Sistem proxy'si etkin. Önceki ayarlar durunca veya çıkınca geri yüklenir.",
   "sys_proxy_restored": "Sistem proxy'si kapatıldı ve önceki ayarlar geri yüklendi.",
   "sys_proxy_need_running": "Sistem proxy'sine uygulamadan önce yerel portu başlatın.",
+  "sys_proxy_not_from_service": "Başlangıç hizmeti, oturum açmış kullanıcının sistem proxy ayarını değiştiremez. TUN modunu kullanın veya proxy adresini sistem ayarlarına girin.",
   "default_layer": "Bu varsayılan moddur. Değiştirmek için başka bir modu açın.",
   "engine_title": "Geçerli mod",
   "no_port_note": "Bu mod yerel port açmaz. Trafiği saydam biçimde devralmak için Başlat'a basın.",

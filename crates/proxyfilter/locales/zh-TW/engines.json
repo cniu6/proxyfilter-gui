@@ -93,6 +93,7 @@
   "sys_proxy_enabled": "已開啟系統代理，停止監聽或退出時將自動還原。",
   "sys_proxy_restored": "已關閉系統代理並恢復原有設定。",
   "sys_proxy_need_running": "請先啟動本機連接埠，再套用到系統代理。",
+  "sys_proxy_not_from_service": "開機服務無法變更登入使用者的系統代理。請使用 TUN 模式，或在系統設定裡手動填寫代理位址。",
   "default_layer": "這是預設模式。開啟其他模式即可切換過去。",
   "engine_title": "目前模式",
   "no_port_note": "這個模式不開本機連接埠。按啟動即可透明接管流量。",

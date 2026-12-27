@@ -65,9 +65,10 @@ fn program_files() -> Option<PathBuf> {
     path
 }
 
+/// `admin_group` accepts folders the macOS `admin` group may write.
 #[cfg_attr(not(any(unix, test)), allow(dead_code))]
-fn unix_entry_is_admin_only(uid: u32, gid: u32, mode: u32, is_macos: bool) -> bool {
-    uid == 0 && (mode & 0o002 == 0) && (mode & 0o020 == 0 || gid == 0 || (is_macos && gid == 80))
+fn unix_entry_is_admin_only(uid: u32, gid: u32, mode: u32, admin_group: bool) -> bool {
+    uid == 0 && (mode & 0o002 == 0) && (mode & 0o020 == 0 || gid == 0 || (admin_group && gid == 80))
 }
 
 /// Whether changing `path` takes administrator or root rights: on Unix, it and
@@ -75,8 +76,12 @@ fn unix_entry_is_admin_only(uid: u32, gid: u32, mode: u32, is_macos: bool) -> bo
 /// root and nobody without root/admin rights may write them.
 #[cfg(unix)]
 pub(crate) fn admin_only(path: &Path) -> bool {
+    closed_to_users(path, cfg!(target_os = "macos"))
+}
+
+#[cfg(unix)]
+fn closed_to_users(path: &Path, admin_group: bool) -> bool {
     use std::os::unix::fs::MetadataExt;
-    let is_macos = cfg!(target_os = "macos");
     let Ok(abs) = std::path::absolute(path) else {
         return false;
     };
@@ -85,7 +90,7 @@ pub(crate) fn admin_only(path: &Path) -> bool {
             if m.file_type().is_symlink() {
                 m.uid() == 0
             } else {
-                unix_entry_is_admin_only(m.uid(), m.gid(), m.mode(), is_macos)
+                unix_entry_is_admin_only(m.uid(), m.gid(), m.mode(), admin_group)
             }
         })
     };
@@ -97,7 +102,7 @@ pub(crate) fn admin_only(path: &Path) -> bool {
     };
     real.ancestors().all(|part| {
         fs::symlink_metadata(part)
-            .is_ok_and(|m| unix_entry_is_admin_only(m.uid(), m.gid(), m.mode(), is_macos))
+            .is_ok_and(|m| unix_entry_is_admin_only(m.uid(), m.gid(), m.mode(), admin_group))
     })
 }
 
@@ -113,6 +118,19 @@ pub(crate) fn admin_only(path: &Path) -> bool {
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn admin_only(_: &Path) -> bool {
     false
+}
+
+/// Whether the service may run `source` where it is. On macOS any program of an
+/// administrator account can replace what is in `/Applications` without asking
+/// for a password, so that folder is not good enough for a root service.
+#[cfg(unix)]
+fn may_run_in_place(source: &Path) -> bool {
+    closed_to_users(source, false)
+}
+
+#[cfg(not(unix))]
+fn may_run_in_place(source: &Path) -> bool {
+    admin_only(source)
 }
 
 /// An AppImage is mounted only while it runs, so nothing inside it can be
@@ -147,7 +165,7 @@ fn prepare_dir() -> Result<PathBuf, ServiceError> {
 /// is used where it is, so package updates reach the service; any other is
 /// copied into the protected folder.
 pub(super) fn program(source: &Path) -> Result<PathBuf, ServiceError> {
-    if admin_only(source) && !in_app_image(source) {
+    if may_run_in_place(source) && !in_app_image(source) {
         return Ok(source.to_path_buf());
     }
     let dir = prepare_dir()?;
@@ -356,13 +374,21 @@ pub(crate) fn pending(data_dir: &Path) -> bool {
     std::env::current_exe().is_ok_and(|exe| is_behind(&applied, data_dir, &exe))
 }
 
-/// Drop the copies with the service. A Windows service that is still stopping
-/// keeps its program; the scripts are removed first.
+/// Drop the copies with the service, the scripts first.
 pub(super) fn remove() {
     let Some(dir) = dir() else { return };
     let _ = fs::remove_file(dir.join(CONFIG_FILE));
     let _ = fs::remove_file(dir.join(STAMP_FILE));
-    let _ = fs::remove_dir_all(dir);
+    // A Windows service reports that it stopped a moment before its process
+    // lets go of the program.
+    for _ in 0..15 {
+        match fs::remove_dir_all(&dir) {
+            Err(error) if cfg!(windows) && error.kind() != io::ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            _ => break,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -436,13 +462,21 @@ mod tests {
     fn unix_admin_only_accepts_macos_admin_group_and_rejects_world_or_staff_write() {
         assert!(unix_entry_is_admin_only(0, 0, 0o755, false));
         assert!(unix_entry_is_admin_only(0, 0, 0o775, false));
-        // macOS `/Applications` and `/Library/Application Support` are `root:admin` (gid 80) 0775.
+        // macOS `/Applications` is `root:admin` (gid 80) 0775.
         assert!(unix_entry_is_admin_only(0, 80, 0o775, true));
         assert!(!unix_entry_is_admin_only(0, 80, 0o775, false));
         // `staff` (gid 20) group-write or world-write or non-root owner is never admin-only.
         assert!(!unix_entry_is_admin_only(0, 20, 0o775, true));
         assert!(!unix_entry_is_admin_only(0, 0, 0o777, true));
         assert!(!unix_entry_is_admin_only(1000, 0, 0o755, false));
+    }
+
+    /// Every program of an administrator can write there without a password.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_program_in_the_applications_folder_is_copied() {
+        assert!(!may_run_in_place(Path::new("/Applications")));
+        assert!(may_run_in_place(Path::new("/usr/bin/true")));
     }
 
     #[cfg(unix)]

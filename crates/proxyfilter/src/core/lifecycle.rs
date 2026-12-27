@@ -57,6 +57,10 @@ impl UnifiedCore {
                 *state.system_port.write() = None;
                 return Ok(());
             }
+            ensure!(
+                !crate::service::system_proxy_is_elsewhere(),
+                Problem::new(crate::i18n::engines::sys_proxy_not_from_service, "PF4016")
+            );
             // Applications send HTTP to a system proxy.
             ensure!(
                 state

@@ -25,6 +25,7 @@ pub(super) struct Dial<'a> {
     pub rules: &'a CompiledRuleSnapshot,
     pub port: Option<&'a super::PortBinding>,
     pub listener: SocketAddr,
+    pub client: IpAddr,
     pub guard: &'a LoopGuard,
     pub protection: &'a AdvancedProtectionConfig,
     pub dns: &'a DnsAndLeakConfig,
@@ -121,6 +122,11 @@ impl Dial<'_> {
                     continue;
                 }
             } else {
+                Blocked::check(super::port::refuse_local_service(
+                    self.client,
+                    self.listener,
+                    ip,
+                ))?;
                 Blocked::check(self.guard.check_listener_loop(
                     &ip.to_string(),
                     address.port(),
@@ -192,5 +198,50 @@ impl Dial<'_> {
             return Err(Blocked("resolved addresses incompatible with selected route").into());
         }
         Err(last_error.context("no addresses for selected hop")?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn another_device_cannot_reach_a_loopback_service() {
+        let service = crate::transparent::tests::echo_server().await;
+        let ctx = crate::transparent::tests::ctx(RuleAction::Direct);
+        let target = Endpoint::new(&service.ip().to_string(), service.port()).unwrap();
+        let query = FlowQuery {
+            process_name: "",
+            process_path: "",
+            dst_domain: None,
+            dst_ip: Some(service.ip()),
+            dst_port: service.port(),
+            protocol: TransportProtocol::Tcp,
+        };
+        for (client, allowed) in [
+            ("192.0.2.9", false),
+            ("::ffff:192.0.2.9", false),
+            ("192.0.2.5", true),
+            ("127.0.0.1", true),
+        ] {
+            let dial = Dial {
+                target: &target,
+                query: &query,
+                action: &RuleAction::Direct,
+                via_nic: None,
+                nic_missing_policy: NicMissingPolicy::Block,
+                rules: &ctx.rules.snapshot(),
+                port: None,
+                listener: "192.0.2.5:7890".parse().unwrap(),
+                client: client.parse().unwrap(),
+                guard: &ctx.loop_guard,
+                protection: &ctx.protection.load_full(),
+                dns: &ctx.dns_cfg.load_full(),
+            };
+            match dial.connect(None).await {
+                Ok(_) => assert!(allowed, "{client}"),
+                Err(error) => assert!(!allowed && error.is::<Blocked>(), "{client}: {error}"),
+            }
+        }
     }
 }

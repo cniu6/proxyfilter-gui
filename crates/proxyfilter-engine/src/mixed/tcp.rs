@@ -230,6 +230,7 @@ impl Session {
             rules: &self.rules,
             port: self.port.as_deref(),
             listener: self.listener,
+            client: self.peer.ip(),
             guard: &self.loop_guard,
             protection: &self.protection,
             dns: &self.dns,
