@@ -11,9 +11,9 @@
 
 用法
   双击 proxyfilter.exe（安装版点开始菜单里的 ProxyFilterGUI）。
-  关闭窗口：没有在代理时程序随之退出；正在代理时继续在后台运行，再次打开
-  即可看到窗口。要彻底退出，点“设置 > 关于 > 退出 ProxyFilterGUI”。
-  没有托盘图标。
+  任务栏右下角有 ProxyFilterGUI 图标：单击打开窗口，右键可退出。
+  关闭窗口后程序留在图标里；在设置里关掉“关闭窗口时最小化到托盘”后，关窗口即退出。
+  没有装 Chrome 或 Edge 时会弹出说明，装好后点图标即可打开。
   TUN 和 WinDivert 需要右键“以管理员身份运行”。
   命令行照常可用：proxyfilter.exe --help。完整说明见 agent-readme.md。
 
@@ -32,8 +32,9 @@ Requirements
 
 Usage
   Run proxyfilter.exe (installed copies: ProxyFilterGUI in the Start menu).
-  Closing the window ends the program unless it is carrying traffic; then it
-  stays in the background and running it again brings the window back. To quit,
-  use Settings > About > Exit ProxyFilterGUI. There is no tray icon.
+  A ProxyFilterGUI icon sits next to the clock: click it for the window,
+  right-click it to quit. Closing the window leaves the program there; turn off
+  keeping it on close in Settings to have closing quit instead. Without Chrome
+  or Edge a message says what to install.
   TUN and WinDivert need "Run as administrator".
   The command line works as usual: proxyfilter.exe --help. See agent-readme.md.

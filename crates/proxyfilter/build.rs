@@ -46,6 +46,7 @@ fn main() {
     println!("cargo:rerun-if-changed=resources/logo.svg");
     println!("cargo:rerun-if-changed=../../Cargo.toml");
     println!("cargo:rerun-if-env-changed=RC");
+    println!("cargo:rerun-if-env-changed=WINDRES");
     let metadata: toml::Table =
         toml::from_str(include_str!("../../Cargo.toml")).expect("parse workspace manifest");
     let version = metadata["workspace"]["metadata"]["proxyfilter"]["display-version"]
@@ -76,8 +77,12 @@ fn main() {
         println!("cargo:warning=icon resource missing at {}", icon.display());
         return;
     }
-    let Some(rc_exe) = find_rc_exe() else {
-        println!("cargo:warning=Windows SDK rc.exe not found; skipping native .ico embedding");
+    // MinGW builds (Windows 7 and cross builds) link a COFF object made by
+    // windres; MSVC builds link the .res file rc.exe makes.
+    let gnu = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu");
+    let compiler = if gnu { find_windres() } else { find_rc_exe() };
+    let Some(compiler) = compiler else {
+        println!("cargo:warning=no resource compiler found; the program has no icon");
         return;
     };
 
@@ -127,16 +132,31 @@ END
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let rc_path = out_dir.join("proxyfilter.rc");
-    let res_path = out_dir.join("proxyfilter.res");
+    let res_path = out_dir.join(if gnu {
+        "proxyfilter-res.o"
+    } else {
+        "proxyfilter.res"
+    });
     fs::write(&rc_path, rc_content).expect("write generated proxyfilter.rc");
 
-    let status = Command::new(&rc_exe)
-        .args(["/nologo", "/fo"])
-        .arg(&res_path)
-        .arg(&rc_path)
-        .status()
-        .expect("run rc.exe");
-    assert!(status.success(), "rc.exe failed with status {status}");
+    let mut command = Command::new(&compiler);
+    if gnu {
+        command
+            .args(["-O", "coff", "-i"])
+            .arg(&rc_path)
+            .arg("-o")
+            .arg(&res_path);
+    } else {
+        command
+            .args(["/nologo", "/fo"])
+            .arg(&res_path)
+            .arg(&rc_path);
+    }
+    let status = command.status().expect("run the resource compiler");
+    assert!(
+        status.success(),
+        "resource compiler failed with status {status}"
+    );
 
     println!(
         "cargo:rustc-link-arg-bin=proxyfilter={}",
@@ -160,6 +180,25 @@ fn version_quad(version: &str) -> String {
         parts.push(0);
     }
     format!("{},{},{},{}", parts[0], parts[1], parts[2], parts[3])
+}
+
+/// `WINDRES`, or the MinGW tool for the target's processor on the path.
+fn find_windres() -> Option<PathBuf> {
+    if let Some(path) = env::var_os("WINDRES") {
+        return Some(PathBuf::from(path));
+    }
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").ok()?.as_str() {
+        "x86" => "i686",
+        "x86_64" => "x86_64",
+        _ => return None,
+    };
+    let names = [format!("{arch}-w64-mingw32-windres"), "windres".to_owned()];
+    let path = env::var_os("PATH")?;
+    names.iter().find_map(|name| {
+        env::split_paths(&path)
+            .flat_map(|dir| [dir.join(name), dir.join(format!("{name}.exe"))])
+            .find(|candidate| candidate.is_file())
+    })
 }
 
 fn find_rc_exe() -> Option<PathBuf> {

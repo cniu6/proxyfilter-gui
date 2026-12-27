@@ -34,6 +34,7 @@
   "local_only": "Somente um navegador no computador que executa o programa pode fazer isso.",
   "service_restricted": "Indisponível no navegador enquanto o programa roda com privilégios de administrador. Faça isso na janela do programa.",
   "old_browser": "Este navegador é antigo demais para mostrar a janela. Instale o Google Chrome 109 ou mais recente (a 109 é a última para o Windows 7) e abra o ProxyFilterGUI de novo.",
+  "needs_browser": "A janela precisa do Google Chrome ou do Microsoft Edge, e nenhum foi encontrado. Instale a versão 109 (a última para o Windows 7) e clique no ícone do ProxyFilterGUI ao lado do relógio.",
   "no_font": "O computador que executa o ProxyFilterGUI não tem nenhuma fonte de interface que esta página possa usar.",
   "clipboard_blocked": "O navegador não deixa esta página ler a área de transferência. Clique na caixa e pressione Ctrl+V.",
   "window_pick_title": "O navegador não consegue apontar janelas",

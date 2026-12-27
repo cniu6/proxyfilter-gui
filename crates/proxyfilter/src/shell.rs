@@ -7,6 +7,7 @@ use anyhow::{anyhow, Context, Result};
 use proxyfilter_engine::EngineStatus;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -42,7 +43,9 @@ fn start(data_dir: &Path, minimized: bool) -> Result<()> {
             if turned_on {
                 std::thread::sleep(Duration::from_secs(4));
             }
-            open(&link, data_dir)?;
+            if matches!(open(&link, data_dir)?, Opened::NoBrowser) {
+                inform(crate::i18n::web::needs_browser());
+            }
             return Ok(());
         }
         Err(error) => return Err(error),
@@ -60,14 +63,85 @@ fn start(data_dir: &Path, minimized: bool) -> Result<()> {
     let (link, _) = crate::web::cli::sign_in_link(data_dir)?;
 
     let server = crate::ipc::serve_headless(&core);
+    // The icon next to the clock brings the window back and ends the program.
+    #[cfg(windows)]
+    let tray = tray_icon(&core, data_dir);
+    #[cfg(windows)]
+    let has_tray = tray.as_ref().is_some_and(crate::tray::TrayHandle::visual);
+    #[cfg(not(windows))]
+    let has_tray = false;
     if minimized {
         crate::core::startup_scripts::spawn_boot_scripts(data_dir.to_owned(), false);
-    } else if let Some(window) = open(&link, data_dir)? {
-        watch(window, &core, data_dir.to_owned());
+    } else {
+        show_window(&core, data_dir, &link, has_tray)?;
     }
     core.wait_for_quit();
+    #[cfg(windows)]
+    drop(tray);
     drop(server);
     core.shutdown()
+}
+
+#[cfg(windows)]
+fn tray_icon(core: &Arc<UnifiedCore>, data_dir: &Path) -> Option<crate::tray::TrayHandle> {
+    use crate::tray::{TrayEvent, TrayHandle, TrayLabels};
+    let (events, received) = std::sync::mpsc::channel();
+    let labels = TrayLabels {
+        tip: "ProxyFilterGUI",
+        open: crate::i18n::shell::tray_open(),
+        // The window belongs to the browser, which closes it itself.
+        hide: "",
+        exit: crate::i18n::shell::tray_exit(),
+    };
+    let handle = TrayHandle::spawn(labels, crate::tray::instance_tag(data_dir), events)?;
+    let core = Arc::downgrade(core);
+    let data_dir = data_dir.to_owned();
+    std::thread::Builder::new()
+        .name("proxyfilter-tray-events".into())
+        .spawn(move || {
+            for event in received {
+                let Some(core) = core.upgrade() else {
+                    break;
+                };
+                match event {
+                    TrayEvent::Show(_) => {
+                        let shown = crate::web::cli::sign_in_link(&data_dir)
+                            .and_then(|(link, _)| show_window(&core, &data_dir, &link, true));
+                        if let Err(error) = shown {
+                            let problem = Problem::from_error(&error);
+                            show(&format!("{problem} · {}", problem.code()));
+                        }
+                    }
+                    TrayEvent::Hide => {}
+                    TrayEvent::Exit => core.request_exit(),
+                }
+            }
+        })
+        .ok()?;
+    Some(handle)
+}
+
+/// Open a window and follow it, or say what is missing to show one.
+fn show_window(core: &Arc<UnifiedCore>, data_dir: &Path, link: &str, tray: bool) -> Result<()> {
+    match open(link, data_dir)? {
+        Opened::Window(window) => watch(window, core, data_dir.to_owned(), tray),
+        Opened::Elsewhere => {}
+        // With an icon to come back to, keep running while a browser is installed.
+        Opened::NoBrowser if tray => {
+            static SAYING: AtomicBool = AtomicBool::new(false);
+            if !SAYING.swap(true, Ordering::AcqRel) {
+                std::thread::spawn(|| {
+                    inform(crate::i18n::web::needs_browser());
+                    SAYING.store(false, Ordering::Release);
+                });
+            }
+        }
+        Opened::NoBrowser => {
+            inform(crate::i18n::web::needs_browser());
+            core.request_exit();
+        }
+    }
+    Ok(())
 }
 
 /// Open the profile, asking for its passphrase when it is encrypted and no
@@ -164,10 +238,9 @@ fn ask(_: Option<Problem>) -> Result<Option<Zeroizing<String>>> {
     crate::core::passphrase::resolve_cli_passphrase(false).map(Some)
 }
 
-/// Closing the window ends the program, unless it is still carrying traffic
-/// and the user keeps it running on close. It has no tray icon here: starting
-/// it again brings a window back.
-fn watch(mut window: Child, core: &Arc<UnifiedCore>, data_dir: PathBuf) {
+/// Closing the window leaves the program running when the user keeps it on close
+/// and there is a way back: the tray icon, or traffic it is still carrying.
+fn watch(mut window: Child, core: &Arc<UnifiedCore>, data_dir: PathBuf, tray: bool) {
     let core = Arc::downgrade(core);
     let _ = std::thread::Builder::new()
         .name("proxyfilter-window-watch".into())
@@ -181,7 +254,7 @@ fn watch(mut window: Child, core: &Arc<UnifiedCore>, data_dir: PathBuf) {
             };
             let carrying =
                 core.running_ports() > 0 || core.engine_status() != EngineStatus::Stopped;
-            if !(carrying && keeps_running(&data_dir)) {
+            if !((tray || carrying) && keeps_running(&data_dir)) {
                 core.request_exit();
             }
         });
@@ -197,12 +270,23 @@ fn keeps_running(data_dir: &Path) -> bool {
     })
 }
 
-/// Show `link` in a browser window of its own. The returned process ends with
-/// the window; `None` means the default browser was asked instead.
-fn open(link: &str, data_dir: &Path) -> Result<Option<Child>> {
+enum Opened {
+    /// A window of its own; the process ends with it.
+    Window(Child),
+    /// The default browser was asked instead.
+    Elsewhere,
+    /// Only Internet Explorer is here, which cannot show the window.
+    NoBrowser,
+}
+
+/// Show `link` in a browser window of its own.
+fn open(link: &str, data_dir: &Path) -> Result<Opened> {
     let Some(browser) = browser() else {
+        if only_internet_explorer() {
+            return Ok(Opened::NoBrowser);
+        }
         open_default(link)?;
-        return Ok(None);
+        return Ok(Opened::Elsewhere);
     };
     // A profile of its own: no extensions, and nothing shared with browsing.
     let child = Command::new(browser)
@@ -219,7 +303,54 @@ fn open(link: &str, data_dir: &Path) -> Result<Option<Child>> {
         ])
         .spawn()
         .context(Problem::new(crate::i18n::cli::window_error, "PF1107"))?;
-    Ok(Some(child))
+    Ok(Opened::Window(child))
+}
+
+/// Whether web addresses open in Internet Explorer.
+#[cfg(windows)]
+fn only_internet_explorer() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER};
+    const CHOICE: &str =
+        r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice";
+    if let Some(chosen) = registry_text(HKEY_CURRENT_USER, CHOICE, "ProgId") {
+        return chosen.starts_with("IE.");
+    }
+    registry_text(HKEY_CLASSES_ROOT, r"http\shell\open\command", "")
+        .is_none_or(|command| command.to_ascii_lowercase().contains("iexplore"))
+}
+
+#[cfg(windows)]
+fn registry_text(
+    root: windows_sys::Win32::System::Registry::HKEY,
+    key: &str,
+    value: &str,
+) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
+    let (key, value) = (crate::wide(key), crate::wide(value));
+    let mut text = [0u16; 1024];
+    let mut bytes = std::mem::size_of_val(&text) as u32;
+    // SAFETY: the names are NUL-terminated and `bytes` is the buffer's size.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            text.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    Some(String::from_utf16_lossy(&text[..end]))
+}
+
+#[cfg(not(windows))]
+fn only_internet_explorer() -> bool {
+    false
 }
 
 /// Chrome or Edge; version 109 of either is the last for Windows 7 and 8.
@@ -290,10 +421,27 @@ fn open_default(link: &str) -> Result<()> {
 }
 
 fn show(text: &str) {
+    message(text, true);
+}
+
+fn inform(text: &str) {
+    message(text, false);
+}
+
+fn message(text: &str, error: bool) {
     eprintln!("{text}");
+    #[cfg(not(windows))]
+    let _ = error;
     #[cfg(windows)]
     {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            MessageBoxW, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND,
+        };
+        let icon = if error {
+            MB_ICONERROR
+        } else {
+            MB_ICONINFORMATION
+        };
         let (text, title) = (crate::wide(text), crate::wide("ProxyFilterGUI"));
         // SAFETY: both strings are NUL-terminated and outlive the call.
         unsafe {
@@ -301,7 +449,7 @@ fn show(text: &str) {
                 std::ptr::null_mut(),
                 text.as_ptr(),
                 title.as_ptr(),
-                MB_OK | MB_ICONERROR,
+                MB_OK | MB_SETFOREGROUND | icon,
             );
         }
     }

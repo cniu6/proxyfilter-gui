@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 const HTML: &str = "text/html; charset=utf-8";
 const SCRIPT: &str = "text/javascript; charset=utf-8";
 const STYLE: &str = "text/css; charset=utf-8";
+const PNG: &str = "image/png";
 
 mod bundle {
     include!(concat!(env!("OUT_DIR"), "/web_bundle.rs"));
@@ -29,6 +30,8 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     Some(match path {
         "/app" if has_app() => (HTML, include_bytes!("assets/app.html")),
         "/app.js" => (SCRIPT, include_bytes!("assets/app.js")),
+        // The window of its own takes its title bar and taskbar icon from here.
+        "/icon.png" => (PNG, include_bytes!("../../resources/icons/logo-128.png")),
         "/" | "/index.html" => (HTML, include_bytes!("assets/index.html")),
         "/old.js" => (SCRIPT, include_bytes!("assets/old.js")),
         "/login.js" => (SCRIPT, include_bytes!("assets/login.js")),
