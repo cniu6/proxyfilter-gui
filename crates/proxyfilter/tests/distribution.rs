@@ -84,6 +84,12 @@ fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
     assert!(build.contains("name: windows-part-${{ matrix.arch }}"));
     assert!(build.contains("name: windows-part-win7-${{ matrix.arch }}"));
     assert!(build.contains(r#"startswith("windows-part-")"#));
+    // Every file of the release is its own download, not wrapped in a zip.
+    // Only the parts of the Windows installer and the web bundle are zipped.
+    assert_eq!(build.matches("          archive: false").count(), 12);
+    assert!(!build.contains("name: proxyfilter-"));
+    // The macOS portable copy is a .zip and must reach the checksums as one.
+    assert_eq!(workflow.matches("skip-decompress: true").count(), 2);
 }
 
 #[test]

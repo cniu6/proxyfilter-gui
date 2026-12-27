@@ -112,7 +112,7 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist \
 
 ## 六个目标一起打包
 
-[GitHub Actions 工作流](../.github/workflows/ci.yml)手动选 `build` 时，在测试全部通过后同时打包六个目标，各自产出安装版和便携版，最后汇总 `SHA256SUMS.txt`：
+[GitHub Actions 工作流](../.github/workflows/ci.yml)手动选 `build` 时，在测试全部通过后同时打包六个目标，各自产出安装版和便携版，最后汇总 `SHA256SUMS.txt`。这是测试打包：不创建 Release、不打标签；运行页的制品每个文件单独一项，下载即文件本身，不套 zip：
 
 | 目标 | 运行环境 | 安装版 | 便携版 |
 | --- | --- | --- | --- |

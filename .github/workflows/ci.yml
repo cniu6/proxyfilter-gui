@@ -9,7 +9,7 @@ run-name: ProxyFilterGUI ${{ inputs.mode || 'release' }} (${{ github.ref_name }}
   workflow_dispatch:
     inputs:
       mode:
-        description: Test the workspace or also build installers and portable copies for all six targets
+        description: 'test: checks only. build: test build of every release file, each downloaded as it is, with no Release and no tag'
         type: choice
         required: true
         default: test
@@ -251,13 +251,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nsis unzip
           bash installer/build-setup.sh --packages payloads --out dist
+      # The one Windows download. With `archive: false` the artifact is the file
+      # itself, named after it, so nothing has to be unzipped after downloading.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # The one Windows download.
-          name: proxyfilter-windows
-          path: |
-            dist/ProxyFilterGUI-*-windows-setup.exe
-            LICENSE
+          archive: false
+          path: dist/ProxyFilterGUI-*-windows-setup.exe
           if-no-files-found: error
 
   release-unix:
@@ -329,12 +328,53 @@ jobs:
             appimage=(--appimage-tool "$PF_APPIMAGETOOL" --appimage-runtime "$PF_APPIMAGE_RUNTIME")
           fi
           bash installer/build-unix.sh --target ${{ matrix.target }} --binary-dir bin --out dist "${appimage[@]}"
+      # One unzipped artifact per file, as on a Release.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: proxyfilter-${{ matrix.target }}
-          path: |
-            dist/ProxyFilterGUI-*
-            LICENSE
+          archive: false
+          path: dist/ProxyFilterGUI-*-portable
+          if-no-files-found: error
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: dist/ProxyFilterGUI-*.deb
+          if-no-files-found: error
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: dist/ProxyFilterGUI-*.rpm
+          if-no-files-found: error
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: dist/ProxyFilterGUI-*.AppImage
+          if-no-files-found: error
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: dist/ProxyFilterGUI-*-portable.tar.gz
+          if-no-files-found: error
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: dist/ProxyFilterGUI-*.pkg
+          if-no-files-found: error
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: dist/ProxyFilterGUI-*.dmg
+          if-no-files-found: error
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: dist/ProxyFilterGUI-*-portable.zip
           if-no-files-found: error
 
   checksums:
@@ -354,10 +394,12 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
-          pattern: proxyfilter-*
+          pattern: ProxyFilterGUI-*
           merge-multiple: true
-      # Each artifact keeps its dist/ prefix, so gather the packages by name
-      # into one flat folder instead of relying on the merged layout.
+          # A package that is itself a .zip stays one file.
+          skip-decompress: true
+      # Gather the packages by name into one flat folder instead of relying on
+      # the merged layout.
       - name: Gather the packages
         run: |
           mkdir dist
@@ -389,10 +431,19 @@ jobs:
           cat SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: proxyfilter-sha256sums
-          path: |
-            dist/SHA256SUMS.txt
-            dist/agent-readme.md
+          archive: false
+          path: dist/SHA256SUMS.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: dist/agent-readme.md
+          if-no-files-found: error
+      # The MIT notice goes with copies of the software, the bare binaries too.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: src/LICENSE
           if-no-files-found: error
       # The run page then offers one Windows download, not the parts it was
       # made from.
@@ -422,8 +473,9 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
-          pattern: proxyfilter-*
+          pattern: '{ProxyFilterGUI-*,SHA256SUMS.txt,agent-readme.md}'
           merge-multiple: true
+          skip-decompress: true
       - name: Gather the packages and check them against SHA256SUMS.txt
         run: |
           mkdir dist
