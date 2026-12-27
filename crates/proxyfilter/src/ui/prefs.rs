@@ -32,6 +32,48 @@ impl ThemeChoice {
     }
 }
 
+/// Colour of primary buttons, switches and links. Blue unless the user picks
+/// another one; `System` follows the OS accent, which may well be grey.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AccentChoice {
+    #[default]
+    Blue,
+    Purple,
+    Pink,
+    Orange,
+    Green,
+    System,
+}
+
+impl AccentChoice {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Blue,
+        Self::Purple,
+        Self::Pink,
+        Self::Orange,
+        Self::Green,
+        Self::System,
+    ];
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Blue => "blue",
+            Self::Purple => "purple",
+            Self::Pink => "pink",
+            Self::Orange => "orange",
+            Self::Green => "green",
+            Self::System => "system",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|choice| choice.key() == value)
+            .unwrap_or_default()
+    }
+}
+
 /// Window backdrop material on Windows 11/10. `Auto` picks Mica on 22H2+ and Solid below.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BackdropChoice {
@@ -197,6 +239,7 @@ impl WindowGeometry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiPrefs {
     pub theme: ThemeChoice,
+    pub accent: AccentChoice,
     pub backdrop: BackdropChoice,
     pub animations: bool,
     pub close_to_tray: bool,
@@ -235,6 +278,7 @@ impl Default for UiPrefs {
     fn default() -> Self {
         Self {
             theme: ThemeChoice::default(),
+            accent: AccentChoice::default(),
             backdrop: BackdropChoice::default(),
             animations: true,
             close_to_tray: true,
@@ -290,6 +334,7 @@ impl UiPrefs {
             // Unknown keys are ignored so newer builds stay readable.
             match key {
                 "theme" => prefs.theme = ThemeChoice::parse(inner),
+                "accent" => prefs.accent = AccentChoice::parse(inner),
                 "backdrop" => prefs.backdrop = BackdropChoice::parse(inner),
                 "animations" => prefs.animations = parse_flag(inner, true),
                 "close_to_tray" => prefs.close_to_tray = parse_flag(inner, true),
@@ -347,6 +392,7 @@ impl UiPrefs {
             .collect();
         [
             line("theme", self.theme.key()),
+            line("accent", self.accent.key()),
             line("backdrop", self.backdrop.key()),
             line("animations", flag_key(self.animations)),
             line("close_to_tray", flag_key(self.close_to_tray)),
@@ -390,6 +436,7 @@ mod tests {
         assert_eq!(UiPrefs::load(&dir), UiPrefs::default());
         let prefs = UiPrefs {
             theme: ThemeChoice::Dark,
+            accent: AccentChoice::Green,
             backdrop: BackdropChoice::Acrylic,
             animations: false,
             close_to_tray: false,
@@ -496,6 +543,25 @@ mod tests {
         assert_eq!(loaded.ui_scale, 100);
         assert_eq!(loaded.backdrop, BackdropChoice::Auto);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_device_that_never_chose_an_accent_gets_blue() {
+        assert_eq!(UiPrefs::default().accent, AccentChoice::Blue);
+        // Files written before the accent setting existed have no such key.
+        let old = UiPrefs::parse("theme = \"dark\"\nonboarded = \"yes\"\n");
+        assert_eq!(old.accent, AccentChoice::Blue);
+        assert_eq!(
+            UiPrefs::parse("accent = \"plaid\"\n").accent,
+            AccentChoice::Blue
+        );
+        for choice in AccentChoice::ALL {
+            let prefs = UiPrefs {
+                accent: choice,
+                ..UiPrefs::default()
+            };
+            assert_eq!(UiPrefs::parse(&prefs.encode()).accent, choice);
+        }
     }
 
     #[test]

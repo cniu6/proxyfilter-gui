@@ -1,7 +1,8 @@
 //! Desktop lifecycle: Windows tray icon integration, minimize-to-tray memory
 //! reclaim, live appearance/backdrop switches, always-on-top pin and SCM actions.
 use super::{
-    appearance, prefs, prefs::BackdropChoice, zoom, Confirm, NavTab, ProxyFilterApp, ToolTab,
+    appearance, prefs, prefs::AccentChoice, prefs::BackdropChoice, zoom, Confirm, NavTab,
+    ProxyFilterApp, ToolTab,
 };
 use crate::elevation::{self, ElevationModal, ElevationTarget};
 #[cfg(windows)]
@@ -355,6 +356,19 @@ impl ProxyFilterApp {
 
     pub(in crate::ui) fn hide_to_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.enter_tray(window, cx);
+    }
+
+    pub(in crate::ui) fn set_accent(&mut self, choice: AccentChoice, cx: &mut Context<Self>) {
+        if self.accent == choice {
+            return;
+        }
+        self.accent = choice;
+        super::accent::set_choice(choice);
+        self.save_ui_prefs();
+        super::palette::apply(cx);
+        self.message(settings_tr::saved());
+        cx.refresh_windows();
+        cx.notify();
     }
 
     pub(in crate::ui) fn set_backdrop(

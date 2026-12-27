@@ -1,5 +1,5 @@
 //! GPUI owns unsaved forms. UnifiedCore remains the sole owner of applied settings.
-mod accent;
+pub(crate) mod accent;
 pub(crate) mod app_icons;
 mod app_names;
 pub(crate) mod appearance;
@@ -331,6 +331,7 @@ pub struct ProxyFilterApp {
     interfaces_pending: bool,
     interfaces_epoch: u64,
     theme: prefs::ThemeChoice,
+    accent: prefs::AccentChoice,
     backdrop: prefs::BackdropChoice,
     animations: bool,
     close_to_tray: bool,
@@ -690,6 +691,7 @@ impl ProxyFilterApp {
             interfaces_pending: false,
             interfaces_epoch: 0,
             theme: ui_prefs.theme,
+            accent: ui_prefs.accent,
             backdrop: ui_prefs.backdrop,
             animations: ui_prefs.animations,
             close_to_tray: ui_prefs.close_to_tray,
@@ -788,6 +790,7 @@ impl ProxyFilterApp {
     fn current_prefs(&self) -> prefs::UiPrefs {
         prefs::UiPrefs {
             theme: self.theme,
+            accent: self.accent,
             backdrop: self.backdrop,
             animations: self.animations,
             close_to_tray: self.close_to_tray,

@@ -21,6 +21,7 @@ pub(in crate::ui) use scale::scale_slider;
 pub(in crate::ui) use web::WebForm;
 
 use crate::i18n::{self, desk, settings as tr, shell as shell_tr};
+use crate::ui::widgets::accent_picker::{accent_name, accent_row};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     appearance,
@@ -104,6 +105,9 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
         ),
         cx,
     );
+
+    let accent = accent_row("settings-accent", app, cx);
+    let accent_summary = tr::accent_summary(accent_name(app.accent));
 
     let backdrops = appearance::backdrop_options(true);
     let backdrop_row = setting_icon_row(
@@ -278,6 +282,7 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
     let mut look = vec![
         Row::new(tr::language(), tr::language_summary(), language),
         Row::new(shell_tr::theme(), tr::appearance_summary(), theme_row),
+        Row::new(tr::accent(), &accent_summary, accent),
     ];
     if appearance::materials_configurable() {
         look.push(Row::new(

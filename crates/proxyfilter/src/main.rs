@@ -749,6 +749,8 @@ pub(crate) fn main_window_options(
     use gpui_kit::component::TitleBar;
     use gpui_kit::*;
 
+    ui::accent::set_choice(prefs.accent);
+
     let window_bounds = initial_window_bounds(prefs, cx);
     #[cfg(target_os = "linux")]
     let window_icon = image::load_from_memory_with_format(

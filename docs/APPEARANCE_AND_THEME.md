@@ -50,12 +50,14 @@
   - 可在设置页切换“页面与控件动画”（`animations`），且自动尊重系统 `reduce_motion` 辅助功能开关。
 - **界面缩放**：设置页滑动条，10% 到 200%，每档 10%（持久化于 `ui_scale`），松开滑块后生效；Ctrl+0（macOS 为 ⌘0）恢复 100%。`ui::zoom` 包装系统平台：窗口上报“系统缩放 × 界面缩放”和缩小后的视口，指针、滚动、输入法光标等坐标同样换算，文字、表格、菜单和弹窗一起缩放；窗口在屏幕上的位置和大小不变。旧版的 85/115/125 归到最近一档。限制：非 100% 时，靠系统反查光标位置的输入法候选框（macOS、Linux，以及 Windows 开始输入的第一下）位置会偏；Linux 上组件库按屏幕尺寸计算的个别菜单、窗口缩放边缘也会偏。升级 GPUI 时须核对 `ui/zoom` 的转发清单。
 
-## 系统强调色（WinRT UISettings）
+## 主题色
 
-[强调色模块](../crates/proxyfilter/src/ui/accent.rs)优先通过 `windows::UI::ViewManagement::UISettings::GetColorValue` 读取系统强调色调色板：
+主按钮、开关、链接和选中指示用同一个主题色，在首次启动页和设置页里选（`ui_prefs.toml` 的 `accent`）：**蓝色（默认）/ 紫色 / 粉色 / 橙色 / 绿色 / 跟随系统**。没有这个键的旧设置按蓝色处理。
 
-- 深色模式读取 `AccentLight2`，浅色模式读取 `AccentDark1`（均可在不可用时退回 `Accent` -> `GetSysColor(COLOR_HIGHLIGHT)` -> 固定蓝 `#0067c0` / `#4cc2ff`）。
-- 任何强调色都必须经过对比度校验（文字与填充 `≥ 4.5:1`，填充与卡片底色 `≥ 3:1`），不达标则按亮度阶梯微调，所有逻辑均有单元测试覆盖。
+- 蓝色用主题自己的主色（浅色 `#0067c0`，深色 `#4cc2ff`）。其余预设色在[强调色模块](../crates/proxyfilter/src/ui/accent.rs)里，深浅各一个值。
+- 跟随系统时，Windows 通过 `windows::UI::ViewManagement::UISettings::GetColorValue` 读取：深色模式 `AccentLight2`，浅色模式 `AccentDark1`（不可用时退回 `Accent` -> `GetSysColor(COLOR_HIGHLIGHT)` -> 蓝色）。macOS、Linux 读桌面的强调色。系统强调色是灰色时，界面也会是灰色。
+- 网页控制台和桌面窗口读同一个设置；跟随系统时显示运行程序那台电脑的强调色。
+- 任何主题色都经过对比度校验（文字与填充 `≥ 4.5:1`，填充与卡片底色 `≥ 3:1`），不达标则按亮度阶梯微调，逻辑和预设色都有单元测试。
 
 ## 字体栈
 

@@ -109,6 +109,7 @@ pub(crate) fn main_window_options(
     prefs: &ui::prefs::UiPrefs,
     _: &gpui_kit::App,
 ) -> gpui_kit::WindowOptions {
+    ui::accent::set_choice(prefs.accent);
     gpui_kit::WindowOptions {
         window_background: ui::appearance::window_background(prefs.backdrop),
         ..gpui_kit::component::TitleBar::window_options()
