@@ -35,6 +35,10 @@ use tokio::time::timeout;
 
 const CLIENT_HANDSHAKE: Duration = Duration::from_secs(10);
 const UPSTREAM_HANDSHAKE: Duration = Duration::from_secs(15);
+/// Wait before accepting again after the system refused, and how long it may
+/// keep refusing before the listener counts as broken.
+const ACCEPT_RETRY: Duration = Duration::from_millis(200);
+const ACCEPT_GIVE_UP: Duration = Duration::from_secs(60);
 
 fn next_connection_id() -> u64 {
     static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(100);
@@ -212,6 +216,7 @@ async fn serve(
     drop(initial);
     tracing::info!(%local, "Mixed listener active");
     let mut sessions = JoinSet::new();
+    let mut refused_since = None;
     while !*rx.borrow_and_update() {
         tokio::select! {
             biased;
@@ -223,6 +228,7 @@ async fn serve(
             }
             connection = listener.accept() => match connection {
                 Ok((stream, peer)) => {
+                    refused_since = None;
                     let _ = stream.set_nodelay(true);
                     // Do not queue tasks waiting on a permit: a burst of half-open
                     // HTTP/SOCKS handshakes must consume bounded memory and sockets.
@@ -243,9 +249,19 @@ async fn serve(
                 }
                 Err(err) if matches!(err.kind(), std::io::ErrorKind::Interrupted
                     | std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::ConnectionReset) => continue,
+                // Running out of file handles or buffers passes as connections
+                // close. Stopping here would leave the proxy off until someone
+                // restarts it by hand.
                 Err(err) => {
-                    tracing::warn!(%err, "Mixed listener failed");
-                    break;
+                    let since = *refused_since.get_or_insert_with(|| {
+                        tracing::warn!(%err, "Mixed listener cannot accept, retrying");
+                        Instant::now()
+                    });
+                    if since.elapsed() >= ACCEPT_GIVE_UP {
+                        tracing::warn!(%err, "Mixed listener failed");
+                        break;
+                    }
+                    let _ = timeout(ACCEPT_RETRY, rx.changed()).await;
                 }
             }
         }

@@ -155,8 +155,13 @@ impl UnifiedCore {
         self.sampler.abort();
         self.journal().close();
         session.take();
-        // Anything that failed to stop is left to the watcher.
-        if let (None, Some(guard)) = (&first_error, &self.exit_guard) {
+        // Anything that failed to stop, or a system proxy still pointing here,
+        // is left to the watcher.
+        if let (None, false, Some(guard)) = (
+            &first_error,
+            self.system_proxy.is_applied(),
+            &self.exit_guard,
+        ) {
             guard.disarm();
         }
         match first_error {

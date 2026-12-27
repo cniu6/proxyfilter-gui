@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 pub use storage::atomic_write;
 pub(crate) use storage::open_regular_file;
 pub use storage::{
-    give_to_folder_owner, Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES,
+    create_folder, give_to_folder_owner, Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES,
 };
 pub(crate) use validate::valid_proxy_host;
 

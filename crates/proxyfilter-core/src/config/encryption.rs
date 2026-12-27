@@ -178,7 +178,7 @@ fn stage_file(path: &Path, new_bytes: &[u8]) -> Result<NamedTempFile> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
+    super::storage::create_folder(dir)?;
     ensure!(!path.is_symlink(), "不允许写入符号链接");
     let mut temp = NamedTempFile::new_in(dir)?;
     super::storage::give_to_folder_owner(temp.as_file(), dir);

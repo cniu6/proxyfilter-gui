@@ -78,7 +78,7 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 网页版和它用的是同一套接口，Agent 改配置不需要别的入口。
 
 - 所有地址以安全入口开头：`http://<地址>:<端口>/<入口>/`。**不带正确入口的请求没有任何响应**（连接直接关闭）。
-- 登录：`POST <入口>/api/login`，请求体 `{"secret":"…"}`。其他设备用密码；本机也可以用 `web token` 的访问口令。成功后返回会话 Cookie。连续错 5 次等 1 分钟，全部来源 10 分钟内错 30 次则暂停密码登录。
+- 登录：`POST <入口>/api/login`，请求体 `{"secret":"…"}`。其他设备用密码；本机也可以用 `web token` 的访问口令。经代理或反向代理（带 `Forwarded`、`X-Forwarded-For`、`X-Real-IP`、`Via` 请求头）进来的请求不算本机。成功后返回会话 Cookie。连续错 5 次等 1 分钟，全部来源 10 分钟内错 30 次则暂停密码登录。
 - 调用：`POST <入口>/api/call`，请求体 `{"method":"…","params":[…]}`，带上 Cookie。
 - 两种请求都要带请求头 `X-ProxyFilter: 1`。连接是未加密的 HTTP，跨机器时只在可信网络或 SSH 隧道里使用。
 
@@ -94,7 +94,7 @@ curl -s -b jar -H 'X-ProxyFilter: 1' "$BASE/api/call" -d '{"method":"read_profil
 | `read_profile_toml` | `[null]` | 读当前分流配置（TOML，**含代理凭据**）。 |
 | `apply_profile_toml` | `["<TOML>"]` | 校验后应用分流配置。 |
 | `mirror` | `[0]` | 读全部状态，含完整配置与 `web_settings`。 |
-| `save_web_settings` | `[web_settings 对象]` | 改端口、监听地址、网卡、安全入口。以 `mirror` 读到的对象为底修改；其中的密码字段会被忽略。 |
+| `save_web_settings` | `[web_settings 对象]` | 改端口、监听地址、网卡、安全入口。以 `mirror` 读到的对象为底修改；其中的密码字段会被忽略，访问口令也改不了：原样传回即保持不变，传空字符串换成新的。其他设备读到的口令是占位文字 `set`。 |
 | `set_web_password` | `["当前密码","新密码"]` | 改密码，改完需重新登录。本机来源的请求不校验当前密码。 |
 
 返回 `{"ok":…}`，失败为 `{"error":{"code":"PF…","text":"…"}}`。

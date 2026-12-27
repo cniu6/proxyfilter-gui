@@ -186,7 +186,10 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("no parent directory"))?;
-    std::fs::create_dir_all(dir)?;
+    proxyfilter_core::config::create_folder(dir)?;
+    if dir.is_symlink() {
+        return Err(io::Error::other("the folder is a symbolic link"));
+    }
     let stem = path.file_name().and_then(|n| n.to_str()).unwrap_or("state");
     let (tmp, mut file) = (|| {
         for _ in 0..16 {
@@ -216,6 +219,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             "unable to allocate unique temporary file",
         ))
     })()?;
+    proxyfilter_core::config::give_to_folder_owner(&file, dir);
     let write_res = file
         .write_all(bytes)
         .and_then(|()| file.sync_all())
