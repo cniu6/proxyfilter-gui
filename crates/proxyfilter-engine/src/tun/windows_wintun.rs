@@ -2,7 +2,7 @@
 //! supporting Windows 7 SP1+, 8.1, 10, and 11 (x64, ARM64, x86) with Secure Boot
 //! and HVCI enabled.
 
-use super::device::{OutboundGuard, TunConfig, TunDevice};
+use super::device::{beats_split_routes, OutboundGuard, TunConfig, TunDevice};
 use crate::embedded_drivers::DriverLibrary;
 use anyhow::{ensure, Context, Result};
 use std::ffi::{c_void, OsStr};
@@ -254,21 +254,27 @@ impl RouteGuard {
             guard.addresses.push(ip_row);
         }
 
-        // 3. Pin upstream proxy IPs to the physical gateway (/32 or /128) in
-        // addition to socket-level interface pinning. v6 bypasses are only
-        // installed with the explicit opt-in; v4 behavior is unchanged.
+        // 3. Pin upstream proxy IPs that only the default route covers (/32 or
+        // /128) in addition to socket-level interface pinning. A server with a
+        // narrower route (its own LAN, a static route, a VPN) is already kept
+        // out of the tunnel: a host route through the default gateway would
+        // cut every program off from a proxy on the local network.
+        // v6 bypasses are only installed with the explicit opt-in.
         for &ip in &cfg.bypass_ips {
             match ip {
                 IpAddr::V4(v4) => {
                     if v4.is_loopback() || v4.is_unspecified() {
                         continue;
                     }
+                    let Some(via) = bypass_via(ip, adapter_luid, physical_v4) else {
+                        continue;
+                    };
                     let mut row = MIB_IPFORWARD_ROW2::default();
                     unsafe { InitializeIpForwardEntry(&mut row) };
-                    row.InterfaceLuid = physical_v4.luid;
+                    row.InterfaceLuid = via.luid;
                     row.DestinationPrefix.Prefix = sockaddr_v4(v4);
                     row.DestinationPrefix.PrefixLength = 32;
-                    row.NextHop = physical_v4.next_hop;
+                    row.NextHop = via.next_hop;
                     row.Metric = 1;
                     let rc = unsafe { CreateIpForwardEntry2(&row) };
                     if windows_route_failure_is_fatal(rc.0) {
@@ -289,12 +295,15 @@ impl RouteGuard {
                     let Some(v6_route) = physical_v6_route else {
                         continue;
                     };
+                    let Some(via) = bypass_via(ip, adapter_luid, v6_route) else {
+                        continue;
+                    };
                     let mut row = MIB_IPFORWARD_ROW2::default();
                     unsafe { InitializeIpForwardEntry(&mut row) };
-                    row.InterfaceLuid = v6_route.luid;
+                    row.InterfaceLuid = via.luid;
                     row.DestinationPrefix.Prefix = sockaddr_v6(v6);
                     row.DestinationPrefix.PrefixLength = 128;
-                    row.NextHop = v6_route.next_hop;
+                    row.NextHop = via.next_hop;
                     row.Metric = 1;
                     let rc = unsafe { CreateIpForwardEntry2(&row) };
                     if windows_route_failure_is_fatal(rc.0) {
@@ -422,36 +431,66 @@ impl Drop for RouteGuard {
     }
 }
 
-fn discover_physical_default_v4(adapter_luid: u64) -> Option<PhysicalRoute> {
-    let dest = sockaddr_v4(Ipv4Addr::new(8, 8, 8, 8));
-    let mut best_route = MIB_IPFORWARD_ROW2::default();
-    let mut best_src = SOCKADDR_INET::default();
-    let rc = unsafe { GetBestRoute2(None, 0, None, &dest, 0, &mut best_route, &mut best_src) };
-    if rc != ERROR_SUCCESS {
+/// The route the system would use for `ip` right now, and the source address
+/// it would send from. Read-only.
+fn best_route(ip: IpAddr) -> Option<(MIB_IPFORWARD_ROW2, Option<IpAddr>)> {
+    let dest = match ip {
+        IpAddr::V4(v4) => sockaddr_v4(v4),
+        IpAddr::V6(v6) => sockaddr_v6(v6),
+    };
+    let mut route = MIB_IPFORWARD_ROW2::default();
+    let mut source = SOCKADDR_INET::default();
+    let rc = unsafe { GetBestRoute2(None, 0, None, &dest, 0, &mut route, &mut source) };
+    (rc == ERROR_SUCCESS).then(|| (route, sockaddr_ip(&source)))
+}
+
+/// Where the bypass route of one proxy server goes, asked before the tunnel's
+/// routes exist. `None` means the server needs none.
+fn bypass_via(ip: IpAddr, adapter_luid: u64, default: PhysicalRoute) -> Option<PhysicalRoute> {
+    let Some((route, _)) = best_route(ip) else {
+        return Some(default);
+    };
+    if beats_split_routes(route.DestinationPrefix.PrefixLength) {
         return None;
     }
-    let if_index = resolve_route_index(&best_route, adapter_luid)?;
+    // Another VPN's /1 routes, or the default route: keep leaving that way.
+    let if_index = resolve_route_index(&route, adapter_luid)?;
     Some(PhysicalRoute {
-        luid: best_route.InterfaceLuid,
+        luid: route.InterfaceLuid,
         if_index,
-        next_hop: best_route.NextHop,
+        next_hop: route.NextHop,
     })
 }
 
-fn discover_physical_default_v6(adapter_luid: u64) -> Option<PhysicalRoute> {
-    let dest = sockaddr_v6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
-    let mut best_route = MIB_IPFORWARD_ROW2::default();
-    let mut best_src = SOCKADDR_INET::default();
-    let rc = unsafe { GetBestRoute2(None, 0, None, &dest, 0, &mut best_route, &mut best_src) };
-    if rc != ERROR_SUCCESS {
-        return None;
-    }
-    let if_index = resolve_route_index(&best_route, adapter_luid)?;
-    Some(PhysicalRoute {
-        luid: best_route.InterfaceLuid,
-        if_index,
-        next_hop: best_route.NextHop,
+/// Whether the system sends `ip` past the tunnel without any help: a directly
+/// connected network, a static route or a VPN. Such a socket must not be
+/// pinned to the default interface, which may not reach that network at all.
+pub(super) fn routed_around_tunnel(ip: IpAddr) -> bool {
+    let tunnel = TunConfig::default();
+    best_route(ip).is_some_and(|(route, source)| {
+        beats_split_routes(route.DestinationPrefix.PrefixLength)
+            && source != Some(IpAddr::V4(tunnel.ipv4_addr))
+            && source != Some(IpAddr::V6(tunnel.ipv6_addr))
     })
+}
+
+fn discover_physical_default(probe: IpAddr, adapter_luid: u64) -> Option<PhysicalRoute> {
+    let (route, _) = best_route(probe)?;
+    let if_index = resolve_route_index(&route, adapter_luid)?;
+    Some(PhysicalRoute {
+        luid: route.InterfaceLuid,
+        if_index,
+        next_hop: route.NextHop,
+    })
+}
+
+fn discover_physical_default_v4(adapter_luid: u64) -> Option<PhysicalRoute> {
+    discover_physical_default(Ipv4Addr::new(8, 8, 8, 8).into(), adapter_luid)
+}
+
+fn discover_physical_default_v6(adapter_luid: u64) -> Option<PhysicalRoute> {
+    let probe = Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888);
+    discover_physical_default(probe.into(), adapter_luid)
 }
 
 /// Real Windows Wintun Layer-3 TUN adapter with automatic route & session cleanup.
@@ -575,7 +614,11 @@ impl TunDevice for WintunDevice {
 
 #[cfg(test)]
 mod tests {
-    use super::{accept_physical_route, resolve_route_index};
+    use super::{
+        accept_physical_route, best_route, bypass_via, discover_physical_default_v4,
+        resolve_route_index, routed_around_tunnel, sockaddr_ip,
+    };
+    use std::net::Ipv4Addr;
     use windows::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2;
     use windows::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 
@@ -601,6 +644,26 @@ mod tests {
             accept_physical_route(false, PHYS_LUID, ADAPTER_LUID, 7),
             Some(7)
         );
+    }
+
+    /// Reads the host's route table only.
+    #[test]
+    fn a_server_on_a_connected_network_needs_no_bypass_route() {
+        let default = discover_physical_default_v4(0).expect("host has an IPv4 default route");
+        // The gateway is a neighbor on a connected network, like a proxy on
+        // the LAN. This machine's own address is one too.
+        let gateway = sockaddr_ip(&default.next_hop).expect("an IPv4 gateway");
+        let (_, source) = best_route(Ipv4Addr::new(8, 8, 8, 8).into()).unwrap();
+        let own = source.expect("a source address");
+        for local in [gateway, own] {
+            assert!(bypass_via(local, 0, default).is_none(), "{local}");
+            assert!(routed_around_tunnel(local), "{local}");
+        }
+        // A public server is only covered by the default route.
+        let public = Ipv4Addr::new(1, 1, 1, 1).into();
+        let via = bypass_via(public, 0, default).expect("needs a bypass route");
+        assert_eq!(via.if_index, default.if_index);
+        assert!(!routed_around_tunnel(public));
     }
 
     #[test]

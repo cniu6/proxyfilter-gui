@@ -32,6 +32,31 @@ pub struct TunConfig {
     pub buffer: proxyfilter_core::tun_tuning::TunBufferConfig,
 }
 
+/// Whether a route of `prefix_len` wins over the tunnel's two `/1` halves by
+/// longest match, so its destination never enters the tunnel on its own.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn beats_split_routes(prefix_len: u8) -> bool {
+    prefix_len > 1
+}
+
+/// Whether the system, asked for a route to `ip`, would send from an address
+/// other than the tunnel's: a connected network, a static route or a VPN.
+/// Connecting a UDP socket only looks the route up; nothing is sent. IPv4
+/// only: IPv6 source selection may pick another adapter's address for a
+/// destination that still enters the tunnel.
+#[cfg(any(target_os = "macos", test))]
+fn leaves_outside_tunnel(ip: IpAddr, tunnel: Ipv4Addr) -> bool {
+    let IpAddr::V4(ip) = ip.to_canonical() else {
+        return false;
+    };
+    std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+        .and_then(|probe| {
+            probe.connect((ip, 9))?;
+            probe.local_addr()
+        })
+        .is_ok_and(|source| source.ip() != IpAddr::V4(tunnel) && !source.ip().is_unspecified())
+}
+
 /// Marks or pins the engine's own upstream sockets so the OS routes them
 /// through the physical network instead of back into the TUN adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -77,6 +102,16 @@ impl OutboundGuard {
                 | Self::MacBoundInterfaces { .. }
                 | Self::WindowsUnicastIf { .. }
         ) && ip.is_loopback()
+        {
+            return Ok(());
+        }
+        // A network with its own route past the tunnel may hang off another
+        // adapter than the pinned one; leave it to the route table.
+        #[cfg(target_os = "macos")]
+        if matches!(
+            self,
+            Self::BoundInterface(1..) | Self::MacBoundInterfaces { v4: 1.., .. }
+        ) && leaves_outside_tunnel(ip, TunConfig::default().ipv4_addr)
         {
             return Ok(());
         }
@@ -173,6 +208,11 @@ impl OutboundGuard {
         match *self {
             Self::None => Ok(()),
             Self::WindowsUnicastIf { v4, v6 } => {
+                // A local or statically routed network may hang off another
+                // adapter; leave those to the route table.
+                if super::windows_wintun::routed_around_tunnel(ip) {
+                    return Ok(());
+                }
                 // Winsock's IPv4 IP_UNICAST_IF expects a DWORD in network byte order;
                 // IPV6_UNICAST_IF expects host byte order (matching `nic/windows_nic.rs`).
                 let (level, option, bytes) = match ip {
@@ -332,8 +372,18 @@ impl TunDevice for MockTunDevice {
 
 #[cfg(test)]
 mod tests {
-    use super::OutboundGuard;
-    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+    use super::{leaves_outside_tunnel, OutboundGuard};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+    #[test]
+    fn a_destination_sent_from_another_address_bypasses_the_pin() {
+        let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let tunnel = Ipv4Addr::new(198, 18, 0, 1);
+        assert!(leaves_outside_tunnel(loopback, tunnel));
+        // Sent from the tunnel's own address: it goes into the tunnel.
+        assert!(!leaves_outside_tunnel(loopback, Ipv4Addr::LOCALHOST));
+        assert!(!leaves_outside_tunnel(Ipv6Addr::LOCALHOST.into(), tunnel));
+    }
 
     #[test]
     fn applies_with_explicit_nic_is_true_only_for_fwmark() {
