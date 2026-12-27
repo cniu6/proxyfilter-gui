@@ -56,7 +56,7 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 
 `.pkg` 安装包本身被拦时，同样到“隐私与安全性”点“仍要打开”，或者按住 Control 点 `.pkg` 选“打开”。
 
-**更新和卸载：** “设置 → 关于”检查更新。放在“应用程序”里的版本下载新 `.pkg` 交给系统向导安装；其他位置的免安装版直接替换程序，下次启动生效。卸载时把 `ProxyFilterGUI.app` 拖到废纸篓；用 `.pkg` 装的还可以在终端执行 `pkgutil --forget com.proxyfiltergui.desktop` 清掉安装记录。配置在 `~/Library/Application Support/ProxyFilterGUI`，需要彻底清除时手动删掉这个文件夹。
+**更新和卸载：** “设置 → 关于”检查更新。放在“应用程序”里的版本下载新 `.pkg` 交给系统向导安装；其他位置的免安装版直接替换程序，下次启动生效。卸载前先在设置里关闭“开机自动启动”，否则开机服务会继续在后台运行；再把 `ProxyFilterGUI.app` 拖到废纸篓；用 `.pkg` 装的还可以在终端执行 `pkgutil --forget com.proxyfiltergui.desktop` 清掉安装记录。配置在 `~/Library/Application Support/ProxyFilterGUI`，需要彻底清除时手动删掉这个文件夹。
 
 ### Windows
 
@@ -73,6 +73,8 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 | `-portable.tar.gz`（免安装） | `tar -xzf` 解压后运行目录里的 `./proxyfilter` |
 
 `.deb` 和 `.rpm` 装到 `/opt/proxyfiltergui`，在应用菜单里出现，并在 `/usr/bin/proxyfilter` 放一个链接，命令行可以直接输入 `proxyfilter`。AppImage 和 `.tar.gz` 使用系统自带的图形和字体库，需要 glibc 2.35 或更新（Ubuntu 22.04、Debian 12、Fedora 36 及以后）。
+
+卸载或删除程序前先在设置里关闭“开机自动启动”，否则 AppImage 和 `.tar.gz` 版装的开机服务会继续在后台运行。
 
 ## English
 
@@ -145,3 +147,5 @@ If the `.pkg` itself is blocked, use Open Anyway in Privacy & Security the same 
 | `-portable.tar.gz` (no install) | Extract with `tar -xzf` and run `./proxyfilter` in the folder |
 
 `.deb` and `.rpm` install into `/opt/proxyfiltergui`, add a menu entry and link `/usr/bin/proxyfilter`, so `proxyfilter` works from a terminal. The AppImage and `.tar.gz` use the system's graphics and font libraries and need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later).
+
+Turn off "Start at sign-in" in the settings before you uninstall or delete the program. Otherwise the boot service of an AppImage or `.tar.gz` copy keeps running in the background.

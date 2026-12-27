@@ -81,7 +81,7 @@ Linux 的 `.deb` 根据实际 ELF 的版本符号写入 `libc6` 最低版本要�
 
 **图标只有一份矢量源**：[`logo.svg`](../crates/proxyfilter/resources/logo.svg)。`scripts/render-icons.py`（需要 `resvg` 或 `rsvg-convert`）把它渲染成 `resources/icons/logo-1024.png` 和 Linux 图标主题尺寸 `resources/icons/hicolor/{16,24,32,48,64,128,256,512}x*/apps/proxyfiltergui.png`，`--check` 只核对文件与尺寸，已接入 `scripts/check-build-metadata.py`。`.deb`、`.rpm` 和 AppImage 都安装全部尺寸再加上 `scalable/apps/proxyfiltergui.svg`（就是 `logo.svg` 本身）。macOS 的 `.icns` 从同一份矢量生成：构建机装有 `rsvg-convert` 或 `resvg` 就现场渲染 1024 px 母版，否则用提交在仓库里的 `logo-1024.png`，再由 `sips`、`iconutil` 缩放打包。
 
-**macOS 标识符只定义一次**：[`installer/unix/identifiers.sh`](../installer/unix/identifiers.sh)。Bundle ID `com.proxyfiltergui.desktop`、系统扩展 `com.proxyfiltergui.desktop.proxy`、登录项标签（与 Bundle ID 相同）、应用包名 `ProxyFilterGUI.app` 由安装脚本、Network Extension 构建脚本、`Info.plist` 模板、`scripts/check-build-metadata.py` 和应用里的一条单测共同使用，任何一处改动而其他地方没跟上都会在检查里失败。早期版本用过的登录项标签 `com.proxyfiltergui.app` 仍能被识别，下次切换“开机自动启动”时自动改写为新条目，不会同时启动两份。
+**macOS 标识符只定义一次**：[`installer/unix/identifiers.sh`](../installer/unix/identifiers.sh)。Bundle ID `com.proxyfiltergui.desktop`、系统扩展 `com.proxyfiltergui.desktop.proxy`、登录项标签（与 Bundle ID 相同）、应用包名 `ProxyFilterGUI.app` 由安装脚本、Network Extension 构建脚本、`Info.plist` 模板、`scripts/check-build-metadata.py` 和应用里的一条单测共同使用，任何一处改动而其他地方没跟上都会在检查里失败。
 
 **macOS 签名与公证默认关闭，需要你自己的苹果开发者账号，在 Mac 上运行**：
 

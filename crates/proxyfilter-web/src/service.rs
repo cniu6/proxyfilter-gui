@@ -3,7 +3,6 @@
 use crate::remote;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::io;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -16,27 +15,24 @@ pub(crate) enum ServiceState {
     Unknown,
 }
 
-#[derive(Debug)]
-pub(crate) enum ServiceError {
-    AccessDenied,
-    EncryptedProfile,
-    UnsafePath,
-    Unsupported,
-    Io(io::Error),
+/// The server's refusal, with its code and words.
+pub(crate) struct ServiceError(anyhow::Error);
+
+impl ServiceError {
+    pub(crate) fn report(self) -> anyhow::Error {
+        self.0
+    }
 }
 
-fn act(name: &str) -> Result<(), ServiceError> {
-    match remote::call::<String>("service_action", json!(name)) {
-        Ok(outcome) => match outcome.as_str() {
-            "ok" => Ok(()),
-            "AccessDenied" => Err(ServiceError::AccessDenied),
-            "EncryptedProfile" => Err(ServiceError::EncryptedProfile),
-            "UnsafePath" => Err(ServiceError::UnsafePath),
-            "Unsupported" => Err(ServiceError::Unsupported),
-            other => Err(ServiceError::Io(io::Error::other(other.to_owned()))),
-        },
-        Err(error) => Err(ServiceError::Io(io::Error::other(error.to_string()))),
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub(crate) enum BootStart {
+    Done,
+    NeedsAdmin,
+    SignInOnly,
+}
+
+pub(crate) fn set_boot_start(on: bool, _: &Path) -> Result<BootStart, ServiceError> {
+    remote::call("set_boot_start", json!(on)).map_err(ServiceError)
 }
 
 pub(crate) fn query_status() -> ServiceState {
@@ -57,24 +53,4 @@ pub(crate) fn manual_install_command(_: &Path) -> Option<String> {
 
 pub(crate) fn manual_uninstall_command(_: &Path) -> Option<String> {
     remote::get("service_uninstall_command", json!(null))
-}
-
-pub(crate) fn install(_: &Path) -> Result<(), ServiceError> {
-    act("install")
-}
-
-pub(crate) fn install_and_start(_: &Path) -> Result<(), ServiceError> {
-    act("install_and_start")
-}
-
-pub(crate) fn start() -> Result<(), ServiceError> {
-    act("start")
-}
-
-pub(crate) fn stop() -> Result<(), ServiceError> {
-    act("stop")
-}
-
-pub(crate) fn uninstall() -> Result<(), ServiceError> {
-    act("uninstall")
 }

@@ -53,12 +53,159 @@ pub(crate) enum ServiceState {
 
 #[derive(Debug)]
 pub(crate) enum ServiceError {
+    /// The sign-in entry of this account could not be written.
+    Entry,
     AccessDenied,
     EncryptedProfile,
     UnsafePath,
     #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     Unsupported,
     Io(io::Error),
+}
+
+impl ServiceError {
+    /// The number of the code that names this failure. The elevated copy of the
+    /// program exits with it, for the window that asked for the rights.
+    #[cfg(windows)]
+    fn number(&self) -> u32 {
+        match self {
+            Self::EncryptedProfile => 1048,
+            Self::Entry => 5301,
+            Self::AccessDenied => 5303,
+            Self::Io(_) => 5304,
+            Self::UnsafePath => 5307,
+            Self::Unsupported => 5308,
+        }
+    }
+
+    #[cfg(windows)]
+    fn from_number(number: u32) -> Self {
+        match number {
+            1048 => Self::EncryptedProfile,
+            5303 => Self::AccessDenied,
+            5307 => Self::UnsafePath,
+            5308 => Self::Unsupported,
+            _ => Self::Io(io::Error::other("the service command failed")),
+        }
+    }
+
+    /// The failure as the windows, the console and the command line report it.
+    pub(crate) fn report(self) -> anyhow::Error {
+        use crate::problem::Problem;
+        let failed = Problem::new(crate::i18n::cli::service_failed, "PF5304");
+        match self {
+            Self::EncryptedProfile => {
+                proxyfilter_core::CryptoError::ServiceNeedsPassphraseFile.into()
+            }
+            #[cfg(feature = "console")]
+            Self::Entry => Problem::new(crate::i18n::settings::autostart_failed, "PF5301").into(),
+            #[cfg(feature = "console")]
+            Self::AccessDenied => {
+                Problem::new(crate::i18n::settings::service_admin_required, "PF5303").into()
+            }
+            #[cfg(feature = "console")]
+            Self::UnsafePath => {
+                Problem::new(crate::i18n::settings::service_unsafe_path, "PF5307").into()
+            }
+            #[cfg(feature = "console")]
+            Self::Unsupported => {
+                Problem::new(crate::i18n::settings::service_unsupported, "PF5308").into()
+            }
+            Self::Io(error) => Problem::from_error(&anyhow::Error::new(error))
+                .or(failed)
+                .into(),
+            // Without the console, only the command line's sentence exists.
+            #[cfg(not(feature = "console"))]
+            _ => failed.into(),
+        }
+    }
+}
+
+/// What turning "start with the computer" on or off left undone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub(crate) enum BootStart {
+    Done,
+    /// This account may not change the service: the command to run does.
+    NeedsAdmin,
+    /// The profile is encrypted, so nothing can open it before sign-in.
+    SignInOnly,
+}
+
+/// Whether the tray program of this account starts at sign-in.
+pub(crate) fn sign_in_entry() -> bool {
+    #[cfg(any(feature = "desktop", feature = "web-shell"))]
+    {
+        crate::system::autostart_enabled()
+    }
+    #[cfg(not(any(feature = "desktop", feature = "web-shell")))]
+    {
+        false
+    }
+}
+
+fn set_sign_in_entry(on: bool, data_dir: &Path) -> Result<(), ServiceError> {
+    #[cfg(any(feature = "desktop", feature = "web-shell"))]
+    {
+        crate::system::set_autostart(on, data_dir).map_err(|_| ServiceError::Entry)
+    }
+    // A build without a window has nothing to start at sign-in.
+    #[cfg(not(any(feature = "desktop", feature = "web-shell")))]
+    {
+        let _ = (on, data_dir);
+        Ok(())
+    }
+}
+
+/// Turn "start with the computer" on or off: the service that runs before
+/// sign-in, and this account's sign-in entry for the tray program. Turning it
+/// on again replaces the service's copy of the program and scripts. Blocks
+/// while Windows asks for administrator rights.
+pub(crate) fn set_boot_start(on: bool, data_dir: &Path) -> Result<BootStart, ServiceError> {
+    let data_dir = std::path::absolute(data_dir).map_err(ServiceError::Io)?;
+    let elevated = proxyfilter_engine::is_process_elevated();
+    let encrypted = on && is_encrypted_profile(&data_dir);
+    let change_service = if on {
+        !encrypted
+    } else {
+        query_status() != ServiceState::NotInstalled
+    };
+    // Windows asks for the rights itself; elsewhere the caller shows the command.
+    let outcome = if encrypted {
+        BootStart::SignInOnly
+    } else if change_service && !elevated && !cfg!(windows) {
+        BootStart::NeedsAdmin
+    } else {
+        BootStart::Done
+    };
+    if change_service {
+        if elevated {
+            if on {
+                install_and_start(&data_dir)?;
+            } else {
+                uninstall()?;
+            }
+        } else {
+            #[cfg(windows)]
+            elevate(on, &data_dir)?;
+        }
+    }
+    // Under `sudo` this account is root, whose sign-in starts nothing.
+    if !(cfg!(unix) && elevated) {
+        set_sign_in_entry(on, &data_dir)?;
+    }
+    Ok(outcome)
+}
+
+/// Have an elevated copy of this program change the service.
+#[cfg(windows)]
+fn elevate(on: bool, data_dir: &Path) -> Result<(), ServiceError> {
+    let flag = if on { INSTALL_FLAG } else { UNINSTALL_FLAG };
+    match crate::elevation::run_service_command(flag, data_dir) {
+        Some(0) => Ok(()),
+        Some(number) => Err(ServiceError::from_number(number)),
+        // The elevation prompt was declined.
+        None => Err(ServiceError::AccessDenied),
+    }
 }
 
 fn is_encrypted_profile(data_dir: &Path) -> bool {
@@ -137,6 +284,7 @@ pub(crate) fn systemd_unit_text(exe: &Path, data_dir: &Path) -> String {
 Description=ProxyFilterGUI Background Service\n\
 After=network-online.target\n\
 Wants=network-online.target\n\
+ConditionFileIsExecutable={}\n\
 \n\
 [Service]\n\
 Type=simple\n\
@@ -146,6 +294,9 @@ RestartSec=3\n\
 \n\
 [Install]\n\
 WantedBy=multi-user.target\n",
+        // Taken as it stands, spaces included; only `%` means something. With
+        // the package removed the unit is skipped, not restarted for ever.
+        exe.to_string_lossy().replace('%', "%%"),
         quote_systemd_arg(&exe.to_string_lossy()),
         quote_systemd_arg(&data_dir.to_string_lossy()),
     )
@@ -168,7 +319,9 @@ pub(crate) fn xml_escape(text: &str) -> String {
     out
 }
 
-/// Generate a macOS LaunchDaemon plist for pre-login boot execution.
+/// Generate a macOS LaunchDaemon plist for pre-login boot execution. Restarted
+/// after a failure only, so a user who shuts the service down keeps it down
+/// until the next start of the computer, as on Windows and Linux.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn launch_daemon_plist(exe: &Path, data_dir: &Path) -> String {
     format!(
@@ -189,7 +342,10 @@ pub(crate) fn launch_daemon_plist(exe: &Path, data_dir: &Path) -> String {
             "    <key>RunAtLoad</key>\n",
             "    <true/>\n",
             "    <key>KeepAlive</key>\n",
-            "    <true/>\n",
+            "    <dict>\n",
+            "        <key>SuccessfulExit</key>\n",
+            "        <false/>\n",
+            "    </dict>\n",
             "</dict>\n",
             "</plist>\n",
         ),
@@ -272,9 +428,38 @@ pub(crate) fn run_admin_command(args: &[std::ffi::OsString]) -> Option<anyhow::R
         UNINSTALL_FLAG => uninstall(),
         _ => return None,
     };
-    Some(outcome.map_err(|_| {
-        crate::problem::Problem::new(crate::i18n::cli::service_install_failed, "PF5304").into()
+    Some(outcome.map_err(|error| {
+        #[cfg(windows)]
+        {
+            std::process::exit(error.number() as i32)
+        }
+        #[cfg(not(windows))]
+        {
+            error.report()
+        }
     }))
+}
+
+/// Set for the watcher process a boot service starts, which has no other way to
+/// know whom it works for.
+pub(crate) const SERVICE_ENV: &str = "PROXYFILTER_BOOT_SERVICE";
+static IS_SERVICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(windows, unix))]
+fn mark_service_process() {
+    IS_SERVICE.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Whether this process, or the one it watches, is the boot service.
+pub(crate) fn is_service_process() -> bool {
+    IS_SERVICE.load(std::sync::atomic::Ordering::Acquire) || std::env::var_os(SERVICE_ENV).is_some()
+}
+
+/// Whether the system proxy of the signed-in user is out of reach here: Windows
+/// and the Linux desktops keep it per account, and the boot service runs as
+/// another one. macOS keeps it for the whole computer.
+pub(crate) fn system_proxy_is_elsewhere() -> bool {
+    !cfg!(target_os = "macos") && is_service_process()
 }
 
 /// How long a freed folder is left alone before the service takes it: the
@@ -293,6 +478,10 @@ fn boot_when_free(
 ) -> anyhow::Result<Option<(std::sync::Arc<crate::core::UnifiedCore>, bool)>> {
     let mut waited = false;
     loop {
+        // Checked when the service was installed, but its user can put a link
+        // there at any time since.
+        #[cfg(any(windows, unix))]
+        ensure_no_symlink_ancestors(data_dir).map_err(ServiceError::report)?;
         match crate::core::UnifiedCore::boot_process_with_passphrase(
             data_dir.to_path_buf(),
             passphrase,
@@ -450,6 +639,7 @@ mod unix_common {
         data_dir: PathBuf,
         passphrase: Option<Zeroizing<String>>,
     ) -> anyhow::Result<()> {
+        super::mark_service_process();
         let mut pw = passphrase;
         if pw.is_none() && super::is_encrypted_profile(&data_dir) {
             pw = Some(crate::core::passphrase::resolve_cli_passphrase(true)?);
@@ -629,7 +819,7 @@ mod imp {
         super::ensure_no_symlink_ancestors(path)
     }
 
-    pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
+    fn install(data_dir: &Path) -> Result<(), ServiceError> {
         // Encrypted profiles require PROXYFILTER_PASSPHRASE_FILE and cannot start unattended via SCM.
         if is_encrypted_profile(data_dir) {
             return Err(ServiceError::EncryptedProfile);
@@ -706,23 +896,7 @@ mod imp {
             query_status(),
             ServiceState::Running | ServiceState::Pending
         ) {
-            const ERROR_SERVICE_NOT_ACTIVE: i32 = 1062;
-            match stop() {
-                Ok(()) => {}
-                Err(ServiceError::Io(err))
-                    if err.raw_os_error() == Some(ERROR_SERVICE_NOT_ACTIVE) => {}
-                Err(err) => return Err(err),
-            }
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while query_status() != ServiceState::Stopped {
-                if std::time::Instant::now() >= deadline {
-                    return Err(ServiceError::Io(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "timed out waiting for service to stop before update",
-                    )));
-                }
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
+            stop_and_wait()?;
         }
         install(data_dir)?;
         start()
@@ -773,7 +947,7 @@ mod imp {
         }
     }
 
-    pub(crate) fn start() -> Result<(), ServiceError> {
+    fn start() -> Result<(), ServiceError> {
         let scm = open_manager(SC_MANAGER_CONNECT)?;
         let Some(svc) = open_service(&scm, SERVICE_START | SERVICE_QUERY_STATUS)? else {
             return Err(ServiceError::Io(io::Error::from(io::ErrorKind::NotFound)));
@@ -792,7 +966,7 @@ mod imp {
         Ok(())
     }
 
-    pub(crate) fn stop() -> Result<(), ServiceError> {
+    fn stop() -> Result<(), ServiceError> {
         let scm = open_manager(SC_MANAGER_CONNECT)?;
         let Some(svc) = open_service(&scm, SERVICE_STOP | SERVICE_QUERY_STATUS)? else {
             return Ok(());
@@ -805,15 +979,37 @@ mod imp {
         Ok(())
     }
 
+    /// Ask the service to stop and wait until it has, so that its files can be
+    /// replaced or removed.
+    fn stop_and_wait() -> Result<(), ServiceError> {
+        const ERROR_SERVICE_NOT_ACTIVE: i32 = 1062;
+        match stop() {
+            Ok(()) => {}
+            Err(ServiceError::Io(err)) if err.raw_os_error() == Some(ERROR_SERVICE_NOT_ACTIVE) => {}
+            Err(err) => return Err(err),
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while query_status() != ServiceState::Stopped {
+            if std::time::Instant::now() >= deadline {
+                return Err(ServiceError::Io(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "timed out waiting for the service to stop",
+                )));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        Ok(())
+    }
+
     pub(crate) fn uninstall() -> Result<(), ServiceError> {
         let scm = open_manager(SC_MANAGER_CONNECT)?;
         let Some(svc) = open_service(&scm, DELETE_ACCESS | SERVICE_STOP | SERVICE_QUERY_STATUS)?
         else {
             return Ok(());
         };
-        let mut ignored = SERVICE_STATUS::default();
-        // SAFETY: attempt stop first; `DeleteService` marks for removal either way.
-        unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut ignored) };
+        // One that does not stop is still marked for removal below.
+        let _ = stop_and_wait();
+        // SAFETY: the handle was opened with the right to delete.
         if unsafe { DeleteService(svc.0) } == 0 {
             return Err(last_error());
         }
@@ -966,6 +1162,7 @@ mod imp {
         data_dir: PathBuf,
         passphrase: Option<Zeroizing<String>>,
     ) -> anyhow::Result<()> {
+        super::mark_service_process();
         let _ = DISPATCH.set(DispatchContext {
             data_dir,
             passphrase: Mutex::new(passphrase),
@@ -1052,7 +1249,7 @@ mod imp {
         }
     }
 
-    pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
+    fn install(data_dir: &Path) -> Result<(), ServiceError> {
         if is_encrypted_profile(data_dir) {
             return Err(ServiceError::EncryptedProfile);
         }
@@ -1102,7 +1299,7 @@ mod imp {
         start()
     }
 
-    pub(crate) fn start() -> Result<(), ServiceError> {
+    fn start() -> Result<(), ServiceError> {
         require_root()?;
         if !has_systemd() {
             return Err(ServiceError::Unsupported);
@@ -1111,19 +1308,6 @@ mod imp {
             .map_err(ServiceError::Io)?;
         if !status.success() {
             return Err(ServiceError::Io(io::Error::other("systemctl start failed")));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn stop() -> Result<(), ServiceError> {
-        require_root()?;
-        if !has_systemd() {
-            return Err(ServiceError::Unsupported);
-        }
-        let (status, _) = systemctl(&["stop", SYSTEMD_UNIT_NAME], ACTION_TIMEOUT, false)
-            .map_err(ServiceError::Io)?;
-        if !status.success() {
-            return Err(ServiceError::Io(io::Error::other("systemctl stop failed")));
         }
         Ok(())
     }
@@ -1235,7 +1419,7 @@ mod imp {
         }
     }
 
-    pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
+    fn install(data_dir: &Path) -> Result<(), ServiceError> {
         if is_encrypted_profile(data_dir) {
             return Err(ServiceError::EncryptedProfile);
         }
@@ -1257,7 +1441,7 @@ mod imp {
         start()
     }
 
-    pub(crate) fn start() -> Result<(), ServiceError> {
+    fn start() -> Result<(), ServiceError> {
         require_root()?;
         let (status, _) = launchctl(
             &["bootstrap", "system", LAUNCHD_PLIST_PATH],
@@ -1274,19 +1458,6 @@ mod imp {
                     "launchctl bootstrap failed",
                 )));
             }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn stop() -> Result<(), ServiceError> {
-        require_root()?;
-        let target = service_target();
-        let (status, _) =
-            launchctl(&["bootout", &target], ACTION_TIMEOUT, false).map_err(ServiceError::Io)?;
-        if !status.success() && query_status() == ServiceState::Running {
-            return Err(ServiceError::Io(io::Error::other(
-                "launchctl bootout failed",
-            )));
         }
         Ok(())
     }
@@ -1330,16 +1501,7 @@ mod imp {
     pub(crate) fn is_boot_service_enabled() -> bool {
         false
     }
-    pub(crate) fn install(_: &Path) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
     pub(crate) fn install_and_start(_: &Path) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
-    pub(crate) fn start() -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
-    pub(crate) fn stop() -> Result<(), ServiceError> {
         Err(ServiceError::Unsupported)
     }
     pub(crate) fn uninstall() -> Result<(), ServiceError> {
@@ -1359,17 +1521,8 @@ pub(crate) fn query_status() -> ServiceState {
 pub(crate) fn is_boot_service_enabled() -> bool {
     imp::is_boot_service_enabled()
 }
-pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
-    imp::install(data_dir)
-}
 pub(crate) fn install_and_start(data_dir: &Path) -> Result<(), ServiceError> {
     imp::install_and_start(data_dir)
-}
-pub(crate) fn start() -> Result<(), ServiceError> {
-    imp::start()
-}
-pub(crate) fn stop() -> Result<(), ServiceError> {
-    imp::stop()
 }
 pub(crate) fn uninstall() -> Result<(), ServiceError> {
     imp::uninstall()
@@ -1409,6 +1562,9 @@ mod tests {
         let unit = systemd_unit_text(&exe, &dir);
         assert!(unit.contains("After=network-online.target\n"));
         assert!(unit.contains("Wants=network-online.target\n"));
+        assert!(
+            unit.contains("\nConditionFileIsExecutable=/opt/Proxy Filter/proxyfilter\n\n[Service]")
+        );
         assert!(unit.contains("Type=simple\n"));
         assert!(unit.contains("Restart=on-failure\n"));
         assert!(unit.contains("RestartSec=3\n"));
@@ -1425,7 +1581,9 @@ mod tests {
         let plist = launch_daemon_plist(&exe, &dir);
         assert!(plist.contains("<key>Label</key>\n    <string>com.proxyfiltergui.daemon</string>"));
         assert!(plist.contains("<key>RunAtLoad</key>\n    <true/>"));
-        assert!(plist.contains("<key>KeepAlive</key>\n    <true/>"));
+        assert!(plist.contains(
+            "<key>KeepAlive</key>\n    <dict>\n        <key>SuccessfulExit</key>\n        <false/>\n    </dict>"
+        ));
         assert!(plist.contains("<string>/Applications/Proxy &amp; Filter/proxyfilter</string>"));
         assert!(plist.contains("<string>--service</string>"));
         assert!(plist.contains("<string>--data-dir</string>"));

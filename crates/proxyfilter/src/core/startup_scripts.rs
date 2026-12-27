@@ -169,17 +169,6 @@ pub(crate) fn should_run_on_boot(
             .any(|s| s.enabled && !s.content.trim().is_empty())
 }
 
-fn check_autostart_enabled() -> bool {
-    #[cfg(feature = "desktop")]
-    {
-        crate::system::autostart_enabled()
-    }
-    #[cfg(not(feature = "desktop"))]
-    {
-        false
-    }
-}
-
 /// The folder whose script list this launch may run. The boot service reads the
 /// copy an administrator applied. Any other launch with full rights runs a list
 /// only if changing it takes those rights too.
@@ -234,7 +223,7 @@ pub(crate) fn spawn_boot_scripts(data_dir: PathBuf, from_service: bool) {
         }
     };
     let boot_service = crate::service::is_boot_service_enabled();
-    let autostart = check_autostart_enabled();
+    let autostart = crate::service::sign_in_entry();
     if !should_run_on_boot(&cfg, from_service, boot_service, autostart) {
         return;
     }
@@ -325,6 +314,7 @@ fn create_unique_private_file(dir: &Path, prefix: &str, ext: &str) -> Result<(Pa
                     return Err(err)
                         .with_context(|| format!("failed to secure {}", path.display()));
                 }
+                proxyfilter_core::config::give_to_folder_owner(&file, dir);
                 return Ok((path, file));
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,

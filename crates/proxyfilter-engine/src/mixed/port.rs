@@ -113,6 +113,21 @@ pub(super) fn permits(ctx: &EngineContext, local: SocketAddr, peer: IpAddr) -> b
     }
 }
 
+/// Why `client` may not reach `destination` directly from here, if it may not.
+/// A service on a loopback address is meant for this computer alone; a port
+/// opened to other devices would hand it to every one of them.
+pub(super) fn refuse_local_service(
+    client: IpAddr,
+    listener: SocketAddr,
+    destination: IpAddr,
+) -> Option<&'static str> {
+    let client = client.to_canonical();
+    // A program here that uses the port's own address connects from it.
+    let own = client.is_loopback() || client == listener.ip().to_canonical();
+    (!own && destination.to_canonical().is_loopback())
+        .then_some("a service meant for this computer only")
+}
+
 pub(super) fn evaluate(
     port: Option<&PortBinding>,
     rules: &CompiledRuleSnapshot,
