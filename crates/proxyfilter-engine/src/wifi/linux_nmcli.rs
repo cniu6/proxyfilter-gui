@@ -487,6 +487,18 @@ fn settings(
         .ok_or(UnavailableReason::InvalidOutput)
 }
 
+/// The STATE column of `nmcli device status`. The step a connection attempt is
+/// at, and that something else brought the device up, follow in parentheses:
+/// `connecting (getting IP configuration)`, `connected (externally)`.
+fn device_state(text: &str) -> AdapterState {
+    match text.split(" (").next().unwrap_or(text) {
+        "connected" => AdapterState::Connected,
+        "connecting" => AdapterState::Connecting,
+        "disconnected" => AdapterState::Disconnected,
+        _ => AdapterState::Unavailable(UnavailableReason::AdapterNotReady),
+    }
+}
+
 /// Build one adapter from the bounded command outputs. Saved Wi-Fi profiles
 /// matching a visible SSID are emitted first with `visible: true`; remaining
 /// out-of-range saved profiles for this adapter are appended with
@@ -499,12 +511,7 @@ fn adapter_from_outputs(
     profile_ssid: &dyn Fn(&str) -> Option<String>,
 ) -> AdapterSnapshot {
     let device = cols[0].clone();
-    let state = match cols[2].as_str() {
-        "connected" => AdapterState::Connected,
-        "connecting" | "configuring" | "ip-check" | "ip-config" => AdapterState::Connecting,
-        "disconnected" => AdapterState::Disconnected,
-        _ => AdapterState::Unavailable(UnavailableReason::AdapterNotReady),
-    };
+    let state = device_state(&cols[2]);
     let visible = visible_networks(wifi);
     let mut networks = Vec::new();
     let mut out_of_range = Vec::new();
@@ -933,6 +940,27 @@ mod tests {
         assert!(valid_uuid(UUID_A));
         assert!(!valid_uuid("not-a-uuid"));
         assert!(!valid_uuid("11111111-2222-3333-4444-55555555555g"));
+    }
+
+    #[test]
+    fn device_states_are_read_with_their_detail_in_parentheses() {
+        use super::device_state;
+        for (text, state) in [
+            ("connected", AdapterState::Connected),
+            ("connected (externally)", AdapterState::Connected),
+            ("connecting (prepare)", AdapterState::Connecting),
+            ("connecting (need authentication)", AdapterState::Connecting),
+            (
+                "connecting (getting IP configuration)",
+                AdapterState::Connecting,
+            ),
+            ("disconnected", AdapterState::Disconnected),
+        ] {
+            assert_eq!(device_state(text), state, "{text}");
+        }
+        for text in ["unavailable", "unmanaged", "connection failed", ""] {
+            assert!(matches!(device_state(text), AdapterState::Unavailable(_)));
+        }
     }
 
     #[test]
