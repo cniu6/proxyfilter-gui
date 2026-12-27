@@ -469,7 +469,6 @@ pub(super) fn routed_around_tunnel(ip: IpAddr) -> bool {
     let tunnel = TunConfig::default();
     best_route(ip).is_some_and(|(route, source)| {
         beats_split_routes(route.DestinationPrefix.PrefixLength)
-            && !route.Loopback
             && source != Some(IpAddr::V4(tunnel.ipv4_addr))
             && source != Some(IpAddr::V6(tunnel.ipv6_addr))
     })
@@ -617,7 +616,7 @@ impl TunDevice for WintunDevice {
 mod tests {
     use super::{
         accept_physical_route, best_route, bypass_via, discover_physical_default_v4,
-        resolve_route_index, routed_around_tunnel,
+        resolve_route_index, routed_around_tunnel, sockaddr_ip,
     };
     use std::net::Ipv4Addr;
     use windows::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2;
@@ -651,11 +650,15 @@ mod tests {
     #[test]
     fn a_server_on_a_connected_network_needs_no_bypass_route() {
         let default = discover_physical_default_v4(0).expect("host has an IPv4 default route");
-        // This machine's own address sits on a connected network.
+        // The gateway is a neighbor on a connected network, like a proxy on
+        // the LAN. This machine's own address is one too.
+        let gateway = sockaddr_ip(&default.next_hop).expect("an IPv4 gateway");
         let (_, source) = best_route(Ipv4Addr::new(8, 8, 8, 8).into()).unwrap();
         let own = source.expect("a source address");
-        assert!(bypass_via(own, 0, default).is_none());
-        assert!(routed_around_tunnel(own));
+        for local in [gateway, own] {
+            assert!(bypass_via(local, 0, default).is_none(), "{local}");
+            assert!(routed_around_tunnel(local), "{local}");
+        }
         // A public server is only covered by the default route.
         let public = Ipv4Addr::new(1, 1, 1, 1).into();
         let via = bypass_via(public, 0, default).expect("needs a bypass route");
