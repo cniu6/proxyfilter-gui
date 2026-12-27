@@ -16,6 +16,9 @@
 Unicode true
 ManifestDPIAware true
 SetCompressor /SOLID lzma
+; The four programs each embed the same web page (about 8 MB). The default 8 MB
+; window cannot see the previous copy; 64 MB stores it once.
+SetCompressorDictSize 64
 ; Every run verifies the installer's own checksum, and "force" keeps /NCRC from
 ; skipping it: a truncated or damaged download stops with NSIS's built-in
 ; "integrity check has failed" message (English only). This detects accidental
