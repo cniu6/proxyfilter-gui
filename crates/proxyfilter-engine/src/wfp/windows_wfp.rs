@@ -81,6 +81,20 @@ impl AppIdBlob {
     }
 }
 
+/// Whether one of `paths` can be given a filter by now. Only local drives are
+/// looked at: a file server that is down would hold the caller up.
+pub(crate) fn any_appeared(paths: &[String]) -> bool {
+    use std::path::{Component, Path, Prefix};
+    paths.iter().any(|path| {
+        let local = matches!(
+            Path::new(path).components().next(),
+            Some(Component::Prefix(p))
+                if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        );
+        local && AppIdBlob::of(path).is_some()
+    })
+}
+
 impl Drop for AppIdBlob {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -94,6 +108,8 @@ pub(crate) struct WfpSession {
     handle: SendHandle,
     sublayer: GUID,
     filter_ids: Vec<u64>,
+    /// Programs the filters name that are not on this machine; see [`Self::missing`].
+    missing: Vec<String>,
 }
 
 impl WfpSession {
@@ -179,6 +195,7 @@ impl WfpSession {
             handle: SendHandle(handle),
             sublayer: sublayer_key,
             filter_ids: Vec::new(),
+            missing: Vec::new(),
         };
 
         // Register dynamic sublayer inside a BFE transaction.
@@ -232,10 +249,11 @@ impl WfpSession {
         }
 
         let mut installed = Vec::with_capacity(specs.len());
+        let mut missing = Vec::new();
         for spec in specs {
             match self.install_one(spec) {
                 Ok(Some(id)) => installed.push(id),
-                Ok(None) => {}
+                Ok(None) => missing.extend(spec.app_path.clone()),
                 Err(err) => {
                     unsafe {
                         let _ = FwpmTransactionAbort0(self.handle.0);
@@ -254,7 +272,16 @@ impl WfpSession {
         }
 
         self.filter_ids = installed;
+        missing.sort_unstable();
+        missing.dedup();
+        self.missing = missing;
         Ok(self.filter_ids.len())
+    }
+
+    /// Programs whose filters could not be installed because there is no such
+    /// file: not installed yet, or being replaced by an update right now.
+    pub fn missing(&self) -> &[String] {
+        &self.missing
     }
 
     fn install_one(&self, spec: &WfpFilterSpec) -> Result<Option<u64>> {

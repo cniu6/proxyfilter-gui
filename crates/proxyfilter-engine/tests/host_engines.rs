@@ -198,12 +198,16 @@ impl Apps {
         Self(dir)
     }
 
+    /// Where [`Self::path`] puts a program, without putting it there.
+    fn place(&self, name: &str) -> PathBuf {
+        self.0
+            .path()
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+    }
+
     /// This test executable under the name of another program.
     fn path(&self, name: &str) -> PathBuf {
-        let path = self
-            .0
-            .path()
-            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let path = self.place(name);
         if !path.exists() {
             std::fs::copy(std::env::current_exe().unwrap(), &path).unwrap();
         }
@@ -319,8 +323,16 @@ type Case = (&'static str, &'static str, String, String);
 
 /// Starts the engine, asks every question and returns the wrong answers.
 fn wrong_answers(mode: EngineMode, ctx: Arc<EngineContext>, cases: &[Case]) -> Vec<String> {
-    let apps = Apps::new();
-    let _proxies = Proxies::start(&apps);
+    wrong_answers_of(&Apps::new(), mode, ctx, cases)
+}
+
+fn wrong_answers_of(
+    apps: &Apps,
+    mode: EngineMode,
+    ctx: Arc<EngineContext>,
+    cases: &[Case],
+) -> Vec<String> {
+    let _proxies = Proxies::start(apps);
     let engine = EngineRegistry::with_defaults()
         .try_create(mode)
         .expect("engine registered");
@@ -479,6 +491,46 @@ fn wfp_blocks_a_program_by_name() {
             case(
                 "blocked app",
                 "pfother",
+                format!("http|{PUBLIC}"),
+                "blocked",
+            ),
+        ],
+    );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A rule with a full path also holds for a program that is installed only
+/// after the engine has started.
+#[cfg(windows)]
+#[test]
+#[ignore = "adds firewall filters to this machine"]
+fn wfp_blocks_a_program_installed_later() {
+    if !enabled() {
+        return;
+    }
+    let apps = Apps::new();
+    let path = apps.place("pflater");
+    assert!(!path.exists());
+    let ctx = context(
+        vec![rule(
+            "app",
+            path.to_str().unwrap(),
+            "",
+            "",
+            RuleAction::Block,
+        )],
+        RuleAction::Direct,
+    );
+    let wrong = wrong_answers_of(
+        &apps,
+        EngineMode::WfpFirewall,
+        ctx,
+        &[
+            case("other app", "pfapp", format!("http|{PUBLIC}"), "direct"),
+            case("just installed", "pflater", "wait".into(), "seen"),
+            case(
+                "blocked app",
+                "pflater",
                 format!("http|{PUBLIC}"),
                 "blocked",
             ),
