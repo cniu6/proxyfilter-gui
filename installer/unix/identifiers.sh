@@ -7,5 +7,4 @@
 PF_BUNDLE_ID=com.proxyfiltergui.desktop
 PF_EXTENSION_ID=com.proxyfiltergui.desktop.proxy
 PF_LAUNCH_AGENT_LABEL=com.proxyfiltergui.desktop
-PF_LEGACY_LAUNCH_AGENT_LABEL=com.proxyfiltergui.app
 PF_APP_BUNDLE_NAME=ProxyFilterGUI.app

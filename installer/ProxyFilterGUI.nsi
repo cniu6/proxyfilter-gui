@@ -10,8 +10,8 @@
 ;
 ; The installer asks for no administrator rights: everything goes under the
 ; current user (%LOCALAPPDATA%\Programs, HKCU, the user's Start Menu). Starting
-; with Windows is an HKCU Run entry that passes --minimized, the same value the
-; Settings page toggles, so the two stay in sync.
+; with Windows is set up by the program itself (Settings); uninstalling removes
+; what it wrote.
 
 Unicode true
 ManifestDPIAware true
@@ -161,20 +161,6 @@ LangString SEC_START ${LANG_PORTUGUESEBR} "Atalho no menu Iniciar"
 LangString SEC_START ${LANG_HEBREW} "קיצור דרך בתפריט התחל"
 LangString SEC_START ${LANG_UKRAINIAN} "Ярлик у меню «Пуск»"
 LangString SEC_START ${LANG_ARABIC} "اختصار في قائمة ابدأ"
-LangString SEC_AUTORUN ${LANG_ENGLISH} "Start with Windows (minimized)"
-LangString SEC_AUTORUN ${LANG_SIMPCHINESE} "开机自动启动（最小化）"
-LangString SEC_AUTORUN ${LANG_TRADCHINESE} "隨 Windows 自動啟動（最小化）"
-LangString SEC_AUTORUN ${LANG_JAPANESE} "Windows 起動時に自動開始（最小化）"
-LangString SEC_AUTORUN ${LANG_SPANISH} "Iniciar con Windows (minimizado)"
-LangString SEC_AUTORUN ${LANG_GERMAN} "Mit Windows starten (minimiert)"
-LangString SEC_AUTORUN ${LANG_KOREAN} "Windows 시작 시 실행(최소화)"
-LangString SEC_AUTORUN ${LANG_FRENCH} "Lancer avec Windows (réduit)"
-LangString SEC_AUTORUN ${LANG_RUSSIAN} "Запуск вместе с Windows (свёрнуто)"
-LangString SEC_AUTORUN ${LANG_TURKISH} "Windows ile başlat (simge durumunda)"
-LangString SEC_AUTORUN ${LANG_PORTUGUESEBR} "Iniciar com o Windows (minimizado)"
-LangString SEC_AUTORUN ${LANG_HEBREW} "הפעלה עם Windows (ממוזער)"
-LangString SEC_AUTORUN ${LANG_UKRAINIAN} "Запуск разом із Windows (згорнуто)"
-LangString SEC_AUTORUN ${LANG_ARABIC} "التشغيل مع Windows (مصغّرًا)"
 LangString DESC_CORE ${LANG_ENGLISH} "The application. Settings and logs stay in %LOCALAPPDATA%\ProxyFilterGUI."
 LangString DESC_CORE ${LANG_SIMPCHINESE} "应用程序本体。设置与日志保存在 %LOCALAPPDATA%\ProxyFilterGUI。"
 LangString DESC_CORE ${LANG_TRADCHINESE} "應用程式本體。設定與記錄儲存在 %LOCALAPPDATA%\ProxyFilterGUI。"
@@ -217,20 +203,6 @@ LangString DESC_START ${LANG_PORTUGUESEBR} "Criar um atalho no menu Iniciar."
 LangString DESC_START ${LANG_HEBREW} "יצירת קיצור דרך בתפריט התחל."
 LangString DESC_START ${LANG_UKRAINIAN} "Створити ярлик у меню «Пуск»."
 LangString DESC_START ${LANG_ARABIC} "إنشاء اختصار في قائمة ابدأ."
-LangString DESC_AUTORUN ${LANG_ENGLISH} "Launch minimized when you sign in. You can change this later in Settings."
-LangString DESC_AUTORUN ${LANG_SIMPCHINESE} "登录 Windows 后自动以最小化方式启动，之后可在设置中修改。"
-LangString DESC_AUTORUN ${LANG_TRADCHINESE} "登入 Windows 後自動以最小化方式啟動，之後可在「設定」中變更。"
-LangString DESC_AUTORUN ${LANG_JAPANESE} "サインイン時に最小化状態で自動起動します（設定で後から変更できます）。"
-LangString DESC_AUTORUN ${LANG_SPANISH} "Se inicia minimizada al iniciar sesión. Puedes cambiarlo después en Ajustes."
-LangString DESC_AUTORUN ${LANG_GERMAN} "Startet bei der Anmeldung minimiert. Später in den Einstellungen änderbar."
-LangString DESC_AUTORUN ${LANG_KOREAN} "로그인하면 최소화된 상태로 실행됩니다. 나중에 설정에서 바꿀 수 있습니다."
-LangString DESC_AUTORUN ${LANG_FRENCH} "Se lance réduite à l’ouverture de session. Modifiable ensuite dans les Paramètres."
-LangString DESC_AUTORUN ${LANG_RUSSIAN} "Запускается свёрнутым при входе в систему. Позже это можно изменить в настройках."
-LangString DESC_AUTORUN ${LANG_TURKISH} "Oturum açtığınızda simge durumunda başlar. Sonradan Ayarlar’dan değiştirebilirsiniz."
-LangString DESC_AUTORUN ${LANG_PORTUGUESEBR} "Abre minimizado quando você entra. Depois é possível mudar nas Configurações."
-LangString DESC_AUTORUN ${LANG_HEBREW} "מופעל ממוזער בעת הכניסה למערכת. אפשר לשנות זאת בהמשך בהגדרות."
-LangString DESC_AUTORUN ${LANG_UKRAINIAN} "Запускається згорнутим після входу в систему. Пізніше це можна змінити в налаштуваннях."
-LangString DESC_AUTORUN ${LANG_ARABIC} "يبدأ مصغّرًا عند تسجيل الدخول. يمكنك تغيير ذلك لاحقًا من الإعدادات."
 LangString RUN_NOW ${LANG_ENGLISH} "Run ProxyFilterGUI now"
 LangString RUN_NOW ${LANG_SIMPCHINESE} "立即运行 ProxyFilterGUI"
 LangString RUN_NOW ${LANG_TRADCHINESE} "立即執行 ProxyFilterGUI"
@@ -557,10 +529,6 @@ Section /o "$(SEC_DESKTOP)" SecDesktop
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 SectionEnd
 
-Section /o "$(SEC_AUTORUN)" SecAutorun
-  WriteRegStr HKCU "${RUN_KEY}" "${APP_NAME}" '"$INSTDIR\${APP_EXE}" --minimized'
-SectionEnd
-
 Function LaunchApp
   Exec '"$INSTDIR\${APP_EXE}"'
 FunctionEnd
@@ -569,7 +537,6 @@ FunctionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "$(DESC_CORE)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStart} "$(DESC_START)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "$(DESC_DESKTOP)"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecAutorun} "$(DESC_AUTORUN)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"

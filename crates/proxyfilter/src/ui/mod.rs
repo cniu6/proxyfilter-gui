@@ -4,7 +4,6 @@ pub(crate) mod app_icons;
 mod app_names;
 pub(crate) mod appearance;
 pub(crate) mod assets;
-mod boot_start;
 mod chain_draft;
 mod clipboard;
 mod components;
@@ -356,10 +355,6 @@ pub struct ProxyFilterApp {
     autostart: bool,
     service_state: crate::service::ServiceState,
     service_pending: bool,
-    /// The sign-in entry to write once the elevated copy has verified, for a
-    /// switch that had to ask for administrator rights first.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    sign_in_after_elevation: Option<bool>,
     elevated: bool,
     drivers_downloading: bool,
     deps_installing: bool,
@@ -709,7 +704,6 @@ impl ProxyFilterApp {
             autostart: crate::system::autostart_enabled(),
             service_state: crate::service::query_status(),
             service_pending: false,
-            sign_in_after_elevation: None,
             elevated: crate::system::is_elevated(),
             drivers_downloading: false,
             deps_installing: false,
@@ -1149,17 +1143,6 @@ impl ProxyFilterApp {
         if self.current_prefs().save(&self.core.data_dir).is_err() {
             self.warn(common::theme_not_saved());
         }
-    }
-
-    /// Switch the sign-in entry. The result is re-read so the switch always
-    /// shows what Windows actually holds, even when the write was refused.
-    fn set_autostart(&mut self, enabled: bool) {
-        if crate::system::set_autostart(enabled, &self.core.data_dir).is_err() {
-            self.problem(&Problem::new(crate::i18n::settings::autostart_failed, "PF5301").into());
-        } else {
-            self.success(crate::i18n::settings::saved());
-        }
-        self.autostart = crate::system::autostart_enabled();
     }
 
     fn set_trim_memory(&mut self, enabled: bool) {

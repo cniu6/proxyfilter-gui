@@ -2417,79 +2417,28 @@ fn cmd_config(data_dir: &Path, action: ConfigAction) -> Result<Value> {
     }
 }
 
-/// The sign-in entry of this account; builds without a window have none.
-fn sign_in_entry() -> bool {
-    #[cfg(any(feature = "desktop", feature = "web-shell"))]
-    {
-        crate::system::autostart_enabled()
-    }
-    #[cfg(not(any(feature = "desktop", feature = "web-shell")))]
-    {
-        false
-    }
-}
-
-fn set_sign_in_entry(on: bool, data_dir: &Path) -> Result<()> {
-    #[cfg(any(feature = "desktop", feature = "web-shell"))]
-    {
-        crate::system::set_autostart(on, data_dir)
-            .map_err(|_| Problem::new(crate::i18n::settings::autostart_failed, "PF5301").into())
-    }
-    #[cfg(not(any(feature = "desktop", feature = "web-shell")))]
-    {
-        let _ = (on, data_dir);
-        Ok(())
-    }
-}
-
-fn service_problem(error: crate::service::ServiceError) -> anyhow::Error {
-    match error {
-        crate::service::ServiceError::EncryptedProfile => {
-            proxyfilter_core::CryptoError::ServiceNeedsPassphraseFile.into()
-        }
-        _ => Problem::new(crate::i18n::cli::service_install_failed, "PF5304").into(),
-    }
-}
-
 fn cmd_autostart(data_dir: &Path, action: AutostartAction) -> Result<Value> {
-    use crate::service::{self, ServiceState};
-    let admin = proxyfilter_engine::is_process_elevated();
-    // Under sudo "this account" is root: its sign-in entry is nobody's wish.
-    let own_entry = !(cfg!(unix) && admin);
-    let installed = service::query_status() != ServiceState::NotInstalled;
+    use crate::service::{self, BootStart};
     let data_dir = std::path::absolute(data_dir)?;
-    let mut needs_admin = false;
-    let mut command = None;
-    match action {
-        AutostartAction::Status => {}
-        AutostartAction::On => {
-            if own_entry {
-                set_sign_in_entry(true, &data_dir)?;
-            }
-            if admin {
-                service::install_and_start(&data_dir).map_err(service_problem)?;
-            } else if !installed {
-                needs_admin = true;
-                command = service::manual_install_command(&data_dir);
-            }
+    let on = action == AutostartAction::On;
+    let outcome = match action {
+        AutostartAction::Status => None,
+        AutostartAction::On | AutostartAction::Off => {
+            Some(service::set_boot_start(on, &data_dir).map_err(service::ServiceError::report)?)
         }
-        AutostartAction::Off => {
-            if own_entry {
-                set_sign_in_entry(false, &data_dir)?;
-            }
-            if installed && admin {
-                service::uninstall().map_err(service_problem)?;
-            } else if installed {
-                needs_admin = true;
-                command = service::manual_uninstall_command(&data_dir);
-            }
-        }
-    }
+    };
+    let needs_admin = outcome == Some(BootStart::NeedsAdmin);
+    let command = match (needs_admin, on) {
+        (true, true) => service::manual_install_command(&data_dir),
+        (true, false) => service::manual_uninstall_command(&data_dir),
+        (false, _) => None,
+    };
     Ok(json!({
         "ok": true,
-        "sign_in_entry": sign_in_entry(),
+        "sign_in_entry": service::sign_in_entry(),
         "boot_service": format!("{:?}", service::query_status()),
         "needs_admin": needs_admin,
+        "sign_in_only": outcome == Some(BootStart::SignInOnly),
         "admin_command": command,
     }))
 }
@@ -2512,16 +2461,7 @@ fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
         run_script_blocking, save_config, validate_script, StartupScript, MAX_SCRIPTS,
         MAX_SCRIPT_CONTENT_BYTES,
     };
-    let autostart_enabled = {
-        #[cfg(feature = "desktop")]
-        {
-            crate::system::autostart_enabled()
-        }
-        #[cfg(not(feature = "desktop"))]
-        {
-            false
-        }
-    };
+    let autostart_enabled = crate::service::sign_in_entry();
     let load_scripts = |dir: &Path| {
         load_config(dir).map_err(|e| super::notices::classify(e, super::notices::CONFIG_READ))
     };

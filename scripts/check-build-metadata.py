@@ -51,15 +51,13 @@ def identifiers():
         if match:
             found[match.group(1)] = match.group(2)
     for key in ("PF_BUNDLE_ID", "PF_EXTENSION_ID", "PF_LAUNCH_AGENT_LABEL",
-                "PF_LEGACY_LAUNCH_AGENT_LABEL", "PF_APP_BUNDLE_NAME"):
+                "PF_APP_BUNDLE_NAME"):
         require(key in found, f"identifiers.sh lacks {key}")
     require(re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", found["PF_BUNDLE_ID"]), "invalid bundle id")
     require(found["PF_EXTENSION_ID"] == found["PF_BUNDLE_ID"] + ".proxy",
             "extension id must be the bundle id plus .proxy")
     require(found["PF_LAUNCH_AGENT_LABEL"] == found["PF_BUNDLE_ID"],
             "LaunchAgent label must equal the bundle id")
-    require(found["PF_LEGACY_LAUNCH_AGENT_LABEL"] != found["PF_LAUNCH_AGENT_LABEL"],
-            "legacy label must differ from the current label")
     return found
 
 
@@ -74,9 +72,8 @@ def check_identifier_users(ids):
     require("PF_BUNDLE_ID" in ne_build and "PF_APP_BUNDLE_NAME" in ne_build,
             "NetworkExtension build must use the shared identifiers")
     rust = text("crates/proxyfilter/src/system/entries.rs")
-    for key, const in (("PF_LAUNCH_AGENT_LABEL", "LAUNCH_AGENT_LABEL"),
-                       ("PF_LEGACY_LAUNCH_AGENT_LABEL", "LEGACY_LAUNCH_AGENT_LABEL")):
-        require(f'const {const}: &str = "{ids[key]}";' in rust, f"{const} drifted from identifiers.sh")
+    require(f'const LAUNCH_AGENT_LABEL: &str = "{ids["PF_LAUNCH_AGENT_LABEL"]}";' in rust,
+            "LAUNCH_AGENT_LABEL drifted from identifiers.sh")
     # No second spelling of the old inconsistent identifiers may reappear.
     swift = text("macos/NetworkExtension/App/ProxyControl.swift")
     require(ids["PF_BUNDLE_ID"] in swift and "com.proxyfilter.gui" not in swift,

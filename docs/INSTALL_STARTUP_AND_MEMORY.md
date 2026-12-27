@@ -36,10 +36,10 @@
 ## 开机启动与命令行标志
 
 - 设置页“开机自动启动”是一个开关，管两件事：登录前就在后台运行的开机服务，和当前账户登录后以 `--minimized` 启动的托盘程序。开启或关闭服务需要管理员/root 权限（Windows 弹 UAC；Linux/macOS 复制界面给出的 `sudo … --install-boot-service` / `--uninstall-boot-service` 命令）。
-- 登录项只写当前用户：Windows 写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ProxyFilterGUI`；Linux 写 `$XDG_CONFIG_HOME/autostart/proxyfilter-gui.desktop`（默认 `~/.config/autostart/`）；macOS 写 `~/Library/LaunchAgents/com.proxyfiltergui.desktop.plist`（标签与 Bundle ID 相同，统一定义在 `installer/unix/identifiers.sh`；旧版写的 `com.proxyfiltergui.app.plist` 会被识别，在下次切换开关时自动清除并改写为新条目）。命令均带 `--minimized`。
+- 登录项只写当前用户：Windows 写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ProxyFilterGUI`；Linux 写 `$XDG_CONFIG_HOME/autostart/proxyfilter-gui.desktop`（默认 `~/.config/autostart/`）；macOS 写 `~/Library/LaunchAgents/com.proxyfiltergui.desktop.plist`（标签与 Bundle ID 相同，统一定义在 `installer/unix/identifiers.sh`）。命令均带 `--minimized`。
 - 登录时服务已在运行，托盘程序只进托盘、不开窗口、不再开监听；点“打开”进客户端窗口（启停监听、切换引擎和档案、开关自启、在浏览器里打开完整界面）。退出托盘后服务继续运行。服务没起来时，登录启动的程序照常自己运行代理。
 - 在程序窗口里开启时，代理仍由该窗口运行，服务原地等待数据目录，退出程序后接管。
-- 老版本只开了登录项的用户保持原样，界面标“仅登录后启动”并给“改为登录前运行”按钮，不自动弹权限框。配置加密时服务无法无人值守启动，只能登录后启动。安装包里的“开机自动启动”组件仍只写登录项。
+- 设置页、首次引导、客户端窗口、网页控制台和 `autostart` 命令走同一个开关。配置加密时服务无法无人值守启动，只写登录项。安装包不带开机启动组件。
 - 网页控制台默认关闭。开启后所有网址都要带安全入口（首次开启时随机生成 16 位，可在设置或 `proxyfilter web entry` 里改），不带正确入口的请求没有任何响应。其他设备用你设置的密码登录（`web.json` 里只存 Argon2id 哈希）；访问口令、复制的登录链接只在本机有效，程序自己打开浏览器时用两分钟内有效、只能用一次的票据，命令行里不留下可复用的秘密。忘记密码：在本机的设置里直接设新的，或运行 `proxyfilter web password`。
 - 网页控制台的访问口令保存在数据目录。当程序的权限高于能写这个目录的账户时（开机服务读用户的数据目录，或 `sudo` 运行用户的配置），浏览器里只能查看状态、改分流配置和档案、启停监听；运行或修改自启动脚本、安装与更新、开机自启和服务操作、浏览本机文件、Wi-Fi 一律拒绝（`PF1113`），请在程序窗口里做。
 - 仅当使用自定义数据目录时附带 `--data-dir`；写入被策略拒绝时开关自动恢复并记录 `PF5301`。
@@ -75,7 +75,7 @@
 [`installer/ProxyFilterGUI.nsi`](../installer/ProxyFilterGUI.nsi) 是按用户级别安装的 NSIS 3 脚本（`RequestExecutionLevel user`，不索要管理员权限）：
 
 - 默认安装路径 `%LOCALAPPDATA%\Programs\ProxyFilterGUI`，声明 `Unicode true` 与 `ManifestDPIAware true`。
-- 提供程序本体、自定义程序图标（`icon.ico`）、开始菜单快捷方式、桌面快捷方式、开机自动启动（`--minimized`，与设置页 `Run` 键完全同源）组件，内置 14 种语言的向导页，首次安装可选择。
+- 提供程序本体、自定义程序图标（`icon.ico`）、开始菜单快捷方式、桌面快捷方式组件（开机启动在程序的设置里开），内置 14 种语言的向导页，首次安装可选择。
 - 安装/卸载前检测同名进程是否正在运行，避免强杀在线代理；默认卸载保留 `%LOCALAPPDATA%\ProxyFilterGUI` 配置与诊断日志（交互卸载仅在用户明确选择“是”时删除，静默卸载永不删除用户数据）。
 - 在仓库根目录运行 `powershell -File installer\build.ps1 -Arch <x64|arm64>`（默认 `x64`），需要 NSIS 3。每个架构产出 `ProxyFilterGUI-<版本>-windows-<架构>-setup.exe` 安装版、`-portable.zip` 便携包和 `-portable.exe` 原始更新文件；只构建便携版可加 `-PortableOnly`。ARM64 在 Windows ARM64 本机或装有 MSVC ARM64 工具的 x64 机器上用 `aarch64-pc-windows-msvc` 构建，脚本核对 PE 机器类型。WinDivert 没有 ARM64 版本，ARM64 只把 Wintun 放在 `drivers\arm64`；x64 照旧把校验过的驱动嵌入程序。本地用 `build.ps1` 得到的安装包只含一个架构。发布用的 `ProxyFilterGUI-<版本>-windows-setup.exe` 由 `bash installer/build-setup.sh --packages <四个便携 ZIP 所在目录>` 合成：按系统装图形版（x64、ARM64，需 Windows 10 1803）或网页界面版（Windows 7/8/8.1 及更早的 Windows 10）。四个便携 ZIP 只是中间产物，不单独发布。手动工作流的 `build` 模式会依次完成这些步骤。
 - 便携版和安装版共用 `%LOCALAPPDATA%\ProxyFilterGUI` 数据目录，不在程序旁边写配置；需要随身携带数据时用 `--data-dir` 指定目录。

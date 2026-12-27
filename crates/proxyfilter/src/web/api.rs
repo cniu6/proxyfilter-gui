@@ -505,7 +505,6 @@ fn run(
 
         _ => {
             return wifi(core, page, method, params)
-                .or_else(|| autostart(core, method, params, local))
                 .or_else(|| service(core, method, params, local))
                 .or_else(|| system(core, method, params, local))
                 .or_else(|| update(core, page, method, params, local))
@@ -656,31 +655,6 @@ fn wifi(
     })
 }
 
-/// Start at sign-in, for the builds that have something to start: the window,
-/// or the browser window that stands in for it.
-#[cfg(any(feature = "desktop", feature = "web-shell"))]
-fn autostart(
-    core: &UnifiedCore,
-    method: &str,
-    params: &Value,
-    local: bool,
-) -> Option<Result<Value>> {
-    use crate::system;
-    Some(match method {
-        "autostart_enabled" => value(system::autostart_enabled()),
-        "set_autostart" => require_local(local).and_then(|()| {
-            system::set_autostart(arg(params, 0)?, &core.data_dir)?;
-            value(())
-        }),
-        _ => return None,
-    })
-}
-
-#[cfg(not(any(feature = "desktop", feature = "web-shell")))]
-fn autostart(_: &UnifiedCore, _: &str, _: &Value, _: bool) -> Option<Result<Value>> {
-    None
-}
-
 /// The background service that runs before sign-in.
 fn service(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Option<Result<Value>> {
     use crate::service;
@@ -690,20 +664,10 @@ fn service(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opt
         "service_pending_changes" => value(service::pending_changes(&core.data_dir)),
         "service_manual_command" => value(service::manual_install_command(&core.data_dir)),
         "service_uninstall_command" => value(service::manual_uninstall_command(&core.data_dir)),
-        "service_action" => require_local(local).and_then(|()| {
-            let outcome = match arg::<String>(params, 0)?.as_str() {
-                "install" => service::install(&core.data_dir),
-                "install_and_start" => service::install_and_start(&core.data_dir),
-                "start" => service::start(),
-                "stop" => service::stop(),
-                "uninstall" => service::uninstall(),
-                _ => return Err(anyhow!("action")),
-            };
-            value(match outcome {
-                Ok(()) => "ok".to_owned(),
-                Err(service::ServiceError::Io(error)) => error.to_string(),
-                Err(error) => format!("{error:?}"),
-            })
+        "autostart_enabled" => value(service::sign_in_entry()),
+        "set_boot_start" => require_local(local).and_then(|()| {
+            let done = service::set_boot_start(arg(params, 0)?, &core.data_dir);
+            value(done.map_err(service::ServiceError::report)?)
         }),
         _ => return None,
     })
@@ -945,8 +909,7 @@ mod tests {
             "run_install",
             "download_release",
             "install_release",
-            "service_action",
-            "set_autostart",
+            "set_boot_start",
             "save_web_settings",
             "set_web_password",
             "open_folder",

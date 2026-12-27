@@ -16,23 +16,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(any(windows, test))]
 use web_time::{SystemTime, UNIX_EPOCH};
 
-/// Service operation tag usable in both headless CLI parsing and desktop UI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ServiceActionTag {
-    Install,
-    EnableAndStart,
-    Start,
-    Stop,
-    Uninstall,
-}
-
 /// What the elevated instance should automatically activate once secondary
 /// administrator verification completes and the standard-user window hands off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ElevationTarget {
     Engine(EngineMode),
     StartActiveEngine,
-    Service(ServiceActionTag),
     ElevateOnly,
 }
 
@@ -52,11 +41,6 @@ impl ElevationTarget {
             Self::Engine(EngineMode::NetworkExtension) => "engine:ne",
             Self::ElevateOnly => "elevate",
             Self::StartActiveEngine => "engine:start",
-            Self::Service(ServiceActionTag::Install) => "service:install",
-            Self::Service(ServiceActionTag::EnableAndStart) => "service:enable-start",
-            Self::Service(ServiceActionTag::Start) => "service:start",
-            Self::Service(ServiceActionTag::Stop) => "service:stop",
-            Self::Service(ServiceActionTag::Uninstall) => "service:uninstall",
         }
     }
 
@@ -73,11 +57,6 @@ impl ElevationTarget {
             "engine:pf" => Some(Self::Engine(EngineMode::PfRedirect)),
             "engine:ne" => Some(Self::Engine(EngineMode::NetworkExtension)),
             "engine:start" => Some(Self::StartActiveEngine),
-            "service:install" => Some(Self::Service(ServiceActionTag::Install)),
-            "service:enable-start" => Some(Self::Service(ServiceActionTag::EnableAndStart)),
-            "service:start" => Some(Self::Service(ServiceActionTag::Start)),
-            "service:stop" => Some(Self::Service(ServiceActionTag::Stop)),
-            "service:uninstall" => Some(Self::Service(ServiceActionTag::Uninstall)),
             "elevate" => Some(Self::ElevateOnly),
             _ => None,
         }
@@ -85,7 +64,7 @@ impl ElevationTarget {
 
     #[cfg(feature = "desktop")]
     pub(crate) fn display_name(self) -> &'static str {
-        use crate::i18n::{engines as e_tr, settings as s_tr};
+        use crate::i18n::engines as e_tr;
         match self {
             Self::Engine(EngineMode::Tun) => e_tr::tun_name(),
             Self::Engine(EngineMode::WinDivert) => e_tr::divert_name(),
@@ -99,11 +78,6 @@ impl ElevationTarget {
             Self::Engine(EngineMode::NetworkExtension) => e_tr::ne_name(),
             Self::ElevateOnly => e_tr::host_elevated_yes(),
             Self::StartActiveEngine => e_tr::start(),
-            Self::Service(ServiceActionTag::Install) => s_tr::service_install(),
-            Self::Service(ServiceActionTag::EnableAndStart) => s_tr::service_enable_and_start(),
-            Self::Service(ServiceActionTag::Start) => s_tr::service_start(),
-            Self::Service(ServiceActionTag::Stop) => s_tr::service_stop(),
-            Self::Service(ServiceActionTag::Uninstall) => s_tr::service_uninstall(),
         }
     }
 }
@@ -300,21 +274,21 @@ impl ElevatedChild {
         unsafe { WaitForSingleObject(self.handle as _, 0) == 0 }
     }
 
-    /// Wait for the child to end; `true` when it exits with status 0.
-    fn succeeded(&self) -> bool {
+    /// Wait for the child to end and return its exit status.
+    fn wait(&self) -> Option<u32> {
         use windows_sys::Win32::System::Threading::{
             GetExitCodeProcess, WaitForSingleObject, INFINITE,
         };
         if self.handle == 0 {
-            return false;
+            return None;
         }
         let mut code = 1u32;
         // SAFETY: the handle is open and `code` is a valid out pointer.
-        unsafe {
+        let read = unsafe {
             WaitForSingleObject(self.handle as _, INFINITE) == 0
                 && GetExitCodeProcess(self.handle as _, &mut code) != 0
-                && code == 0
-        }
+        };
+        read.then_some(code)
     }
 }
 
@@ -348,14 +322,17 @@ pub(crate) fn launch_elevated_uac(
 }
 
 /// Run one of the service commands of this program with administrator rights
-/// and wait for it. `true` when it reports success.
+/// and wait for its exit status. `None` when it did not run.
 #[cfg(windows)]
-pub(crate) fn run_service_command(flag: &str, data_dir: &Path) -> bool {
+pub(crate) fn run_service_command(flag: &str, data_dir: &Path) -> Option<u32> {
     let params = format!(
         "{flag} {}",
         crate::service::quote_windows_arg(&data_dir.to_string_lossy())
     );
-    matches!(run_as_administrator(&params), UacLaunchOutcome::Spawned(child) if child.succeeded())
+    match run_as_administrator(&params) {
+        UacLaunchOutcome::Spawned(child) => child.wait(),
+        _ => None,
+    }
 }
 
 /// Start this program through the Windows elevation prompt.
@@ -551,11 +528,6 @@ mod tests {
             ElevationTarget::Engine(EngineMode::WfpFirewall),
             ElevationTarget::Engine(EngineMode::DirectNic),
             ElevationTarget::StartActiveEngine,
-            ElevationTarget::Service(ServiceActionTag::Install),
-            ElevationTarget::Service(ServiceActionTag::EnableAndStart),
-            ElevationTarget::Service(ServiceActionTag::Start),
-            ElevationTarget::Service(ServiceActionTag::Stop),
-            ElevationTarget::Service(ServiceActionTag::Uninstall),
             ElevationTarget::ElevateOnly,
         ];
         for target in cases {

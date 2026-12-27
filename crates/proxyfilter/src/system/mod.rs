@@ -309,14 +309,9 @@ mod tests {
         assert_eq!(value("PF_LAUNCH_AGENT_LABEL"), LAUNCH_AGENT_LABEL);
         assert_eq!(value("PF_BUNDLE_ID"), LAUNCH_AGENT_LABEL);
         assert_eq!(
-            value("PF_LEGACY_LAUNCH_AGENT_LABEL"),
-            LEGACY_LAUNCH_AGENT_LABEL
-        );
-        assert_eq!(
             value("PF_EXTENSION_ID"),
             format!("{LAUNCH_AGENT_LABEL}.proxy")
         );
-        assert_ne!(LAUNCH_AGENT_LABEL, LEGACY_LAUNCH_AGENT_LABEL);
     }
 
     #[test]

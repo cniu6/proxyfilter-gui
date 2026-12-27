@@ -1,13 +1,12 @@
 //! Desktop lifecycle: Windows tray icon integration, minimize-to-tray memory
 //! reclaim, live appearance/backdrop switches, always-on-top pin and SCM actions.
-use super::views::settings::ServiceOp;
 use super::{appearance, prefs, prefs::BackdropChoice, Confirm, NavTab, ProxyFilterApp, ToolTab};
 use crate::elevation::{self, ElevationModal, ElevationTarget};
 #[cfg(windows)]
 use crate::elevation::{ElevationPhase, UacLaunchOutcome};
 use crate::i18n::{engines as eng_tr, settings as settings_tr, shell as shell_tr};
 use crate::problem::Problem;
-use crate::service::ServiceError;
+use crate::service::{BootStart, ServiceState};
 use crate::tray::{TrayEvent, TrayHandle, TrayLabels, TrayStatus};
 use gpui_kit::*;
 use proxyfilter_engine::{probe_host, EngineStatus};
@@ -443,14 +442,6 @@ impl ProxyFilterApp {
     /// visible busy state for at least [`SERVICE_REFRESH_MIN_MS`]. The synchronous
     /// [`Self::refresh_service_state`] stays for startup, where a spinner would
     /// never be seen. Repeated clicks while busy are ignored.
-    pub(in crate::ui) fn enable_boot_service(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.service_action(ServiceOp::InstallAndStart, window, cx);
-    }
-
     pub(in crate::ui) fn refresh_service_state_async(
         &mut self,
         _window: &mut Window,
@@ -483,125 +474,38 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
-    /// Turn "start with the computer" on or off: the sign-in entry of this
-    /// account and the service that runs before sign-in.
-    pub(in crate::ui) fn set_boot_start(
-        &mut self,
-        on: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.service_pending {
-            return;
-        }
-        self.refresh_service_state();
-        let mut step = super::boot_start::service_step(on, self.service_state);
-        // Nothing can unlock an encrypted profile before sign-in.
-        let encrypted = on && step.is_some() && self.core.is_encrypted();
-        if encrypted {
-            step = None;
-        }
-        #[cfg(windows)]
-        if let Some(op) = step.filter(|_| !self.elevated) {
-            // Windows asks for the rights in another copy of the program; the
-            // entry belongs to this account, so this copy writes it.
-            self.service_action(op, window, cx);
-            self.sign_in_after_elevation = Some(on);
-            return;
-        }
-        self.set_autostart(on);
-        if let Some(op) = step {
-            self.service_action(op, window, cx);
-        }
-        if encrypted {
-            self.message(settings_tr::autostart_encrypted());
-        }
-        cx.notify();
+    /// Whether "start with the computer" is on, or waits for its command.
+    pub(in crate::ui) fn boot_start_on(&self) -> bool {
+        self.autostart || self.service_state != ServiceState::NotInstalled
     }
 
-    pub(in crate::ui) fn service_action(
-        &mut self,
-        op: ServiceOp,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Turn "start with the computer" on or off.
+    pub(in crate::ui) fn set_boot_start(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.service_pending {
             return;
-        }
-        if !self.elevated {
-            #[cfg(windows)]
-            {
-                let tag = match op {
-                    ServiceOp::Install => crate::elevation::ServiceActionTag::Install,
-                    ServiceOp::InstallAndStart => {
-                        crate::elevation::ServiceActionTag::EnableAndStart
-                    }
-                    ServiceOp::Start => crate::elevation::ServiceActionTag::Start,
-                    ServiceOp::Stop => crate::elevation::ServiceActionTag::Stop,
-                    ServiceOp::Uninstall => crate::elevation::ServiceActionTag::Uninstall,
-                };
-                self.open_elevation_modal(crate::elevation::ElevationTarget::Service(tag), cx);
-                return;
-            }
-            #[cfg(not(windows))]
-            {
-                self.problem(&Problem::new(settings_tr::service_admin_required, "PF5303").into());
-                cx.notify();
-                return;
-            }
         }
         self.service_pending = true;
         let data_dir = self.core.data_dir.clone();
         let task = cx.background_executor().spawn(async move {
-            let result = match op {
-                ServiceOp::Install => crate::service::install(&data_dir),
-                ServiceOp::InstallAndStart => crate::service::install_and_start(&data_dir),
-                ServiceOp::Start => crate::service::start(),
-                ServiceOp::Stop => crate::service::stop(),
-                ServiceOp::Uninstall => crate::service::uninstall(),
-            };
-            let state = crate::service::query_status();
-            (result, state)
+            let done = crate::service::set_boot_start(on, &data_dir);
+            (done, crate::service::query_status())
         });
         cx.spawn(async move |weak, cx| {
-            let (result, state) = task.await;
+            let (done, state) = task.await;
             let _ = weak.update(cx, |app, cx| {
                 app.service_pending = false;
                 app.service_state = state;
-                app.elevated = crate::system::is_elevated();
+                app.autostart = crate::system::autostart_enabled();
                 app.refresh_startup_boot_status(cx);
-                match result {
+                match done {
                     // This window holds the profile, so the service waits.
-                    Ok(()) if matches!(op, ServiceOp::InstallAndStart | ServiceOp::Start) => {
-                        app.success(settings_tr::autostart_takeover());
-                    }
-                    Ok(()) => app.message(settings_tr::saved()),
-                    Err(ServiceError::AccessDenied) => {
-                        app.problem(
-                            &Problem::new(settings_tr::service_admin_required, "PF5303").into(),
-                        );
-                    }
-                    Err(ServiceError::EncryptedProfile) => {
-                        let problem = Problem::from_error(&anyhow::Error::new(
-                            proxyfilter_core::CryptoError::ServiceNeedsPassphraseFile,
-                        ));
-                        app.problem(&problem.into());
-                    }
-                    Err(ServiceError::UnsafePath) => {
-                        app.problem(
-                            &Problem::new(settings_tr::service_unsafe_path, "PF5307").into(),
-                        );
-                    }
-                    Err(ServiceError::Unsupported) => {
-                        app.problem(
-                            &Problem::new(settings_tr::service_unsupported, "PF5308").into(),
-                        );
-                    }
-                    Err(ServiceError::Io(err)) => {
-                        let problem = Problem::from_error(&anyhow::Error::new(err))
-                            .or(Problem::new(settings_tr::service_failed, "PF5304"));
-                        app.problem(&problem.into());
-                    }
+                    Ok(BootStart::Done) if on => app.success(settings_tr::autostart_takeover()),
+                    Ok(BootStart::Done) => app.success(settings_tr::saved()),
+                    Ok(BootStart::SignInOnly) => app.message(settings_tr::autostart_encrypted()),
+                    Ok(BootStart::NeedsAdmin) => app.problem(
+                        &Problem::new(settings_tr::service_admin_required, "PF5303").into(),
+                    ),
+                    Err(error) => app.problem(&error.report()),
                 }
                 cx.notify();
             });
@@ -618,7 +522,6 @@ impl ProxyFilterApp {
     ) {
         self.elevation_epoch = self.elevation_epoch.wrapping_add(1);
         self.gate.invalidate();
-        self.sign_in_after_elevation = None;
         self.confirm = Some(Confirm::Elevate(ElevationModal::new(
             target,
             self.elevation_epoch,
@@ -763,9 +666,6 @@ impl ProxyFilterApp {
                         .timer(Duration::from_millis(450))
                         .await;
                     let _ = weak.update(cx, |app, cx| {
-                        if let Some(on) = app.sign_in_after_elevation.take() {
-                            app.set_autostart(on);
-                        }
                         app.confirm = None;
                         app.exiting = true;
                         cx.quit();
@@ -876,17 +776,6 @@ impl ProxyFilterApp {
                 self.active_tab = NavTab::Engines;
                 self.message(eng_tr::elevate_auto_activated(target.display_name()));
                 cx.notify();
-            }
-            ElevationTarget::Service(tag) => {
-                self.active_tab = NavTab::Settings;
-                let op = match tag {
-                    elevation::ServiceActionTag::Install => ServiceOp::Install,
-                    elevation::ServiceActionTag::EnableAndStart => ServiceOp::InstallAndStart,
-                    elevation::ServiceActionTag::Start => ServiceOp::Start,
-                    elevation::ServiceActionTag::Stop => ServiceOp::Stop,
-                    elevation::ServiceActionTag::Uninstall => ServiceOp::Uninstall,
-                };
-                self.service_action(op, window, cx);
             }
             ElevationTarget::Engine(mode) => {
                 self.active_tab = NavTab::Engines;
