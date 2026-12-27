@@ -7,6 +7,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 pub const TYPE_A: u16 = 1;
 pub const TYPE_PTR: u16 = 12;
 pub const TYPE_AAAA: u16 = 28;
+const TYPE_OPT: u16 = 41;
 pub const TYPE_SVCB: u16 = 64;
 pub const TYPE_HTTPS: u16 = 65;
 pub const CLASS_IN: u16 = 1;
@@ -20,6 +21,8 @@ pub const RCODE_REFUSED: u8 = 5;
 
 const MAX_POINTER_HOPS: u32 = 16;
 const MAX_ANSWERS: u16 = 128;
+/// UDP reply size every client takes without saying so (RFC 1035 §4.2.1).
+const MIN_UDP_REPLY: usize = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WireError {
@@ -243,6 +246,49 @@ pub fn is_truncated(buf: &[u8]) -> bool {
     be16(buf, 2).is_ok_and(|f| f & 0x0200 != 0)
 }
 
+/// Largest UDP reply the sender of `query` takes: what its EDNS record says,
+/// never less than 512 bytes.
+fn udp_reply_limit(query: &[u8]) -> usize {
+    let announced = || -> Result<Option<u16>, WireError> {
+        let mut pos = 12;
+        for _ in 0..be16(query, 4)? {
+            pos = skip_name(query, pos)? + 4;
+        }
+        let records = [6, 8, 10].into_iter().try_fold(0u32, |sum, at| {
+            be16(query, at).map(|count| sum + u32::from(count))
+        })?;
+        for _ in 0..records {
+            pos = skip_name(query, pos)?;
+            if be16(query, pos)? == TYPE_OPT {
+                return be16(query, pos + 2).map(Some);
+            }
+            pos += 10 + usize::from(be16(query, pos + 8)?);
+        }
+        Ok(None)
+    };
+    let announced = announced().ok().flatten().unwrap_or_default();
+    usize::from(announced).max(MIN_UDP_REPLY)
+}
+
+/// `reply` as it may leave over UDP. A longer one than the client takes would
+/// arrive cut off; the question alone, marked as truncated, makes the client
+/// ask again over TCP, where the whole answer fits.
+pub fn fit_udp(query: &[u8], mut reply: Vec<u8>) -> Vec<u8> {
+    if reply.len() <= udp_reply_limit(query) {
+        return reply;
+    }
+    let question = match be16(&reply, 4) {
+        Ok(1) => skip_name(&reply, 12).ok().map(|end| end + 4),
+        _ => None,
+    };
+    let question = question.filter(|end| *end <= reply.len());
+    reply.truncate(question.unwrap_or(12));
+    reply[2] |= 0x02;
+    reply[4..12].fill(0);
+    reply[5] = u8::from(question.is_some());
+    reply
+}
+
 pub fn is_response(buf: &[u8]) -> bool {
     be16(buf, 2).is_ok_and(|f| f & 0x8000 != 0)
 }
@@ -464,6 +510,45 @@ mod tests {
             let _ = parse_response_addrs(&resp[..cut]);
         }
         assert!(parse_response_addrs(&resp[..resp.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn a_reply_too_long_for_udp_asks_for_tcp_instead() {
+        let plain = query_bytes("big.example", TYPE_A);
+        let query = parse_query(&plain).unwrap();
+        let many: Vec<IpAddr> = (0..100u8).map(|n| [10, 0, 0, n].into()).collect();
+        let long = build_response(&query, RCODE_OK, &many, 60);
+        assert!(long.len() > 1_232);
+
+        let cut = fit_udp(&plain, long.clone());
+        assert!(is_truncated(&cut) && is_response(&cut));
+        assert!(matches_question(&cut, &plain));
+        assert_eq!(cut.len(), plain.len());
+        assert_eq!(response_id(&cut), Some(query.id));
+        assert!(parse_response_addrs(&cut).unwrap().addrs.is_empty());
+
+        // The same query from a client that says how much it takes.
+        let with_edns = |size: u16| {
+            let mut asked = plain.clone();
+            asked[11] = 1;
+            asked.extend_from_slice(&[0, 0, 41]);
+            asked.extend_from_slice(&size.to_be_bytes());
+            asked.extend_from_slice(&[0; 6]);
+            asked
+        };
+        assert_eq!(fit_udp(&with_edns(4_096), long.clone()), long);
+        assert!(is_truncated(&fit_udp(&with_edns(1_232), long.clone())));
+        // An absurdly small size still means 512.
+        let short = build_response(&query, RCODE_OK, &many[..20], 60);
+        assert!(short.len() < 512);
+        assert_eq!(fit_udp(&with_edns(0), short.clone()), short);
+
+        // Nothing a client or a server sends can make it panic.
+        for end in 0..plain.len() {
+            let _ = fit_udp(&plain[..end], long.clone());
+        }
+        let cut = fit_udp(&plain, vec![0xff; 600]);
+        assert_eq!((cut.len(), &cut[4..]), (12, &[0u8; 8][..]));
     }
 
     #[test]
