@@ -430,14 +430,15 @@ mod tests {
         const RELAYED: IpAddr = IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
         let sessions = Sessions::default();
         let now = Instant::now();
-        sessions.set_access(access("token", "open sesame"));
-        assert_eq!(sessions.login(RELAYED, "token", now), Err(Refused::Wrong));
-        let made = ticket("token", SystemTime::now()).unwrap();
+        let (token, password) = (random_secret().unwrap(), random_secret().unwrap());
+        sessions.set_access(access(&token, &password));
+        assert_eq!(sessions.login(RELAYED, &token, now), Err(Refused::Wrong));
+        let made = ticket(&token, SystemTime::now()).unwrap();
         let session = sessions.login(RELAYED, &made, now).unwrap();
         assert_eq!(sessions.opened_here(&session), Some(true));
         assert_eq!(sessions.login(RELAYED, &made, now), Err(Refused::Wrong));
         // The password says nothing about where the browser is.
-        let session = sessions.login(RELAYED, "open sesame", now).unwrap();
+        let session = sessions.login(RELAYED, &password, now).unwrap();
         assert_eq!(sessions.opened_here(&session), Some(false));
     }
 
