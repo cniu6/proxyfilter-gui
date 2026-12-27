@@ -75,7 +75,7 @@ impl StartupErrorView {
             .flex_shrink_0()
             .h_full()
             .pl(if mac {
-                tokens::TRAFFIC_LIGHT_INSET
+                tokens::traffic_light_inset()
             } else {
                 px(12.)
             })

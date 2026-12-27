@@ -64,7 +64,8 @@ crate::i18n::catalog! {
     #[cfg(target_os = "linux")]
     system_frame_summary;
     ui_scale;
-    ui_scale_summary;
+    ui_scale_summary(key);
+    ui_scale_reset;
     close_to_tray;
     close_to_tray_summary;
     close_to_tray_unsupported;
