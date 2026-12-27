@@ -1,6 +1,7 @@
 //! First-run welcome modal: frosted Windows 11 onboarding dialog covering
 //! the core preferences a new device needs before entering the main shell.
 use crate::i18n::{settings as tr, shell as shell_tr};
+use crate::ui::widgets::accent_picker::accent_row;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::{
@@ -57,6 +58,7 @@ impl ProxyFilterApp {
             ),
             cx,
         );
+        let accent = accent_row("welcome-accent", self, cx);
         let backdrop_row = setting_icon_row(
             AssetIcon::Layers,
             tr::backdrop(),
@@ -98,7 +100,7 @@ impl ProxyFilterApp {
                 .tray
                 .as_ref()
                 .is_some_and(crate::tray::TrayHandle::visual);
-        let mut rows = vec![language, appearance_row];
+        let mut rows = vec![language, appearance_row, accent];
         if appearance::materials_configurable() {
             rows.push(backdrop_row);
         }
