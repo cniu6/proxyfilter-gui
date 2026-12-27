@@ -32,6 +32,13 @@ pub struct TunConfig {
     pub buffer: proxyfilter_core::tun_tuning::TunBufferConfig,
 }
 
+/// Whether a route of `prefix_len` wins over the tunnel's two `/1` halves by
+/// longest match, so its destination never enters the tunnel on its own.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn beats_split_routes(prefix_len: u8) -> bool {
+    prefix_len > 1
+}
+
 /// Marks or pins the engine's own upstream sockets so the OS routes them
 /// through the physical network instead of back into the TUN adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -77,6 +84,16 @@ impl OutboundGuard {
                 | Self::MacBoundInterfaces { .. }
                 | Self::WindowsUnicastIf { .. }
         ) && ip.is_loopback()
+        {
+            return Ok(());
+        }
+        // A directly connected network keeps its own route past the tunnel
+        // and may hang off another adapter than the pinned one.
+        #[cfg(target_os = "macos")]
+        if matches!(
+            self,
+            Self::BoundInterface(1..) | Self::MacBoundInterfaces { v4: 1.., .. }
+        ) && super::connected::on_connected_network(ip)
         {
             return Ok(());
         }
@@ -173,6 +190,11 @@ impl OutboundGuard {
         match *self {
             Self::None => Ok(()),
             Self::WindowsUnicastIf { v4, v6 } => {
+                // A local or statically routed network may hang off another
+                // adapter; leave those to the route table.
+                if super::windows_wintun::routed_around_tunnel(ip) {
+                    return Ok(());
+                }
                 // Winsock's IPv4 IP_UNICAST_IF expects a DWORD in network byte order;
                 // IPV6_UNICAST_IF expects host byte order (matching `nic/windows_nic.rs`).
                 let (level, option, bytes) = match ip {
