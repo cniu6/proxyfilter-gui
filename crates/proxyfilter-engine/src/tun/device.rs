@@ -372,8 +372,8 @@ impl TunDevice for MockTunDevice {
 
 #[cfg(test)]
 mod tests {
-    use super::OutboundGuard;
-    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+    use super::{leaves_outside_tunnel, OutboundGuard};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
     #[test]
     fn a_destination_sent_from_another_address_bypasses_the_pin() {
