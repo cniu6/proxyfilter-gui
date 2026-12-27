@@ -314,6 +314,7 @@ fn create_unique_private_file(dir: &Path, prefix: &str, ext: &str) -> Result<(Pa
                     return Err(err)
                         .with_context(|| format!("failed to secure {}", path.display()));
                 }
+                proxyfilter_core::config::give_to_folder_owner(&file, dir);
                 return Ok((path, file));
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,

@@ -44,6 +44,7 @@ CRCCheck force
 !define APP_EXE "proxyfilter.exe"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
+!define SERVICE_KEY "SYSTEM\CurrentControlSet\Services\ProxyFilterService"
 !define APP_KEY "Software\${APP_NAME}"
 ; The window needs IDXGIFactory6: Windows 10 1803 (build 17134).
 !define GUI_MIN_BUILD 17134
@@ -263,6 +264,20 @@ LangString STRICT_ON ${LANG_PORTUGUESEBR} "O modo estrito ainda está ativado; d
 LangString STRICT_ON ${LANG_HEBREW} "המצב המחמיר עדיין פעיל, ולכן הסרה עכשיו תשאיר את המחשב ללא רשת. כבו אותו והפעילו שוב את תוכנית ההסרה."
 LangString STRICT_ON ${LANG_UKRAINIAN} "Суворий режим досі ввімкнено: після видалення комп’ютер залишиться без мережі. Вимкніть його та запустіть видалення ще раз."
 LangString STRICT_ON ${LANG_ARABIC} "ما زال الوضع الصارم مفعّلًا، وإلغاء التثبيت الآن سيترك هذا الكمبيوتر بلا اتصال. أوقفه ثم شغّل أداة إلغاء التثبيت مرة أخرى."
+LangString SERVICE_LEFT ${LANG_ENGLISH} "The background service is still installed and would keep running after this. Allow the administrator prompt to remove it, and run the uninstaller again."
+LangString SERVICE_LEFT ${LANG_SIMPCHINESE} "后台服务还没有移除，继续卸载的话它仍会在后台运行。请重新运行卸载程序，并允许管理员权限提示。"
+LangString SERVICE_LEFT ${LANG_TRADCHINESE} "背景服務尚未移除，繼續解除安裝的話它仍會在背景執行。請重新執行解除安裝程式，並允許系統管理員權限提示。"
+LangString SERVICE_LEFT ${LANG_JAPANESE} "バックグラウンドサービスがまだ残っており、このままでは動作し続けます。アンインストーラーをもう一度実行し、管理者権限の確認を許可してください。"
+LangString SERVICE_LEFT ${LANG_SPANISH} "El servicio en segundo plano sigue instalado y continuaría funcionando. Vuelve a ejecutar el desinstalador y acepta la solicitud de administrador."
+LangString SERVICE_LEFT ${LANG_GERMAN} "Der Hintergrunddienst ist noch installiert und würde weiterlaufen. Starten Sie die Deinstallation erneut und bestätigen Sie die Administratorabfrage."
+LangString SERVICE_LEFT ${LANG_KOREAN} "백그라운드 서비스가 아직 설치되어 있어 계속 실행됩니다. 제거 프로그램을 다시 실행하고 관리자 권한 요청을 허용하세요."
+LangString SERVICE_LEFT ${LANG_FRENCH} "Le service d’arrière-plan est toujours installé et continuerait de fonctionner. Relancez la désinstallation et acceptez la demande d’administrateur."
+LangString SERVICE_LEFT ${LANG_RUSSIAN} "Фоновая служба всё ещё установлена и продолжит работать. Запустите удаление снова и разрешите запрос прав администратора."
+LangString SERVICE_LEFT ${LANG_TURKISH} "Arka plan hizmeti hâlâ yüklü ve çalışmaya devam eder. Kaldırıcıyı yeniden çalıştırıp yönetici iznini onaylayın."
+LangString SERVICE_LEFT ${LANG_PORTUGUESEBR} "O serviço em segundo plano ainda está instalado e continuaria em execução. Execute o desinstalador de novo e aceite a solicitação de administrador."
+LangString SERVICE_LEFT ${LANG_HEBREW} "שירות הרקע עדיין מותקן וימשיך לפעול. הפעילו שוב את תוכנית ההסרה ואשרו את בקשת הרשאות המנהל."
+LangString SERVICE_LEFT ${LANG_UKRAINIAN} "Фонова служба досі встановлена й працюватиме далі. Запустіть видалення ще раз і дозвольте запит прав адміністратора."
+LangString SERVICE_LEFT ${LANG_ARABIC} "ما زالت خدمة الخلفية مثبّتة وستستمر في العمل. شغّل أداة إلغاء التثبيت مرة أخرى واسمح بطلب صلاحيات المسؤول."
 
 LangString OLD_WINDOWS ${LANG_ENGLISH} "ProxyFilterGUI needs Windows 7 or later."
 LangString OLD_WINDOWS ${LANG_SIMPCHINESE} "ProxyFilterGUI 需要 Windows 7 或更高版本。"
@@ -371,6 +386,20 @@ Var WasServiceRunning
         ${ExitDo}
       ${EndIf}
     ${Loop}
+  ${EndIf}
+!macroend
+
+; 1 while the boot service is registered. One that is only waiting for its last
+; handle to close is already marked for deletion and counts as gone.
+!macro FindService OUT
+  StrCpy ${OUT} 0
+  ClearErrors
+  ReadRegDWORD $0 HKLM "${SERVICE_KEY}" "Start"
+  ${IfNot} ${Errors}
+    ReadRegDWORD $0 HKLM "${SERVICE_KEY}" "DeleteFlag"
+    ${If} ${Errors}
+      StrCpy ${OUT} 1
+    ${EndIf}
   ${EndIf}
 !macroend
 
@@ -552,13 +581,16 @@ Section "Uninstall"
       Abort
     ${EndIf}
   ${EndIf}
-  ; Best-effort service cleanup when an elevated uninstall removes an installed service.
-  !insertmacro StopServiceAndWait $WasServiceRunning
-  nsExec::ExecToStack '"$SYSDIR\sc.exe" delete ProxyFilterService'
-  Pop $0
-  Pop $1
-  ${If} $0 == 0
-    RMDir /r "$PROGRAMFILES64\ProxyFilterGUI Service"
+  ; The boot service runs a protected copy and would go on without this program.
+  ; Only an administrator can remove it, and this uninstaller is not one.
+  !insertmacro FindService $1
+  ${If} $1 == 1
+    ExecShellWait "runas" "$INSTDIR\${APP_EXE}" '--uninstall-boot-service "$INSTDIR"'
+    !insertmacro FindService $1
+    ${If} $1 == 1
+      MessageBox MB_OK|MB_ICONSTOP "$(SERVICE_LEFT)" /SD IDOK
+      Abort
+    ${EndIf}
   ${EndIf}
   Delete "$INSTDIR\${APP_EXE}"
   !insertmacro DeletePayloadExtras

@@ -93,6 +93,7 @@
   "sys_proxy_enabled": "OS system proxy enabled. Prior settings will restore on stop or exit.",
   "sys_proxy_restored": "OS system proxy disabled and prior settings restored.",
   "sys_proxy_need_running": "Start the local port before applying it to the system proxy.",
+  "sys_proxy_not_from_service": "The boot service cannot change the system proxy of the signed-in user. Use TUN mode, or enter the proxy address in the system settings.",
   "default_layer": "This is the default mode. Turn on another mode to switch away from it.",
   "engine_title": "Current mode",
   "no_port_note": "This mode opens no local port. Press Start to take over traffic transparently.",

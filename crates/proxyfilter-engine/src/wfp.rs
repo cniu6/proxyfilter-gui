@@ -22,7 +22,7 @@ use proxyfilter_core::{MemLogCategory, MemLogLevel};
 use std::sync::Arc;
 
 /// How often running programs are looked at for rules that name them without a
-/// path. Windows re-checks open connections when filters change, so a
+/// path, and the disk for programs a rule names that are not installed. Windows re-checks open connections when filters change, so a
 /// connection a new program made in between is cut as well.
 #[cfg(windows)]
 const PROGRAM_POLL: std::time::Duration = std::time::Duration::from_secs(1);
@@ -39,8 +39,9 @@ struct ActiveWfp {
 #[cfg(windows)]
 impl ActiveWfp {
     /// Bring the installed filters in line with the current policy and the
-    /// programs known so far. Filters that would stay the same are left alone.
-    fn refresh(&mut self, what: &str) -> Result<()> {
+    /// programs known so far. Filters that would stay the same are left alone,
+    /// unless a program they name has only now `appeared` on this machine.
+    fn refresh(&mut self, what: &str, appeared: bool) -> Result<()> {
         let mut report = compiler::compile_wfp_specs(
             &self.ctx.rules.snapshot(),
             &self.ctx.dns_cfg.load(),
@@ -51,7 +52,7 @@ impl ActiveWfp {
         if self.ctx.stack.companion {
             report.drop_default_block();
         }
-        if report.specs != self.report.specs {
+        if appeared || report.specs != self.report.specs {
             self.installed_filters = self.session.apply_specs(&report.specs)?;
             self.ctx.telemetry.mem_logs().push(
                 if report.truncated {
@@ -62,10 +63,11 @@ impl ActiveWfp {
                 MemLogCategory::Engine,
                 "wfp-firewall",
                 format!(
-                    "{what}: {} filters active (skipped {} rules that need a domain name, {} program patterns fit nothing seen yet, truncated={})",
+                    "{what}: {} filters active (skipped {} rules that need a domain name, {} program patterns fit nothing seen yet, {} programs not installed yet, truncated={})",
                     self.installed_filters,
                     report.skipped_domain_rules,
                     report.unmatched_apps,
+                    self.session.missing().len(),
                     report.truncated
                 ),
             );
@@ -82,7 +84,7 @@ fn self_exe_path() -> Option<String> {
         .and_then(|p| p.to_str().map(ToOwned::to_owned))
 }
 
-/// Watches for programs that were not running before.
+/// Watches for programs that were not running, or not even installed, before.
 #[cfg(windows)]
 struct Watcher {
     stop: std::sync::mpsc::Sender<()>,
@@ -98,16 +100,29 @@ impl Watcher {
             .name("wfp-programs".into())
             .spawn(move || {
                 while stopped.recv_timeout(PROGRAM_POLL) == Err(RecvTimeoutError::Timeout) {
-                    if !matches!(&*state.lock(), Some(active) if active.report.follows_programs) {
+                    let (follows, missing) = match &*state.lock() {
+                        Some(active) => (
+                            active.report.follows_programs,
+                            active.session.missing().to_vec(),
+                        ),
+                        None => continue,
+                    };
+                    let appeared = windows_wfp::any_appeared(&missing);
+                    if !follows && !appeared {
                         continue;
                     }
-                    let running = crate::process::list_running_processes();
+                    let running = if follows {
+                        crate::process::list_running_processes()
+                    } else {
+                        Vec::new()
+                    };
                     let mut guard = state.lock();
                     let Some(active) = guard.as_mut() else {
                         continue;
                     };
-                    if active.programs.learn(running) {
-                        if let Err(err) = active.refresh("Updated WFP filters for a new program") {
+                    if active.programs.learn(running) || appeared {
+                        let what = "Updated WFP filters for a new program";
+                        if let Err(err) = active.refresh(what, appeared) {
                             tracing::warn!(%err, "WFP filters could not follow a new program");
                         }
                     }
@@ -240,7 +255,7 @@ impl TrafficEngine for WfpFirewallEngine {
                 report: compiler::WfpCompileReport::default(),
                 installed_filters: 0,
             };
-            active.refresh("Started dynamic WFP BFE session")?;
+            active.refresh("Started dynamic WFP BFE session", false)?;
             let watcher = Watcher::spawn(Arc::clone(&self.state))?;
             *guard = Some(active);
             drop(guard);
@@ -262,7 +277,7 @@ impl TrafficEngine for WfpFirewallEngine {
                 .as_mut()
                 .ok_or_else(|| anyhow::anyhow!("WFP 防火墙会话尚未启动"))?;
             let previous = std::mem::replace(&mut active.ctx, ctx);
-            if let Err(err) = active.refresh("Atomically reloaded WFP filters") {
+            if let Err(err) = active.refresh("Atomically reloaded WFP filters", false) {
                 active.ctx = previous;
                 return Err(err);
             }
@@ -282,7 +297,7 @@ impl TrafficEngine for WfpFirewallEngine {
             let Some(active) = guard.as_mut() else {
                 return Ok(());
             };
-            active.refresh("Hot-reloaded WFP BFE filters after rule change")
+            active.refresh("Hot-reloaded WFP BFE filters after rule change", false)
         }
         #[cfg(not(windows))]
         {

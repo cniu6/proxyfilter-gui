@@ -93,6 +93,7 @@
   "sys_proxy_enabled": "已开启系统代理（无需脚本），停止监听或退出时将自动还原。",
   "sys_proxy_restored": "已关闭系统代理并恢复原有设置。",
   "sys_proxy_need_running": "请先启动本地端口，再应用到系统代理。",
+  "sys_proxy_not_from_service": "开机服务改不了登录用户的系统代理。请用 TUN 模式，或在系统设置里手动填写代理地址。",
   "default_layer": "这是默认模式。打开其他模式即可切换过去。",
   "engine_title": "当前模式",
   "no_port_note": "这个模式不开本地端口。按启动即可透明接管流量。",

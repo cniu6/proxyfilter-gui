@@ -111,6 +111,7 @@ crate::i18n::catalog! {
     sys_proxy_enabled;
     sys_proxy_restored;
     sys_proxy_need_running;
+    sys_proxy_not_from_service;
     default_layer;
     engine_title;
     no_port_note;

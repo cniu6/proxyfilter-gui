@@ -284,6 +284,7 @@ pub(crate) fn systemd_unit_text(exe: &Path, data_dir: &Path) -> String {
 Description=ProxyFilterGUI Background Service\n\
 After=network-online.target\n\
 Wants=network-online.target\n\
+ConditionFileIsExecutable={}\n\
 \n\
 [Service]\n\
 Type=simple\n\
@@ -293,6 +294,9 @@ RestartSec=3\n\
 \n\
 [Install]\n\
 WantedBy=multi-user.target\n",
+        // Taken as it stands, spaces included; only `%` means something. With
+        // the package removed the unit is skipped, not restarted for ever.
+        exe.to_string_lossy().replace('%', "%%"),
         quote_systemd_arg(&exe.to_string_lossy()),
         quote_systemd_arg(&data_dir.to_string_lossy()),
     )
@@ -315,7 +319,9 @@ pub(crate) fn xml_escape(text: &str) -> String {
     out
 }
 
-/// Generate a macOS LaunchDaemon plist for pre-login boot execution.
+/// Generate a macOS LaunchDaemon plist for pre-login boot execution. Restarted
+/// after a failure only, so a user who shuts the service down keeps it down
+/// until the next start of the computer, as on Windows and Linux.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn launch_daemon_plist(exe: &Path, data_dir: &Path) -> String {
     format!(
@@ -336,7 +342,10 @@ pub(crate) fn launch_daemon_plist(exe: &Path, data_dir: &Path) -> String {
             "    <key>RunAtLoad</key>\n",
             "    <true/>\n",
             "    <key>KeepAlive</key>\n",
-            "    <true/>\n",
+            "    <dict>\n",
+            "        <key>SuccessfulExit</key>\n",
+            "        <false/>\n",
+            "    </dict>\n",
             "</dict>\n",
             "</plist>\n",
         ),
@@ -431,6 +440,28 @@ pub(crate) fn run_admin_command(args: &[std::ffi::OsString]) -> Option<anyhow::R
     }))
 }
 
+/// Set for the watcher process a boot service starts, which has no other way to
+/// know whom it works for.
+pub(crate) const SERVICE_ENV: &str = "PROXYFILTER_BOOT_SERVICE";
+static IS_SERVICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(windows, unix))]
+fn mark_service_process() {
+    IS_SERVICE.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Whether this process, or the one it watches, is the boot service.
+pub(crate) fn is_service_process() -> bool {
+    IS_SERVICE.load(std::sync::atomic::Ordering::Acquire) || std::env::var_os(SERVICE_ENV).is_some()
+}
+
+/// Whether the system proxy of the signed-in user is out of reach here: Windows
+/// and the Linux desktops keep it per account, and the boot service runs as
+/// another one. macOS keeps it for the whole computer.
+pub(crate) fn system_proxy_is_elsewhere() -> bool {
+    !cfg!(target_os = "macos") && is_service_process()
+}
+
 /// How long a freed folder is left alone before the service takes it: the
 /// program restarting itself with administrator rights lets go of it for a
 /// moment, and has to get it back.
@@ -447,6 +478,10 @@ fn boot_when_free(
 ) -> anyhow::Result<Option<(std::sync::Arc<crate::core::UnifiedCore>, bool)>> {
     let mut waited = false;
     loop {
+        // Checked when the service was installed, but its user can put a link
+        // there at any time since.
+        #[cfg(any(windows, unix))]
+        ensure_no_symlink_ancestors(data_dir).map_err(ServiceError::report)?;
         match crate::core::UnifiedCore::boot_process_with_passphrase(
             data_dir.to_path_buf(),
             passphrase,
@@ -604,6 +639,7 @@ mod unix_common {
         data_dir: PathBuf,
         passphrase: Option<Zeroizing<String>>,
     ) -> anyhow::Result<()> {
+        super::mark_service_process();
         let mut pw = passphrase;
         if pw.is_none() && super::is_encrypted_profile(&data_dir) {
             pw = Some(crate::core::passphrase::resolve_cli_passphrase(true)?);
@@ -860,23 +896,7 @@ mod imp {
             query_status(),
             ServiceState::Running | ServiceState::Pending
         ) {
-            const ERROR_SERVICE_NOT_ACTIVE: i32 = 1062;
-            match stop() {
-                Ok(()) => {}
-                Err(ServiceError::Io(err))
-                    if err.raw_os_error() == Some(ERROR_SERVICE_NOT_ACTIVE) => {}
-                Err(err) => return Err(err),
-            }
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while query_status() != ServiceState::Stopped {
-                if std::time::Instant::now() >= deadline {
-                    return Err(ServiceError::Io(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "timed out waiting for service to stop before update",
-                    )));
-                }
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
+            stop_and_wait()?;
         }
         install(data_dir)?;
         start()
@@ -959,15 +979,37 @@ mod imp {
         Ok(())
     }
 
+    /// Ask the service to stop and wait until it has, so that its files can be
+    /// replaced or removed.
+    fn stop_and_wait() -> Result<(), ServiceError> {
+        const ERROR_SERVICE_NOT_ACTIVE: i32 = 1062;
+        match stop() {
+            Ok(()) => {}
+            Err(ServiceError::Io(err)) if err.raw_os_error() == Some(ERROR_SERVICE_NOT_ACTIVE) => {}
+            Err(err) => return Err(err),
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while query_status() != ServiceState::Stopped {
+            if std::time::Instant::now() >= deadline {
+                return Err(ServiceError::Io(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "timed out waiting for the service to stop",
+                )));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        Ok(())
+    }
+
     pub(crate) fn uninstall() -> Result<(), ServiceError> {
         let scm = open_manager(SC_MANAGER_CONNECT)?;
         let Some(svc) = open_service(&scm, DELETE_ACCESS | SERVICE_STOP | SERVICE_QUERY_STATUS)?
         else {
             return Ok(());
         };
-        let mut ignored = SERVICE_STATUS::default();
-        // SAFETY: attempt stop first; `DeleteService` marks for removal either way.
-        unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut ignored) };
+        // One that does not stop is still marked for removal below.
+        let _ = stop_and_wait();
+        // SAFETY: the handle was opened with the right to delete.
         if unsafe { DeleteService(svc.0) } == 0 {
             return Err(last_error());
         }
@@ -1120,6 +1162,7 @@ mod imp {
         data_dir: PathBuf,
         passphrase: Option<Zeroizing<String>>,
     ) -> anyhow::Result<()> {
+        super::mark_service_process();
         let _ = DISPATCH.set(DispatchContext {
             data_dir,
             passphrase: Mutex::new(passphrase),
@@ -1519,6 +1562,9 @@ mod tests {
         let unit = systemd_unit_text(&exe, &dir);
         assert!(unit.contains("After=network-online.target\n"));
         assert!(unit.contains("Wants=network-online.target\n"));
+        assert!(
+            unit.contains("\nConditionFileIsExecutable=/opt/Proxy Filter/proxyfilter\n\n[Service]")
+        );
         assert!(unit.contains("Type=simple\n"));
         assert!(unit.contains("Restart=on-failure\n"));
         assert!(unit.contains("RestartSec=3\n"));
@@ -1535,7 +1581,9 @@ mod tests {
         let plist = launch_daemon_plist(&exe, &dir);
         assert!(plist.contains("<key>Label</key>\n    <string>com.proxyfiltergui.daemon</string>"));
         assert!(plist.contains("<key>RunAtLoad</key>\n    <true/>"));
-        assert!(plist.contains("<key>KeepAlive</key>\n    <true/>"));
+        assert!(plist.contains(
+            "<key>KeepAlive</key>\n    <dict>\n        <key>SuccessfulExit</key>\n        <false/>\n    </dict>"
+        ));
         assert!(plist.contains("<string>/Applications/Proxy &amp; Filter/proxyfilter</string>"));
         assert!(plist.contains("<string>--service</string>"));
         assert!(plist.contains("<string>--data-dir</string>"));

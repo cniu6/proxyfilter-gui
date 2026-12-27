@@ -51,6 +51,9 @@ fn own_command(mode: &str, data_dir: &Path) -> std::io::Result<Command> {
         .arg(data_dir)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if crate::service::is_service_process() {
+        command.env(crate::service::SERVICE_ENV, "1");
+    }
     detach(&mut command);
     Ok(command)
 }
@@ -135,17 +138,32 @@ fn recover(data_dir: &Path) {
             Err(_) => std::thread::sleep(Duration::from_millis(100)),
         }
     }
-    let Some(_lock) = lock else { return };
-    proxyfilter_engine::leftovers::init(data_dir);
-    proxyfilter_engine::leftovers::sweep();
+    if lock.is_some() {
+        proxyfilter_engine::leftovers::init(data_dir);
+        proxyfilter_engine::leftovers::sweep();
+    } else if !held_by_service(data_dir) {
+        return;
+    }
     if let Err(error) = system_proxy(data_dir).recover_leftover() {
         tracing::warn!(%error, "system proxy of the ended run not restored");
     }
 }
 
+/// The boot service takes the folder before anyone signs in. It never writes
+/// this account's system proxy, so undoing that is still up to us.
+fn held_by_service(data_dir: &Path) -> bool {
+    crate::ipc::status(data_dir, Duration::from_secs(3))
+        .is_ok_and(|report| report.run_mode == proxyfilter_core::ipc::RunMode::Service)
+}
+
 /// The system proxy manager of a run on `data_dir`, which also keeps the
 /// logon entry in step with whether the proxy points at us.
 pub(super) fn system_proxy(data_dir: &Path) -> SystemProxyManager {
+    // Without the record: it belongs to an account whose settings this process
+    // does not see, and comparing it with the wrong ones would discard it.
+    if crate::service::system_proxy_is_elsewhere() {
+        return SystemProxyManager::new();
+    }
     let dir = data_dir.to_path_buf();
     SystemProxyManager::with_journal(data_dir.join("leftovers").join("system-proxy.json"))
         .on_hold_change(move |held| {
