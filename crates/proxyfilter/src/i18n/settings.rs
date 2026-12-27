@@ -69,7 +69,6 @@ crate::i18n::catalog! {
     service_start;
     service_refresh;
     service_admin_required;
-    service_failed;
     service_unsafe_path;
     service_unsupported;
     service_manual_hint;

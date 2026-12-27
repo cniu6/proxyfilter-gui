@@ -92,7 +92,7 @@ impl ServiceError {
     /// The failure as the windows, the console and the command line report it.
     pub(crate) fn report(self) -> anyhow::Error {
         use crate::problem::Problem;
-        let failed = Problem::new(crate::i18n::cli::service_install_failed, "PF5304");
+        let failed = Problem::new(crate::i18n::cli::service_failed, "PF5304");
         match self {
             Self::EncryptedProfile => {
                 proxyfilter_core::CryptoError::ServiceNeedsPassphraseFile.into()

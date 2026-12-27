@@ -63,7 +63,6 @@
   "service_start": "Dienst starten",
   "service_refresh": "Aktualisieren",
   "service_admin_required": "Zum Verwalten des Systemdienstes sind Administrator- oder Root-Rechte erforderlich.",
-  "service_failed": "Der Systemdienst-Vorgang konnte nicht abgeschlossen werden.",
   "service_unsafe_path": "Der Systemdienst wurde nicht installiert, da Programmdatei oder Datenordner ein symbolischer Link oder eine Junction ist.",
   "privilege_admin": "Aktuelle Sitzung: Administrator",
   "privilege_standard": "Aktuelle Sitzung: Standardbenutzer (Admin/Root zum Verwalten erforderlich)",

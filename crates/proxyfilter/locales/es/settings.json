@@ -63,7 +63,6 @@
   "service_start": "Iniciar servicio",
   "service_refresh": "Actualizar",
   "service_admin_required": "Se requieren privilegios de administrador o root para gestionar el servicio del sistema.",
-  "service_failed": "No se pudo completar la operación del servicio del sistema.",
   "service_unsafe_path": "No se instaló el servicio porque el ejecutable o la carpeta de datos es un enlace simbólico o unión.",
   "privilege_admin": "Sesión actual: administrador",
   "privilege_standard": "Sesión actual: usuario estándar (se requiere administrador o root)",

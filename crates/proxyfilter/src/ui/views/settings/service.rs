@@ -10,11 +10,7 @@ use crate::ui::widgets::prose::prose;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
-    button::{Button, ButtonVariants},
-    h_flex,
-    switch::Switch,
-    theme::ActiveTheme,
-    v_flex, Disableable,
+    button::Button, h_flex, switch::Switch, theme::ActiveTheme, v_flex, Disableable,
 };
 use gpui_kit::*;
 

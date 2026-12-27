@@ -63,7 +63,6 @@
   "service_start": "启动服务",
   "service_refresh": "刷新状态",
   "service_admin_required": "管理系统级开机服务需要管理员或 root 权限，请提权或使用下方命令操作。",
-  "service_failed": "无法完成系统后台服务操作。",
   "service_unsafe_path": "未安装系统服务：程序文件或数据目录是符号链接或联接点。请改用实际目录后再试。",
   "privilege_admin": "当前权限：管理员",
   "privilege_standard": "当前权限：标准用户（管理服务需要管理员或 root 权限）",

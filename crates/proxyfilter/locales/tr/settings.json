@@ -63,7 +63,6 @@
   "service_start": "Hizmeti başlat",
   "service_refresh": "Yenile",
   "service_admin_required": "Sistem başlangıç hizmetini yönetmek için yönetici veya root yetkisi gerekir.",
-  "service_failed": "Sistem hizmeti işlemi tamamlanamadı.",
   "service_unsafe_path": "Program dosyası veya veri klasörü sembolik bağlantı olduğundan sistem hizmeti yüklenmedi.",
   "privilege_admin": "Geçerli oturum: Yönetici",
   "privilege_standard": "Geçerli oturum: Standart kullanıcı (yönetici veya root gerekir)",

@@ -63,7 +63,6 @@
   "service_start": "サービスを開始",
   "service_refresh": "更新",
   "service_admin_required": "システム起動サービスの管理には管理者または root 権限が必要です。",
-  "service_failed": "システムサービス操作を完了できませんでした。",
   "service_unsafe_path": "プログラムファイルまたはデータフォルダーがシンボリックリンクまたはジャンクションのため、システムサービスはインストールされませんでした。",
   "privilege_admin": "現在のセッション: 管理者",
   "privilege_standard": "現在のセッション：標準ユーザー（サービス管理には管理者または root 権限が必要）",

@@ -63,7 +63,6 @@
   "service_start": "서비스 시작",
   "service_refresh": "새로 고침",
   "service_admin_required": "시스템 부팅 서비스를 관리하려면 관리자 또는 root 권한이 필요합니다.",
-  "service_failed": "시스템 서비스 작업을 완료할 수 없습니다.",
   "service_unsafe_path": "프로그램 파일이나 데이터 폴더가 심볼릭 링크 또는 정션이므로 시스템 서비스를 설치하지 않았습니다.",
   "privilege_admin": "현재 세션: 관리자",
   "privilege_standard": "현재 세션: 표준 사용자(서비스 관리에 관리자 또는 root 권한 필요)",
