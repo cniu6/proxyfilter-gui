@@ -34,6 +34,7 @@ crate::i18n::catalog! {
     k_search;
     k_help;
     k_hold;
+    k_zoom_reset;
     k_escape;
     k_move;
     k_extend;

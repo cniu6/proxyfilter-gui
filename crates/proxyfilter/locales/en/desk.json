@@ -32,6 +32,7 @@
   "k_search": "Search this page, or go to Connections",
   "k_help": "Open this window",
   "k_hold": "Hold to pause refresh (Overview, Connections)",
+  "k_zoom_reset": "Reset the interface scale to 100%",
   "k_escape": "Clear the search, then the selection",
   "k_move": "Move the selection",
   "k_extend": "Select a range",

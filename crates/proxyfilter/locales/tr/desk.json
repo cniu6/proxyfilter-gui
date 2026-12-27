@@ -32,6 +32,7 @@
   "k_search": "Bu sayfada ara veya Bağlantılar'a git",
   "k_help": "Bu pencereyi aç",
   "k_hold": "Yenilemeyi duraklatmak için basılı tutun (Genel bakış, Bağlantılar)",
+  "k_zoom_reset": "Arayüz ölçeğini %100’e sıfırla",
   "k_escape": "Önce aramayı, sonra seçimi temizle",
   "k_move": "Seçimi taşı",
   "k_extend": "Aralık seç",

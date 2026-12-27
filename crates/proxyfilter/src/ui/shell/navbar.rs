@@ -47,9 +47,7 @@ impl ProxyFilterApp {
         let controls = self.page_controls(cx);
         let labels = TABS.map(|tab| tab.label().0);
         let viewport = f32::from(window.viewport_size().width);
-        // Buttons follow the interface scale, tab labels do not.
-        let scale = f32::from(window.rem_size()) / 16.;
-        let named = labels_fit(&labels, viewport, controls.width * scale);
+        let named = labels_fit(&labels, viewport, controls.width);
         let marker = self.tab_marker(window, cx);
         let accent = cx.theme().primary;
         let bounds = self.nav_bounds.clone();

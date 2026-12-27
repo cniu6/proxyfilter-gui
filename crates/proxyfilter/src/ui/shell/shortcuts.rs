@@ -24,6 +24,7 @@ const GLOBAL: &[Entry] = &[
     (&["secondary-f", "/"], tr::k_search),
     (&["?", "f1"], tr::k_help),
     (&["ctrl"], tr::k_hold),
+    (&["secondary-0"], tr::k_zoom_reset),
     (&["escape"], tr::k_escape),
 ];
 const LISTS: &[Entry] = &[

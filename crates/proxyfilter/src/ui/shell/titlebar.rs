@@ -29,7 +29,7 @@ impl ProxyFilterApp {
             .overflow_hidden()
             .h_full()
             .pl(if chrome == Chrome::Overlay {
-                tokens::TRAFFIC_LIGHT_INSET
+                tokens::traffic_light_inset()
             } else {
                 px(14.)
             })

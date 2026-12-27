@@ -14,7 +14,7 @@
   - **macOS**：读取 `NSWorkspace.accessibilityDisplayShouldReduceTransparency`（同时让 `Acrylic` 回退 `Solid`）与 `accessibilityDisplayShouldReduceMotion`，以及 SSH 会话环境变量。
   - **手动覆盖**：环境变量 `PROXYFILTER_LOW_OVERHEAD=1` 可强制开启低开销模式，`=0` 可强制恢复完整特效。
 - **DirectX 11 / DXGI 初始化失败兜底**（[d3d_guard.rs](../crates/proxyfilter/src/ui/d3d_guard.rs)）：GPUI 的 Windows 平台层在图形设备初始化失败时会直接 `panic!`（`failed to initialize graphics`），且 Release GUI 启用了 `windows_subsystem = "windows"` 无控制台输出。桌面端三个入口（主窗口、解锁窗、远程控制窗）现已包裹 `run_with_graphics_guard`，捕获 DirectX/DXGI 初始化 panic 或 `open_window()` 返回的 `PF1107` 后弹出单次原生 Win32 `MessageBoxW`（四语 `cli::graphics_error_*`），提示无 GPU VPS / 受限 RDP 改用 `--headless` 或 `--service` 并返回 `PF1107`；无关 panic 继续原样传播。
-- **根表面透明插件**：启动前通过 `Root::register_plugin` 注册 `ProductSurface`，在启用系统材质时把 GPUI `Root` 背景设为 `transparent_black()`，并统一注入字体栈、等宽数字（`tnum`）、1.4 倍行高和动态 `rem_size` 界面缩放。
+- **根表面透明插件**：启动前通过 `Root::register_plugin` 注册 `ProductSurface`，在启用系统材质时把 GPUI `Root` 背景设为 `transparent_black()`，并统一注入字体栈、等宽数字（`tnum`）和 1.4 倍行高，并把 `rem_size` 固定为 16 px。
 - **分层玻璃表面**：启用磨砂材质时，深色侧栏与卡片使用低透明白色叠加（卡片 `rgba(255,255,255,0.042)`、悬停 `0.055`、选中 `0.125`），浅色侧栏与卡片使用半透白色磨砂（卡片 `0.72`、抬起 `0.88`）；当选择 **Acrylic** 时，窗口画布额外叠加 WinUI 风格亮度遮罩（浅色 `rgba(248,249,252,0.86)`、深色 `rgba(18,20,26,0.36)`）并微调浅色细节字 `#3e4250`，保证即使在深色窗口或多彩壁纸之上，浅色模式标题栏、底栏与禁用按钮依然保持清晰对比度。
 
 ## 云母配色与内容层
@@ -48,7 +48,7 @@
   - 首次引导弹窗入场 `EffectTransition` 上滑淡入（`210 ms`）；
   - 主题三态（`Auto / Light / Dark`）点击位置触发 `300 ms` `t³` 加速扩散涟漪（[shell.rs](../crates/proxyfilter/src/ui/shell.rs)）；
   - 可在设置页切换“页面与控件动画”（`animations`），且自动尊重系统 `reduce_motion` 辅助功能开关。
-- **界面缩放**：设置页支持 `85% / 100% / 115% / 125%` 四档密度缩放（持久化于 `ui_scale`），通过根 `rem_size` 实时驱动全界面比例调整。
+- **界面缩放**：设置页滑动条，10% 到 200%，每档 10%（持久化于 `ui_scale`），松开滑块后生效；Ctrl+0（macOS 为 ⌘0）恢复 100%。`ui::zoom` 包装系统平台：窗口上报“系统缩放 × 界面缩放”和缩小后的视口，指针、滚动、输入法光标等坐标同样换算，文字、表格、菜单和弹窗一起缩放；窗口在屏幕上的位置和大小不变。旧版的 85/115/125 归到最近一档。限制：非 100% 时，靠系统反查光标位置的输入法候选框（macOS、Linux，以及 Windows 开始输入的第一下）位置会偏；Linux 上组件库按屏幕尺寸计算的个别菜单、窗口缩放边缘也会偏。升级 GPUI 时须核对 `ui/zoom` 的转发清单。
 
 ## 主题色
 
