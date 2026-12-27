@@ -97,7 +97,7 @@
   "choose_group": "Elegir grupo",
   "refresh_ips": "Actualizar IP",
   "refresh_ips_all": "Actualizar IP elegidas",
-  "exit_ip_hint": "La IP de salida solo se consulta al pulsar Actualizar. IPv4/IPv6 muestran el último resultado de esta sesión.",
+  "exit_ip_hint": "Las IP de salida solo se consultan al actualizar; el último resultado se muestra durante 30 días.",
   "exit_third_party_notice": "Al actualizar las IP de salida se conecta por los nodos seleccionados a un servicio de eco de terceros. La solicitud no incluye la dirección del servidor.",
   "exit_v4": "IPv4 {address}",
   "exit_v6": "IPv6 {address}",

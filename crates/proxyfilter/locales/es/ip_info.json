@@ -1,5 +1,5 @@
 {
-  "privacy_notice": "La consulta envía la dirección a un servicio de terceros, que puede registrarla. No se envía nada hasta que pulses un botón, y la consulta de un nodo nunca recurre a una conexión directa.",
+  "privacy_notice": "Las direcciones públicas de las listas de nodos se envían a servicios de localización de terceros, que pueden registrarlas; las respuestas se guardan 30 días. Las direcciones privadas y reservadas nunca se envían. Las de salida solo se consultan al hacer clic y nunca recurren a la conexión directa.",
   "section_lookup": "Consultar una dirección",
   "lookup_hint": "Introduce una dirección IP pública. Las direcciones privadas, loopback y reservadas se reconocen localmente y nunca se envían.",
   "input_placeholder": "Dirección IPv4 o IPv6",
@@ -40,5 +40,15 @@
   "exit_v6_only": "Solo IPv6",
   "server_ip": "Dirección del servidor · {ip}",
   "err_queue_full": "La caché admite 256 nodos. Actualiza un lote más pequeño.",
-  "state_checked": "Consultado"
+  "state_checked": "Consultado",
+  "place_lan": "Red local",
+  "place_loopback": "Este equipo",
+  "place_reserved": "Dirección reservada",
+  "place_pending": "Localizando…",
+  "place_failed": "No se pudo localizar",
+  "isp_telecom": "China Telecom",
+  "isp_unicom": "China Unicom",
+  "isp_mobile": "China Mobile",
+  "isp_broadnet": "China Broadnet",
+  "isp_cernet": "CERNET"
 }

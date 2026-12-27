@@ -58,6 +58,15 @@ impl ProxyFilterApp {
         }
         let main = keys.secondary(cx);
         let plain = !keys.modified();
+        // Text picked in a hover panel. Nothing holds focus there, so the
+        // window's own copy binding never sees the key.
+        if main && !typing && !keys.shift && !keys.alt && key == "c" {
+            let picked = gpui_kit::base::TextSelection::selected_text(window, cx);
+            if !picked.trim().is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(picked.trim().to_owned()));
+                return true;
+            }
+        }
         if keys.control && key == "tab" && !keys.alt {
             self.open_page(neighbour(self.active_tab, keys.shift));
             cx.notify();

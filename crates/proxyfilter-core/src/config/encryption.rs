@@ -407,6 +407,9 @@ impl PersistenceStore {
         }
         commit_staged(&self.config_path, "enable", staged)?;
         self.session_key.set(new_key);
+        // Looked-up addresses name the servers. They can be asked for again,
+        // so drop the plaintext copy instead of migrating it.
+        let _ = std::fs::remove_file(self.config_path.with_file_name("ip_places.json"));
         Ok(())
     }
 

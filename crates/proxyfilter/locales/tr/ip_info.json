@@ -1,5 +1,5 @@
 {
-  "privacy_notice": "Sorgu, adresi üçüncü taraf bir hizmete gönderir; bu hizmet isteği kaydedebilir. Bir düğmeye basmadıkça hiçbir şey gönderilmez ve düğüm sorgusu hiçbir zaman doğrudan bağlantıya dönmez.",
+  "privacy_notice": "Düğüm listelerindeki genel adresler, bunları kaydedebilecek üçüncü taraf konum hizmetlerine gönderilir; yanıtlar 30 gün saklanır. Özel ve ayrılmış adresler hiç gönderilmez. Çıkış adresleri yalnızca tıkladığınızda sorgulanır ve asla doğrudan bağlantıya dönmez.",
   "section_lookup": "Adres sorgula",
   "lookup_hint": "Genel bir IP adresi girin. Özel, geri döngü ve ayrılmış adresler yerel olarak tanınır ve dışarı gönderilmez.",
   "input_placeholder": "IPv4 veya IPv6 adresi",
@@ -40,5 +40,15 @@
   "exit_v6_only": "Yalnızca IPv6",
   "server_ip": "Sunucu adresi · {ip}",
   "err_queue_full": "Önbellek 256 düğüm tutar. Daha küçük bir grubu yenileyin.",
-  "state_checked": "Denetlendi"
+  "state_checked": "Denetlendi",
+  "place_lan": "Yerel ağ",
+  "place_loopback": "Bu bilgisayar",
+  "place_reserved": "Ayrılmış adres",
+  "place_pending": "Konum sorgulanıyor…",
+  "place_failed": "Konum sorgusu başarısız",
+  "isp_telecom": "China Telecom",
+  "isp_unicom": "China Unicom",
+  "isp_mobile": "China Mobile",
+  "isp_broadnet": "China Broadnet",
+  "isp_cernet": "CERNET"
 }

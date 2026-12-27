@@ -97,7 +97,7 @@
   "choose_group": "选择代理组",
   "refresh_ips": "刷新出口 IP",
   "refresh_ips_all": "刷新已选出口 IP",
-  "exit_ip_hint": "只有点击刷新才会查询出口 IP；IPv4/IPv6 显示本次会话最近一次结果。",
+  "exit_ip_hint": "只有点击刷新才会查询出口 IP；最近一次结果保存并显示 30 天。",
   "exit_third_party_notice": "刷新出口会通过所选节点访问第三方回显服务，请求不提交服务器地址。",
   "exit_v4": "IPv4 {address}",
   "exit_v6": "IPv6 {address}",

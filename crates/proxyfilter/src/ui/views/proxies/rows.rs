@@ -1,6 +1,7 @@
 //! Flattened view model of the proxies table: groups first, then chains, then
 //! nodes, one row each. Built from a config snapshot so the table never holds a lock
 //! while it renders, and so the shaping is testable without a window.
+use crate::core::ip_info::Place;
 use crate::i18n::nodes as tr;
 use crate::ui::widgets::egress_picker::nic_set_name;
 use crate::ui::ProxyKindFilter;
@@ -9,7 +10,7 @@ use proxyfilter_core::{
     ProxyProtocol, TransportProtocol,
 };
 use std::collections::HashMap;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -80,6 +81,8 @@ pub(super) struct ProxyRow {
     /// or probes. Read-only display data, never an exit IP.
     pub server_v4: Option<Ipv4Addr>,
     pub server_v6: Option<Ipv6Addr>,
+    /// Where each of the addresses above is; filled in after the rows.
+    pub places: Vec<(IpAddr, Place)>,
 }
 
 type ExitIps = (Option<Ipv4Addr>, Option<Ipv6Addr>, bool, bool);
@@ -307,6 +310,7 @@ fn group_row(group: &ProxyGroup, ctx: &Context<'_>) -> ProxyRow {
         ip_failed,
         server_v4,
         server_v6,
+        places: Vec::new(),
     }
 }
 
@@ -380,6 +384,7 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         ip_failed,
         server_v4,
         server_v6,
+        places: Vec::new(),
     }
 }
 

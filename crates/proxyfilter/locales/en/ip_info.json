@@ -1,5 +1,5 @@
 {
-  "privacy_notice": "A lookup sends the address to a third-party service, which may log the request. Nothing is sent until you press a button, and a node lookup never falls back to a direct connection.",
+  "privacy_notice": "Public addresses in the node lists are sent to third-party location services, which may log them, and the answers are kept for 30 days. Private and reserved addresses are never sent. Exit addresses are only queried when you click, and never fall back to a direct connection.",
   "section_lookup": "Look up an address",
   "lookup_hint": "Enter a public IP address. Private, loopback and reserved addresses are recognized locally and never sent out.",
   "input_placeholder": "IPv4 or IPv6 address",
@@ -40,5 +40,15 @@
   "exit_v6_only": "IPv6 only",
   "server_ip": "Server address · {ip}",
   "err_queue_full": "The cache holds 256 nodes. Refresh a smaller batch.",
-  "state_checked": "Checked"
+  "state_checked": "Checked",
+  "place_lan": "Local network",
+  "place_loopback": "This computer",
+  "place_reserved": "Reserved address",
+  "place_pending": "Locating…",
+  "place_failed": "Location lookup failed",
+  "isp_telecom": "China Telecom",
+  "isp_unicom": "China Unicom",
+  "isp_mobile": "China Mobile",
+  "isp_broadnet": "China Broadnet",
+  "isp_cernet": "CERNET"
 }

@@ -1,6 +1,7 @@
 //! Manual IP queries. Neither a render nor switching the language starts a lookup.
 use crate::core::ip_info::{LookupState, NodeIps};
 use crate::i18n::ip_info as tr;
+use crate::ui::views::ip_places;
 use crate::ui::{
     components::{card, hint, horizontal_rule, section_header},
     fields::Field,
@@ -17,6 +18,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use std::net::IpAddr;
 
 pub(in crate::ui) struct State {
     input: Field,
@@ -343,6 +345,15 @@ fn nodes(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
             .node_ip_problem(&id)
             .map(|p| tr::status_failed(p.text(), p.code()))
             .unwrap_or_else(|| exit_text(ips));
+        // Where the server and the exit are, one line for each.
+        let shown_exit = (!ips.running && !ips.failed)
+            .then(|| ips.v4.map(IpAddr::V4).or(ips.v6.map(IpAddr::V6)))
+            .flatten();
+        let places: Vec<_> = [v4.map(IpAddr::V4).or(v6.map(IpAddr::V6)), shown_exit]
+            .into_iter()
+            .flatten()
+            .map(|ip| (ip, app.core.ip_place(ip)))
+            .collect();
         let label = format!(
             "{} · {} · {}",
             node.name,
@@ -364,7 +375,13 @@ fn nodes(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
                         .flex_1()
                         .min_w_0()
                         .child(div().font_medium().child(label))
-                        .child(hint(status, cx)),
+                        .child(hint(status, cx))
+                        .children(places.iter().map(|(ip, place)| {
+                            h_flex()
+                                .gap_2()
+                                .child(hint(ip.to_string(), cx))
+                                .child(ip_places::line(place, cx))
+                        })),
                 )
                 .child(refresh_button(
                     format!("ip-node-{id}-spin"),

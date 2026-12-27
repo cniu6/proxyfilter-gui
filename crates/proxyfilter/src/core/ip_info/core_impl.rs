@@ -26,8 +26,9 @@ impl UnifiedCore {
         }
         let weak = Arc::downgrade(cache);
         let providers = cache.providers.clone();
+        let lang = providers::language(crate::i18n::current());
         let task = self.runtime().spawn(async move {
-            let result = lookup_attribution(ip, providers).await;
+            let result = lookup_attribution(ip, providers, lang).await;
             if let Some(cache) = weak.upgrade() {
                 cache.finish_manual(epoch, ip, result);
             }
@@ -140,6 +141,34 @@ impl UnifiedCore {
         drop(cfg);
         cache.pump();
         Ok(queued)
+    }
+
+    /// Where an address shown beside a node is. A public one that is not kept
+    /// yet, or has been kept for 30 days, is asked about in the background.
+    pub(crate) fn ip_place(&self, ip: IpAddr) -> Place {
+        let ip = ip.to_canonical();
+        if let Some(local) = local_place(ip) {
+            return local;
+        }
+        let cache = &self.lifecycle.ip_info;
+        cache
+            .worker
+            .get_or_init(|| (self.runtime().handle().clone(), self.loop_guard.clone()));
+        cache.place(ip, providers::language(crate::i18n::current()))
+    }
+
+    /// The user refreshed these nodes' servers, so ask where they are again.
+    pub(crate) fn relocate_servers(&self, ids: &[String]) -> Result<()> {
+        let addresses: Vec<IpAddr> = ids
+            .iter()
+            .flat_map(|id| {
+                let (v4, v6) = self.node_server_ips(id);
+                [v4.map(IpAddr::V4), v6.map(IpAddr::V6)]
+            })
+            .flatten()
+            .collect();
+        self.lifecycle.ip_info.forget(addresses);
+        Ok(())
     }
 
     pub(crate) fn node_ips(&self, id: &str) -> NodeIps {

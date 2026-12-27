@@ -1,5 +1,5 @@
 {
-  "privacy_notice": "照会するとアドレスが第三者サービスへ送信され、記録される場合があります。ボタンを押さなければ外部要求は発生しません。ノード照会は直接接続へフォールバックしません。",
+  "privacy_notice": "ノード一覧の公開アドレスは第三者の所在地サービスに送信されます（相手側で記録される場合があります）。結果は 30 日間保存します。プライベートおよび予約アドレスは送信しません。出口アドレスはクリックしたときだけ照会し、直接接続には切り替えません。",
   "section_lookup": "アドレスを照会",
   "lookup_hint": "グローバル IP アドレスを入力してください。プライベート、ループバック、予約アドレスはローカルで判定し、送信しません。",
   "input_placeholder": "IPv4 または IPv6 アドレス",
@@ -40,5 +40,15 @@
   "exit_v6_only": "IPv6 のみ",
   "server_ip": "サーバーアドレス · {ip}",
   "err_queue_full": "キャッシュは 256 ノードまでです。小さい単位で更新してください。",
-  "state_checked": "確認済み"
+  "state_checked": "確認済み",
+  "place_lan": "ローカルネットワーク",
+  "place_loopback": "このコンピューター",
+  "place_reserved": "予約アドレス",
+  "place_pending": "所在地を照会中",
+  "place_failed": "所在地の照会に失敗",
+  "isp_telecom": "China Telecom",
+  "isp_unicom": "China Unicom",
+  "isp_mobile": "China Mobile",
+  "isp_broadnet": "China Broadnet",
+  "isp_cernet": "CERNET"
 }

@@ -97,7 +97,7 @@
   "choose_group": "Choose group",
   "refresh_ips": "Refresh exit IP",
   "refresh_ips_all": "Refresh selected IPs",
-  "exit_ip_hint": "Exit IP is queried only when you press Refresh. IPv4/IPv6 show the last result for this session.",
+  "exit_ip_hint": "Exit IPs are only queried when you refresh; the last result is shown for 30 days.",
   "exit_third_party_notice": "Refreshing exit IPs connects through the selected nodes to a third-party echo service. The request does not submit the server address.",
   "exit_v4": "IPv4 {address}",
   "exit_v6": "IPv6 {address}",

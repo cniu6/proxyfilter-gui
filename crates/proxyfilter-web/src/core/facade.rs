@@ -2,7 +2,7 @@
 
 use super::rules::LiveRules;
 use super::shared::{
-    AppCommand, CommandState, ExitCheck, HostFacts, LookupState, Mirror, NodeIps, OwnIps,
+    AppCommand, CommandState, ExitCheck, HostFacts, LookupState, Mirror, NodeIps, OwnIps, Place,
     PortStats, Reached, Resolved, StrictStatus,
 };
 use super::task::Task;
@@ -20,7 +20,7 @@ use proxyfilter_engine::{EngineDescriptor, EngineStatus, LoopGuard};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::future::Future;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Weak};
@@ -322,6 +322,15 @@ impl UnifiedCore {
 
     pub(crate) fn node_ip_problem(&self, id: &str) -> Option<Problem> {
         self.seen.read().node_ip_problems.get(id).cloned()
+    }
+
+    pub(crate) fn ip_place(&self, ip: IpAddr) -> Place {
+        let seen = self.seen.read();
+        seen.places.get(&ip).cloned().unwrap_or(Place::Pending)
+    }
+
+    pub(crate) fn relocate_servers(&self, ids: &[String]) -> Result<()> {
+        self.change("relocate_servers", json!([ids]))
     }
 
     pub(crate) fn own_ips(&self) -> OwnIps {

@@ -97,7 +97,7 @@
   "choose_group": "Grup seç",
   "refresh_ips": "Çıkış IP'sini yenile",
   "refresh_ips_all": "Seçili IP'leri yenile",
-  "exit_ip_hint": "Çıkış IP'si yalnızca Yenile'ye bastığınızda sorgulanır. IPv4/IPv6, bu oturumun son sonucunu gösterir.",
+  "exit_ip_hint": "Çıkış IP’leri yalnızca yenilediğinizde sorgulanır; son sonuç 30 gün gösterilir.",
   "exit_third_party_notice": "Çıkış IP'lerini yenilemek, seçili düğümler üzerinden üçüncü taraf bir yankı hizmetine bağlanır. İstek, sunucu adresini göndermez.",
   "exit_v4": "IPv4 {address}",
   "exit_v6": "IPv6 {address}",

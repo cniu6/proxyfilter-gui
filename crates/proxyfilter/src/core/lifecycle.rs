@@ -135,7 +135,10 @@ impl UnifiedCore {
             first_error.get_or_insert(error);
         }
         #[cfg(feature = "console")]
-        state.ip_info.cancel_all();
+        {
+            state.ip_info.save();
+            state.ip_info.cancel_all();
+        }
         if let Err(error) = stop(&**state.active_engine.read())
             .inspect_err(|error| notices::record(self.journal(), error))
         {

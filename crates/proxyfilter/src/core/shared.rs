@@ -262,6 +262,11 @@ impl CountryCode {
         Some(Self(bytes))
     }
 
+    /// The two upper-case letters.
+    pub(crate) fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap_or_default()
+    }
+
     /// Unicode regional-indicator pair for an ISO alpha-2 code.
     pub(crate) fn flag(self) -> String {
         self.0
@@ -284,6 +289,68 @@ pub(crate) struct Attribution {
     /// One of the fixed [`GEO_PROVIDERS`] names, not network input.
     #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "leaked"))]
     pub(crate) provider: proxyfilter_engine::Word,
+}
+
+/// Where an address shown beside a node is, as far as is known right now.
+#[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) enum Place {
+    /// This computer itself.
+    Loopback,
+    /// Private, link-local and carrier-grade NAT networks.
+    Lan,
+    /// Other ranges that have no public location.
+    Reserved,
+    /// Asked, and no answer yet.
+    Pending,
+    Failed,
+    Known(Attribution),
+}
+
+/// `浙江省` reads as `浙江`, `丽水市` as `丽水`.
+pub(crate) fn short_name(name: &str) -> &str {
+    [
+        "壮族自治区",
+        "回族自治区",
+        "维吾尔自治区",
+        "自治区",
+        "特别行政区",
+        "省",
+        "市",
+    ]
+    .into_iter()
+    .find_map(|suffix| name.strip_suffix(suffix))
+    .filter(|rest| rest.chars().count() > 1)
+    .unwrap_or(name)
+}
+
+/// The large Chinese carriers, which databases name many different ways.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Carrier {
+    Telecom,
+    Unicom,
+    Mobile,
+    Broadnet,
+    Cernet,
+}
+
+impl Carrier {
+    pub(crate) fn of(isp: &str) -> Option<Self> {
+        let name = isp.to_lowercase();
+        [
+            (Self::Telecom, ["chinanet", "china telecom", "电信"]),
+            (Self::Unicom, ["china unicom", "china169", "联通"]),
+            (Self::Mobile, ["china mobile", "cmnet", "移动"]),
+            (Self::Broadnet, ["china broadnet", "cbnet", "广电"]),
+            (
+                Self::Cernet,
+                ["cernet", "china education and research", "教育网"],
+            ),
+        ]
+        .into_iter()
+        .find(|(_, marks)| marks.iter().any(|mark| name.contains(mark)))
+        .map(|(carrier, _)| carrier)
+    }
 }
 
 /// A manual lookup that completed against a third-party service.
@@ -724,6 +791,7 @@ pub(crate) struct Mirror {
     pub node_ips: HashMap<String, NodeIps>,
     pub own_ips: OwnIps,
     pub ip_lookup: LookupState,
+    pub places: HashMap<IpAddr, Place>,
     pub exit_check: Option<ExitCheck>,
     pub web_settings: crate::web::settings::WebSettings,
     pub web_status: crate::web::WebStatus,

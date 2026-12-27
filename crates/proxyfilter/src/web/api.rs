@@ -17,6 +17,7 @@ use proxyfilter_engine::{Dependency, PackageManager};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -60,6 +61,7 @@ const SHARED_FOLDER_METHODS: &[&str] = &[
     "import_bundle",
     "probe_all_nodes",
     "refresh_node_ips",
+    "relocate_servers",
     "refresh_own_ips",
     "lookup_ip",
     "check_exit_ip",
@@ -192,10 +194,22 @@ fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
     let node_server_ips = ids
         .iter()
         .map(|id| ((*id).to_owned(), core.node_server_ips(id)))
-        .collect();
+        .collect::<HashMap<_, _>>();
     let node_ips = ids
         .iter()
         .map(|id| ((*id).to_owned(), core.node_ips(id)))
+        .collect::<HashMap<_, _>>();
+    // Every address the page can show beside a node, and where it is.
+    let places = node_server_ips
+        .values()
+        .flat_map(|(v4, v6)| [v4.map(IpAddr::V4), v6.map(IpAddr::V6)])
+        .chain(
+            node_ips
+                .values()
+                .flat_map(|ips| [ips.v4.map(IpAddr::V4), ips.v6.map(IpAddr::V6)]),
+        )
+        .flatten()
+        .map(|ip| (ip, core.ip_place(ip)))
         .collect::<HashMap<_, _>>();
     Ok(Mirror {
         host: host(core),
@@ -236,6 +250,7 @@ fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
         node_ips,
         own_ips: core.own_ips(),
         ip_lookup: core.ip_lookup(),
+        places,
         exit_check: core.exit_ip(),
         web_settings: core.web_settings().public(local),
         web_status: core.web_status(),
@@ -389,6 +404,9 @@ fn run(
         "refresh_node_ips" => arg::<Vec<String>>(params, 0)
             .and_then(|ids| core.refresh_node_ips(&ids))
             .and_then(value),
+        "relocate_servers" => {
+            arg::<Vec<String>>(params, 0).and_then(|ids| done(core.relocate_servers(&ids)))
+        }
         "refresh_own_ips" => done(core.refresh_own_ips()),
         "lookup_ip" => arg::<String>(params, 0).and_then(|raw| done(core.lookup_ip(&raw))),
         "check_exit_ip" => done(core.check_exit_ip()),

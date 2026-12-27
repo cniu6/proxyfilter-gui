@@ -97,7 +97,7 @@
   "choose_group": "選擇代理群組",
   "refresh_ips": "重新整理出口 IP",
   "refresh_ips_all": "重新整理已選出口 IP",
-  "exit_ip_hint": "只有按下重新整理才會查詢出口 IP；IPv4/IPv6 顯示本次工作階段最近的結果。",
+  "exit_ip_hint": "只有點擊重新整理才會查詢出口 IP；最近一次結果保存並顯示 30 天。",
   "exit_third_party_notice": "重新整理出口會透過所選節點連線至第三方回顯服務，請求不會提交伺服器位址。",
   "exit_v4": "IPv4 {address}",
   "exit_v6": "IPv6 {address}",

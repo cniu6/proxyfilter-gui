@@ -1,5 +1,5 @@
 {
-  "privacy_notice": "조회하면 주소가 타사 서비스로 전송되며 해당 서비스가 요청을 기록할 수 있습니다. 버튼을 누르기 전에는 아무것도 전송하지 않으며, 노드 조회는 직접 연결로 대체되지 않습니다.",
+  "privacy_notice": "노드 목록의 공인 주소는 제3자 위치 서비스로 전송되며 상대 서비스에 기록될 수 있습니다. 결과는 30일 동안 보관합니다. 사설 및 예약 주소는 전송하지 않습니다. 출구 주소는 클릭할 때만 조회하며 직접 연결로 대체하지 않습니다.",
   "section_lookup": "주소 조회",
   "lookup_hint": "공인 IP 주소를 입력하세요. 사설, 루프백, 예약 주소는 로컬에서 인식하며 외부로 보내지 않습니다.",
   "input_placeholder": "IPv4 또는 IPv6 주소",
@@ -40,5 +40,15 @@
   "exit_v6_only": "IPv6만",
   "server_ip": "서버 주소 · {ip}",
   "err_queue_full": "캐시에는 노드를 256개까지 담을 수 있습니다. 더 적은 수로 새로 고치세요.",
-  "state_checked": "확인됨"
+  "state_checked": "확인됨",
+  "place_lan": "로컬 네트워크",
+  "place_loopback": "이 컴퓨터",
+  "place_reserved": "예약 주소",
+  "place_pending": "위치 조회 중",
+  "place_failed": "위치 조회 실패",
+  "isp_telecom": "China Telecom",
+  "isp_unicom": "China Unicom",
+  "isp_mobile": "China Mobile",
+  "isp_broadnet": "China Broadnet",
+  "isp_cernet": "CERNET"
 }

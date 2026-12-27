@@ -1,5 +1,5 @@
 {
-  "privacy_notice": "查詢會把位址傳送給第三方服務，對方可能記錄請求。不點擊按鈕就不會發出任何外部請求；節點查詢絕不回退直連。",
+  "privacy_notice": "節點列表裡的公網位址會傳送給第三方歸屬地服務查詢，對方可能記錄請求；結果保存 30 天。私網和保留位址不會送出。出口位址只有點擊後才查詢，且絕不退回直連。",
   "section_lookup": "查詢位址",
   "lookup_hint": "輸入公開 IP 位址。私網、迴圈和保留位址只在本機識別，不會發出。",
   "input_placeholder": "IPv4 或 IPv6 位址",
@@ -40,5 +40,15 @@
   "exit_v6_only": "僅 IPv6",
   "server_ip": "伺服器位址 · {ip}",
   "err_queue_full": "最多快取 256 個節點，請分批重新整理。",
-  "state_checked": "已檢查"
+  "state_checked": "已檢查",
+  "place_lan": "區域網路",
+  "place_loopback": "本機",
+  "place_reserved": "保留位址",
+  "place_pending": "歸屬地查詢中",
+  "place_failed": "歸屬地查詢失敗",
+  "isp_telecom": "電信",
+  "isp_unicom": "聯通",
+  "isp_mobile": "移動",
+  "isp_broadnet": "廣電",
+  "isp_cernet": "教育網"
 }

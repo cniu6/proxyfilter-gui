@@ -55,8 +55,39 @@ impl IpCache {
                 .get(node.id.as_str())
                 .is_some_and(|n| Endpoint::from_node(n) == Endpoint::from_node(node))
         });
+        self.restore(&mut inner, cfg);
         drop(inner);
         self.pump();
+    }
+
+    /// Note each node's fingerprint, and give a node that has no result yet
+    /// the exit kept for the same endpoint.
+    fn restore(&self, inner: &mut model::Inner, cfg: &AppConfig) {
+        inner.prints.clear();
+        for node in &cfg.proxies {
+            let endpoint = Endpoint::from_node(node);
+            let fingerprint = print(&endpoint);
+            let kept = self.kept_exit(&fingerprint);
+            inner.prints.insert(node.id.clone(), fingerprint);
+            let Some(kept) = kept else { continue };
+            if inner.nodes.len() >= MAX_CACHED_NODES || inner.nodes.contains_key(&node.id) {
+                continue;
+            }
+            let slot = NodeSlot {
+                endpoint,
+                epoch: self.next_generation(),
+                running: None,
+                cached: Some(Cached {
+                    exit: CachedExit::Ok(NodeIps {
+                        v4: kept.v4,
+                        v6: kept.v6,
+                        ..Default::default()
+                    }),
+                    observed_at: Instant::now(),
+                }),
+            };
+            inner.nodes.insert(node.id.clone(), slot);
+        }
     }
 
     pub(super) fn manual_state(&self) -> LookupState {
@@ -154,6 +185,7 @@ impl IpCache {
             return;
         }
         slot.running = None;
+        let found = result.as_ref().ok().copied();
         let exit = match result {
             Ok(ips) => CachedExit::Ok(ips),
             Err(err) => {
@@ -166,6 +198,11 @@ impl IpCache {
             observed_at: Instant::now(),
         });
         drop(inner);
+        if let Some(ips) = found {
+            let addresses = [ips.v4.map(IpAddr::V4), ips.v6.map(IpAddr::V6)];
+            self.forget(addresses.into_iter().flatten());
+        }
+        self.keep_exit(print(&endpoint), found);
         self.pump();
     }
 

@@ -2,7 +2,7 @@
 
 use super::*;
 pub(crate) use crate::core::shared::{
-    Attribution, CountryCode, Lookup, LookupState, NodeIps, OwnIps,
+    short_name, Attribution, Carrier, CountryCode, Lookup, LookupState, NodeIps, OwnIps, Place,
 };
 
 /// All fields that invalidate a cached exit when changed.
@@ -77,6 +77,9 @@ pub(super) struct Inner {
     pub(super) own: OwnIps,
     pub(super) nodes: HashMap<String, NodeSlot>,
     pub(super) pending: VecDeque<ProxyNode>,
+    /// Endpoint fingerprint of every configured node, so that addresses can be
+    /// found in the kept book without reading the profile.
+    pub(super) prints: HashMap<String, String>,
 }
 
 /// Shared cache owned by `Lifecycle`. All tasks hold a `Weak` reference so
@@ -89,6 +92,8 @@ pub(crate) struct IpCache {
     pub(super) providers: Arc<ProviderState>,
     /// The live log, told about every lookup that fails.
     pub(super) log: Arc<MemoryLogRing>,
+    /// Addresses and places kept across runs.
+    pub(super) book: Book,
 }
 
 /// Cooldowns are shared by all lookups, including tasks that outlive a node

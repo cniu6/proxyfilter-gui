@@ -48,4 +48,14 @@ crate::i18n::catalog! {
     exit_v6_only;
     server_ip(ip);
     err_queue_full;
+    place_lan;
+    place_loopback;
+    place_reserved;
+    place_pending;
+    place_failed;
+    isp_telecom;
+    isp_unicom;
+    isp_mobile;
+    isp_broadnet;
+    isp_cernet;
 }
