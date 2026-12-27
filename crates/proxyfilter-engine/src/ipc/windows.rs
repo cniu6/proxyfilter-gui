@@ -1069,10 +1069,15 @@ mod tests {
         release.1.notify_all();
         worker_holder.join().unwrap();
 
+        // The worker gives its slot back only after the client has the answer, so the
+        // first ping can still be told "busy".
         let started = Instant::now();
-        assert!(is_reachable(&t.endpoint, WAIT));
+        let limit = Duration::from_millis(450);
+        while !is_reachable(&t.endpoint, WAIT) && started.elapsed() < limit {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(
-            started.elapsed() < Duration::from_millis(450),
+            started.elapsed() < limit,
             "stalled excess clients delayed accept loop by {:?}",
             started.elapsed()
         );
