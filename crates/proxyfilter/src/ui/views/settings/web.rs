@@ -121,8 +121,6 @@ fn apply(
     }
     #[cfg(target_arch = "wasm32")]
     let entry_before = app.core.web_settings().entry;
-    #[cfg(not(target_arch = "wasm32"))]
-    let turned_on = enabled && !app.core.web_settings().enabled;
     app.web_form.saving = true;
     app.web_form.error = None;
     let core = app.core.clone();
@@ -151,10 +149,6 @@ fn apply(
                     }
                     app.web_form.access.set_entry(entry, window, cx);
                     app.message(settings_tr::saved());
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if turned_on {
-                        open_console(app);
-                    }
                 }
                 Err(error) => app.web_form.error = Some(explain(&error)),
             }
