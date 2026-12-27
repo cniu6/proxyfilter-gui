@@ -2,6 +2,7 @@
 //! Tokens are loaded from `resources/theme.json` via `theme_tokens`.
 use super::accent;
 use super::appearance;
+use super::prefs::AccentChoice;
 use super::theme_tokens::{self, GlassMode, Palette};
 use super::tokens::{CARD_RADIUS, ROW_RADIUS};
 use gpui_kit::base::{ScrollbarMode, ScrollbarMotion, ScrollbarStyles, ScrollbarTheme};
@@ -169,6 +170,9 @@ pub(super) fn track(cx: &App) -> Hsla {
 
 /// A steady fill for determinate progress on the two panel surfaces.
 pub(super) fn progress(cx: &App) -> Hsla {
+    if accent::choice() != AccentChoice::Blue {
+        return cx.theme().primary;
+    }
     let dark = cx.theme().is_dark();
     color(if dark {
         0x309cdd
@@ -177,11 +181,29 @@ pub(super) fn progress(cx: &App) -> Hsla {
     })
 }
 
+/// The colour a choice stands for, or `None` for the theme's own blue (also
+/// what `System` falls back to when the OS reports no accent).
+fn accent_of(choice: AccentChoice, dark: bool) -> Option<u32> {
+    match choice {
+        AccentChoice::System => accent::system(dark),
+        other => accent::preset(other, dark),
+    }
+}
+
+/// The fill and label colour a choice gives in one mode.
+pub(super) fn accent_colors(choice: AccentChoice, dark: bool) -> (Hsla, Hsla) {
+    let (p, _) = palette_pair(dark);
+    let accent = accent_of(choice, dark).map(|c| accent::legible(c, dark, p.panel));
+    let fill = accent.map_or(p.primary, |a| a.fill);
+    let label = accent.map_or(p.on_primary, |a| a.label);
+    (color(fill), color(label))
+}
+
 fn primary(cx: &App) -> accent::Accent {
     let dark = cx.theme().is_dark();
     let (p, _) = palette_pair(dark);
-    accent::system(dark)
-        .map(|system| accent::legible(system, dark, p.panel))
+    accent_of(accent::choice(), dark)
+        .map(|colour| accent::legible(colour, dark, p.panel))
         .unwrap_or(accent::Accent {
             fill: p.primary,
             label: p.on_primary,
@@ -302,7 +324,13 @@ pub(super) fn apply(cx: &mut App) {
         c.popover_foreground = c.foreground;
         c.selection = accent_fill.opacity(if dark { 0.22 } else { 0.18 });
         c.progress_bar = accent_fill;
-        c.chart_1 = accent_fill;
+        // `chart_2` (direct traffic) is teal, so a green accent would draw
+        // proxied and direct traffic alike: the proxy series stays blue then.
+        c.chart_1 = if accent::choice() == AccentChoice::Green {
+            color(p.primary)
+        } else {
+            accent_fill
+        };
         c.chart_2 = color(p.teal);
         c.chart_3 = color(p.warning);
         c.chart_4 = color(p.success);

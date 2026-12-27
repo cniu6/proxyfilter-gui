@@ -1,5 +1,6 @@
 //! Small fixed-size building blocks shared by the rules list styles and
 //! the quick bar: semantic pills, condition chips and the segmented control.
+pub mod accent_picker;
 pub mod chips;
 pub mod columns;
 pub mod control;
