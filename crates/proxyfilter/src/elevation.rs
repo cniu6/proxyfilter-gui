@@ -273,6 +273,7 @@ pub(crate) enum UacLaunchOutcome {
     /// Prompt launched and elevated child spawned; caller runs secondary verification.
     Spawned(ElevatedChild),
     /// User declined or dismissed the OS authorization prompt.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Cancelled,
     /// OS launch failed before verification could begin.
     Failed(String),
