@@ -14,6 +14,7 @@ mod fields;
 mod gate;
 mod idle;
 mod lifecycle;
+pub(crate) mod mode_icons;
 mod node_draft;
 mod palette;
 pub(crate) mod prefs;

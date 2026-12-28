@@ -17,6 +17,8 @@ mod i18n;
 mod ipc;
 mod journal;
 mod problem;
+#[cfg(windows)]
+mod quit;
 mod service;
 #[cfg(feature = "web-shell")]
 mod shell;
@@ -43,6 +45,11 @@ pub(crate) fn wide(text: &str) -> Vec<u16> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    // Before anything opens: the installer runs this against a live copy.
+    #[cfg(windows)]
+    if let Some(code) = quit::run_command(&args) {
+        return code;
+    }
     #[cfg(all(
         windows,
         any(feature = "desktop", feature = "web-shell"),

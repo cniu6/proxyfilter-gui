@@ -59,7 +59,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 fn pump() {
-    let class = wide("ProxyFilterGUI.SessionEnd");
+    let class = wide(crate::quit::SESSION_END_CLASS);
     // SAFETY: the class name and window procedure outlive the window, which
     // lives until the process ends; every pointer passed is valid or null.
     unsafe {
