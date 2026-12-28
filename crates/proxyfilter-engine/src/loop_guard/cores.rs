@@ -191,6 +191,29 @@ fn listener_owners(endpoints: &[(Option<IpAddr>, u16)]) -> HashSet<u32> {
     crate::connections::list_tcp_listener_owners(endpoints, std::process::id())
 }
 
+/// How a flow matched loop-prevention auto-bypass rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutoBypassKind {
+    /// Windows Dnscache (`svchost.exe` -> port 53): always direct.
+    DnsCacheLoop,
+    /// Process PID currently owns a configured local upstream listener: never
+    /// proxy (would loop back into itself), though physical `DirectNic` and
+    /// explicit non-proxy rules remain safe.
+    LocalUpstreamPid,
+    /// Matched `BUILTIN_PROXY_CORES` or `exempt_process_names` only: bypass to
+    /// direct unless an explicit user process rule or `DirectNic` rule matched.
+    StaticNameList,
+}
+
+impl AutoBypassKind {
+    pub(crate) fn reason(self) -> AutoBypassReason {
+        match self {
+            Self::DnsCacheLoop => AutoBypassReason::DnsCacheLoop,
+            Self::LocalUpstreamPid | Self::StaticNameList => AutoBypassReason::ProxyCore,
+        }
+    }
+}
+
 impl LoopGuard {
     /// One decision for every engine: the configured name list and Windows
     /// Dnscache guard first, then the owner of a local proxy node's listener.
@@ -203,10 +226,58 @@ impl LoopGuard {
         path: &str,
         dst_port: u16,
     ) -> Option<AutoBypassReason> {
-        dns.check_auto_bypass(name, path, dst_port).or_else(|| {
-            (dns.auto_exempt_proxy_cores && self.cores.contains(self, snapshot, pid))
-                .then_some(AutoBypassReason::ProxyCore)
-        })
+        self.auto_bypass_kind(dns, snapshot, pid, name, path, dst_port)
+            .map(AutoBypassKind::reason)
+    }
+
+    /// Classify loop-prevention matches so explicit user rules targeting a
+    /// non-upstream proxy core (and physical `DirectNic` bindings) can still run.
+    pub(crate) fn auto_bypass_kind(
+        &self,
+        dns: &DnsAndLeakConfig,
+        snapshot: &CompiledRuleSnapshot,
+        pid: u32,
+        name: &str,
+        path: &str,
+        dst_port: u16,
+    ) -> Option<AutoBypassKind> {
+        let name_hit = dns.check_auto_bypass(name, path, dst_port);
+        if name_hit == Some(AutoBypassReason::DnsCacheLoop) {
+            return Some(AutoBypassKind::DnsCacheLoop);
+        }
+        if dns.auto_exempt_proxy_cores && self.cores.contains(self, snapshot, pid) {
+            return Some(AutoBypassKind::LocalUpstreamPid);
+        }
+        if name_hit == Some(AutoBypassReason::ProxyCore) {
+            return Some(AutoBypassKind::StaticNameList);
+        }
+        None
+    }
+
+    /// Decide whether a loop-prevention match overrides `preview`.
+    /// - `DnsCacheLoop`: always bypasses to `Direct`.
+    /// - `LocalUpstreamPid`: never proxies (would loop), but allows physical
+    ///   `DirectNic` and explicit non-proxy user rules targeting the process.
+    /// - `StaticNameList`: allows `DirectNic` or any explicit user rule that
+    ///   names a process (non-empty, non-`"*"`); otherwise bypasses to `Direct`.
+    pub(crate) fn bypass_applies(
+        kind: AutoBypassKind,
+        snapshot: &CompiledRuleSnapshot,
+        preview: &proxyfilter_core::MatchOutcome,
+    ) -> bool {
+        use proxyfilter_core::{RuleAction, RuleSource};
+        let explicit_process = preview.rule_source == RuleSource::User
+            && snapshot.rule_targets_process(&preview.rule_id);
+        let is_direct_nic = matches!(preview.action, RuleAction::DirectNic(_));
+        let is_proxy = matches!(
+            preview.action,
+            RuleAction::Proxy(_) | RuleAction::AdaptiveGroup { .. }
+        );
+        match kind {
+            AutoBypassKind::DnsCacheLoop => true,
+            AutoBypassKind::LocalUpstreamPid => is_proxy || (!is_direct_nic && !explicit_process),
+            AutoBypassKind::StaticNameList => !is_direct_nic && !explicit_process,
+        }
     }
 
     #[cfg(test)]
@@ -307,5 +378,138 @@ mod tests {
             local_node_ports(&guard, &rules.snapshot()),
             vec![1080, 7890]
         );
+    }
+
+    #[test]
+    fn explicit_process_and_direct_nic_rules_work_for_proxy_cores_without_loops() {
+        use proxyfilter_core::{FlowQuery, RoutingRule, TransportProtocol};
+        let make_rule =
+            |id: &str, procs: Vec<&str>, domains: Vec<&str>, action: RuleAction| RoutingRule {
+                id: id.into(),
+                name: id.into(),
+                enabled: true,
+                priority: 100,
+                processes: procs.into_iter().map(str::to_owned).collect(),
+                domains: domains.into_iter().map(str::to_owned).collect(),
+                cidrs: vec![],
+                ports: vec![],
+                protocol: TransportProtocol::Any,
+                action,
+                via_nic: None,
+                nic_missing_policy: Default::default(),
+                udp_action: None,
+                udp_egress: None,
+                match_any_host: false,
+                group: None,
+                tags: vec![],
+                hit_count: 0,
+            };
+        let rules = RuleEngine::new(
+            vec![
+                make_rule(
+                    "r-mihomo-nic",
+                    vec!["mihomo.exe"],
+                    vec![],
+                    RuleAction::DirectNic("eth1".into()),
+                ),
+                make_rule(
+                    "r-singbox-proxy",
+                    vec!["sing-box"],
+                    vec![],
+                    RuleAction::Proxy("hk".into()),
+                ),
+                make_rule(
+                    "r-xray-domain",
+                    vec!["xray.exe"],
+                    vec!["example.com"],
+                    RuleAction::DirectNic("eth2".into()),
+                ),
+                make_rule(
+                    "r-wildcard",
+                    vec!["*"],
+                    vec!["google.com"],
+                    RuleAction::Proxy("hk".into()),
+                ),
+            ],
+            vec![
+                node("hk", "203.0.113.10", 443),
+                node("local", "127.0.0.1", 7890),
+            ],
+            RuleAction::Proxy("hk".into()),
+        );
+        let snap = rules.snapshot();
+        let guard = LoopGuard::new();
+        guard.set_local_cores_for_test(&snap, &[7890], &[9001]);
+        let dns = DnsAndLeakConfig::default();
+
+        // Non-upstream mihomo / sing-box / xray with explicit process rules run normally.
+        let mihomo_q = FlowQuery {
+            process_name: "mihomo.exe",
+            process_path: "",
+            dst_domain: None,
+            dst_ip: None,
+            dst_port: 443,
+            protocol: TransportProtocol::Tcp,
+        };
+        let kind = guard
+            .auto_bypass_kind(&dns, &snap, 100, "mihomo.exe", "", 443)
+            .unwrap();
+        assert_eq!(kind, AutoBypassKind::StaticNameList);
+        assert!(!LoopGuard::bypass_applies(
+            kind,
+            &snap,
+            &snap.preview(&mihomo_q)
+        ));
+
+        let singbox_q = FlowQuery {
+            process_name: "sing-box",
+            ..mihomo_q
+        };
+        let kind = guard
+            .auto_bypass_kind(&dns, &snap, 101, "sing-box", "", 443)
+            .unwrap();
+        assert!(!LoopGuard::bypass_applies(
+            kind,
+            &snap,
+            &snap.preview(&singbox_q)
+        ));
+        assert!(snap.has_process_rule_for("xray.exe", ""));
+        assert!(!snap.has_process_rule_for("v2rayN.exe", ""));
+
+        // Broad wildcard rule still safely bypasses built-in proxy cores.
+        let v2ray_q = FlowQuery {
+            process_name: "v2rayN.exe",
+            dst_domain: Some("google.com"),
+            ..mihomo_q
+        };
+        let kind = guard
+            .auto_bypass_kind(&dns, &snap, 102, "v2rayN.exe", "", 443)
+            .unwrap();
+        assert!(LoopGuard::bypass_applies(
+            kind,
+            &snap,
+            &snap.preview(&v2ray_q)
+        ));
+
+        // Local upstream PID (9001) still blocks Proxy to prevent loops,
+        // but allows physical DirectNic binding.
+        let local_kind = guard
+            .auto_bypass_kind(&dns, &snap, 9001, "sing-box", "", 443)
+            .unwrap();
+        assert_eq!(local_kind, AutoBypassKind::LocalUpstreamPid);
+        assert!(LoopGuard::bypass_applies(
+            local_kind,
+            &snap,
+            &snap.preview(&singbox_q)
+        ));
+        let local_nic_q = FlowQuery {
+            process_name: "mihomo.exe",
+            ..mihomo_q
+        };
+        assert!(!LoopGuard::bypass_applies(
+            local_kind,
+            &snap,
+            &snap.preview(&local_nic_q)
+        ));
     }
 }

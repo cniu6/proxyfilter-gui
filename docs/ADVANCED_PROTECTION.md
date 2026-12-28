@@ -25,12 +25,12 @@
 
 ## DNS 与本地上游共存
 
-1. 画出真实路径。例如，应用 → 本程序 → 本机 Xray 或 Mihomo → 目标。先检查两处监听端口不同，再核实上游的出口和解析器是否又指回本程序。开启 **自动绕过本机代理内核**（`auto_exempt_proxy_cores = true`）后，以下来源的连接在评估用户规则前直接放行（记为 `RuleSource::LoopGuard` 并写入纯内存实时日志）：
-   - 内置的常见代理内核名单（`mihomo`、`clash`、`verge-mihomo`、`xray`、`v2ray`、`sing-box`、`hysteria`、`tuic-client`、`sslocal`、`gost`、`nekobox_core` 等三十余个，名字有无 `.exe` 后缀、大小写如何都能匹配），加上用户在 `exempt_process_names` 里补充的名字；
-   - 不在名单里的内核：配置里地址是本机的节点，其端口由哪个进程监听，那个进程发出的连接就放行。监听者在首次使用时同步查一次，之后每 15 秒在后台刷新，节点列表变化时立即重查；
-   - 透明接管的引擎（TUN、按程序重定向、WinDivert）还会放行本程序自己发出的连接。
+1. 画出真实路径。例如，应用 → 本程序 → 本机 Xray 或 Mihomo → 目标。先检查两处监听端口不同，再核实上游的出口和解析器是否又指回本程序。开启 **自动绕过本机代理内核**（`auto_exempt_proxy_cores = true`）后，按如下优先级防止环路，同时保留对非上游内核的显式分流和物理网卡绑定能力：
+   - **本程序自身连接**（TUN、按程序重定向、WinDivert）与 Windows DNS 客户端 `svchost.exe` 发往 53 端口的查询无条件直连（记为 `RuleSource::LoopGuard` 并写入纯内存实时日志）；
+   - **本程序上游节点的本地监听 PID**：如果配置了指向本机的节点，监听该端口的进程 PID **禁止再次走代理**（避免无限套娃），但用户显式配置的 `DirectNic` 物理网卡绑定、`Direct` 或 `Block` 仍会生效；
+   - **内置常见代理内核名单**（`mihomo`、`clash`、`verge-mihomo`、`xray`、`v2ray`、`sing-box`、`hysteria`、`tuic-client`、`sslocal`、`gost`、`nekobox_core` 等三十余个，有无 `.exe` 后缀、大小写如何都能匹配）及 `exempt_process_names`：只要**不是**本程序上游节点的监听 PID，且用户显式写了针对该进程的规则（不含裸 `*`）或命中 `DirectNic` 物理网卡绑定规则，就按用户规则执行；仅未显式配置（落入默认规则或泛匹配）时才兜底绕过直连。
 
-   开启 **防止系统 DNS 客户端回环**（`prevent_dnscache_loop = true`）时，Windows DNS 客户端 `svchost.exe` 发往 53 端口的查询同样放行。进程归属查不到时不放行，按普通流量走规则。
+   进程归属查不到时不放行，按普通流量走规则。注意不要同时开启本程序和其他客户端各自的 TUN 模式，以免争抢默认路由与 DNS。
 2. 区分域名交给代理解析和真正传入 53 端口的 DNS 请求。直连域名和上游主机名可能使用系统解析。经代理传递目标域名时，远端 DNS 行为取决于上游配置。
 3. 各转发引擎都检查发往 **目标端口 53** 的请求。TCP 按长度前缀读取完整查询，再决定是否转发该帧。UDP 按数据报检查。`block_non_a_aaaa_dns_over_proxy` 默认开启，仅对经代理的查询允许 A 和 AAAA。关闭此过滤后，独立的循环检测仍可拒绝重复或不合规问题。
 4. 结合诊断计数与应用实际重试记录复核。DoH、DoT、非标准端口及上游内部查询不在上述检查范围内。内置 DNS 与 FakeIP 见下文[内置 DNS 与 FakeIP](#内置-dns-与-fakeip)：它只回答被明确指向它的客户端，不提供系统级 DNS 服务，也不会修改系统 DNS 设置。
