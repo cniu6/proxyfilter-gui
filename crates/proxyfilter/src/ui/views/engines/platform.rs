@@ -47,7 +47,9 @@ pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
     match mode {
         EngineMode::MixedInbound => false,
         EngineMode::Tun | EngineMode::DirectNic => os != HostOs::Other,
-        EngineMode::NftRedirect | EngineMode::EbpfRedirect => os == HostOs::Linux,
+        EngineMode::NftRedirect | EngineMode::EbpfRedirect | EngineMode::Gateway => {
+            os == HostOs::Linux
+        }
         EngineMode::PfRedirect | EngineMode::NetworkExtension => os == HostOs::MacOs,
         EngineMode::WinDivert
         | EngineMode::WfpFirewall
@@ -71,7 +73,8 @@ pub(super) fn display_rank(mode: EngineMode) -> u8 {
             4
         }
         EngineMode::WinDivert | EngineMode::EbpfRedirect | EngineMode::PfRedirect => 5,
-        EngineMode::NdisFilter => 6,
+        // Not deeper than the others, but listed last: it serves other devices.
+        EngineMode::NdisFilter | EngineMode::Gateway => 6,
         EngineMode::MixedInbound => 7,
     }
 }
@@ -113,6 +116,7 @@ pub(super) fn usage(mode: EngineMode) -> &'static str {
         EngineMode::MixedInbound => tr::mixed_use(),
         EngineMode::ProcessHook => inject_usage(HostOs::current()),
         EngineMode::NdisFilter => tr::ndis_use(),
+        EngineMode::Gateway => tr::gateway_use(),
     }
 }
 
@@ -121,7 +125,8 @@ mod tests {
     use super::*;
     use crate::i18n::{with_locale, Locale};
 
-    const ALL: [EngineMode; 12] = [
+    const ALL: [EngineMode; 13] = [
+        EngineMode::Gateway,
         EngineMode::ProcessHook,
         EngineMode::NdisFilter,
         EngineMode::NetworkExtension,
@@ -166,7 +171,14 @@ mod tests {
         );
         assert_eq!(
             listed(HostOs::Linux),
-            [ProcessHook, DirectNic, Tun, NftRedirect, EbpfRedirect]
+            [
+                ProcessHook,
+                DirectNic,
+                Tun,
+                NftRedirect,
+                EbpfRedirect,
+                Gateway
+            ]
         );
         assert_eq!(
             listed(HostOs::MacOs),

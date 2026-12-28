@@ -79,6 +79,7 @@ impl Action {
                     tr::switch_inject_warning().into()
                 })
             }
+            Self::Switch(EngineMode::Gateway) => Some(tr::switch_gateway_warning().into()),
             // Built and unit-tested, but not yet run on a real machine of that system.
             Self::Switch(
                 EngineMode::PfRedirect
@@ -184,6 +185,7 @@ mod tests {
             EngineMode::WfpCalloutRedirect,
             EngineMode::ProcessHook,
             EngineMode::NdisFilter,
+            EngineMode::Gateway,
         ] {
             let action = Action::Switch(mode);
             assert!(

@@ -169,8 +169,9 @@ Pick one main engine; the local proxy port and Windows firewall rules can run al
 | WFP kernel redirect | Windows | A Microsoft-signed driver, not included |
 | Windows firewall rules | Windows | Admin. Blocks or allows, cannot forward |
 | Outbound interface | Windows · Linux · macOS | Admin/root |
-| Process injection | Windows | No elevation. Programs named in rules only, TCP only |
+| Process injection | Windows · Linux | No elevation, TCP only. Windows: programs named in rules. Linux: programs started with `proxyfilter run` |
 | NDIS filter driver | Windows | Admin and your own WinpkFilter install (free for non-commercial use) |
+| LAN gateway | Linux | root, `nft` and `iproute2`. Only other devices that use this machine as their gateway; off until selected |
 
 Limits of each mode: [Engines and routing](../ENGINES_AND_ROUTING.md).
 

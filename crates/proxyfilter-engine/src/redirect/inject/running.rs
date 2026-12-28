@@ -1,6 +1,7 @@
 //! The running engine: relay listeners, the DLL's pipe and the process watcher.
 
 use super::injector::Injector;
+use super::table::{Ports, Table};
 use super::{pipe, watcher};
 use crate::redirect::Active;
 use crate::transparent::runner::{self, Runner};
@@ -38,7 +39,7 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
     if let Some(tcp6) = &tcp6 {
         listeners.push(tcp6.local_addr()?);
     }
-    let ports = pipe::Ports {
+    let ports = Ports {
         v4: listeners[0].port(),
         v6: listeners.get(1).map_or(0, SocketAddr::port),
     };
@@ -46,7 +47,7 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
         sock.set_nonblocking(true)?;
     }
     let loop_guard = Arc::clone(&ctx.loop_guard);
-    let table = Arc::new(pipe::Table::default());
+    let table = Arc::new(Table::default());
     let runner = Runner::spawn(
         "process-hook",
         ctx,

@@ -13,6 +13,8 @@
 pub(crate) mod cmd;
 #[cfg(target_os = "linux")]
 pub(crate) mod ebpf;
+#[cfg(target_os = "linux")]
+pub(crate) mod gateway;
 pub(crate) mod inject;
 /// `proxyfilter run`: a program started with the injection library preloaded.
 #[cfg(target_os = "linux")]

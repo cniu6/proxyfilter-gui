@@ -117,10 +117,15 @@ pub fn sweep() -> Vec<Leftover> {
 #[cfg(target_os = "linux")]
 fn linux(found: &mut Vec<Leftover>) {
     use crate::redirect::nft::stale;
-    match stale::reclaim(crate::redirect::cmd::run, stale::listening) {
-        Ok(true) => found.push(Leftover::NftRedirect),
-        Ok(false) => {}
-        Err(err) => tracing::debug!(%err, "nftables leftover check skipped"),
+    for entries in [
+        &crate::redirect::nft::ruleset::ENTRIES,
+        &crate::redirect::gateway::rules::ENTRIES,
+    ] {
+        match stale::reclaim(entries, crate::redirect::cmd::run, stale::listening) {
+            Ok(true) => found.push(Leftover::NftRedirect),
+            Ok(false) => {}
+            Err(err) => tracing::debug!(%err, "nftables leftover check skipped"),
+        }
     }
     let mut tun = false;
     for family in ["-4", "-6"] {

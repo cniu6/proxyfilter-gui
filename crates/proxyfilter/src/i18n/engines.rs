@@ -31,6 +31,7 @@ crate::i18n::catalog! {
     divert_name;
     inject_name;
     ndis_name;
+    gateway_name;
     tun_name;
     callout_name;
     nft_name;
@@ -45,6 +46,7 @@ crate::i18n::catalog! {
     inject_detail;
     inject_linux_detail;
     ndis_detail;
+    gateway_detail;
     tun_detail;
     callout_detail;
     nft_detail;
@@ -89,6 +91,7 @@ crate::i18n::catalog! {
     switch_experimental_warning;
     switch_inject_warning;
     switch_inject_linux_warning;
+    switch_gateway_warning;
     host_compat_title;
     host_compat_refresh;
     host_elevated_yes;
@@ -135,6 +138,7 @@ crate::i18n::catalog! {
     inject_use;
     inject_linux_use;
     ndis_use;
+    gateway_use;
     firewall_use;
     callout_use;
     nft_use;

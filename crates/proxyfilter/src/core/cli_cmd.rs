@@ -325,6 +325,7 @@ fn parse_engine_mode(raw: &str) -> Result<EngineMode> {
         "ndis" | "winpkfilter" | "ndisfilter" | "ndis-filter" | "ndis_filter" => {
             EngineMode::NdisFilter
         }
+        "gateway" | "lan-gateway" | "tproxy" => EngineMode::Gateway,
         "nft" | "nftables" | "nftredirect" | "nft-redirect" | "nft_redirect" => {
             EngineMode::NftRedirect
         }

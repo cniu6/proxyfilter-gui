@@ -86,7 +86,7 @@ struct Running {
     rules: ruleset::Installed,
     /// Lets our other sockets (node probes, Mixed) skip `rules` too. Otherwise
     /// the local relay accepts a probe at once and a dead node looks healthy.
-    _own_sockets: crate::loop_guard::capture::Capture,
+    _own_sockets: Option<crate::loop_guard::capture::Capture>,
     /// Undoes `rules` if this process is killed before [`Active::stop`].
     guard: Option<crate::kill_guard::Guard>,
 }
@@ -95,7 +95,7 @@ struct Running {
 pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
     // A killed instance leaves a table that blackholes every TCP connection.
     // Check before binding, so a reused port cannot look like a live owner.
-    match stale::reclaim(super::cmd::run, stale::listening) {
+    match stale::reclaim(&ruleset::ENTRIES, super::cmd::run, stale::listening) {
         Ok(true) => {
             tracing::warn!("removed nftables leftovers of an instance that did not stop cleanly")
         }
@@ -121,6 +121,16 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
             return Err(err.context("安装 nftables 重定向规则失败"));
         }
     };
+    Ok(running(runner, rules, Some(own_sockets)))
+}
+
+/// The running state shared with the gateway mode: arm the watcher that undoes
+/// `rules` if this process is killed.
+pub(super) fn running(
+    runner: Runner,
+    rules: ruleset::Installed,
+    own_sockets: Option<crate::loop_guard::capture::Capture>,
+) -> Box<dyn Active> {
     let undo = rules.undo_commands();
     let undo: Vec<_> = undo
         .iter()
@@ -130,12 +140,12 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
     if guard.is_none() {
         tracing::warn!("could not start the nftables cleanup watcher; a killed process leaves its rules until the next start");
     }
-    Ok(Box::new(Running {
+    Box::new(Running {
         runner,
         rules,
         _own_sockets: own_sockets,
         guard,
-    }))
+    })
 }
 
 /// Spawn the accept and receive loops on the current runtime.
@@ -168,17 +178,21 @@ fn serve(
     }
     for udp in [Some(sockets.udp4), sockets.udp6].into_iter().flatten() {
         let sock = tokio::net::UdpSocket::from_std(udp)?;
-        tokio::spawn(udp_loop(sock, Arc::clone(&ctx), stop.clone()));
+        let hub = UdpHub::new(RELAY, Arc::new(Spoofed { mark: BYPASS_MARK }));
+        tokio::spawn(udp_loop(sock, Arc::clone(&ctx), stop.clone(), hub, Some));
     }
     Ok(())
 }
 
-async fn udp_loop(
+/// Receive TPROXY-diverted datagrams into `hub`. `admit` may label a flow or
+/// refuse it.
+pub(super) async fn udp_loop(
     sock: tokio::net::UdpSocket,
     ctx: Arc<ArcSwap<EngineContext>>,
     mut stop: watch::Receiver<bool>,
+    mut hub: UdpHub,
+    admit: fn(Intercepted) -> Option<Intercepted>,
 ) {
-    let mut hub = UdpHub::new(RELAY, Arc::new(Spoofed));
     let rt = tokio::runtime::Handle::current();
     let mut buf = vec![0u8; 65_535];
     loop {
@@ -196,6 +210,7 @@ async fn udp_loop(
                 owner: None,
                 local: None,
             };
+            let Some(flow) = admit(flow) else { continue };
             hub.dispatch(&ctx.load_full(), flow, buf[..got.len].to_vec(), &rt);
         }
     }
@@ -204,7 +219,10 @@ async fn udp_loop(
 /// Replies leave from the app's original destination. The socket stays
 /// unconnected: TPROXY hands a connected socket with a matching four-tuple the
 /// app's next datagrams, which would bypass our listener.
-struct Spoofed;
+pub(super) struct Spoofed {
+    /// Keeps the replies out of this machine's own redirect; 0 for none.
+    pub mark: u32,
+}
 
 struct SpoofedSink {
     sock: UdpSocket,
@@ -213,7 +231,7 @@ struct SpoofedSink {
 
 impl ReturnPath for Spoofed {
     fn open(&self, flow: &Intercepted) -> io::Result<Box<dyn ReturnSink>> {
-        let sock = linux_sock::spoofed_sender(flow.dst, BYPASS_MARK)?;
+        let sock = linux_sock::spoofed_sender(flow.dst, self.mark)?;
         sock.set_nonblocking(true)?;
         Ok(Box::new(SpoofedSink { sock, to: flow.src }))
     }

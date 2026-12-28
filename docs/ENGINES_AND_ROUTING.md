@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | 本机端口（默认开） | 任何主引擎 | 只接主动连它的客户端，和接管流量不冲突。叠加时不另开内置 DNS。端口被占用时主引擎照常运行，诊断里提示 |
 | WFP 防火墙规则（默认关） | TUN、WinDivert、NDIS 过滤驱动、指定网卡、Mixed | 只做拦截。叠加时不装默认阻断，只装阻断和防泄漏规则。启动失败时整个启动失败 |
-| TUN、WinDivert、NDIS 过滤驱动、指定网卡、WFP 重定向、进程注入、nftables、eBPF、pf、Network Extension | 互相不能叠加 | 都在抢同一批连接，同时开会绕圈或漏掉。TUN 本身已能按规则指定出口网卡 |
+| TUN、WinDivert、NDIS 过滤驱动、指定网卡、WFP 重定向、进程注入、nftables、eBPF、pf、Network Extension、局域网网关 | 互相不能叠加 | 都在抢同一批连接，同时开会绕圈或漏掉。TUN 本身已能按规则指定出口网卡 |
 
 ## 引擎和平台支持
 
@@ -65,7 +65,7 @@
 
 ## Windows 进程注入与 NDIS 过滤驱动
 
-这两个模式都是实验状态。
+这两个模式都是实验状态。Linux 上的进程注入和局域网网关见[下一节](#linux-进程注入与局域网网关)。
 
 **进程注入**（[inject](../crates/proxyfilter-engine/src/redirect/inject/mod.rs)、[proxyfilter-hook](../crates/proxyfilter-hook/src/lib.rs)）是本页唯一往别的程序里装代码的模式，做法和 proxychains、Proxifier 一类：引擎用 `CreateRemoteThread` + `LoadLibraryW` 把一个小 DLL 装进规则里点名的程序，DLL 只钩 `connect`、`WSAConnect` 和 `ConnectEx`，经命名管道告诉引擎原目的地，再连到本机回环中转，之后按同一套规则处理。不做任何隐藏或绕过安全软件的处理。
 
@@ -80,6 +80,27 @@
 - 驱动不随包分发：作者的免费版只用于个人、教育和非营利等非商业用途，不含商业再分发权，本项目按 MIT 公开发布（可被商用），所以由用户自己安装官方签名的安装包。要内置需向作者购买开发者授权或取得书面许可。
 - 只接管已启动时和之后出现的 TCP/IP 网卡的发出方向；IP 分片和超过一个以太网帧的 UDP 回包不处理。
 - 需要管理员权限。尚未在装了驱动的真实 Windows 上验证。
+
+## Linux 进程注入与局域网网关
+
+这两个模式也是实验状态。
+
+**进程注入**（[inject/linux](../crates/proxyfilter-engine/src/redirect/inject/linux.rs)、[proxyfilter-hook](../crates/proxyfilter-hook/src/linux.rs)）和 proxychains 一类：引擎运行时，用 `proxyfilter run <程序> [参数]` 启动的程序预加载 `libproxyfilter_hook.so`（`LD_PRELOAD`），它接管 `connect`，经抽象 Unix 套接字告诉引擎原目的地，再连到本机回环中转。子进程跟着生效。不需要 root，不改任何系统设置。
+
+- 只管 TCP。UDP（含 QUIC、DNS 查询）照常直连。
+- 装不进去的程序直接拒绝启动，不会悄悄直连：静态链接、其他架构、带 setuid/setgid、Go 写的程序。
+- 查不出的情况：直接发系统调用连接的程序、清掉 `LD_PRELOAD` 再启动子进程的程序、带文件能力（capabilities）的程序、脚本启动的静态或 Go 子程序，都会直连。
+- 引擎停止后，已启动的程序照常直连。
+- 发行构建把库嵌进主程序，运行时写到用户缓存目录；开发构建从程序旁读取。
+
+**局域网网关**（[gateway](../crates/proxyfilter-engine/src/redirect/gateway.rs)）让局域网里的手机、电视或其他电脑经本机分流。在设备上把网关设成本机地址，DNS 设成公共 DNS。默认不启用，在引擎页选中并确认后才接管。
+
+- 用 nftables `prerouting` 链加 `TPROXY`，只处理从别的接口进来、来源是内网地址、目的地不是本机的 TCP 和 UDP。本机自己的程序不受影响，不向网络开监听端口。
+- 连接记录里的“程序名”是设备的 IP，所以规则的程序栏填设备地址就能按设备分流。
+- 不改系统设置，也不需要打开 IP 转发。ICMP（ping）等其他协议不处理。IPv6 只服务本地地址（`fc00::/7`）来源。
+- 设备把 DNS 指向本机地址时，查询不经过规则；本机没有 DNS 服务时会查不到域名。
+- 本机防火墙要放行这些流量。能访问到本机可达的网络（含本机的 VPN 网段）。本机上的容器走桥接网段出网时也会按规则处理。
+- 停止时删除整张 `inet proxyfilter_gw` 表和路由表 1896 的策略路由；被强杀时由看守进程撤销。
 
 ### macOS 方案选型（调研对比）
 

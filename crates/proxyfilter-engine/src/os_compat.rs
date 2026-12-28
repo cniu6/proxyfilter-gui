@@ -446,7 +446,8 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
         | EngineMode::PfRedirect
         | EngineMode::NetworkExtension
         | EngineMode::WfpCalloutRedirect
-        | EngineMode::ProcessHook => unreachable!("handled by redirect::assess"),
+        | EngineMode::ProcessHook
+        | EngineMode::Gateway => unreachable!("handled by redirect::assess"),
     }
 }
 

@@ -30,6 +30,7 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
         EngineMode::NetworkExtension => ("macos", "Network Extension"),
         EngineMode::WfpCalloutRedirect => ("windows", "WFP connect redirect"),
         EngineMode::ProcessHook => ("windows", "Process injection"),
+        EngineMode::Gateway => ("linux", "LAN gateway"),
         _ => return None,
     };
     let hook_on_linux = mode == EngineMode::ProcessHook && env.os_family == "linux";
@@ -49,13 +50,13 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
         return Some(result(mode, ReadinessLevel::NeedsElevation, &reason, None));
     }
     Some(match mode {
-        EngineMode::NftRedirect if find_in_path("ip").is_none() => result(
+        EngineMode::NftRedirect | EngineMode::Gateway if find_in_path("ip").is_none() => result(
             mode,
             ReadinessLevel::MissingComponent,
             "Install iproute2 to use policy routes",
             Some("iproute2"),
         ),
-        EngineMode::NftRedirect if find_in_path("nft").is_none() => result(
+        EngineMode::NftRedirect | EngineMode::Gateway if find_in_path("nft").is_none() => result(
             mode,
             ReadinessLevel::MissingComponent,
             "The nft command is missing; install the nftables package",

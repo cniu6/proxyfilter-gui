@@ -169,8 +169,9 @@ Un moteur principal au choix ; le port proxy local et les règles de pare-feu Wi
 | Redirection WFP noyau | Windows | Pilote signé par Microsoft, non fourni |
 | Règles de pare-feu | Windows | Admin. Bloque ou autorise, ne relaie pas |
 | Interface de sortie | Windows · Linux · macOS | Admin/root |
-| Injection de processus | Windows | Aucune élévation. Programmes nommés dans les règles, TCP seulement |
+| Injection de processus | Windows · Linux | Sans élévation, TCP seulement. Windows : programmes nommés dans les règles. Linux : programmes lancés avec `proxyfilter run` |
 | Pilote de filtrage NDIS | Windows | Admin et WinpkFilter installé par vous (gratuit hors usage commercial) |
+| Passerelle LAN | Linux | root, `nft` et `iproute2`. Seulement les autres appareils qui utilisent cette machine comme passerelle ; inactive tant qu’on ne la choisit pas |
 
 Limites de chaque mode : [Moteurs et routage](../ENGINES_AND_ROUTING.md).
 

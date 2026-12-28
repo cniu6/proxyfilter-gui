@@ -2,6 +2,20 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## Linux 进程注入与局域网网关（2026-12-28）
+
+分支 `feat/linux-inject-gateway`，Ubuntu 24.04（云端容器，内核没开 IPv6）。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings` | 通过 |
+| `cargo test --locked --workspace` | 通过，0 失败 |
+| `scripts/netns/run-all.sh`（含新增 `preload_hook`、`gateway_netns`） | 通过；IPv6 路径在本机跳过 |
+
+- **进程注入**（`preload_hook`，不需要 root）：被预加载的测试程序和它的子进程连向无法直达的文档地址，经假 SOCKS5 节点返回；阻断规则生效；引擎没运行时拒绝启动。另用真 `curl` 走 `proxyfilter run` 按规则进了代理，连接记录写明进程 `curl`；真 `gh`（Go）被拒绝启动。
+- **局域网网关**（`gateway_netns`，三段网络命名空间，网关侧关闭 IP 转发）：设备的 TCP、UDP 经网关到达服务器，代理规则和按设备阻断生效；网关自己的流量和发给网关的流量不受接管；停止后表和路由消失，设备连不通；上次残留的规则在再次启动时被清掉。
+- **未覆盖。** 真实局域网设备和交换机、网关机器开着防火墙或 Docker 的环境、ARM64。
+
 ## 出口测试写明走向，模式启动失败说清原因（2026-12-28）
 
 分支 `claude/exit-check-route`，基于 `main` 的 `0a2ad9a`。Ubuntu 24.04，rustc 1.100.1。
@@ -196,7 +210,7 @@
 
 2026-12-19，基于 `main` 的 `5804241` 加三端一致性修改。Ubuntu 24.04.5，内核 6.18.44，4 核，rustc 1.97.0。全部在临时网络命名空间里运行，宿主路由、防火墙和 DNS 不变。
 
-**怎么跑。** 一条命令：`scripts/netns/run-all.sh`。它以当前用户编译 `redirect_netns` 与 `route_exits` 两个测试，再用 `sudo` 分别交给 [redirect-test.sh](../scripts/netns/redirect-test.sh) 和 [route-exits.sh](../scripts/netns/route-exits.sh)。需要 `python3`、`iproute2`、`nftables`，内核支持 TUN、nftables 和 cgroup v2 BPF 钩子。`PR Full Check`（需 `run-ci` 标签、定时或手动触发）里的 `Full Linux data plane` 任务在 `ubuntu-24.04` 上跑同一条命令。
+**怎么跑。** 一条命令：`scripts/netns/run-all.sh`。它以当前用户编译 `redirect_netns`、`route_exits` 和 `gateway_netns` 三个测试，再用 `sudo` 分别交给 [redirect-test.sh](../scripts/netns/redirect-test.sh)、[route-exits.sh](../scripts/netns/route-exits.sh) 和 [gateway-test.sh](../scripts/netns/gateway-test.sh)；之前先跑不需要 root 的 `preload_hook`。需要 `python3`、`iproute2`、`nftables`，内核支持 TUN、nftables 和 cgroup v2 BPF 钩子。`PR Full Check`（需 `run-ci` 标签、定时或手动触发）里的 `Full Linux data plane` 任务在 `ubuntu-24.04` 上跑同一条命令。
 
 **出口实测（[route_exits](../crates/proxyfilter-engine/tests/route_exits.rs)）。** 应用侧命名空间有两块网卡：`veth-a`（默认路由）和 `veth-b`（第二条默认路由，度量更高）。服务器 `100.64.0.5` 在另一个命名空间，回报它看到的来源地址；两个假 SOCKS5 代理 A（只有 TCP）和 B（TCP 和 UDP）记下每个转发目标。应用是改名复制的 Python 解释器。代理进程单独运行，**没有任何规则豁免它**，引擎必须自己认出本机代理内核，否则会回环。每种模式核对 14 项：
 

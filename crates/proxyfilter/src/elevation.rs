@@ -41,6 +41,7 @@ impl ElevationTarget {
             Self::Engine(EngineMode::NetworkExtension) => "engine:ne",
             Self::Engine(EngineMode::ProcessHook) => "engine:inject",
             Self::Engine(EngineMode::NdisFilter) => "engine:ndis",
+            Self::Engine(EngineMode::Gateway) => "engine:gateway",
             Self::ElevateOnly => "elevate",
             Self::StartActiveEngine => "engine:start",
         }
@@ -60,6 +61,7 @@ impl ElevationTarget {
             "engine:ne" => Some(Self::Engine(EngineMode::NetworkExtension)),
             "engine:inject" => Some(Self::Engine(EngineMode::ProcessHook)),
             "engine:ndis" => Some(Self::Engine(EngineMode::NdisFilter)),
+            "engine:gateway" => Some(Self::Engine(EngineMode::Gateway)),
             "engine:start" => Some(Self::StartActiveEngine),
             "elevate" => Some(Self::ElevateOnly),
             _ => None,
@@ -82,6 +84,7 @@ impl ElevationTarget {
             Self::Engine(EngineMode::NetworkExtension) => e_tr::ne_name(),
             Self::Engine(EngineMode::ProcessHook) => e_tr::inject_name(),
             Self::Engine(EngineMode::NdisFilter) => e_tr::ndis_name(),
+            Self::Engine(EngineMode::Gateway) => e_tr::gateway_name(),
             Self::ElevateOnly => e_tr::host_elevated_yes(),
             Self::StartActiveEngine => e_tr::start(),
         }

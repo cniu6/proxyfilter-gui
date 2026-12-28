@@ -42,6 +42,28 @@ pub(crate) static NFT: Spec = Spec {
     start: |ctx| not_here(ctx, "Linux"),
 };
 
+pub(crate) static GATEWAY: Spec = Spec {
+    mode: EngineMode::Gateway,
+    name: "局域网网关",
+    available: cfg!(target_os = "linux"),
+    stage: ImplementationStage::Experimental,
+    capabilities: || {
+        let mut caps = caps(
+            true,
+            true,
+            false,
+            "把本机当网关的其他设备，它们的 TCP 和 UDP 由 nftables TPROXY 交给本程序按规则处理。只接管从内网地址进来、目的地不是本机的流量，本机自己的程序不受影响，也不向局域网开监听端口。不改系统设置；ICMP 不处理。停止时删除整张 inet proxyfilter_gw 表和策略路由。需要 root 或 CAP_NET_ADMIN，以及 nft 命令。",
+        );
+        // The client is another device; there is no app to name.
+        caps.process_attribution = false;
+        caps
+    },
+    #[cfg(target_os = "linux")]
+    start: super::gateway::start,
+    #[cfg(not(target_os = "linux"))]
+    start: |ctx| not_here(ctx, "Linux"),
+};
+
 pub(crate) static EBPF: Spec = Spec {
     mode: EngineMode::EbpfRedirect,
     name: "eBPF 连接钩子",

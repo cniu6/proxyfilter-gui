@@ -183,8 +183,9 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 | הפניית WFP בליבה | Windows | מנהל התקן חתום Microsoft, לא כלול |
 | כללי חומת אש | Windows | מנהל. חוסם או מתיר, לא מעביר |
 | ממשק יוצא | Windows · Linux · macOS | מנהל/root |
-| הזרקה לתהליכים | Windows | בלי הרשאות מנהל. רק תוכנות המופיעות בכללים, TCP בלבד |
+| הזרקה לתהליכים | Windows · Linux | בלי הרשאות מורחבות, TCP בלבד. ב-Windows תוכניות ששמן בכללים, ב-Linux תוכניות שהופעלו עם `proxyfilter run` |
 | מנהל התקן סינון NDIS | Windows | מנהל, והתקנה עצמית של WinpkFilter (חינם לשימוש לא מסחרי) |
+| שער רשת מקומית | Linux | root, ‏`nft` ו-`iproute2`. רק מכשירים אחרים שמשתמשים במחשב הזה כשער; כבוי עד שבוחרים בו |
 
 מגבלות כל מצב: [מנועים וניתוב](../ENGINES_AND_ROUTING.md).
 

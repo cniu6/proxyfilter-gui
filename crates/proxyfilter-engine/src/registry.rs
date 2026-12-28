@@ -51,7 +51,7 @@ impl EngineRegistry {
         }
     }
 
-    /// Registers all 12 built-in routing/interception engines in canonical display order.
+    /// Registers all 13 built-in routing/interception engines in canonical display order.
     pub fn with_defaults() -> Self {
         let mut reg = Self::empty();
         reg.register(EngineMode::MixedInbound, || {
@@ -87,6 +87,9 @@ impl EngineRegistry {
         });
         reg.register(EngineMode::DirectNic, || {
             Arc::new(direct_nic::DirectNicEngine::new())
+        });
+        reg.register(EngineMode::Gateway, || {
+            Arc::new(RedirectEngine::new(&specs::GATEWAY))
         });
         reg
     }

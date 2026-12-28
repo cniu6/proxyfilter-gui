@@ -183,8 +183,9 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 | إعادة توجيه WFP في النواة | Windows | مشغّل موقّع من Microsoft، غير مرفق |
 | قواعد الجدار الناري | Windows | مدير. يحظر أو يسمح ولا يمرّر |
 | واجهة الخروج | Windows · Linux · macOS | مدير/root |
-| حقن العمليات | Windows | دون رفع صلاحيات. البرامج المذكورة في القواعد فقط، وTCP فقط |
+| حقن العمليات | Windows · Linux | دون صلاحيات مرتفعة، TCP فقط. في Windows البرامج المسماة في القواعد، وفي Linux البرامج المشغّلة بالأمر `proxyfilter run` |
 | برنامج تشغيل ترشيح NDIS | Windows | مسؤول، مع تثبيت WinpkFilter بنفسك (مجاني للاستخدام غير التجاري) |
+| بوابة الشبكة المحلية | Linux | root و`nft` و`iproute2`. للأجهزة الأخرى التي تتخذ هذا الجهاز بوابةً فقط، ولا تعمل حتى تختارها |
 
 حدود كل وضع: [المحركات والتوجيه](../ENGINES_AND_ROUTING.md).
 

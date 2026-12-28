@@ -169,8 +169,9 @@ Eine Haupt-Engine wählen; lokaler Proxyport und Windows-Firewallregeln können 
 | WFP-Kernelumleitung | Windows | Von Microsoft signierter Treiber, nicht enthalten |
 | Windows-Firewallregeln | Windows | Admin. Sperrt oder erlaubt, leitet nicht weiter |
 | Ausgangsschnittstelle | Windows · Linux · macOS | Admin/root |
-| Prozessinjektion | Windows | Keine erhöhten Rechte. Nur in Regeln genannte Programme, nur TCP |
+| Prozessinjektion | Windows · Linux | Keine erhöhten Rechte, nur TCP. Windows: in Regeln genannte Programme. Linux: mit `proxyfilter run` gestartete Programme |
 | NDIS-Filtertreiber | Windows | Admin und selbst installierter WinpkFilter (nichtkommerziell kostenlos) |
+| LAN-Gateway | Linux | root, `nft` und `iproute2`. Nur andere Geräte, die diesen Rechner als Gateway nutzen; erst nach Auswahl aktiv |
 
 Grenzen der Modi: [Engines und Routing](../ENGINES_AND_ROUTING.md).
 

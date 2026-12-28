@@ -169,8 +169,9 @@ Se elige un motor principal; el puerto local y las reglas del cortafuegos de Win
 | Redirección WFP en el kernel | Windows | Controlador firmado por Microsoft, no incluido |
 | Reglas del cortafuegos | Windows | Admin. Bloquea o permite, no reenvía |
 | Interfaz de salida | Windows · Linux · macOS | Admin/root |
-| Inyección de procesos | Windows | Sin privilegios. Solo programas nombrados en reglas, solo TCP |
+| Inyección en procesos | Windows · Linux | Sin elevación, solo TCP. Windows: programas nombrados en reglas. Linux: programas iniciados con `proxyfilter run` |
 | Controlador de filtro NDIS | Windows | Admin y WinpkFilter instalado por ti (gratis para uso no comercial) |
+| Puerta de enlace LAN | Linux | root, `nft` e `iproute2`. Solo otros equipos que usan este como puerta de enlace; inactiva hasta elegirla |
 
 Límites de cada modo: [Motores y enrutamiento](../ENGINES_AND_ROUTING.md).
 

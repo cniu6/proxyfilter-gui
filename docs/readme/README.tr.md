@@ -169,8 +169,9 @@ Bir ana motor seçilir; yerel proxy portu ve Windows güvenlik duvarı kurallar�
 | WFP çekirdek yönlendirme | Windows | Microsoft imzalı sürücü, dahil değil |
 | Güvenlik duvarı kuralları | Windows | Yönetici. Engeller veya izin verir, iletmez |
 | Çıkış arayüzü | Windows · Linux · macOS | Yönetici/root |
-| İşlem enjeksiyonu | Windows | Yetki yükseltme yok. Yalnız kurallarda adı geçen programlar, yalnız TCP |
+| İşlem enjeksiyonu | Windows · Linux | Yetki yükseltmesi gerekmez, yalnızca TCP. Windows: kurallarda adı geçen programlar. Linux: `proxyfilter run` ile başlatılan programlar |
 | NDIS filtre sürücüsü | Windows | Yönetici ve kendi kurduğunuz WinpkFilter (ticari olmayan kullanım ücretsiz) |
+| Yerel ağ geçidi | Linux | root, `nft` ve `iproute2`. Yalnızca bu bilgisayarı ağ geçidi olarak kullanan diğer cihazlar; seçilene kadar kapalı |
 
 Modların sınırları: [Motorlar ve yönlendirme](../ENGINES_AND_ROUTING.md).
 

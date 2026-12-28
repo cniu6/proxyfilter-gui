@@ -98,6 +98,7 @@ jobs:
               - 'Cargo.lock'
               - 'crates/proxyfilter-core/**'
               - 'crates/proxyfilter-engine/**'
+              - 'crates/proxyfilter-hook/**'
               - 'scripts/netns/**'
               - '.github/workflows/pr-full.yml'
               - '.github/actions/setup-rust-cached/**'
