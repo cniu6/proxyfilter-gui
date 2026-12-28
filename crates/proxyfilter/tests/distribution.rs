@@ -84,12 +84,27 @@ fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
     assert!(build.contains("name: windows-part-${{ matrix.arch }}"));
     assert!(build.contains("name: windows-part-win7-${{ matrix.arch }}"));
     assert!(build.contains(r#"startswith("windows-part-")"#));
-    // Every file of the release is its own download, not wrapped in a zip.
-    // Only the parts of the Windows installer and the web bundle are zipped.
-    assert_eq!(build.matches("          archive: false").count(), 12);
-    assert!(!build.contains("name: proxyfilter-"));
-    // The macOS portable copy is a .zip and must reach the checksums as one.
-    assert_eq!(workflow.matches("skip-decompress: true").count(), 2);
+    // Every file of the release is its own download, not wrapped in a zip, and
+    // the last job uploads them all: after a re-run the run page lists only
+    // that attempt's uploads.
+    let (packaging, last) = build.split_once("  checksums:\n").unwrap();
+    assert!(!packaging.contains("archive: false"));
+    assert_eq!(last.matches("archive: false,").count(), 22);
+    let mut files = vec!["windows-setup.exe".to_owned()];
+    for arch in ["x64", "arm64"] {
+        for end in [".deb", ".rpm", ".AppImage", "-portable.tar.gz", "-portable"] {
+            files.push(format!("linux-{arch}{end}"));
+        }
+        for end in [".pkg", ".dmg", "-portable.zip", "-portable"] {
+            files.push(format!("macos-{arch}{end}"));
+        }
+    }
+    for file in files {
+        let step = format!("path: 'dist/ProxyFilterGUI-*-{file}'");
+        assert!(last.contains(&step), "not listed: {file}");
+    }
+    // The macOS portable copy is a .zip and must reach the Release as one.
+    assert_eq!(workflow.matches("skip-decompress: true").count(), 1);
 }
 
 #[test]
@@ -318,6 +333,18 @@ fn windows7_import_check_reads_every_row() {
     assert!(!passes("newer", newer));
     assert!(!passes("ordinal", "\t11f85b8\t   23  <none>"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn windows7_programs_are_built_without_native_thread_storage() {
+    // The linker on the build machine is too old for it: the program would die
+    // on a real Windows 7 as it starts.
+    let build = include_str!("../../../installer/build-win7.sh");
+    assert!(build.contains("%gs:0x58|%fs:0x2c"));
+    let workflow = include_str!("../../../.github/workflows/ci.yml");
+    let pin = "PROXYFILTER_WIN7_TOOLCHAIN: nightly-2026-09-01";
+    assert!(workflow.contains(pin));
+    assert!(build.contains("PROXYFILTER_WIN7_TOOLCHAIN:-nightly-2026-09-01}"));
 }
 
 #[test]
