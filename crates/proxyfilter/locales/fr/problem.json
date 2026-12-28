@@ -28,6 +28,7 @@
   "port_adapter": "L’adresse d’écoute n’appartient pas à la carte active sélectionnée. Actualisez et sélectionnez-la à nouveau.",
   "port_stop_first": "Arrêtez ce port avant de changer sa carte d’écoute ou ses clients autorisés.",
   "tun_stop_first": "Arrêtez TUN avant de modifier IPv6, le nom de la carte ou la MTU.",
+  "tun_rival": "Une autre carte virtuelle achemine tout le trafic et les deux ne peuvent pas fonctionner ensemble. Désactivez-la dans ce programme (dans Clash, coupez le mode TUN et gardez le port proxy), puis démarrez TUN.",
   "port_startup": "Certains ports proxy n’ont pas pu démarrer. Vérifiez l’usage des adresses et les cartes, puis désactivez et réactivez les ports concernés.",
   "listener_port": "Utilisez un port de 1 à 65535 pour l’écouteur local.",
   "listener_address": "Saisissez une adresse IP de bouclage et un port, par exemple 127.0.0.1:17890.",

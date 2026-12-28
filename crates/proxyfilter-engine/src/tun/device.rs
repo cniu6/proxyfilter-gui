@@ -342,6 +342,11 @@ pub trait TunDevice: Send + Sync {
     fn wait_readable(&self, timeout: Duration);
     /// Inject a raw IP packet back into the host OS network stack.
     fn send(&self, packet: &[u8]) -> Result<()>;
+    /// Another tunnel has since taken the traffic in a way we cannot share; the
+    /// stack then steps aside. Cheap enough to ask on every turn.
+    fn displaced(&self) -> bool {
+        false
+    }
     /// Guard the stack must put on its own outbound sockets for this device.
     fn outbound_guard(&self) -> OutboundGuard {
         OutboundGuard::None

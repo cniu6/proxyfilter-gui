@@ -1784,6 +1784,15 @@ pub fn run_stack_loop(
     let mut stack = TunStack::new(&cfg);
     while !*shutdown.borrow_and_update() {
         let ctx = ctx_swap.load_full();
+        if device.displaced() {
+            ctx.telemetry.mem_logs().push(
+                MemLogLevel::Error,
+                MemLogCategory::Error,
+                "tun",
+                proxyfilter_core::issue::Issue::TunRival.to_string(),
+            );
+            break;
+        }
         let count = stack.step(device.as_ref(), &ctx, &rt);
         if count == 0 {
             // Answers from the lookup thread or upstream TCP workers arrive outside

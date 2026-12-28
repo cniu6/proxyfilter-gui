@@ -62,6 +62,7 @@ function Dump($when) {
   }
 }
 function Records {
+  & $pf --data-dir $data status | Out-Host
   Write-Host '=== connections'
   $json = & $pf --data-dir $data connections --limit 300 | Out-String
   ($json | ConvertFrom-Json).records | Group-Object process_name, protocol, dst_port, rule_name, state, failure |

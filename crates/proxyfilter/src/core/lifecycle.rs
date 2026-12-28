@@ -284,10 +284,15 @@ impl Lifecycle {
                     .context(notices::ACTIVATE)
             } else if reserve {
                 start(&*next, Arc::clone(&candidate))
-                    .context(if mode_changed {
-                        notices::MODE_START
-                    } else {
-                        notices::ACTIVATE
+                    .map_err(|error| {
+                        say_why(
+                            error,
+                            if mode_changed {
+                                notices::MODE_START
+                            } else {
+                                notices::ACTIVATE
+                            },
+                        )
                     })
                     .and_then(|()| {
                         if active.status() != EngineStatus::Stopped {
@@ -426,7 +431,7 @@ impl Lifecycle {
                     .prepare(Arc::clone(&ctx))
                     .and_then(|()| start(&**engine, Arc::clone(&ctx)))
                     .map_err(|error| {
-                        cleanup(&**engine, error.context(start_problem(engine.mode())))
+                        cleanup(&**engine, say_why(error, start_problem(engine.mode())))
                     })?;
             }
             let cfg = self.config.read().clone();
@@ -461,6 +466,16 @@ fn check_engine(engine: &dyn TrafficEngine, cfg: &AppConfig) -> Result<()> {
     ensure!(engine.mode() == cfg.active_engine, notices::ENGINE_UNKNOWN);
     ensure!(engine.stage().runnable(), notices::UNSUPPORTED);
     Ok(())
+}
+
+/// Put `problem` over a failed start, unless the engine already says what the
+/// person has to do about it.
+fn say_why(error: anyhow::Error, problem: Problem) -> anyhow::Error {
+    if error.downcast_ref::<Issue>() == Some(&Issue::TunRival) {
+        error
+    } else {
+        error.context(problem)
+    }
 }
 
 /// Only the proxy port depends on an address and a port; telling someone whose
