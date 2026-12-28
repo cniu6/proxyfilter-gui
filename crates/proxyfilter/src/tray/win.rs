@@ -37,7 +37,7 @@ const TRAY_STATUS: u32 = WM_APP + 5;
 const CMD_OPEN: usize = 1001;
 const CMD_HIDE: usize = 1002;
 const CMD_EXIT: usize = 1003;
-const CLASS_NAME: &str = "ProxyFilterTrayWindow";
+use crate::quit::{TRAY_CLASS as CLASS_NAME, TRAY_QUIT};
 const APP_TITLE: &str = "ProxyFilterGUI";
 const TASKBAR_CREATED: &str = "TaskbarCreated";
 const PERSONALIZE_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
@@ -426,6 +426,14 @@ unsafe extern "system" fn wnd_proc(
                 }
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        TRAY_QUIT => {
+            CTX.with(|c| {
+                if let Some(ctx) = c.borrow().as_ref() {
+                    let _ = ctx.events.send(TrayEvent::Exit);
+                }
+            });
+            0
         }
         TRAY_CLOSE => {
             let mut data = NOTIFYICONDATAW {

@@ -270,6 +270,26 @@ fn windows_installer_checks_itself_the_system_and_speaks_every_language() {
 }
 
 #[test]
+fn windows_installer_closes_a_running_copy_through_the_program() {
+    let nsis = include_str!("../../../installer/ProxyFilterGUI.nsi");
+    let quit = include_str!("../src/quit.rs");
+    // The installer and the program agree on the command.
+    assert!(quit.contains("\"--quit-installed\""));
+    assert!(nsis.contains("--quit-installed"));
+    // Both ways in close the copy instead of only refusing.
+    assert!(nsis.contains("Call CloseBeforeInstall"));
+    assert_eq!(
+        nsis.matches("!insertmacro CloseRunning \"$INSTDIR\"")
+            .count(),
+        2
+    );
+    // Ending by name would also end other copies and the cleanup watcher.
+    assert!(!nsis.to_lowercase().contains("taskkill"));
+    // A silent run never raises an administrator prompt.
+    assert!(nsis.contains("${AndIfNot} ${Silent}\n      ; A copy run as administrator"));
+}
+
+#[test]
 fn windows7_build_is_checked_and_ships_inside_the_one_installer() {
     let build = include_str!("../../../installer/build-win7.sh");
     assert!(build.contains("--no-default-features"));
