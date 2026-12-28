@@ -144,6 +144,8 @@ impl Capture {
 /// or on the user's own WinpkFilter install.
 pub struct WinDivertEngine {
     capture: Capture,
+    /// Load the driver even where Memory Integrity is only predicted to block it.
+    try_despite_hvci: bool,
     #[cfg(windows)]
     state: Mutex<Option<RunningWinDivert>>,
     #[cfg(not(windows))]
@@ -360,6 +362,7 @@ impl WinDivertEngine {
     fn with(capture: Capture) -> Self {
         Self {
             capture,
+            try_despite_hvci: false,
             #[cfg(windows)]
             state: Mutex::new(None),
             #[cfg(not(windows))]
@@ -367,8 +370,19 @@ impl WinDivertEngine {
         }
     }
 
+    /// For a caller with no other way to capture: the 24H2 Memory Integrity
+    /// block is a prediction, so let Windows decide when the driver loads.
+    pub(crate) fn despite_memory_integrity() -> Self {
+        let mut engine = Self::new();
+        engine.try_despite_hvci = true;
+        engine
+    }
+
     fn verify_prerequisites(&self) -> Result<()> {
-        let env = probe_host(None);
+        let mut env = probe_host(None);
+        if self.try_despite_hvci {
+            env.hvci_enabled = None;
+        }
         let readiness = assess_engine(self.capture.mode(), &env);
         let label = self.capture.label();
         match readiness.level {

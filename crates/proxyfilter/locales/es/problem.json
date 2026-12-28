@@ -29,7 +29,7 @@
   "port_stop_first": "Detén este puerto antes de cambiar su adaptador de escucha o los clientes permitidos.",
   "tun_stop_first": "Detén TUN antes de cambiar IPv6, el nombre de la interfaz o el MTU.",
   "tun_rival": "Otro adaptador virtual está llevando todo el tráfico y no pueden funcionar los dos a la vez. Desactívalo en ese programa (en Clash, quita el modo TUN y conserva el puerto proxy) y luego inicia TUN.",
-  "nic_capture": "La salida por adaptador no crea un adaptador virtual y no hay ningún componente de captura disponible, así que estas reglas no se pueden aplicar. Windows necesita WinDivert (no disponible en ARM64 ni en Windows 11 24H2+ con Integridad de memoria), Linux eBPF o nftables y macOS pf. Consulta el motivo en la página de motores o elige otro motor.",
+  "nic_capture": "La salida por adaptador no crea un adaptador virtual y no hay ningún componente de captura disponible, así que estas reglas no se pueden aplicar. Windows necesita WinDivert (no disponible en ARM64; en Windows 11 24H2+ la Integridad de memoria puede bloquearlo), Linux eBPF o nftables y macOS pf. Consulta el motivo en la página de motores o elige otro motor.",
   "port_startup": "Algunos puertos proxy no se pudieron iniciar. Revisa el uso de direcciones y los adaptadores; luego desactiva y vuelve a activar los puertos afectados.",
   "listener_port": "Usa un puerto de 1 a 65535 para la escucha local.",
   "listener_address": "Introduce una dirección IP loopback y un puerto, como 127.0.0.1:17890.",

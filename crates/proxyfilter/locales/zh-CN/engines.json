@@ -122,7 +122,7 @@
   "ndis_use": "仅限 Windows，需要管理员权限和官方的 Windows Packet Filter 驱动，请从 ntkernel.com 下载安装。该驱动只对非商业用途免费，商业使用要向作者购买授权，所以安装包里不带。",
   "gateway_use": "用于局域网里的手机、电视或其他电脑。在那台设备上把网关设成本机地址，DNS 设成公共 DNS。只服务来自内网地址的设备。不处理 ICMP（ping）。本机防火墙要放行。需要 root 和 nft。",
   "firewall_use": "仅限 Windows。需要管理员权限，但不需要额外驱动。只用来拦截应用或堵泄漏，不能分流，也不能走代理。",
-  "nic_use": "适合有多条网络（如 Wi-Fi 加有线或手机热点）的场景。应用不用设代理，也不创建虚拟网卡。需要管理员权限。Windows ARM64，以及开启内存完整性的 Windows 11 24H2 起，只能用网段规则；macOS 上按应用等规则只管 TCP，UDP 照常直连。",
+  "nic_use": "适合有多条网络（如 Wi-Fi 加有线或手机热点）的场景。应用不用设代理，也不创建虚拟网卡。需要管理员权限。Windows ARM64 只能用网段规则；Windows 11 24H2 起开着内存完整性时，系统可能拦截 WinDivert 驱动，引擎会启动失败；macOS 上按应用等规则只管 TCP，UDP 照常直连。",
   "mixed_use": "免管理员权限。适合给浏览器等应用手动配置代理，或在「代理端口」页配合「系统代理」开关一键接管系统 HTTP / HTTPS 流量。",
   "sys_proxy_applied_badge": "已应用到系统代理",
   "elevate_btn": "请求管理员权限",

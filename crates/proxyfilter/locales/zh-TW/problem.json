@@ -29,7 +29,7 @@
   "port_stop_first": "請先停用此連接埠，再變更監聽網卡或允許的來源。",
   "tun_stop_first": "變更 IPv6、網卡名稱或 MTU 前請先停止 TUN。",
   "tun_rival": "另一張虛擬網卡正在接管全部流量，兩者不能同時開啟。請先在該程式中關閉虛擬網卡（Clash 關閉 TUN 模式、保留代理連接埠），再啟動 TUN。",
-  "nic_capture": "指定網路卡出站不建立虛擬網路卡，目前沒有可用的接管元件，這些規則無法執行。Windows 需要 WinDivert（ARM64 和開啟記憶體完整性的 Windows 11 24H2 起無法使用），Linux 需要 eBPF 或 nftables，macOS 需要 pf。請到「代理分流引擎」頁查看原因，或換一個引擎。",
+  "nic_capture": "指定網路卡出站不建立虛擬網路卡，目前沒有可用的接管元件，這些規則無法執行。Windows 需要 WinDivert（ARM64 無法使用；Windows 11 24H2 起開啟記憶體完整性時可能被系統封鎖），Linux 需要 eBPF 或 nftables，macOS 需要 pf。請到「代理分流引擎」頁查看原因，或換一個引擎。",
   "port_startup": "部分代理連接埠無法啟動。請檢查位址占用和網卡狀態，再停用並重新啟用。",
   "listener_port": "本地監聽連接埠無效",
   "listener_address": "本地監聽地址需要包含回環 IP 和連接埠",

@@ -122,7 +122,7 @@
   "ndis_use": "Windows only. Needs administrator rights and the official Windows Packet Filter driver, which you install yourself from ntkernel.com. It is free for non-commercial use; commercial use needs a paid license from its author, so it is not bundled.",
   "gateway_use": "For phones, TVs or other computers on your local network. On each device, set this machine's address as the gateway and use a public DNS server. Only private-network sources are served. ICMP (ping) is not handled. A firewall on this machine must let the traffic in. Needs root and nft.",
   "firewall_use": "Windows only. Needs administrator rights but no extra driver. Use it only to block apps or close leaks; it cannot split traffic or proxy it.",
-  "nic_use": "Great for multi-homed setups such as Wi-Fi plus Ethernet or a hotspot. Apps need no proxy setting and no virtual adapter is created. Needs administrator rights. On Windows ARM64, and on Windows 11 24H2+ with Memory Integrity on, only IP range rules work; on macOS app and similar rules cover TCP only and UDP goes direct.",
+  "nic_use": "Great for multi-homed setups such as Wi-Fi plus Ethernet or a hotspot. Apps need no proxy setting and no virtual adapter is created. Needs administrator rights. On Windows ARM64 only IP range rules work; on Windows 11 24H2+ Memory Integrity may block the WinDivert driver, and the engine then fails to start; on macOS app and similar rules cover TCP only and UDP goes direct.",
   "mixed_use": "No administrator rights needed. Use it for apps with their own proxy setting, or enable System Proxy on the Proxy ports page for one-click OS HTTP and HTTPS routing.",
   "sys_proxy_applied_badge": "System proxy active",
   "elevate_btn": "Request admin",

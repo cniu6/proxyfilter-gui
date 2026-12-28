@@ -29,7 +29,7 @@
   "port_stop_first": "Stop this port before changing its listening adapter or allowed clients.",
   "tun_stop_first": "Stop TUN before changing IPv6, interface name or MTU.",
   "tun_rival": "Another virtual adapter is carrying all traffic, and both cannot run at once. Turn it off in that program (in Clash, turn TUN mode off and keep the proxy port), then start TUN.",
-  "nic_capture": "Direct NIC creates no virtual adapter, and no capture component is available, so these rules cannot be applied. Windows needs WinDivert (not available on ARM64 or on Windows 11 24H2+ with Memory Integrity on), Linux needs eBPF or nftables, macOS needs pf. See the engine page for the reason, or pick another engine.",
+  "nic_capture": "Direct NIC creates no virtual adapter, and no capture component is available, so these rules cannot be applied. Windows needs WinDivert (not available on ARM64; Memory Integrity may block it on Windows 11 24H2+), Linux needs eBPF or nftables, macOS needs pf. See the engine page for the reason, or pick another engine.",
   "port_startup": "Some proxy ports could not start. Check address use and adapters, then disable and re-enable the affected ports.",
   "listener_port": "Use a port from 1 to 65535 for the local listener.",
   "listener_address": "Enter a loopback IP address and port, such as 127.0.0.1:17890.",

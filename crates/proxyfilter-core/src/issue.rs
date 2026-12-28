@@ -50,7 +50,7 @@ pub enum Issue {
     TunStopFirst,
     #[error("另一个虚拟网卡正在接管全部流量，两个不能同时开。请先在那个程序里关掉虚拟网卡（Clash 关闭 TUN 模式、保留代理端口），再启动 TUN。")]
     TunRival,
-    #[error("指定网卡出站不创建虚拟网卡，当前没有可用的接管组件，这些规则无法执行。Windows 需要 WinDivert（ARM64 和开启内存完整性的 Windows 11 24H2 起不可用），Linux 需要 eBPF 或 nftables，macOS 需要 pf。请到“代理分流引擎”页查看原因，或换一个引擎。")]
+    #[error("指定网卡出站不创建虚拟网卡，当前没有可用的接管组件，这些规则无法执行。Windows 需要 WinDivert（ARM64 不可用；Windows 11 24H2 起开着内存完整性时可能被系统拦截），Linux 需要 eBPF 或 nftables，macOS 需要 pf。请到“代理分流引擎”页查看原因，或换一个引擎。")]
     NicCapture,
     #[error("部分代理端口未能启动。请检查地址占用和网卡状态，再停用并重新启用。")]
     PortStartup,

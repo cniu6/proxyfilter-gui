@@ -13,7 +13,9 @@
 //! - Atomically reloads routes on rule updates and cleans up every installed route on stop/drop.
 
 use crate::nic::try_list_system_interfaces;
-use crate::os_compat::{assess_engine, probe_host, ReadinessLevel};
+use crate::os_compat::{
+    assess_engine, probe_host, EngineReadiness, HostEnvironment, ReadinessLevel,
+};
 use crate::windivert_engine::WinDivertEngine;
 use crate::{EngineCapabilities, EngineContext, EngineStatus, TrafficEngine};
 use anyhow::{ensure, Context, Result};
@@ -210,9 +212,19 @@ const DELEGATES: [EngineMode; 4] = [
     EngineMode::PfRedirect,
 ];
 
+/// [`assess_engine`], except that the predicted Memory Integrity block does not
+/// rule WinDivert out: this mode has no other capture on Windows, so it tries.
+fn capture_readiness(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness {
+    let mut env = env.clone();
+    if mode == EngineMode::WinDivert {
+        env.hvci_enabled = None;
+    }
+    assess_engine(mode, &env)
+}
+
 enum TransparentDelegate {
     None,
-    WinDivert(WinDivertEngine),
+    WinDivert(Box<WinDivertEngine>),
     /// eBPF or nftables on Linux, pf (TCP only) on macOS.
     Redirect(Arc<dyn TrafficEngine>),
 }
@@ -367,7 +379,7 @@ impl DirectNicEngine {
         let mut last_err: Option<anyhow::Error> = None;
         let mut not_ready = Vec::new();
         for mode in DELEGATES {
-            let readiness = assess_engine(mode, &env);
+            let readiness = capture_readiness(mode, &env);
             if readiness.level != ReadinessLevel::Ready {
                 if readiness.level != ReadinessLevel::UnsupportedOs {
                     not_ready.push(format!("{}: {}", mode.short_name(), readiness.reason));
@@ -375,10 +387,20 @@ impl DirectNicEngine {
                 continue;
             }
             if mode == EngineMode::WinDivert {
-                let divert = WinDivertEngine::new();
+                let divert = WinDivertEngine::despite_memory_integrity();
                 match divert.start(Arc::clone(ctx)) {
-                    Ok(()) => return Ok(TransparentDelegate::WinDivert(divert)),
-                    Err(err) => last_err = Some(err),
+                    Ok(()) => return Ok(TransparentDelegate::WinDivert(Box::new(divert))),
+                    Err(err) => {
+                        if assess_engine(mode, &env).level == ReadinessLevel::BlockedByPolicy {
+                            ctx.telemetry.mem_logs().push(
+                                MemLogLevel::Warn,
+                                MemLogCategory::Engine,
+                                "direct-nic",
+                                "WinDivert 驱动加载失败：这台电脑开着内存完整性，Windows 很可能拦截了它",
+                            );
+                        }
+                        last_err = Some(err);
+                    }
                 }
             } else if let Ok(engine) = crate::EngineRegistry::with_defaults().try_create(mode) {
                 match engine.start(Arc::clone(ctx)) {
@@ -784,6 +806,26 @@ mod tests {
     fn capture_never_borrows_a_virtual_adapter() {
         assert!(!DELEGATES.contains(&EngineMode::Tun));
         assert!(DELEGATES.contains(&EngineMode::WinDivert));
+    }
+
+    #[test]
+    fn predicted_memory_integrity_block_is_tried_but_arm64_is_not() {
+        let mut env = probe_host(None);
+        env.os_family = "windows";
+        env.arch = "x86_64";
+        env.is_elevated = true;
+        env.windows_build = Some(26100);
+        env.hvci_enabled = Some(true);
+        env.windivert_dll = Some("d/WinDivert.dll".into());
+        env.windivert_sys = Some("d/WinDivert64.sys".into());
+        let mode = EngineMode::WinDivert;
+        assert_eq!(
+            assess_engine(mode, &env).level,
+            ReadinessLevel::BlockedByPolicy
+        );
+        assert_eq!(capture_readiness(mode, &env).level, ReadinessLevel::Ready);
+        env.arch = "aarch64";
+        assert_ne!(capture_readiness(mode, &env).level, ReadinessLevel::Ready);
     }
 
     #[test]

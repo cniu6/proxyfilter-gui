@@ -29,7 +29,7 @@
   "port_stop_first": "Diesen Port stoppen, bevor Listener-Adapter oder erlaubte Clients geändert werden.",
   "tun_stop_first": "TUN stoppen, bevor IPv6, Adaptername oder MTU geändert werden.",
   "tun_rival": "Ein anderer virtueller Adapter führt den gesamten Datenverkehr; beide können nicht gleichzeitig laufen. In dem anderen Programm abschalten (in Clash den TUN-Modus aus, Proxy-Port behalten) und dann TUN starten.",
-  "nic_capture": "Die Adapterbindung legt keinen virtuellen Adapter an, und keine Erfassungskomponente ist verfügbar, daher lassen sich diese Regeln nicht anwenden. Windows benötigt WinDivert (nicht auf ARM64 oder Windows 11 24H2+ mit Speicherintegrität), Linux eBPF oder nftables, macOS pf. Den Grund zeigt die Engine-Seite, oder wählen Sie eine andere Engine.",
+  "nic_capture": "Die Adapterbindung legt keinen virtuellen Adapter an, und keine Erfassungskomponente ist verfügbar, daher lassen sich diese Regeln nicht anwenden. Windows benötigt WinDivert (nicht auf ARM64; unter Windows 11 24H2+ kann die Speicherintegrität ihn blockieren), Linux eBPF oder nftables, macOS pf. Den Grund zeigt die Engine-Seite, oder wählen Sie eine andere Engine.",
   "port_startup": "Einige Proxy-Ports konnten nicht starten. Adressbelegung und Adapter prüfen, dann die betroffenen Ports deaktivieren und wieder aktivieren.",
   "listener_port": "Für den lokalen Listener einen Port von 1 bis 65535 verwenden.",
   "listener_address": "Loopback-IP-Adresse und Port eingeben, z. B. 127.0.0.1:17890.",
