@@ -499,10 +499,12 @@ fn is_network_card(index: u32) -> bool {
 /// card we are pinned to, and Windows will not let us pin to it: the tunnel of
 /// another program that was started after ours.
 fn rival_tunnel(ours: u32, pinned: u32) -> bool {
-    let mut table: *mut MIB_IPFORWARD_TABLE2 = std::ptr::null_mut();
-    if unsafe { GetIpForwardTable2(AF_INET, &mut table) } != ERROR_SUCCESS || table.is_null() {
+    let mut table = std::mem::MaybeUninit::<*mut MIB_IPFORWARD_TABLE2>::uninit();
+    if unsafe { GetIpForwardTable2(AF_INET, table.as_mut_ptr()) } != ERROR_SUCCESS {
         return false;
     }
+    // SAFETY: a successful call has written the table pointer.
+    let table = unsafe { table.assume_init() };
     // SAFETY: the call succeeded, so the table holds `NumEntries` rows until freed.
     let rows = unsafe {
         std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize)
