@@ -2,6 +2,19 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 引擎页重排与模式图标（2026-12-28）
+
+分支 `feat/engine-page-cleanup`。Ubuntu 24.04，rustc 1.100.1。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`（默认特性与 `--no-default-features`） | 通过 |
+| `cargo test --locked --workspace`（默认特性与 `--no-default-features`） | 通过，0 失败 |
+| `cargo check --locked --target wasm32-unknown-unknown -p proxyfilter-web`、Windows 交叉 Clippy（`x86_64-pc-windows-gnu`） | 通过，只证明能编译 |
+
+- **界面实测（Linux，Xvfb，软件渲染）。** 深浅主题、1100 与 640 宽看过引擎页和规则页的快速切换菜单。Windows 与 macOS 的模式列表是临时改代码模拟的（未提交），不是实机。
+- **未覆盖。** Windows、macOS 实窗；阿拉伯语和希伯来语的新短文案排版。
+
 ## 连接记录优先显示域名（2026-12-28）
 
 分支 `fix/connection-host-names`，基于 `main` 的 `ec7c1fc`。Ubuntu 24.04，rustc 1.100.1。
