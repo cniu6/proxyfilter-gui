@@ -113,14 +113,11 @@ pub(crate) fn listener_matches_endpoint(
 pub(crate) struct OwnedSocket {
     pub protocol: TransportProtocol,
     pub local: std::net::SocketAddr,
-    /// Peer of an established TCP connection.
-    pub peer: Option<std::net::SocketAddr>,
     pub listening: bool,
     pub pid: u32,
 }
 
-/// TCP listeners, established TCP connections and UDP sockets with their
-/// owners, without the 8192-row display cap. Sockets whose owner this user
+/// TCP listeners and UDP sockets with their owners, without the 8192-row display cap. Sockets whose owner this user
 /// cannot see are left out.
 pub(crate) fn owned_sockets() -> Vec<OwnedSocket> {
     #[cfg(windows)]
@@ -134,25 +131,16 @@ pub(crate) fn owned_sockets() -> Vec<OwnedSocket> {
         let mut rows = linux_procfs::tcp_rows(root);
         rows.extend(linux_procfs::udp_rows(root));
         rows.retain(|r| {
-            r.protocol == TransportProtocol::Udp
-                || matches!(
-                    r.socket_state(),
-                    Some(SocketState::Listen | SocketState::Established)
-                )
+            r.protocol == TransportProtocol::Udp || r.socket_state() == Some(SocketState::Listen)
         });
         let inodes = rows.iter().map(|r| r.inode).collect();
         let owners = linux_procfs::inode_owners(root, Some(&inodes), None);
         rows.into_iter()
             .filter_map(|r| {
-                let state = r.socket_state();
                 Some(OwnedSocket {
                     protocol: r.protocol,
                     local: r.local,
-                    peer: (r.protocol == TransportProtocol::Tcp
-                        && state == Some(SocketState::Established))
-                    .then_some(r.remote),
-                    listening: r.protocol == TransportProtocol::Tcp
-                        && state == Some(SocketState::Listen),
+                    listening: r.protocol == TransportProtocol::Tcp,
                     pid: *owners.get(&r.inode)?,
                 })
             })
@@ -171,7 +159,6 @@ pub(crate) fn owned_sockets() -> Vec<OwnedSocket> {
                 OwnedSocket {
                     protocol,
                     local: sock.local,
-                    peer: (sock.tcp_state == Some(4)).then_some(sock.remote),
                     listening: sock.tcp_state == Some(1),
                     pid,
                 }

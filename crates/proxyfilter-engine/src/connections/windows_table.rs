@@ -249,18 +249,11 @@ pub(super) fn owned_sockets() -> Vec<super::OwnedSocket> {
         .unwrap_or_default()
         .into_iter()
         .filter(|row| {
-            row.protocol == TransportProtocol::Udp
-                || matches!(
-                    row.state,
-                    Some(SocketState::Listen | SocketState::Established)
-                )
+            row.protocol == TransportProtocol::Udp || row.state == Some(SocketState::Listen)
         })
         .map(|row| super::OwnedSocket {
             protocol: row.protocol,
             local: row.local,
-            peer: row
-                .remote
-                .filter(|_| row.state == Some(SocketState::Established)),
             listening: row.state == Some(SocketState::Listen),
             pid: row.pid,
         })

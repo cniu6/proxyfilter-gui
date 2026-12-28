@@ -1,22 +1,21 @@
 //! Which processes on this machine serve a configured local node.
 //!
-//! Decided from the socket table and the process tree alone, so it holds for
-//! any proxy core, whatever it is called:
+//! Decided from the listening sockets and the process tree alone, so it holds
+//! for any proxy core, whatever it is called:
 //!
 //! 1. the owner of the node's listening port (UDP when nothing listens on TCP);
 //! 2. helpers it started from its own folder (plugins, worker processes);
-//! 3. the program it hands connections to on this machine, when the two belong
-//!    to each other (a front end forwarding to a second core).
+//! 3. the other listening programs of the same application, which the core can
+//!    hand connections to (a front end forwarding to a second core).
 //!
 //! None of these may be sent back to that node, or their traffic circles.
+//! Open connections are deliberately not consulted: they come and go, and a
+//! core must not drop out of the list between two requests.
 
 use crate::connections::{listener_matches_endpoint, OwnedSocket};
 use proxyfilter_core::TransportProtocol;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-
-/// How many local hand-offs are followed from the listener.
-const MAX_DEPTH: usize = 3;
 
 /// Programs that start unrelated programs: being their child says nothing.
 const LAUNCHERS: &[&str] = &[
@@ -52,6 +51,8 @@ const SHARED_FOLDERS: &[&str] = &[
     "c:/windows/system32",
     "c:/windows/syswow64",
 ];
+/// The same for folders people drop unrelated downloads into, by name.
+const LOOSE_FOLDERS: &[&str] = &["desktop", "downloads"];
 
 pub(super) struct Process {
     pub parent: u32,
@@ -76,39 +77,50 @@ fn folder(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
+/// The folder of `path`, unless unrelated programs share it.
+fn own_folder(path: &str) -> Option<String> {
+    let path = normalized(path);
+    let dir = folder(&path);
+    let lower = dir.to_lowercase();
+    let loose = lower.rsplit('/').next().unwrap_or_default();
+    // A bare drive or root holds anything.
+    let shallow = dir.matches('/').count() == 0;
+    (!shallow && !SHARED_FOLDERS.contains(&lower.as_str()) && !LOOSE_FOLDERS.contains(&loose))
+        .then(|| dir.to_owned())
+}
+
+fn within(path: &str, dir: &str) -> bool {
+    folder(&normalized(path))
+        .strip_prefix(dir)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// Whether `child` lives in `parent`'s folder or below it.
 fn inside(child: &str, parent: &str) -> bool {
-    let (child, parent) = (normalized(child), normalized(parent));
+    let parent = normalized(parent);
     let dir = folder(&parent);
-    !dir.is_empty()
-        && folder(&child)
-            .strip_prefix(dir)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    !dir.is_empty() && within(child, dir)
 }
 
-fn is_launcher(process: Option<&Process>) -> bool {
-    process.is_none_or(|p| {
-        let path = normalized(&p.path).to_lowercase();
-        let name = path.rsplit('/').next().unwrap_or_default();
-        LAUNCHERS.contains(&name.strip_suffix(".exe").unwrap_or(name))
-    })
+fn is_launcher(process: &Process) -> bool {
+    let path = normalized(&process.path).to_lowercase();
+    let name = path.rsplit('/').next().unwrap_or_default();
+    LAUNCHERS.contains(&name.strip_suffix(".exe").unwrap_or(name))
 }
 
-/// Whether two programs that talk over this machine belong to each other.
-fn related(procs: &HashMap<u32, Process>, left: u32, right: u32) -> bool {
-    let (Some(a), Some(b)) = (procs.get(&left), procs.get(&right)) else {
-        return false;
-    };
-    let own_parent = |pid: u32| pid > 4 && !is_launcher(procs.get(&pid));
-    if (a.parent == right && own_parent(right)) || (b.parent == left && own_parent(left)) {
+/// Whether two programs are parts of one application: they sit in one folder
+/// of their own, or one program started both from inside its folder.
+fn same_application(procs: &HashMap<u32, Process>, a: &Process, b: &Process) -> bool {
+    if own_folder(&a.path).is_some_and(|dir| folder(&normalized(&b.path)) == dir) {
         return true;
     }
-    if a.parent == b.parent && own_parent(a.parent) {
-        return true;
-    }
-    let (a, b) = (normalized(&a.path), normalized(&b.path));
-    let dir = folder(&a);
-    !dir.is_empty() && dir == folder(&b) && !SHARED_FOLDERS.contains(&dir)
+    a.parent == b.parent
+        && a.parent > 4
+        && procs.get(&a.parent).is_some_and(|parent| {
+            !is_launcher(parent)
+                && own_folder(&parent.path)
+                    .is_some_and(|dir| within(&a.path, &dir) && within(&b.path, &dir))
+        })
 }
 
 /// The processes serving `endpoints`, each with its executable path (empty
@@ -117,12 +129,10 @@ pub(super) fn serving(
     sockets: &[OwnedSocket],
     procs: &HashMap<u32, Process>,
     endpoints: &[(Option<IpAddr>, u16)],
-    is_local: impl Fn(IpAddr) -> bool,
     own_pid: u32,
 ) -> HashMap<u32, String> {
     let counts = |pid: u32| pid > 4 && pid != own_pid;
     let mut found = HashSet::new();
-    let mut frontier = Vec::new();
     for endpoint in endpoints {
         let endpoint = std::slice::from_ref(endpoint);
         let matching = |protocol: TransportProtocol| {
@@ -139,45 +149,32 @@ pub(super) fn serving(
         } else {
             TransportProtocol::Udp
         };
-        for socket in matching(protocol) {
-            if counts(socket.pid) && found.insert(socket.pid) {
-                frontier.push((socket.pid, 0));
-            }
-        }
+        found.extend(matching(protocol).map(|s| s.pid).filter(|&pid| counts(pid)));
     }
-    while let Some((pid, depth)) = frontier.pop() {
-        let mut next = Vec::new();
-        if let Some(me) = procs.get(&pid) {
-            for (&other, process) in procs {
-                let helper = process.parent == pid && inside(&process.path, &me.path);
-                let master = other == me.parent && same_path(&process.path, &me.path);
-                let worker = process.parent == pid && same_path(&process.path, &me.path);
-                if helper || master || worker {
-                    next.push((other, depth));
-                }
-            }
-        }
-        if depth < MAX_DEPTH {
-            for peer in sockets
-                .iter()
-                .filter(|s| s.pid == pid)
-                .filter_map(|s| s.peer)
-                .filter(|peer| is_local(peer.ip().to_canonical()))
-            {
-                let endpoint = [(Some(peer.ip().to_canonical()), peer.port())];
-                for target in sockets
-                    .iter()
-                    .filter(|s| s.listening && listener_matches_endpoint(s.local, &endpoint))
-                {
-                    if related(procs, pid, target.pid) {
-                        next.push((target.pid, depth + 1));
-                    }
-                }
-            }
-        }
-        for (other, depth) in next {
-            if counts(other) && found.insert(other) {
-                frontier.push((other, depth));
+    // Programs of the same application that accept connections.
+    let listeners: HashSet<u32> = sockets
+        .iter()
+        .filter(|s| s.listening && counts(s.pid))
+        .map(|s| s.pid)
+        .collect();
+    let seeds: Vec<u32> = found.iter().copied().collect();
+    for seed in seeds {
+        let Some(me) = procs.get(&seed) else { continue };
+        found.extend(listeners.iter().copied().filter(|pid| {
+            procs
+                .get(pid)
+                .is_some_and(|other| same_application(procs, me, other))
+        }));
+    }
+    // Their helpers and workers, and the master of a worker.
+    let mut frontier: Vec<u32> = found.iter().copied().collect();
+    while let Some(pid) = frontier.pop() {
+        let Some(me) = procs.get(&pid) else { continue };
+        for (&other, process) in procs {
+            let helper = process.parent == pid && inside(&process.path, &me.path);
+            let master = other == me.parent && same_path(&process.path, &me.path);
+            if (helper || master) && counts(other) && found.insert(other) {
+                frontier.push(other);
             }
         }
     }
@@ -195,38 +192,21 @@ mod tests {
     use super::*;
     use std::net::SocketAddr;
 
-    fn addr(text: &str) -> SocketAddr {
-        text.parse().unwrap()
+    fn socket(pid: u32, local: &str, protocol: TransportProtocol) -> OwnedSocket {
+        OwnedSocket {
+            protocol,
+            local: local.parse::<SocketAddr>().unwrap(),
+            listening: protocol == TransportProtocol::Tcp,
+            pid,
+        }
     }
 
     fn listen(pid: u32, local: &str) -> OwnedSocket {
-        OwnedSocket {
-            protocol: TransportProtocol::Tcp,
-            local: addr(local),
-            peer: None,
-            listening: true,
-            pid,
-        }
-    }
-
-    fn connected(pid: u32, local: &str, peer: &str) -> OwnedSocket {
-        OwnedSocket {
-            protocol: TransportProtocol::Tcp,
-            local: addr(local),
-            peer: Some(addr(peer)),
-            listening: false,
-            pid,
-        }
+        socket(pid, local, TransportProtocol::Tcp)
     }
 
     fn udp(pid: u32, local: &str) -> OwnedSocket {
-        OwnedSocket {
-            protocol: TransportProtocol::Udp,
-            local: addr(local),
-            peer: None,
-            listening: false,
-            pid,
-        }
+        socket(pid, local, TransportProtocol::Udp)
     }
 
     fn procs(list: &[(u32, u32, &str)]) -> HashMap<u32, Process> {
@@ -239,16 +219,15 @@ mod tests {
     }
 
     fn run(sockets: &[OwnedSocket], procs: &HashMap<u32, Process>, port: u16) -> Vec<u32> {
-        let mut pids: Vec<u32> =
-            serving(sockets, procs, &[(None, port)], |ip| ip.is_loopback(), 999)
-                .into_keys()
-                .collect();
+        let mut pids: Vec<u32> = serving(sockets, procs, &[(None, port)], 999)
+            .into_keys()
+            .collect();
         pids.sort_unstable();
         pids
     }
 
     #[test]
-    fn a_front_end_forwarding_to_a_second_core_covers_both() {
+    fn a_front_end_and_a_second_core_of_one_application_both_count() {
         let procs = procs(&[
             (10, 1, r"C:\Windows\explorer.exe"),
             (20, 10, r"D:\v2rayN\v2rayN.exe"),
@@ -259,12 +238,40 @@ mod tests {
         let sockets = [
             listen(30, "127.0.0.1:2080"),
             listen(40, "127.0.0.1:10808"),
+            // An unrelated local service stays a normal program.
             listen(50, "127.0.0.1:3000"),
-            connected(30, "127.0.0.1:51000", "127.0.0.1:10808"),
-            // An unrelated local service reached through the core stays a normal program.
-            connected(30, "127.0.0.1:51001", "127.0.0.1:3000"),
         ];
         assert_eq!(run(&sockets, &procs, 2080), [30, 40]);
+    }
+
+    #[test]
+    fn two_cores_in_one_folder_count_however_they_were_started() {
+        let procs = procs(&[
+            (10, 1, "/usr/bin/bash"),
+            (20, 10, "/opt/pair/front"),
+            (30, 10, "/opt/pair/back"),
+        ]);
+        let sockets = [listen(20, "127.0.0.1:7890"), listen(30, "127.0.0.1:7891")];
+        assert_eq!(run(&sockets, &procs, 7890), [20, 30]);
+    }
+
+    #[test]
+    fn sharing_a_folder_or_a_parent_of_many_programs_is_not_enough() {
+        let procs = procs(&[
+            (10, 1, "/usr/bin/supervisord"),
+            (20, 10, "/usr/bin/ssh"),
+            (30, 10, "/usr/bin/redis-server"),
+            (40, 1, r"C:\Users\a\Downloads\core.exe"),
+            (50, 1, r"C:\Users\a\Downloads\server.exe"),
+        ]);
+        let sockets = [
+            listen(20, "127.0.0.1:1080"),
+            listen(30, "127.0.0.1:6379"),
+            listen(40, "127.0.0.1:1081"),
+            listen(50, "127.0.0.1:8000"),
+        ];
+        assert_eq!(run(&sockets, &procs, 1080), [20]);
+        assert_eq!(run(&sockets, &procs, 1081), [40]);
     }
 
     #[test]

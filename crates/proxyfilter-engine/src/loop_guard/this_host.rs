@@ -34,17 +34,6 @@ impl ThisHost {
         hit
     }
 
-    /// The interface addresses, for a scan that runs on another thread.
-    pub fn addresses(&self) -> HashSet<IpAddr> {
-        // Fills or refreshes the cache first.
-        self.contains(IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1)));
-        self.cache
-            .read()
-            .as_ref()
-            .map(|(_, set)| set.clone())
-            .unwrap_or_default()
-    }
-
     /// Replace the cached addresses (tests only; avoids depending on the host).
     #[cfg(test)]
     pub fn set_for_test(&self, ips: &[IpAddr]) {

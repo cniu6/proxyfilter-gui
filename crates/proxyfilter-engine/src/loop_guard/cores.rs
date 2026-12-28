@@ -119,9 +119,8 @@ impl LocalCores {
         }
     }
 
-    fn spawn_refresh(&self, guard: &LoopGuard, state: &mut State) {
+    fn spawn_refresh(&self, state: &mut State) {
         let endpoints = state.all_endpoints();
-        let local = guard.this_host.addresses();
         let generation = state.generation;
         state.refreshing = true;
         let shared = Arc::clone(&self.state);
@@ -130,7 +129,7 @@ impl LocalCores {
                 state: Arc::clone(&shared),
                 generation,
             };
-            let owners = scan(&endpoints, &local);
+            let owners = scan(&endpoints);
             Self::store(&mut shared.lock(), generation, owners);
         });
         if spawn.is_err() {
@@ -165,8 +164,7 @@ impl LocalCores {
             (added || stale || new_caller).then(|| (state.all_endpoints(), state.generation))
         };
         if let Some((endpoints, generation)) = job {
-            let local = guard.this_host.addresses();
-            let owners = tokio::task::spawn_blocking(move || scan(&endpoints, &local)).await;
+            let owners = tokio::task::spawn_blocking(move || scan(&endpoints)).await;
             if let Ok(owners) = owners {
                 let mut state = self.state.lock();
                 Self::store(&mut state, generation, owners);
@@ -207,12 +205,12 @@ impl LocalCores {
                     state: Arc::clone(&self.state),
                     generation,
                 };
-                let owners = scan(&endpoints, &guard.this_host.addresses());
+                let owners = scan(&endpoints);
                 let mut state = self.state.lock();
                 Self::store(&mut state, generation, owners);
                 return state.serves(pid, path);
             }
-            self.spawn_refresh(guard, &mut state);
+            self.spawn_refresh(&mut state);
         }
         state.serves(pid, path)
     }
@@ -231,7 +229,7 @@ impl LocalCores {
 
 /// One look at the machine: the processes serving `endpoints`. Our own process
 /// is left out; it is our Mixed port, never a separate core.
-fn scan(endpoints: &[Endpoint], local: &HashSet<IpAddr>) -> HashMap<u32, String> {
+fn scan(endpoints: &[Endpoint]) -> HashMap<u32, String> {
     if endpoints.is_empty() {
         return HashMap::new();
     }
@@ -246,13 +244,7 @@ fn scan(endpoints: &[Endpoint], local: &HashSet<IpAddr>) -> HashMap<u32, String>
             (node.pid, process)
         })
         .collect();
-    chain::serving(
-        &sockets,
-        &procs,
-        endpoints,
-        |ip| ip.is_loopback() || local.contains(&ip),
-        std::process::id(),
-    )
+    chain::serving(&sockets, &procs, endpoints, std::process::id())
 }
 
 fn local_node_endpoints(
