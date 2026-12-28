@@ -28,7 +28,7 @@
   "port_adapter": "Dinleme adresi, seçili etkin bağdaştırıcıya ait değil. Yenileyip yeniden seçin.",
   "port_stop_first": "Dinleme bağdaştırıcısını veya izin verilen istemcileri değiştirmeden önce bu portu durdurun.",
   "tun_stop_first": "IPv6, arabirim adı veya MTU'yu değiştirmeden önce TUN'u durdurun.",
-  "tun_rival": "Tüm trafiği başka bir sanal bağdaştırıcı taşıyor ve ikisi aynı anda çalışamaz. O programda kapatın (Clash’te TUN modunu kapatıp proxy portunu açık tutun), sonra TUN’u başlatın.",
+  "tun_rival": "Tüm trafiği başka bir sanal bağdaştırıcı taşıyor ve iki TUN aynı anda çalışamaz. O programda TUN modunu kapatıp (Clash proxy portunu açık tutabilir) TUN’u başlatın ya da diğerini açık bırakıp “WinDivert paket yakalama” moduna geçin.",
   "port_startup": "Bazı proxy portları başlatılamadı. Adres kullanımını ve bağdaştırıcıları denetleyin, ardından etkilenen portları kapatıp yeniden açın.",
   "listener_port": "Yerel dinleyici için 1 ile 65535 arasında bir port kullanın.",
   "listener_address": "127.0.0.1:17890 gibi bir geri döngü IP adresi ve portu girin.",

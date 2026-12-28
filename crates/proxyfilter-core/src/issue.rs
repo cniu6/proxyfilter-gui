@@ -48,7 +48,7 @@ pub enum Issue {
     PortStopFirst,
     #[error("请先停止 TUN，再更改 IPv6、网卡名称或 MTU。")]
     TunStopFirst,
-    #[error("另一个虚拟网卡正在接管全部流量，两个不能同时开。请先在那个程序里关掉虚拟网卡（Clash 关闭 TUN 模式、保留代理端口），再启动 TUN。")]
+    #[error("另一个虚拟网卡正在接管全部流量，两个 TUN 不能同时开。请在那个程序里关掉 TUN 模式（Clash 保留代理端口即可）后再启动 TUN，或改用“WinDivert 数据包拦截”模式，对方不用关。")]
     TunRival,
     #[error("部分代理端口未能启动。请检查地址占用和网卡状态，再停用并重新启用。")]
     PortStartup,

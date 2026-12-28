@@ -28,7 +28,7 @@
   "port_adapter": "The listening address does not belong to the selected active adapter. Refresh and select it again.",
   "port_stop_first": "Stop this port before changing its listening adapter or allowed clients.",
   "tun_stop_first": "Stop TUN before changing IPv6, interface name or MTU.",
-  "tun_rival": "Another virtual adapter is carrying all traffic, and both cannot run at once. Turn it off in that program (in Clash, turn TUN mode off and keep the proxy port), then start TUN.",
+  "tun_rival": "Another virtual adapter is carrying all traffic, and two TUNs cannot run at once. Turn TUN mode off in that program (Clash can keep its proxy port) and start TUN again, or switch to WinDivert packet interception mode and leave the other one on.",
   "port_startup": "Some proxy ports could not start. Check address use and adapters, then disable and re-enable the affected ports.",
   "listener_port": "Use a port from 1 to 65535 for the local listener.",
   "listener_address": "Enter a loopback IP address and port, such as 127.0.0.1:17890.",
