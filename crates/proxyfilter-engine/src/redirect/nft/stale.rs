@@ -7,7 +7,7 @@
 //! when nothing serves them. A table whose redirect ports still have a
 //! listener belongs to a running instance and is left alone.
 
-use super::ruleset::{ROUTE_TABLE, RULE_PREF, TABLE, UDP_MARK};
+use super::ruleset::Entries;
 use anyhow::Result;
 
 /// One redirect target in our table: UDP (TPROXY) or TCP, and its port.
@@ -26,7 +26,7 @@ pub(crate) fn targets(table: &str) -> Vec<Target> {
             if let Some(port) = leading_port(rest) {
                 out.push(Target { udp: false, port });
             }
-        } else if let Some((_, rest)) = line.split_once("tproxy ") {
+        } else if let Some((head, rest)) = line.split_once("tproxy ") {
             // `tproxy ip to 127.0.0.1:N` or `tproxy ip6 to [::1]:N`
             if let Some(port) = rest
                 .split_whitespace()
@@ -34,7 +34,8 @@ pub(crate) fn targets(table: &str) -> Vec<Target> {
                 .and_then(|w| w.rsplit_once(':'))
                 .and_then(|(_, p)| leading_port(p))
             {
-                out.push(Target { udp: true, port });
+                let udp = !head.contains("l4proto tcp");
+                out.push(Target { udp, port });
             }
         }
     }
@@ -46,33 +47,34 @@ fn leading_port(text: &str) -> Option<u16> {
     digits.parse().ok().filter(|p| *p != 0)
 }
 
-fn has_table(tables: &str) -> bool {
+fn has_table(tables: &str, name: &str) -> bool {
     tables.lines().any(|line| {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        fields.get(1) == Some(&"inet") && fields.get(2) == Some(&TABLE)
+        fields.get(1) == Some(&"inet") && fields.get(2) == Some(&name)
     })
 }
 
 /// Remove a dead instance's table, policy rule and route. Returns whether
 /// anything was removed. Never touches entries with another signature.
 pub(crate) fn reclaim(
+    entries: &Entries,
     mut run: impl FnMut(&str, &[&str]) -> Result<String>,
     listening: impl Fn(Target) -> bool,
 ) -> Result<bool> {
     let mut removed = false;
-    if has_table(&run("nft", &["list", "tables"])?) {
-        let table = run("nft", &["list", "table", "inet", TABLE])?;
+    if has_table(&run("nft", &["list", "tables"])?, entries.table) {
+        let table = run("nft", &["list", "table", "inet", entries.table])?;
         let targets = targets(&table);
         // No recognisable target, or one still served: not ours to remove.
         if targets.is_empty() || targets.iter().any(|t| listening(*t)) {
             return Ok(false);
         }
-        run("nft", &["delete", "table", "inet", TABLE])?;
+        run("nft", &["delete", "table", "inet", entries.table])?;
         removed = true;
     }
-    let pref = RULE_PREF.to_string();
-    let table = ROUTE_TABLE.to_string();
-    let mark = format!("{UDP_MARK:#x}");
+    let pref = entries.pref.to_string();
+    let table = entries.route_table.to_string();
+    let mark = format!("{:#x}", entries.mark);
     for family in ["-4", "-6"] {
         // A host without IPv6 fails the `-6` reads; nothing to clean there.
         let Ok(rules) = run("ip", &["-N", family, "rule", "show"]) else {
@@ -150,6 +152,7 @@ fn table_has_port(text: &str, port: u16, state: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::redirect::nft::ruleset::ENTRIES;
 
     const DEAD_TABLE: &str = "table inet proxyfilter {\n\
         chain nat_out {\n\
@@ -218,7 +221,7 @@ mod tests {
     #[test]
     fn removes_exactly_our_entries_when_nothing_listens() {
         let mut host = Host::killed();
-        let removed = reclaim(|b, a| host.run(b, a), |_| false).unwrap();
+        let removed = reclaim(&ENTRIES, |b, a| host.run(b, a), |_| false).unwrap();
         assert!(removed);
         assert_eq!(
             host.log,
@@ -233,7 +236,7 @@ mod tests {
     #[test]
     fn leaves_a_running_instance_alone() {
         let mut host = Host::killed();
-        let removed = reclaim(|b, a| host.run(b, a), |t| t.port == 52697).unwrap();
+        let removed = reclaim(&ENTRIES, |b, a| host.run(b, a), |t| t.port == 52697).unwrap();
         assert!(!removed);
         assert!(host.log.is_empty());
     }
@@ -244,7 +247,7 @@ mod tests {
         host.tables = "table ip other\n".into();
         host.rules4 = "1897:\tfrom all fwmark 0x7 lookup 200\n".into();
         host.routes4 = String::new();
-        let removed = reclaim(|b, a| host.run(b, a), |_| false).unwrap();
+        let removed = reclaim(&ENTRIES, |b, a| host.run(b, a), |_| false).unwrap();
         assert!(!removed);
         assert!(host.log.is_empty());
     }

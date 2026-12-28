@@ -6,7 +6,7 @@
 
 ### アプリごとに通信の出口を決める
 
-アプリ・ドメイン・IP で振り分けるデスクトッププロキシクライアント · Windows / Linux / macOS · Rust ネイティブ · プロセス注入なし
+アプリ・ドメイン・IP で振り分けるデスクトッププロキシクライアント · Windows / Linux / macOS · Rust ネイティブ · 既定ではプロセス注入なし
 
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](#)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
@@ -155,7 +155,7 @@ macOS の画像は GitHub の macOS マシンで 2026-12-24 に撮影。その�
 
 ## エンジン
 
-主エンジンは 1 つ選択します。ローカルプロキシポートと Windows ファイアウォール規則は併用できます。DLL 注入や Winsock LSP は使いません。
+主エンジンは 1 つ選択します。ローカルプロキシポートと Windows ファイアウォール規則は併用できます。他のプログラムに DLL を読み込むのは「プロセス注入」だけです。Winsock LSP はどのモードも使いません。
 
 | モード | OS | 必要なもの |
 | :--- | :--- | :--- |
@@ -169,6 +169,9 @@ macOS の画像は GitHub の macOS マシンで 2026-12-24 に撮影。その�
 | WFP カーネルリダイレクト | Windows | Microsoft 署名ドライバーが必要（同梱なし） |
 | Windows ファイアウォール規則 | Windows | 管理者。遮断と許可のみで転送は不可 |
 | NIC 指定送信 | Windows · Linux · macOS | 管理者／root |
+| プロセス注入 | Windows · Linux | 昇格不要、TCP のみ。Windows はルールで指定したプログラム、Linux は `proxyfilter run` で起動したプログラム |
+| NDIS フィルタードライバー | Windows | 管理者。WinpkFilter を各自でインストール（非商用は無料） |
+| LAN ゲートウェイ | Linux | root、`nft` と `iproute2`。このマシンをゲートウェイにする他の機器のみ。選ぶまで無効 |
 
 各モードの制約は [エンジンと振り分け](../ENGINES_AND_ROUTING.md) を参照。
 

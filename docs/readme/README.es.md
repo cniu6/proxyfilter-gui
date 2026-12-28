@@ -155,7 +155,7 @@ Las imágenes de macOS son de una máquina macOS de GitHub, del 2026-12-24. Más
 
 ## Motores
 
-Se elige un motor principal; el puerto local y las reglas del cortafuegos de Windows pueden funcionar a la vez. Sin inyección de DLL ni Winsock LSP.
+Se elige un motor principal; el puerto local y las reglas del cortafuegos de Windows pueden funcionar a la vez. Solo la inyección de procesos carga una DLL en otros programas; ningún modo usa un LSP de Winsock.
 
 | Modo | Sistema | Requisitos |
 | :--- | :--- | :--- |
@@ -169,6 +169,9 @@ Se elige un motor principal; el puerto local y las reglas del cortafuegos de Win
 | Redirección WFP en el kernel | Windows | Controlador firmado por Microsoft, no incluido |
 | Reglas del cortafuegos | Windows | Admin. Bloquea o permite, no reenvía |
 | Interfaz de salida | Windows · Linux · macOS | Admin/root |
+| Inyección en procesos | Windows · Linux | Sin elevación, solo TCP. Windows: programas nombrados en reglas. Linux: programas iniciados con `proxyfilter run` |
+| Controlador de filtro NDIS | Windows | Admin y WinpkFilter instalado por ti (gratis para uso no comercial) |
+| Puerta de enlace LAN | Linux | root, `nft` e `iproute2`. Solo otros equipos que usan este como puerta de enlace; inactiva hasta elegirla |
 
 Límites de cada modo: [Motores y enrutamiento](../ENGINES_AND_ROUTING.md).
 

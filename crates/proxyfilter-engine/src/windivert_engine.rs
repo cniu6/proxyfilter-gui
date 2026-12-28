@@ -7,6 +7,8 @@
 
 #[cfg(windows)]
 pub mod ffi;
+#[cfg(windows)]
+pub(crate) mod io;
 pub mod nat;
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 mod udp_flow;
@@ -40,10 +42,11 @@ struct RunningWinDivert {
     ctx_swap: Arc<ArcSwap<EngineContext>>,
     policy_epoch: Arc<AtomicU64>,
     bitmap: Arc<PortDecisionBitmap>,
-    handle: Arc<ffi::WinDivertHandle>,
+    handle: Arc<dyn io::PacketStop>,
     running: Arc<AtomicBool>,
     shutdown: watch::Sender<bool>,
-    decision_tx: std::sync::mpsc::Sender<win_worker::DecisionEvent>,
+    /// Tell the decision thread to finish.
+    stop_decisions: Box<dyn Fn() + Send>,
     packet_thread: JoinHandle<()>,
     decision_thread: JoinHandle<()>,
     relay_thread: JoinHandle<()>,
@@ -107,12 +110,235 @@ impl<P> PendingOwnerQueue<P> {
     }
 }
 
-/// Real ProxyBridge-style WinDivert 2.2 transparent interception engine (L8).
+/// Which driver hands the packets over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Capture {
+    WinDivert,
+    Ndis,
+}
+
+impl Capture {
+    fn mode(self) -> EngineMode {
+        match self {
+            Self::WinDivert => EngineMode::WinDivert,
+            Self::Ndis => EngineMode::NdisFilter,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::WinDivert => "WinDivert",
+            Self::Ndis => "WinpkFilter",
+        }
+    }
+
+    fn supported(self) -> bool {
+        match self {
+            Self::WinDivert => cfg!(all(windows, not(target_arch = "aarch64"))),
+            Self::Ndis => cfg!(all(windows, not(target_vendor = "win7"))),
+        }
+    }
+}
+
+/// Real ProxyBridge-style transparent packet NAT engine (L8), on WinDivert 2.2
+/// or on the user's own WinpkFilter install.
 pub struct WinDivertEngine {
+    capture: Capture,
     #[cfg(windows)]
     state: Mutex<Option<RunningWinDivert>>,
     #[cfg(not(windows))]
     _state: Mutex<()>,
+}
+
+/// Bind the relays, open the capture and start the three worker threads.
+#[cfg(windows)]
+fn launch<H: io::PacketIo>(
+    ctx: Arc<EngineContext>,
+    open: impl FnOnce(u16, u16) -> Result<H>,
+) -> Result<RunningWinDivert> {
+    // Bind ephemeral local relay sockets on BOTH families before opening the
+    // WinDivert filter. std binds `[::]` with IPV6_V6ONLY on Windows, so a v4
+    // socket and a v6 socket can share the same port; each family is then
+    // delivered to its own listener. Both relays use one port per protocol so
+    // the packet filter and the return-leg rewrite only need a single number.
+    let relay = win_worker::RelaySockets::bind()?;
+    let tcp_relay_port = relay.tcp_port;
+    let udp_relay_port = relay.udp_port;
+    // Publish relay endpoints before any upstream can be dialed so the
+    // LoopGuard refuses a proxy hop aimed back at our own relay ports.
+    // Both families share a port; register the v4 wildcard plus the v6
+    // wildcard so loopback aliases are covered by `targets_listener`.
+    let loop_guard = Arc::clone(&ctx.loop_guard);
+    let tcp4_addr = relay.tcp4.local_addr()?;
+    let tcp6_addr = relay.tcp6.local_addr()?;
+    let udp4_addr = relay.udp4.local_addr()?;
+    let udp6_addr = relay.udp6.local_addr()?;
+    let registered_listeners = vec![tcp4_addr, tcp6_addr, udp4_addr, udp6_addr];
+    for addr in &registered_listeners {
+        loop_guard.register_listener(*addr);
+    }
+
+    // Diverted connections reach the relay as inbound ones. Without this
+    // Windows Firewall drops them unless the user allowed the program.
+    let admit = match crate::wfp::windows_wfp::WfpSession::admit_relay(tcp_relay_port) {
+        Ok(session) => Some(session),
+        Err(err) => {
+            tracing::warn!(%err, "Windows Firewall may refuse connections to the relay");
+            None
+        }
+    };
+
+    let handle = match open(tcp_relay_port, udp_relay_port) {
+        Ok(handle) => Arc::new(handle),
+        Err(err) => {
+            for addr in &registered_listeners {
+                loop_guard.unregister_listener(*addr);
+            }
+            return Err(err);
+        }
+    };
+
+    let ctx_swap = Arc::new(ArcSwap::from(Arc::clone(&ctx)));
+    let policy_epoch = Arc::new(AtomicU64::new(1));
+    let bitmap = Arc::new(PortDecisionBitmap::new());
+    let flows = Arc::new(DivertedFlowTable::new());
+    let running = Arc::new(AtomicBool::new(true));
+    let (shutdown, rx) = watch::channel(false);
+    let (udp_tx, udp_rx) =
+        tokio::sync::mpsc::channel::<win_worker::DivertedUdpDatagram<H::Addr>>(512);
+    let (decision_tx, decision_rx) =
+        std::sync::mpsc::channel::<win_worker::DecisionEvent<H::Addr>>();
+    let queued_pkts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+    let dec_handle = Arc::clone(&handle);
+    let dec_ctx = Arc::clone(&ctx_swap);
+    let dec_policy = Arc::clone(&policy_epoch);
+    let dec_bitmap = Arc::clone(&bitmap);
+    let dec_flows = Arc::clone(&flows);
+    let dec_tx = decision_tx.clone();
+    let dec_queued = Arc::clone(&queued_pkts);
+    let dec_udp_tx = udp_tx.clone();
+    let decision_thread = match std::thread::Builder::new()
+        .name(format!("{}-decision", H::NAME))
+        .spawn(move || {
+            win_worker::decision_loop(
+                dec_handle,
+                dec_ctx,
+                dec_policy,
+                dec_bitmap,
+                dec_flows,
+                tcp_relay_port,
+                dec_udp_tx,
+                dec_tx,
+                decision_rx,
+                dec_queued,
+            );
+        }) {
+        Ok(handle) => handle,
+        Err(err) => {
+            handle.shutdown();
+            for addr in &registered_listeners {
+                loop_guard.unregister_listener(*addr);
+            }
+            return Err(err.into());
+        }
+    };
+
+    let pkt_handle = Arc::clone(&handle);
+    let pkt_ctx = Arc::clone(&ctx_swap);
+    let pkt_bitmap = Arc::clone(&bitmap);
+    let pkt_flows = Arc::clone(&flows);
+    let pkt_running = Arc::clone(&running);
+    let pkt_decision_tx = decision_tx.clone();
+    let pkt_queued = Arc::clone(&queued_pkts);
+
+    let packet_thread = match std::thread::Builder::new()
+        .name(format!("{}-packet", H::NAME))
+        .spawn(move || {
+            win_worker::packet_loop(
+                pkt_handle,
+                pkt_ctx,
+                pkt_bitmap,
+                pkt_flows,
+                pkt_running,
+                tcp_relay_port,
+                udp_relay_port,
+                pkt_decision_tx,
+                pkt_queued,
+            );
+        }) {
+        Ok(handle) => handle,
+        Err(err) => {
+            running.store(false, Ordering::Release);
+            handle.shutdown();
+            let _ = decision_tx.send(win_worker::DecisionEvent::Shutdown);
+            let _ = decision_thread.join();
+            for addr in &registered_listeners {
+                loop_guard.unregister_listener(*addr);
+            }
+            return Err(err.into());
+        }
+    };
+
+    let relay_handle = Arc::clone(&handle);
+    let relay_ctx = Arc::clone(&ctx_swap);
+    let relay_policy = Arc::clone(&policy_epoch);
+    let relay_flows = Arc::clone(&flows);
+    let relay_thread = match std::thread::Builder::new()
+        .name(format!("{}-relay", H::NAME))
+        .spawn(move || {
+            win_worker::relay_loop(
+                relay,
+                relay_handle,
+                relay_ctx,
+                relay_policy,
+                relay_flows,
+                udp_rx,
+                rx,
+            );
+        }) {
+        Ok(handle) => handle,
+        Err(err) => {
+            running.store(false, Ordering::Release);
+            handle.shutdown();
+            let _ = decision_tx.send(win_worker::DecisionEvent::Shutdown);
+            for addr in &registered_listeners {
+                loop_guard.unregister_listener(*addr);
+            }
+            let _ = packet_thread.join();
+            let _ = decision_thread.join();
+            return Err(err.into());
+        }
+    };
+
+    ctx.telemetry.mem_logs().push(
+        MemLogLevel::Info,
+        MemLogCategory::Engine,
+        H::NAME,
+        format!(
+            "Started the {} transparent engine (TCP relay :{tcp_relay_port}, UDP relay :{udp_relay_port})",
+            H::NAME
+        ),
+    );
+
+    Ok(RunningWinDivert {
+        ctx_swap,
+        policy_epoch,
+        bitmap,
+        handle,
+        running,
+        shutdown,
+        stop_decisions: Box::new(move || {
+            let _ = decision_tx.send(win_worker::DecisionEvent::Shutdown);
+        }),
+        packet_thread,
+        decision_thread,
+        relay_thread,
+        tcp_relay_port,
+        udp_relay_port,
+        registered_listeners,
+        _admit: admit,
+    })
 }
 
 impl Default for WinDivertEngine {
@@ -123,7 +349,17 @@ impl Default for WinDivertEngine {
 
 impl WinDivertEngine {
     pub fn new() -> Self {
+        Self::with(Capture::WinDivert)
+    }
+
+    /// The same engine capturing through the WinpkFilter NDIS driver.
+    pub fn ndis() -> Self {
+        Self::with(Capture::Ndis)
+    }
+
+    fn with(capture: Capture) -> Self {
         Self {
+            capture,
             #[cfg(windows)]
             state: Mutex::new(None),
             #[cfg(not(windows))]
@@ -131,16 +367,17 @@ impl WinDivertEngine {
         }
     }
 
-    fn verify_prerequisites() -> Result<()> {
+    fn verify_prerequisites(&self) -> Result<()> {
         let env = probe_host(None);
-        let readiness = assess_engine(EngineMode::WinDivert, &env);
+        let readiness = assess_engine(self.capture.mode(), &env);
+        let label = self.capture.label();
         match readiness.level {
             ReadinessLevel::Ready => Ok(()),
             _ => {
                 if let Some(hint) = readiness.search_hint {
-                    bail!("WinDivert 引擎未就绪：{}（{}）", readiness.reason, hint);
+                    bail!("{label} 引擎未就绪：{}（{}）", readiness.reason, hint);
                 }
-                bail!("WinDivert 引擎未就绪：{}", readiness.reason);
+                bail!("{label} 引擎未就绪：{}", readiness.reason);
             }
         }
     }
@@ -154,23 +391,27 @@ impl Drop for WinDivertEngine {
 
 impl TrafficEngine for WinDivertEngine {
     fn mode(&self) -> EngineMode {
-        EngineMode::WinDivert
+        self.capture.mode()
     }
 
     fn name(&self) -> &'static str {
-        "Windows WinDivert 透明包拦截引擎 (ProxyBridge 架构)"
+        match self.capture {
+            Capture::WinDivert => "Windows WinDivert 透明包拦截引擎 (ProxyBridge 架构)",
+            Capture::Ndis => "Windows NDIS 过滤驱动引擎 (WinpkFilter)",
+        }
     }
 
     fn stage(&self) -> ImplementationStage {
-        if cfg!(all(windows, not(target_arch = "aarch64"))) {
-            ImplementationStage::Real
-        } else {
-            ImplementationStage::PreRegisteredStub
+        match (self.capture.supported(), self.capture) {
+            (false, _) => ImplementationStage::PreRegisteredStub,
+            (true, Capture::WinDivert) => ImplementationStage::Real,
+            // Not yet run against the driver on a real machine.
+            (true, Capture::Ndis) => ImplementationStage::Experimental,
         }
     }
 
     fn capabilities(&self) -> EngineCapabilities {
-        let supported = cfg!(all(windows, not(target_arch = "aarch64")));
+        let supported = self.capture.supported();
         EngineCapabilities {
             tcp: supported,
             udp: supported,
@@ -204,205 +445,37 @@ impl TrafficEngine for WinDivertEngine {
     fn prepare(&self, _ctx: Arc<EngineContext>) -> Result<()> {
         #[cfg(windows)]
         {
-            ensure!(self.state.lock().is_none(), "WinDivert 引擎已在运行");
+            ensure!(self.state.lock().is_none(), "数据包引擎已在运行");
         }
-        Self::verify_prerequisites()
+        self.verify_prerequisites()
     }
 
     fn start(&self, ctx: Arc<EngineContext>) -> Result<()> {
         #[cfg(windows)]
         {
             let mut guard = self.state.lock();
-            ensure!(guard.is_none(), "WinDivert 引擎已在运行");
-            Self::verify_prerequisites()?;
-
-            // Bind ephemeral local relay sockets on BOTH families before opening the
-            // WinDivert filter. std binds `[::]` with IPV6_V6ONLY on Windows, so a v4
-            // socket and a v6 socket can share the same port; each family is then
-            // delivered to its own listener. Both relays use one port per protocol so
-            // the packet filter and the return-leg rewrite only need a single number.
-            let relay = win_worker::RelaySockets::bind()?;
-            let tcp_relay_port = relay.tcp_port;
-            let udp_relay_port = relay.udp_port;
-            // Publish relay endpoints before any upstream can be dialed so the
-            // LoopGuard refuses a proxy hop aimed back at our own relay ports.
-            // Both families share a port; register the v4 wildcard plus the v6
-            // wildcard so loopback aliases are covered by `targets_listener`.
-            let loop_guard = Arc::clone(&ctx.loop_guard);
-            let tcp4_addr = relay.tcp4.local_addr()?;
-            let tcp6_addr = relay.tcp6.local_addr()?;
-            let udp4_addr = relay.udp4.local_addr()?;
-            let udp6_addr = relay.udp6.local_addr()?;
-            let registered_listeners = vec![tcp4_addr, tcp6_addr, udp4_addr, udp6_addr];
-            for addr in &registered_listeners {
-                loop_guard.register_listener(*addr);
-            }
-
-            // Diverted connections reach the relay as inbound ones. Without this
-            // Windows Firewall drops them unless the user allowed the program.
-            let admit = match crate::wfp::windows_wfp::WfpSession::admit_relay(tcp_relay_port) {
-                Ok(session) => Some(session),
-                Err(err) => {
-                    tracing::warn!(%err, "Windows Firewall may refuse connections to the relay");
-                    None
+            ensure!(guard.is_none(), "数据包引擎已在运行");
+            self.verify_prerequisites()?;
+            *guard = Some(match self.capture {
+                Capture::WinDivert => launch(ctx, |tcp_port, udp_port| {
+                    let filter = nat::build_divert_filter(tcp_port, udp_port);
+                    ffi::WinDivertHandle::open(&filter, 0)
+                })?,
+                // The driver has no port filter to set: it hands over every
+                // outbound frame and the shared decisions sort them out.
+                #[cfg(not(target_vendor = "win7"))]
+                Capture::Ndis => {
+                    launch(ctx, |_, _| crate::ndis_engine::driver::NdisHandle::open())?
                 }
-            };
-
-            let filter = nat::build_divert_filter(tcp_relay_port, udp_relay_port);
-            let handle = match ffi::WinDivertHandle::open(&filter, 0) {
-                Ok(handle) => Arc::new(handle),
-                Err(err) => {
-                    for addr in &registered_listeners {
-                        loop_guard.unregister_listener(*addr);
-                    }
-                    return Err(err);
-                }
-            };
-
-            let ctx_swap = Arc::new(ArcSwap::from(Arc::clone(&ctx)));
-            let policy_epoch = Arc::new(AtomicU64::new(1));
-            let bitmap = Arc::new(PortDecisionBitmap::new());
-            let flows = Arc::new(DivertedFlowTable::new());
-            let running = Arc::new(AtomicBool::new(true));
-            let (shutdown, rx) = watch::channel(false);
-            let (udp_tx, udp_rx) =
-                tokio::sync::mpsc::channel::<win_worker::DivertedUdpDatagram>(512);
-            let (decision_tx, decision_rx) =
-                std::sync::mpsc::channel::<win_worker::DecisionEvent>();
-            let queued_pkts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-
-            let dec_handle = Arc::clone(&handle);
-            let dec_ctx = Arc::clone(&ctx_swap);
-            let dec_policy = Arc::clone(&policy_epoch);
-            let dec_bitmap = Arc::clone(&bitmap);
-            let dec_flows = Arc::clone(&flows);
-            let dec_tx = decision_tx.clone();
-            let dec_queued = Arc::clone(&queued_pkts);
-            let dec_udp_tx = udp_tx.clone();
-            let decision_thread = match std::thread::Builder::new()
-                .name("windivert-decision".into())
-                .spawn(move || {
-                    win_worker::decision_loop(
-                        dec_handle,
-                        dec_ctx,
-                        dec_policy,
-                        dec_bitmap,
-                        dec_flows,
-                        tcp_relay_port,
-                        dec_udp_tx,
-                        dec_tx,
-                        decision_rx,
-                        dec_queued,
-                    );
-                }) {
-                Ok(handle) => handle,
-                Err(err) => {
-                    handle.shutdown();
-                    for addr in &registered_listeners {
-                        loop_guard.unregister_listener(*addr);
-                    }
-                    return Err(err.into());
-                }
-            };
-
-            let pkt_handle = Arc::clone(&handle);
-            let pkt_ctx = Arc::clone(&ctx_swap);
-            let pkt_bitmap = Arc::clone(&bitmap);
-            let pkt_flows = Arc::clone(&flows);
-            let pkt_running = Arc::clone(&running);
-            let pkt_decision_tx = decision_tx.clone();
-            let pkt_queued = Arc::clone(&queued_pkts);
-
-            let packet_thread = match std::thread::Builder::new()
-                .name("windivert-packet-loop".into())
-                .spawn(move || {
-                    win_worker::packet_loop(
-                        pkt_handle,
-                        pkt_ctx,
-                        pkt_bitmap,
-                        pkt_flows,
-                        pkt_running,
-                        tcp_relay_port,
-                        udp_relay_port,
-                        pkt_decision_tx,
-                        pkt_queued,
-                    );
-                }) {
-                Ok(handle) => handle,
-                Err(err) => {
-                    running.store(false, Ordering::Release);
-                    handle.shutdown();
-                    let _ = decision_tx.send(win_worker::DecisionEvent::Shutdown);
-                    let _ = decision_thread.join();
-                    for addr in &registered_listeners {
-                        loop_guard.unregister_listener(*addr);
-                    }
-                    return Err(err.into());
-                }
-            };
-
-            let relay_handle = Arc::clone(&handle);
-            let relay_ctx = Arc::clone(&ctx_swap);
-            let relay_policy = Arc::clone(&policy_epoch);
-            let relay_flows = Arc::clone(&flows);
-            let relay_thread = match std::thread::Builder::new()
-                .name("windivert-relay-loop".into())
-                .spawn(move || {
-                    win_worker::relay_loop(
-                        relay,
-                        relay_handle,
-                        relay_ctx,
-                        relay_policy,
-                        relay_flows,
-                        udp_rx,
-                        rx,
-                    );
-                }) {
-                Ok(handle) => handle,
-                Err(err) => {
-                    running.store(false, Ordering::Release);
-                    handle.shutdown();
-                    let _ = decision_tx.send(win_worker::DecisionEvent::Shutdown);
-                    for addr in &registered_listeners {
-                        loop_guard.unregister_listener(*addr);
-                    }
-                    let _ = packet_thread.join();
-                    let _ = decision_thread.join();
-                    return Err(err.into());
-                }
-            };
-
-            ctx.telemetry.mem_logs().push(
-                MemLogLevel::Info,
-                MemLogCategory::Engine,
-                "windivert",
-                format!(
-                    "Started WinDivert transparent engine (TCP relay :{tcp_relay_port}, UDP relay :{udp_relay_port})"
-                ),
-            );
-
-            *guard = Some(RunningWinDivert {
-                ctx_swap,
-                policy_epoch,
-                bitmap,
-                handle,
-                running,
-                shutdown,
-                decision_tx,
-                packet_thread,
-                decision_thread,
-                relay_thread,
-                tcp_relay_port,
-                udp_relay_port,
-                registered_listeners,
-                _admit: admit,
+                #[cfg(target_vendor = "win7")]
+                Capture::Ndis => bail!("Windows 7 版不带 NDIS 过滤驱动模式"),
             });
             Ok(())
         }
         #[cfg(not(windows))]
         {
             let _ = ctx;
-            bail!("WinDivert 透明拦截引擎仅支持 Windows (x64/x86) 平台")
+            bail!("数据包拦截引擎仅支持 Windows 平台")
         }
     }
 
@@ -410,12 +483,12 @@ impl TrafficEngine for WinDivertEngine {
         #[cfg(windows)]
         {
             let guard = self.state.lock();
-            let run = guard.as_ref().context("WinDivert 引擎尚未启动")?;
+            let run = guard.as_ref().context("数据包引擎尚未启动")?;
             ensure!(
                 !run.packet_thread.is_finished()
                     && !run.decision_thread.is_finished()
                     && !run.relay_thread.is_finished(),
-                "WinDivert 工作线程已退出"
+                "数据包引擎工作线程已退出"
             );
             run.ctx_swap.store(ctx);
             run.policy_epoch.fetch_add(1, Ordering::AcqRel);
@@ -425,7 +498,7 @@ impl TrafficEngine for WinDivertEngine {
         #[cfg(not(windows))]
         {
             let _ = ctx;
-            bail!("WinDivert 引擎仅支持 Windows 平台")
+            bail!("数据包引擎仅支持 Windows 平台")
         }
     }
 
@@ -451,7 +524,7 @@ impl TrafficEngine for WinDivertEngine {
             let udp_p = run.udp_relay_port;
             run.running.store(false, Ordering::Release);
             run.handle.shutdown();
-            let _ = run.decision_tx.send(win_worker::DecisionEvent::Shutdown);
+            (run.stop_decisions)();
             let _ = run.shutdown.send(true);
             let _ = run.packet_thread.join();
             let _ = run.decision_thread.join();
@@ -464,8 +537,8 @@ impl TrafficEngine for WinDivertEngine {
             telemetry.mem_logs().push(
                 MemLogLevel::Info,
                 MemLogCategory::Engine,
-                "windivert",
-                format!("Stopped WinDivert engine (relays :{tcp_p}/:{udp_p} closed cleanly)"),
+                self.capture.label(),
+                format!("Stopped the packet engine (relays :{tcp_p}/:{udp_p} closed cleanly)"),
             );
             Ok(())
         }
@@ -478,7 +551,7 @@ impl TrafficEngine for WinDivertEngine {
 
 #[cfg(windows)]
 mod win_worker {
-    use super::ffi::{WinDivertAddress, WinDivertHandle};
+    use super::io::{PacketAddr, PacketIo};
     use super::nat::{
         action_fails_closed, build_udp_reply_packet, inspect_packet, relay_peer_matches,
         rewrite_outbound_to_relay, rewrite_relay_reply_to_client, DivertedFlow, DivertedFlowTable,
@@ -494,7 +567,7 @@ mod win_worker {
     use arc_swap::ArcSwap;
     use parking_lot::RwLock;
     use proxyfilter_core::{
-        ConnectionRecord, ConnectionState, EngineMode, RuleAction, RuleSource, TransportProtocol,
+        ConnectionRecord, ConnectionState, RuleAction, RuleSource, TransportProtocol,
     };
     use std::collections::{HashMap, VecDeque};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
@@ -505,11 +578,13 @@ mod win_worker {
 
     /// Diverted connections share the data plane of the redirect engines. The
     /// decision thread exempts our own process, so upstream needs no marking.
-    const RELAY: Relay = Relay {
-        mode: EngineMode::WinDivert,
-        unknown_name: "windivert",
-        guard: OutboundGuard::None,
-    };
+    fn relay_of<H: PacketIo>() -> Relay {
+        Relay {
+            mode: H::MODE,
+            unknown_name: H::NAME,
+            guard: OutboundGuard::None,
+        }
+    }
 
     fn intercepted(flow: DivertedFlow) -> Intercepted {
         let owner = (flow.pid != 0).then_some(crate::process::RunningProcessInfo {
@@ -534,16 +609,16 @@ mod win_worker {
         }
     }
 
-    pub(crate) struct DivertedUdpDatagram {
+    pub(crate) struct DivertedUdpDatagram<A> {
         pub(crate) flow: DivertedFlow,
         pub(crate) payload: Vec<u8>,
-        pub(crate) reply_addr: WinDivertAddress,
+        pub(crate) reply_addr: A,
     }
 
     #[derive(Clone)]
-    struct UdpSessionEntry {
+    struct UdpSessionEntry<A> {
         id: u64,
-        tx: mpsc::Sender<(Vec<u8>, WinDivertAddress)>,
+        tx: mpsc::Sender<(Vec<u8>, A)>,
     }
 
     fn next_udp_session_id() -> u64 {
@@ -601,14 +676,14 @@ mod win_worker {
     const MAX_PENDING_OWNER_FLOWS: usize = 512;
     const MAX_PENDING_PKTS_PER_FLOW: usize = 8;
 
-    pub(crate) struct PendingPacket {
+    pub(crate) struct PendingPacket<A> {
         pub(crate) meta: super::nat::PacketMeta,
         pub(crate) bytes: Vec<u8>,
-        pub(crate) addr: WinDivertAddress,
+        pub(crate) addr: A,
     }
 
-    pub(crate) enum DecisionEvent {
-        Packet(PendingPacket),
+    pub(crate) enum DecisionEvent<A> {
+        Packet(PendingPacket<A>),
         Owner(
             (u8, SocketAddr, SocketAddr),
             Option<crate::process::RunningProcessInfo>,
@@ -619,19 +694,19 @@ mod win_worker {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn packet_loop(
-        handle: Arc<WinDivertHandle>,
+    pub fn packet_loop<H: PacketIo>(
+        handle: Arc<H>,
         ctx_swap: Arc<ArcSwap<EngineContext>>,
         bitmap: Arc<PortDecisionBitmap>,
         flows: Arc<DivertedFlowTable>,
         running: Arc<AtomicBool>,
         tcp_relay_port: u16,
         udp_relay_port: u16,
-        decision_tx: std::sync::mpsc::Sender<DecisionEvent>,
+        decision_tx: std::sync::mpsc::Sender<DecisionEvent<H::Addr>>,
         queued_pkts: Arc<AtomicUsize>,
     ) {
         let mut buf = vec![0u8; 65_535];
-        let mut addr = WinDivertAddress::default();
+        let mut addr = H::Addr::default();
         let mut consecutive_errors = 0u32;
 
         while running.load(Ordering::Acquire) {
@@ -643,7 +718,8 @@ mod win_worker {
                 if consecutive_errors >= 64 {
                     tracing::warn!(
                         errors = consecutive_errors,
-                        "WinDivert recv failed repeatedly; stopping packet loop"
+                        "{} recv failed repeatedly; stopping packet loop",
+                        H::NAME
                     );
                     break;
                 }
@@ -741,20 +817,20 @@ mod win_worker {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn decision_loop(
-        handle: Arc<WinDivertHandle>,
+    pub fn decision_loop<H: PacketIo>(
+        handle: Arc<H>,
         ctx_swap: Arc<ArcSwap<EngineContext>>,
         policy_epoch: Arc<AtomicU64>,
         bitmap: Arc<PortDecisionBitmap>,
         flows: Arc<DivertedFlowTable>,
         tcp_relay_port: u16,
-        udp_tx: mpsc::Sender<DivertedUdpDatagram>,
-        owner_tx: std::sync::mpsc::Sender<DecisionEvent>,
-        rx: std::sync::mpsc::Receiver<DecisionEvent>,
+        udp_tx: mpsc::Sender<DivertedUdpDatagram<H::Addr>>,
+        owner_tx: std::sync::mpsc::Sender<DecisionEvent<H::Addr>>,
+        rx: std::sync::mpsc::Receiver<DecisionEvent<H::Addr>>,
         queued_pkts: Arc<AtomicUsize>,
     ) {
         let self_pid = std::process::id();
-        let mut pending = super::PendingOwnerQueue::<PendingPacket>::new(
+        let mut pending = super::PendingOwnerQueue::<PendingPacket<H::Addr>>::new(
             MAX_PENDING_OWNER_FLOWS,
             MAX_PENDING_PKTS_PER_FLOW,
         );
@@ -831,7 +907,7 @@ mod win_worker {
                         packets,
                         owner,
                         self_pid,
-                        &handle,
+                        &*handle,
                         &ctx,
                         &bitmap,
                         &flows,
@@ -851,28 +927,28 @@ mod win_worker {
         until: Instant,
     }
 
-    fn quic_hello(packets: &VecDeque<PendingPacket>) -> Found {
+    fn quic_hello<A>(packets: &VecDeque<PendingPacket<A>>) -> Found {
         let payloads: Vec<Vec<u8>> = packets.iter().filter_map(udp_payload).collect();
         sniff::quic_host(&payloads)
     }
 
-    fn udp_payload(pkt: &PendingPacket) -> Option<Vec<u8>> {
+    fn udp_payload<A>(pkt: &PendingPacket<A>) -> Option<Vec<u8>> {
         let bytes = pkt.bytes.get(pkt.meta.l4_offset + 8..pkt.meta.total_len)?;
         Some(bytes.to_vec())
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn dispatch_resolved_flow(
-        packets: VecDeque<PendingPacket>,
+    fn dispatch_resolved_flow<H: PacketIo>(
+        packets: VecDeque<PendingPacket<H::Addr>>,
         owner: Option<crate::process::RunningProcessInfo>,
         self_pid: u32,
-        handle: &WinDivertHandle,
+        handle: &H,
         ctx: &EngineContext,
         bitmap: &PortDecisionBitmap,
         flows: &DivertedFlowTable,
         verdicts: &mut UdpVerdicts,
         tcp_relay_port: u16,
-        udp_tx: &mpsc::Sender<DivertedUdpDatagram>,
+        udp_tx: &mpsc::Sender<DivertedUdpDatagram<H::Addr>>,
     ) {
         let Some(meta) = packets.front().map(|first| first.meta) else {
             return;
@@ -991,7 +1067,7 @@ mod win_worker {
                     .as_millis() as u64,
                 pid,
                 process_name: if proc_name.is_empty() {
-                    "windivert".into()
+                    H::NAME.into()
                 } else {
                     proc_name
                 },
@@ -1005,7 +1081,7 @@ mod win_worker {
                 rule_name: outcome.rule_name,
                 rule_source: outcome.rule_source,
                 action_label: outcome.action.summary(),
-                engine_used: EngineMode::WinDivert,
+                engine_used: H::MODE,
                 nic_name: "System".into(),
                 up_bytes: 0,
                 down_bytes: 0,
@@ -1090,13 +1166,13 @@ mod win_worker {
         }
     }
 
-    pub fn relay_loop(
+    pub fn relay_loop<H: PacketIo>(
         relay: RelaySockets,
-        handle: Arc<WinDivertHandle>,
+        handle: Arc<H>,
         ctx_swap: Arc<ArcSwap<EngineContext>>,
         policy_epoch: Arc<AtomicU64>,
         flows: Arc<DivertedFlowTable>,
-        mut udp_rx: mpsc::Receiver<DivertedUdpDatagram>,
+        mut udp_rx: mpsc::Receiver<DivertedUdpDatagram<H::Addr>>,
         mut rx: watch::Receiver<bool>,
     ) {
         let Ok(rt) = tokio::runtime::Builder::new_current_thread()
@@ -1113,9 +1189,9 @@ mod win_worker {
             ) else {
                 return;
             };
-            // Keep the reserved UDP relay sockets alive while the WinDivert filter is active.
+            // Keep the reserved UDP relay sockets alive while the capture is active.
             let _udp_keepalive = (relay.udp4, relay.udp6);
-            let udp_sessions: Arc<RwLock<HashMap<UdpFlowKey, UdpSessionEntry>>> =
+            let udp_sessions: Arc<RwLock<HashMap<UdpFlowKey, UdpSessionEntry<H::Addr>>>> =
                 Arc::new(RwLock::new(HashMap::new()));
             let active_tcp = Arc::new(AtomicUsize::new(0));
             let mut udp_policy: Option<(u64, u64)> = None;
@@ -1138,7 +1214,7 @@ mod win_worker {
                     let ctx = ctx_swap.load_full();
                     let limit = crate::limits::flow_limit(&ctx);
                     if active_tcp.load(Ordering::Relaxed) >= limit {
-                        crate::limits::note_limit_reached(&ctx, "WinDivert", limit);
+                        crate::limits::note_limit_reached(&ctx, H::MODE.short_name(), limit);
                         flows.mark_closed(&key, flow_id);
                         continue;
                     }
@@ -1148,7 +1224,7 @@ mod win_worker {
                     tokio::spawn(async move {
                         let _tcp_guard = tcp_guard;
                         let _ = client.set_nodelay(true);
-                        RELAY.tcp(ctx, client, intercepted(flow_meta)).await;
+                        relay_of::<H>().tcp(ctx, client, intercepted(flow_meta)).await;
                         flows_c.mark_closed(&key, flow_id);
                     });
                 }};
@@ -1185,10 +1261,10 @@ mod win_worker {
                         };
                         let limit = crate::limits::flow_limit(&ctx);
                         if udp_sessions.read().len() >= limit {
-                            crate::limits::note_limit_reached(&ctx, "WinDivert", limit);
+                            crate::limits::note_limit_reached(&ctx, H::MODE.short_name(), limit);
                             continue;
                         }
-                        let (tx, rx_pkt) = mpsc::channel::<(Vec<u8>, WinDivertAddress)>(32);
+                        let (tx, rx_pkt) = mpsc::channel::<(Vec<u8>, H::Addr)>(32);
                         let _ = tx.try_send(item);
                         let session_id = next_udp_session_id();
                         udp_sessions.write().insert(
@@ -1213,16 +1289,16 @@ mod win_worker {
 
     /// Relay one UDP flow over the data plane shared with TUN and the redirect
     /// engines, and hand its replies back to the app as packets.
-    async fn handle_diverted_udp(
-        handle: Arc<WinDivertHandle>,
+    async fn handle_diverted_udp<H: PacketIo>(
+        handle: Arc<H>,
         ctx: Arc<EngineContext>,
         meta: DivertedFlow,
-        mut rx_from_client: mpsc::Receiver<(Vec<u8>, WinDivertAddress)>,
+        mut rx_from_client: mpsc::Receiver<(Vec<u8>, H::Addr)>,
     ) {
         let (src, dst) = (meta.orig_src, meta.orig_dst);
         let idle =
             Duration::from_secs(ctx.dns_cfg.load().udp_session_timeout_secs.clamp(1, 86_400));
-        let Some(target) = meta.udp_target(&ctx, RELAY) else {
+        let Some(target) = meta.udp_target(&ctx, relay_of::<H>()) else {
             return;
         };
         let (to_upstream, from_client) = mpsc::channel::<Vec<u8>>(32);
@@ -1230,7 +1306,7 @@ mod win_worker {
         let relay = upstream::run_udp(target, src, idle, from_client, UdpReply::Payload(reply_tx));
         tokio::pin!(relay);
         let mut to_upstream = Some(to_upstream);
-        let mut back: Option<WinDivertAddress> = None;
+        let mut back: Option<H::Addr> = None;
         loop {
             tokio::select! {
                 biased;

@@ -3759,6 +3759,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ipnetwork"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf370abdafd54d13e54a620e8c3e1145f28e46cc9d704bc6d94414559df41763"
+
+[[package]]
 name = "is-docker"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4339,6 +4345,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "minhook"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "455e088cb1600ffa5f1524c9702c9eeb0ba3604e0f4932efa165b99973272a8d"
+dependencies = [
+ "cc",
+ "tracing",
+]
+
+[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4450,6 +4466,19 @@ dependencies = [
  "hashbrown 0.17.2",
  "indexmap",
  "rustc-hash 1.1.0",
+]
+
+[[package]]
+name = "ndisapi"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "52d837756627908646a1aa4912ba51eca7f765282ae82b4f00a9d15b9cd9687b"
+dependencies = [
+ "bitflags 2.13.2",
+ "futures",
+ "ipnetwork",
+ "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -5621,6 +5650,7 @@ dependencies = [
  "ipnet",
  "libc",
  "md-5 0.10.6",
+ "ndisapi",
  "parking_lot",
  "proxyfilter-core",
  "rcgen",
@@ -5636,6 +5666,16 @@ dependencies = [
  "tracing",
  "webpki-roots",
  "windows 0.61.3",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "proxyfilter-hook"
+version = "0.0.1"
+dependencies = [
+ "libc",
+ "minhook",
  "windows-sys 0.61.2",
 ]
 

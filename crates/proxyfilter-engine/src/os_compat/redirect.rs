@@ -29,25 +29,34 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
         EngineMode::PfRedirect => ("macos", "pf redirect"),
         EngineMode::NetworkExtension => ("macos", "Network Extension"),
         EngineMode::WfpCalloutRedirect => ("windows", "WFP connect redirect"),
+        EngineMode::ProcessHook => ("windows", "Process injection"),
+        EngineMode::Gateway => ("linux", "LAN gateway"),
         _ => return None,
     };
-    if env.os_family != os {
+    let hook_on_linux = mode == EngineMode::ProcessHook && env.os_family == "linux";
+    if env.os_family != os && !hook_on_linux {
+        let os = match mode {
+            EngineMode::ProcessHook => "windows and linux",
+            _ => os,
+        };
         let reason = format!("{name} is only available on {os}");
         return Some(result(mode, ReadinessLevel::UnsupportedOs, &reason, None));
     }
     // The Network Extension runs as root itself; the app only needs the user's approval.
-    if mode != EngineMode::NetworkExtension && !env.is_elevated {
+    // Injection only needs the right to open the user's own programs.
+    let unprivileged = matches!(mode, EngineMode::NetworkExtension | EngineMode::ProcessHook);
+    if !unprivileged && !env.is_elevated {
         let reason = format!("{name} needs administrator or root privileges");
         return Some(result(mode, ReadinessLevel::NeedsElevation, &reason, None));
     }
     Some(match mode {
-        EngineMode::NftRedirect if find_in_path("ip").is_none() => result(
+        EngineMode::NftRedirect | EngineMode::Gateway if find_in_path("ip").is_none() => result(
             mode,
             ReadinessLevel::MissingComponent,
             "Install iproute2 to use policy routes",
             Some("iproute2"),
         ),
-        EngineMode::NftRedirect if find_in_path("nft").is_none() => result(
+        EngineMode::NftRedirect | EngineMode::Gateway if find_in_path("nft").is_none() => result(
             mode,
             ReadinessLevel::MissingComponent,
             "The nft command is missing; install the nftables package",
@@ -92,8 +101,37 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
                 Some(&hint),
             )
         }
+        #[cfg(target_os = "linux")]
+        EngineMode::ProcessHook if !crate::redirect::inject::preload::available() => result(
+            mode,
+            ReadinessLevel::MissingComponent,
+            "libproxyfilter_hook.so is missing; use a packaged build or place it next to the app",
+            Some("libproxyfilter_hook.so"),
+        ),
+        EngineMode::ProcessHook if env.os_family == "windows" && env.arch == "aarch64" => result(
+            mode,
+            ReadinessLevel::BlockedByPolicy,
+            "Process injection is built for x64 and x86 Windows only; use TUN on ARM64",
+            None,
+        ),
+        #[cfg(windows)]
+        EngineMode::ProcessHook if !crate::redirect::inject::library::available(native()) => result(
+            mode,
+            ReadinessLevel::MissingComponent,
+            "proxyfilter_hook.dll is missing; use a packaged build or place it under hook\\<arch>\\ next to the app",
+            Some("proxyfilter_hook.dll"),
+        ),
         _ => result(mode, ReadinessLevel::Ready, &format!("{name} ready"), None),
     })
+}
+
+#[cfg(windows)]
+fn native() -> u16 {
+    if cfg!(target_pointer_width = "64") {
+        crate::redirect::inject::pe::X64
+    } else {
+        crate::redirect::inject::pe::X86
+    }
 }
 
 /// First match of `bin` on `PATH`, plus the sbin directories root shells use.

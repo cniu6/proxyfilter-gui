@@ -42,6 +42,28 @@ pub(crate) static NFT: Spec = Spec {
     start: |ctx| not_here(ctx, "Linux"),
 };
 
+pub(crate) static GATEWAY: Spec = Spec {
+    mode: EngineMode::Gateway,
+    name: "局域网网关",
+    available: cfg!(target_os = "linux"),
+    stage: ImplementationStage::Experimental,
+    capabilities: || {
+        let mut caps = caps(
+            true,
+            true,
+            false,
+            "把本机当网关的其他设备，它们的 TCP 和 UDP 由 nftables TPROXY 交给本程序按规则处理。只接管从内网地址进来、目的地不是本机的流量，本机自己的程序不受影响，也不向局域网开监听端口。不改系统设置；ICMP 不处理。停止时删除整张 inet proxyfilter_gw 表和策略路由。需要 root 或 CAP_NET_ADMIN，以及 nft 命令。",
+        );
+        // The client is another device; there is no app to name.
+        caps.process_attribution = false;
+        caps
+    },
+    #[cfg(target_os = "linux")]
+    start: super::gateway::start,
+    #[cfg(not(target_os = "linux"))]
+    start: |ctx| not_here(ctx, "Linux"),
+};
+
 pub(crate) static EBPF: Spec = Spec {
     mode: EngineMode::EbpfRedirect,
     name: "eBPF 连接钩子",
@@ -99,6 +121,34 @@ pub(crate) static NE: Spec = Spec {
     start: super::ne::start,
     #[cfg(not(target_os = "macos"))]
     start: |ctx| not_here(ctx, "macOS"),
+};
+
+pub(crate) static INJECT: Spec = Spec {
+    mode: EngineMode::ProcessHook,
+    name: "进程注入",
+    available: cfg!(any(
+        target_os = "linux",
+        all(windows, not(target_arch = "aarch64"))
+    )),
+    stage: ImplementationStage::Experimental,
+    capabilities: || {
+        let mut caps = caps(
+            true,
+            false,
+            false,
+            if cfg!(target_os = "linux") {
+                "用 proxyfilter run <程序> 启动的程序会预加载一个小库（LD_PRELOAD），改写它和它子进程的 TCP 连接，和 proxychains 一类。不需要 root，不改系统设置。只管 TCP；UDP、不是用这条命令启动的程序、静态链接和带 setuid 的程序都不经过它。"
+            } else {
+                "把一个小 DLL 装进规则里点名的程序，改写它们的 TCP 连接，和 proxychains、Proxifier 的做法一类。不需要驱动和管理员权限。只管 TCP；UDP、没被规则点名的程序、装入前已经打开的连接和应用商店应用都不经过它；以管理员运行的程序要本程序也以管理员运行才能装入。安全软件可能会拦。"
+            },
+        );
+        caps.requires_admin = false;
+        caps
+    },
+    #[cfg(any(target_os = "linux", all(windows, not(target_arch = "aarch64"))))]
+    start: super::inject::start,
+    #[cfg(not(any(target_os = "linux", all(windows, not(target_arch = "aarch64")))))]
+    start: |ctx| not_here(ctx, "Windows x64/x86 或 Linux"),
 };
 
 pub(crate) static WFP: Spec = Spec {

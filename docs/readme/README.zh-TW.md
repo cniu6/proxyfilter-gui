@@ -6,7 +6,7 @@
 
 ### 決定每個程式的流量從哪裡出去
 
-依程式、網域、IP 分流的桌面代理用戶端 · Windows / Linux / macOS · Rust 原生 · 不注入任何行程
+依程式、網域、IP 分流的桌面代理用戶端 · Windows / Linux / macOS · Rust 原生 · 預設不注入行程
 
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](#)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
@@ -155,7 +155,7 @@ macOS 圖來自 GitHub 的 macOS 機器，拍攝於 2026-12-24。更多 Linux �
 
 ## 引擎
 
-主引擎一次選一個，本機代理連接埠和 Windows 防火牆規則可以同時開。都不使用 DLL 注入或 Winsock LSP。
+主引擎一次選一個，本機代理連接埠和 Windows 防火牆規則可以同時開。除「行程注入」外都不使用 DLL 注入，也都不使用 Winsock LSP。
 
 | 模式 | 系統 | 需要什麼 |
 | :--- | :--- | :--- |
@@ -169,6 +169,9 @@ macOS 圖來自 GitHub 的 macOS 機器，拍攝於 2026-12-24。更多 Linux �
 | WFP 核心重新導向 | Windows | 需要微軟簽章的驅動，專案不附 |
 | Windows 防火牆規則 | Windows | 管理員。只能攔截或放行，不能轉送 |
 | 指定網卡出站 | Windows · Linux · macOS | 管理員／root |
+| 行程注入 | Windows · Linux | 無需提權，僅 TCP。Windows 處理規則裡點名的程式；Linux 處理用 `proxyfilter run` 啟動的程式 |
+| NDIS 過濾驅動程式 | Windows | 管理員，自行安裝 WinpkFilter 驅動程式（非商業免費） |
+| 區域網路閘道 | Linux | root，`nft` 和 `iproute2`。只處理把本機當閘道的其他裝置，選取後才啟用 |
 
 各模式的邊界見 [引擎與分流](../ENGINES_AND_ROUTING.md)。
 

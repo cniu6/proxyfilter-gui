@@ -17,6 +17,21 @@ pub(crate) const UDP_MARK: u32 = 0x1897;
 pub(crate) const ROUTE_TABLE: u32 = 1897;
 pub(crate) const RULE_PREF: u32 = 1897;
 
+/// The names and numbers one engine's nftables setup occupies.
+pub(crate) struct Entries {
+    pub table: &'static str,
+    pub route_table: u32,
+    pub pref: u32,
+    pub mark: u32,
+}
+
+pub(crate) const ENTRIES: Entries = Entries {
+    table: TABLE,
+    route_table: ROUTE_TABLE,
+    pref: RULE_PREF,
+    mark: UDP_MARK,
+};
+
 /// Ports of the four loopback sockets the rules point at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Ports {
@@ -84,7 +99,7 @@ struct Undo {
 pub(crate) struct Installed(Vec<Undo>);
 
 impl Installed {
-    fn record(&mut self, bin: &'static str, args: &[&str]) {
+    pub(crate) fn record(&mut self, bin: &'static str, args: &[&str]) {
         self.0.push(Undo {
             bin,
             args: args.iter().map(|a| (*a).to_owned()).collect(),
@@ -130,21 +145,26 @@ pub(crate) fn install(ports: Ports) -> Result<Installed> {
     install_with(cmd::run_with_input, ports)
 }
 
-fn preflight(mut run: impl FnMut(&str, &[&str]) -> Result<String>, ports: Ports) -> Result<()> {
+pub(crate) fn preflight(
+    entries: &Entries,
+    mut run: impl FnMut(&str, &[&str]) -> Result<String>,
+    families: &[&str],
+) -> Result<()> {
+    let name = entries.table;
     let tables = run("nft", &["list", "tables"])?;
     ensure!(
         !tables.lines().any(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            fields.get(1) == Some(&"inet") && fields.get(2) == Some(&TABLE)
+            fields.get(1) == Some(&"inet") && fields.get(2) == Some(&name)
         }),
-        "inet {TABLE} 表已存在，拒绝接管 / table already exists; refusing to take over"
+        "inet {name} 表已存在，拒绝接管 / table already exists; refusing to take over"
     );
-    let pref = RULE_PREF.to_string();
-    let table = ROUTE_TABLE.to_string();
-    for family in families(ports) {
+    let pref = entries.pref.to_string();
+    let table = entries.route_table.to_string();
+    for &family in families {
         // `-N` keeps kernel output numeric. Read all rules and all routes:
         // asking for a table that does not exist yet can fail with exit 2,
-        // while other owners may use a different preference for lookup 1897.
+        // while other owners may use a different preference for the same table.
         let rules = run("ip", &["-N", family, "rule", "show"])?;
         ensure!(
             !rules.lines().any(|line| {
@@ -155,7 +175,7 @@ fn preflight(mut run: impl FnMut(&str, &[&str]) -> Result<String>, ports: Ports)
                         .windows(2)
                         .any(|pair| pair[0] == "lookup" && pair[1] == table)
             }),
-            "策略路由优先级或表 1897 已被占用 / rule preference or table is in use"
+            "策略路由优先级 {pref} 或表 {table} 已被占用 / rule preference or table is in use"
         );
         let routes = run("ip", &["-N", family, "route", "show", "table", "all"])?;
         ensure!(
@@ -165,7 +185,7 @@ fn preflight(mut run: impl FnMut(&str, &[&str]) -> Result<String>, ports: Ports)
                     .windows(2)
                     .any(|pair| pair[0] == "table" && pair[1] == table)
             }),
-            "路由表 {ROUTE_TABLE} 已有路由，拒绝接管 / route table is in use"
+            "路由表 {table} 已有路由，拒绝接管 / route table is in use"
         );
     }
     Ok(())
@@ -175,7 +195,7 @@ fn install_with(
     mut run: impl FnMut(&str, &[&str], &str) -> Result<String>,
     ports: Ports,
 ) -> Result<Installed> {
-    preflight(|bin, args| run(bin, args, ""), ports)?;
+    preflight(&ENTRIES, |bin, args| run(bin, args, ""), &families(ports))?;
     let table = ROUTE_TABLE.to_string();
     let pref = RULE_PREF.to_string();
     let mark = format!("{UDP_MARK:#x}");

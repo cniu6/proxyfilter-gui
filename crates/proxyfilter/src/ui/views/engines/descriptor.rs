@@ -14,6 +14,9 @@ pub(super) fn title(mode: EngineMode) -> &'static str {
         EngineMode::PfRedirect => tr::pf_name(),
         EngineMode::NetworkExtension => tr::ne_name(),
         EngineMode::WfpFirewall => tr::firewall_name(),
+        EngineMode::ProcessHook => tr::inject_name(),
+        EngineMode::NdisFilter => tr::ndis_name(),
+        EngineMode::Gateway => tr::gateway_name(),
         EngineMode::DirectNic => tr::nic_name(),
     }
 }
@@ -32,6 +35,12 @@ pub(super) fn description(desc: &EngineDescriptor) -> String {
             parts.join(" ")
         }
         EngineMode::WinDivert => tr::divert_detail().to_owned(),
+        EngineMode::ProcessHook if super::platform::HostOs::current().is_linux() => {
+            tr::inject_linux_detail().to_owned()
+        }
+        EngineMode::ProcessHook => tr::inject_detail().to_owned(),
+        EngineMode::NdisFilter => tr::ndis_detail().to_owned(),
+        EngineMode::Gateway => tr::gateway_detail().to_owned(),
         EngineMode::Tun => tr::tun_detail().to_owned(),
         EngineMode::WfpCalloutRedirect => tr::callout_detail().to_owned(),
         EngineMode::NftRedirect => tr::nft_detail().to_owned(),
@@ -65,7 +74,7 @@ mod tests {
     #[test]
     fn engine_list_uses_localized_metadata_not_raw_diagnostics() {
         let engines = EngineRegistry::with_defaults().descriptors();
-        assert_eq!(engines.len(), 10);
+        assert_eq!(engines.len(), 13);
         for mut desc in engines {
             desc.name = "DO_NOT_DISPLAY";
             let render = || format!("{}: {}", title(desc.mode), description(&desc));

@@ -1,6 +1,6 @@
 """One app-side probe for tests/redirect_netns.rs: echo over TCP or UDP.
 
-usage: <interpreter> redirect_probe.py tcp|udp|sockname HOST PORT
+usage: <interpreter> redirect_probe.py tcp|udp|sockname HOST PORT [SOURCE]
        <interpreter> redirect_probe.py udp_multi PORT HOST1 [HOST2 ...]
 Exit 0 on a correct echo, 3 on a wrong reply, 1 on any error. `sockname`
 prints the local address a connected UDP socket was given.
@@ -34,6 +34,8 @@ try:
         if family == socket.AF_INET6:
             s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         s.settimeout(3)
+        if len(sys.argv) > 4:
+            s.bind((sys.argv[4], 0))
         s.connect((host, port))
         s.sendall(b"ping")
         got = b""
@@ -48,6 +50,8 @@ try:
         if family == socket.AF_INET6:
             s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         s.settimeout(1)
+        if len(sys.argv) > 4:
+            s.bind((sys.argv[4], 0))
         for _ in range(3):
             s.sendto(b"dgram", (host, port))
             try:

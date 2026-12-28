@@ -68,9 +68,18 @@ impl Action {
                 | EngineMode::DirectNic
                 | EngineMode::WfpFirewall
                 | EngineMode::WinDivert
+                | EngineMode::NdisFilter
                 | EngineMode::NftRedirect
                 | EngineMode::EbpfRedirect,
             ) => Some(tr::switch_elevated_warning().into()),
+            Self::Switch(EngineMode::ProcessHook) => {
+                Some(if super::platform::HostOs::current().is_linux() {
+                    tr::switch_inject_linux_warning().into()
+                } else {
+                    tr::switch_inject_warning().into()
+                })
+            }
+            Self::Switch(EngineMode::Gateway) => Some(tr::switch_gateway_warning().into()),
             // Built and unit-tested, but not yet run on a real machine of that system.
             Self::Switch(
                 EngineMode::PfRedirect
@@ -174,6 +183,9 @@ mod tests {
             EngineMode::WinDivert,
             EngineMode::WfpFirewall,
             EngineMode::WfpCalloutRedirect,
+            EngineMode::ProcessHook,
+            EngineMode::NdisFilter,
+            EngineMode::Gateway,
         ] {
             let action = Action::Switch(mode);
             assert!(

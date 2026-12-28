@@ -29,6 +29,8 @@ use unix as imp;
 mod windows;
 #[cfg(windows)]
 use windows as imp;
+#[cfg(windows)]
+pub(crate) use windows::current_user_sid;
 
 /// Longest usable socket path (`sun_path` is 104 bytes on macOS, 108 on Linux).
 #[cfg_attr(not(unix), allow(dead_code))]

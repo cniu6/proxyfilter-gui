@@ -36,6 +36,7 @@ $resolvedCargoTarget = if ($env:CARGO_TARGET_DIR) {
 }
 Push-Location $root
 $previous = $env:PROXYFILTER_EMBED_DRIVERS
+$previousHook = $env:PROXYFILTER_EMBED_HOOK
 $previousTarget = $env:CARGO_TARGET_DIR
 try {
     if ($resolvedCargoTarget) {
@@ -85,6 +86,29 @@ try {
     if (-not $SkipBuild) {
         rustup target add $triple
         if ($LASTEXITCODE -ne 0) { throw "Cannot add the $triple target" }
+        # The process injection DLL, for 64-bit and 32-bit programs, goes inside
+        # the x64 executable. It links the C runtime statically: the programs it
+        # is loaded into may not have it.
+        Remove-Item Env:PROXYFILTER_EMBED_HOOK -ErrorAction SilentlyContinue
+        if ($Arch -eq 'x64') {
+            $payload = Join-Path $target 'hook-payload'
+            $flags = $env:RUSTFLAGS
+            try {
+                $env:RUSTFLAGS = '-C target-feature=+crt-static'
+                foreach ($hook in @(@('x64', 'x86_64-pc-windows-msvc'), @('x86', 'i686-pc-windows-msvc'))) {
+                    rustup target add $hook[1]
+                    if ($LASTEXITCODE -ne 0) { throw "Cannot add the $($hook[1]) target" }
+                    $hookTarget = Join-Path $target 'hook'
+                    cargo build --locked --release -p proxyfilter-hook --target $hook[1] --target-dir $hookTarget
+                    if ($LASTEXITCODE -ne 0) { throw 'Injection DLL build failed' }
+                    $dest = New-Item -ItemType Directory -Force -Path (Join-Path $payload $hook[0])
+                    Copy-Item -LiteralPath (Join-Path $hookTarget "$($hook[1])\release\proxyfilter_hook.dll") -Destination $dest -Force
+                }
+            } finally {
+                $env:RUSTFLAGS = $flags
+            }
+            $env:PROXYFILTER_EMBED_HOOK = $payload
+        }
         cargo build --locked --release -p proxyfilter --bin proxyfilter --target $triple
         if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
     }
@@ -179,6 +203,7 @@ try {
     }
 } finally {
     $env:PROXYFILTER_EMBED_DRIVERS = $previous
+    $env:PROXYFILTER_EMBED_HOOK = $previousHook
     if ($null -eq $previousTarget) {
         Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
     } else {

@@ -68,6 +68,11 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
+    // First: what follows `run` belongs to the program being started, and it
+    // must not inherit the raised open-file limit below.
+    if let Some(result) = crate::core::run_program::run_command(&args) {
+        return result.map_err(|error| crate::core::cli_cmd::json_exit(&error));
+    }
     if let Some(result) = crate::core::strict_mode::run_command(&args) {
         return result;
     }

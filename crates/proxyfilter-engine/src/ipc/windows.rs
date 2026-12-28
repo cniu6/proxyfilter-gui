@@ -321,7 +321,7 @@ unsafe fn process_user_sid(process: HANDLE) -> io::Result<String> {
 }
 
 /// SID string of the account this process runs as.
-fn current_user_sid() -> io::Result<String> {
+pub(crate) fn current_user_sid() -> io::Result<String> {
     // SAFETY: `GetCurrentProcess` returns a pseudo-handle valid for this process.
     unsafe { process_user_sid(GetCurrentProcess()) }
 }

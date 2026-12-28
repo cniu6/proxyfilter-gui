@@ -48,6 +48,7 @@ pub(crate) const SUBCOMMANDS: &[&str] = &[
     "encryption",
     "autostart",
     "prompt",
+    "run",
 ];
 
 /// Signals `main` that a structured JSON error was already written to stderr.
@@ -318,6 +319,13 @@ fn parse_engine_mode(raw: &str) -> Result<EngineMode> {
         | "wfp-callout-redirect"
         | "wfp_callout_redirect" => EngineMode::WfpCalloutRedirect,
         "directnic" | "direct-nic" | "direct_nic" => EngineMode::DirectNic,
+        "inject" | "hook" | "processhook" | "process-hook" | "process_hook" => {
+            EngineMode::ProcessHook
+        }
+        "ndis" | "winpkfilter" | "ndisfilter" | "ndis-filter" | "ndis_filter" => {
+            EngineMode::NdisFilter
+        }
+        "gateway" | "lan-gateway" | "tproxy" => EngineMode::Gateway,
         "nft" | "nftables" | "nftredirect" | "nft-redirect" | "nft_redirect" => {
             EngineMode::NftRedirect
         }

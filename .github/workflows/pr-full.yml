@@ -98,6 +98,7 @@ jobs:
               - 'Cargo.lock'
               - 'crates/proxyfilter-core/**'
               - 'crates/proxyfilter-engine/**'
+              - 'crates/proxyfilter-hook/**'
               - 'scripts/netns/**'
               - '.github/workflows/pr-full.yml'
               - '.github/actions/setup-rust-cached/**'
@@ -220,6 +221,32 @@ jobs:
           cargo +stable build --locked -p proxyfilter --no-default-features
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/host-app-check.ps1
+      # The DLL goes into a second real process, which must then be routed and
+      # blocked by the rules: a 64-bit one, then a 32-bit one.
+      - name: Process injection (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $payload = Join-Path $env:RUNNER_TEMP 'hook'
+          foreach ($hook in @(@('x64', 'x86_64-pc-windows-msvc'), @('x86', 'i686-pc-windows-msvc'))) {
+            rustup target add --toolchain stable $hook[1]
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cargo +stable build --locked --release -p proxyfilter-hook --target $hook[1]
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $dest = New-Item -ItemType Directory -Force -Path (Join-Path $payload $hook[0])
+            Copy-Item "target\$($hook[1])\release\proxyfilter_hook.dll" $dest
+          }
+          $env:PROXYFILTER_EMBED_HOOK = $payload
+          $env:PROXYFILTER_HOOK_TEST = '1'
+          cargo +stable test --locked -p proxyfilter-engine --test process_hook -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $built = cargo +stable test --locked -p proxyfilter-engine --test process_hook --target i686-pc-windows-msvc --no-run --message-format=json |
+            ForEach-Object { $_ | ConvertFrom-Json } |
+            Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'process_hook' -and $_.executable }
+          if ($LASTEXITCODE -ne 0 -or -not $built) { throw '32-bit client build failed' }
+          $env:PROXYFILTER_HOOK_CLIENT_EXE = $built.executable
+          cargo +stable test --locked -p proxyfilter-engine --test process_hook -- --nocapture
       - name: Real engines (macOS)
         if: runner.os == 'macOS'
         timeout-minutes: 15

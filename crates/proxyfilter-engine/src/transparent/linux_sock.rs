@@ -203,6 +203,31 @@ pub(crate) fn tproxy_listener(bind_to: SocketAddr) -> io::Result<std::net::UdpSo
     Ok(std::net::UdpSocket::from(fd))
 }
 
+/// A TCP listener for TPROXY-diverted connections: each accepted socket's local
+/// address is the destination the client asked for.
+pub(crate) fn tproxy_tcp_listener(bind_to: SocketAddr) -> io::Result<std::net::TcpListener> {
+    let v6 = bind_to.is_ipv6();
+    let family = if v6 { libc::AF_INET6 } else { libc::AF_INET };
+    // SAFETY: plain socket creation; ownership moves immediately into `OwnedFd`.
+    let fd = unsafe {
+        OwnedFd::from_raw_fd(check(libc::socket(
+            family,
+            libc::SOCK_STREAM | libc::SOCK_CLOEXEC,
+            0,
+        ))?)
+    };
+    let raw = fd.as_raw_fd();
+    set_int(raw, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+    transparent(raw, v6)?;
+    if v6 {
+        set_int(raw, libc::SOL_IPV6, libc::IPV6_V6ONLY, 1)?;
+    }
+    bind(raw, bind_to)?;
+    // SAFETY: listen on a socket we own.
+    check(unsafe { libc::listen(raw, 1024) })?;
+    Ok(std::net::TcpListener::from(fd))
+}
+
 /// A TCP listener on the wildcard address of one interface, so it accepts
 /// connections to any address there (every 127.0.0.0/8 address on `lo`).
 pub(crate) fn device_tcp_listener(port: u16, device: &str) -> io::Result<std::net::TcpListener> {

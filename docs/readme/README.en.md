@@ -6,7 +6,7 @@
 
 ### Choose where each program's traffic goes
 
-Desktop proxy client that routes by program, domain and IP · Windows / Linux / macOS · native Rust · no process injection
+Desktop proxy client that routes by program, domain and IP · Windows / Linux / macOS · native Rust · no process injection by default
 
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](#)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
@@ -155,7 +155,7 @@ macOS images come from a GitHub macOS machine, taken 2026-12-24. More Linux wind
 
 ## Engines
 
-Pick one main engine; the local proxy port and Windows firewall rules can run alongside it. No DLL injection or Winsock LSP.
+Pick one main engine; the local proxy port and Windows firewall rules can run alongside it. Only process injection puts a DLL into other programs; no mode uses a Winsock LSP.
 
 | Mode | OS | Needs |
 | :--- | :--- | :--- |
@@ -169,6 +169,9 @@ Pick one main engine; the local proxy port and Windows firewall rules can run al
 | WFP kernel redirect | Windows | A Microsoft-signed driver, not included |
 | Windows firewall rules | Windows | Admin. Blocks or allows, cannot forward |
 | Outbound interface | Windows · Linux · macOS | Admin/root |
+| Process injection | Windows · Linux | No elevation, TCP only. Windows: programs named in rules. Linux: programs started with `proxyfilter run` |
+| NDIS filter driver | Windows | Admin and your own WinpkFilter install (free for non-commercial use) |
+| LAN gateway | Linux | root, `nft` and `iproute2`. Only other devices that use this machine as their gateway; off until selected |
 
 Limits of each mode: [Engines and routing](../ENGINES_AND_ROUTING.md).
 

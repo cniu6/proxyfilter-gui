@@ -25,6 +25,7 @@ pub mod limits;
 pub mod loop_guard;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mixed;
+pub(crate) mod ndis_engine;
 pub mod nic;
 pub mod os_compat;
 pub mod platform;

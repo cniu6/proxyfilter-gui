@@ -1,6 +1,7 @@
-//! Per-app redirect engines that need no injection into the app: Linux
-//! nftables and eBPF, macOS pf and Network Extension, Windows WFP connect
-//! redirect. The OS sends each app connection to a loopback listener of ours
+//! Per-app redirect engines: Linux nftables and eBPF, macOS pf and Network
+//! Extension, Windows WFP connect redirect, which need no injection into the
+//! app, and process injection on Windows and Linux ([`inject`]). The OS or the
+//! hook sends each app connection to a loopback listener of ours
 //! together with its original destination; [`crate::transparent`] then
 //! applies the rules exactly like the TUN stack.
 //!
@@ -12,6 +13,12 @@
 pub(crate) mod cmd;
 #[cfg(target_os = "linux")]
 pub(crate) mod ebpf;
+#[cfg(target_os = "linux")]
+pub(crate) mod gateway;
+pub(crate) mod inject;
+/// `proxyfilter run`: a program started with the injection library preloaded.
+#[cfg(target_os = "linux")]
+pub use inject::preload::{run as run_preloaded, RunRefusal};
 #[cfg(any(target_os = "macos", all(test, unix)))]
 pub(crate) mod ne;
 #[cfg(target_os = "linux")]
