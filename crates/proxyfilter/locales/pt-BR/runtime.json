@@ -23,6 +23,8 @@
   "stack_guard": "As regras de firewall sobrepostas a este mecanismo não iniciaram, então ele foi parado.",
   "strict_needs_admin": "O modo estrito está ativado e a rede continua bloqueada. Reabra o ProxyFilterGUI como administrador para rotear o tráfego ou desativar o modo estrito.",
   "strict_failed": "Não foi possível alterar o modo estrito. O tráfego pode continuar bloqueado; strict-recovery.cmd na pasta de dados libera.",
+  "mode_start": "Este modo não iniciou; as configurações anteriores foram restauradas.",
+  "stack_change": "As regras de firewall do Windows (WFP) adicionadas não iniciaram; a alteração foi desfeita.",
   "stop": "Não foi possível parar a escuta por completo. Verifique o estado e tente de novo.",
   "unsupported": "Este motor não está implementado e não pode ser ativado.",
   "listener_stopped": "A escuta parou inesperadamente.",

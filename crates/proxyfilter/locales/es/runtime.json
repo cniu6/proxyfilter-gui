@@ -23,6 +23,8 @@
   "stack_guard": "Las reglas de firewall superpuestas a este motor no se iniciaron, por lo que el motor se detuvo.",
   "strict_needs_admin": "El modo estricto está activado y la red sigue bloqueada. Reinicia ProxyFilterGUI como administrador para enrutar el tráfico o desactivar el modo estricto.",
   "strict_failed": "No se pudo cambiar el modo estricto. El tráfico puede seguir bloqueado; strict-recovery.cmd en la carpeta de datos lo desbloquea.",
+  "mode_start": "Este modo no se inició, se han recuperado los ajustes anteriores.",
+  "stack_change": "Las reglas de firewall de Windows (WFP) añadidas no se iniciaron, se deshizo el cambio.",
   "stop": "No se puede detener la escucha por completo. Revisa su estado y reinténtalo.",
   "unsupported": "Este motor no está implementado y no se puede activar.",
   "listener_stopped": "La escucha se detuvo inesperadamente.",

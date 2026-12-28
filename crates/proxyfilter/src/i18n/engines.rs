@@ -70,6 +70,8 @@ crate::i18n::catalog! {
     exit_refused;
     exit_timeout;
     exit_bad_reply;
+    exit_route(rule, action);
+    mode_not_ready;
     needs_http;
     reserved_layer;
     layers_title;

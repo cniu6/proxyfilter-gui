@@ -28,6 +28,8 @@ crate::i18n::catalog! {
     stack_guard;
     strict_needs_admin;
     strict_failed;
+    mode_start;
+    stack_change;
     stop;
     unsupported;
     listener_stopped;

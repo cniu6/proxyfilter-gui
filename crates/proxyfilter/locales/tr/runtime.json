@@ -23,6 +23,8 @@
   "stack_guard": "Bu motora eklenen güvenlik duvarı kuralları başlamadı, bu yüzden motor durduruldu.",
   "strict_needs_admin": "Katı mod açık ve ağ engelli kalıyor. Trafiği yönlendirmek veya katı modu kapatmak için ProxyFilterGUI’yi yönetici olarak yeniden başlatın.",
   "strict_failed": "Katı mod değiştirilemedi. Trafik engelli kalabilir; veri klasöründeki strict-recovery.cmd engeli kaldırır.",
+  "mode_start": "Bu mod başlamadı, önceki ayarlar geri yüklendi.",
+  "stack_change": "Eklenen Windows güvenlik duvarı kuralları (WFP) başlamadı, bu değişiklik geri alındı.",
   "stop": "Dinleyici tamamen durdurulamıyor. Durumunu denetleyip yeniden deneyin.",
   "unsupported": "Bu motor henüz uygulanmadı ve etkinleştirilemez.",
   "listener_stopped": "Dinleyici beklenmedik şekilde durdu.",

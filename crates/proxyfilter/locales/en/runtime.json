@@ -23,6 +23,8 @@
   "stack_guard": "The firewall rules stacked on this engine did not start, so the engine was stopped.",
   "strict_needs_admin": "Strict mode is on and the network stays blocked. Restart ProxyFilterGUI as administrator to route traffic or turn strict mode off.",
   "strict_failed": "Strict mode could not be changed. Traffic may stay blocked; strict-recovery.cmd in the data folder removes it.",
+  "mode_start": "This mode did not start, so the previous settings are back.",
+  "stack_change": "The added Windows firewall rules (WFP) did not start, so this change was undone.",
   "stop": "Cannot stop the listener completely. Check its status and retry.",
   "unsupported": "This engine is not implemented and cannot be enabled.",
   "listener_stopped": "The listener stopped unexpectedly.",
