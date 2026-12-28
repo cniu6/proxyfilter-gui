@@ -80,10 +80,12 @@ windows-sys = { version = "0.61.2", features = [
 
 # User-mode calls to the WinpkFilter driver (MIT/Apache-2.0). The driver itself
 # is not ours to ship: the user installs it.
-[target.'cfg(windows)'.dependencies.ndisapi]
+# Not on the Windows 7 targets: its `windows` 0.62 imports combase.dll, which
+# Windows 7 lacks, so the program would not start there.
+[target.'cfg(all(windows, not(target_vendor = "win7")))'.dependencies.ndisapi]
 version = "0.7"
 
-[target.'cfg(windows)'.dependencies.windows_62]
+[target.'cfg(all(windows, not(target_vendor = "win7")))'.dependencies.windows_62]
 package = "windows"
 version = "0.62"
 features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security"]

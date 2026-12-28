@@ -415,6 +415,12 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
                     "WinpkFilter is Windows-only",
                     None,
                 )
+            } else if cfg!(target_vendor = "win7") {
+                (
+                    ReadinessLevel::UnsupportedOs,
+                    "The Windows 7 package does not include the NDIS filter mode",
+                    None,
+                )
             } else if !env.is_elevated {
                 (
                     ReadinessLevel::NeedsElevation,

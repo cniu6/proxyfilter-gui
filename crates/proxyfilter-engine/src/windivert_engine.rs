@@ -135,7 +135,7 @@ impl Capture {
     fn supported(self) -> bool {
         match self {
             Self::WinDivert => cfg!(all(windows, not(target_arch = "aarch64"))),
-            Self::Ndis => cfg!(windows),
+            Self::Ndis => cfg!(all(windows, not(target_vendor = "win7"))),
         }
     }
 }
@@ -463,9 +463,12 @@ impl TrafficEngine for WinDivertEngine {
                 })?,
                 // The driver has no port filter to set: it hands over every
                 // outbound frame and the shared decisions sort them out.
+                #[cfg(not(target_vendor = "win7"))]
                 Capture::Ndis => {
                     launch(ctx, |_, _| crate::ndis_engine::driver::NdisHandle::open())?
                 }
+                #[cfg(target_vendor = "win7")]
+                Capture::Ndis => bail!("Windows 7 版不带 NDIS 过滤驱动模式"),
             });
             Ok(())
         }
