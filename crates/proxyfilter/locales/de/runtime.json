@@ -23,6 +23,8 @@
   "stack_guard": "Die zusätzlich zu dieser Engine gesetzten Firewallregeln wurden nicht gestartet, daher wurde die Engine angehalten.",
   "strict_needs_admin": "Der strenge Modus ist an und das Netzwerk bleibt blockiert. Starte ProxyFilterGUI als Administrator neu, um zu routen oder den strengen Modus auszuschalten.",
   "strict_failed": "Der strenge Modus konnte nicht geändert werden. Der Verkehr bleibt womöglich blockiert; strict-recovery.cmd im Datenordner hebt das auf.",
+  "mode_start": "Dieser Modus ist nicht gestartet, die vorherigen Einstellungen gelten wieder.",
+  "stack_change": "Die zusätzlichen Windows-Firewallregeln (WFP) sind nicht gestartet, die Änderung wurde zurückgenommen.",
   "stop": "Der Listener kann nicht vollständig gestoppt werden. Status prüfen und erneut versuchen.",
   "unsupported": "Diese Engine ist nicht implementiert und kann nicht aktiviert werden.",
   "listener_stopped": "Der Listener wurde unerwartet gestoppt.",

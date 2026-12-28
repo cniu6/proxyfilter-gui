@@ -11,9 +11,9 @@ mod facade;
 mod rules;
 
 pub(crate) use facade::UnifiedCore;
-pub(crate) use shared::ExitCheck;
 pub(crate) use shared::HostFacts;
 pub use shared::{AppCommand, CommandState};
+pub(crate) use shared::{ExitCheck, ExitRoute};
 
 /// The computer the program runs on, as last seen.
 pub(crate) fn host() -> HostFacts {

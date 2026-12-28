@@ -274,16 +274,27 @@ impl Lifecycle {
             restore_pre_activate();
             return Err(error);
         }
+        // Each step names its own failure: "activation failed" alone does not
+        // say that a new mode or the added firewall rules are what did not start.
+        let mode_changed = old.active_engine != cfg.active_engine;
         let activation = ports.replace().and_then(|()| {
             if in_place {
-                active.replace_mode_context(cfg.active_engine, Arc::clone(&candidate))
+                active
+                    .replace_mode_context(cfg.active_engine, Arc::clone(&candidate))
+                    .context(notices::ACTIVATE)
             } else if reserve {
-                start(&*next, Arc::clone(&candidate)).and_then(|()| {
-                    if active.status() != EngineStatus::Stopped {
-                        stop(&*active)?;
-                    }
-                    Ok(())
-                })
+                start(&*next, Arc::clone(&candidate))
+                    .context(if mode_changed {
+                        notices::MODE_START
+                    } else {
+                        notices::ACTIVATE
+                    })
+                    .and_then(|()| {
+                        if active.status() != EngineStatus::Stopped {
+                            stop(&*active).context(notices::ACTIVATE)?;
+                        }
+                        Ok(())
+                    })
             } else {
                 Ok(())
             }
@@ -291,9 +302,11 @@ impl Lifecycle {
         let activation = activation.and_then(|()| {
             let serving = next.status() == EngineStatus::Running;
             self.sync_companions(&cfg, &candidate, serving)
+                .context(notices::STACK_CHANGE)
         });
-        if let Err(error) = activation {
-            let mut error = error.context(notices::ACTIVATE);
+        if let Err(mut error) = activation {
+            #[cfg(feature = "console")]
+            notices::change_failed(candidate.telemetry.mem_logs(), &error);
             if ports.rollback().is_err() {
                 error = error.context(notices::RESTART);
             }

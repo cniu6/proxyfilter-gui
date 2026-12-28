@@ -23,6 +23,8 @@
   "stack_guard": "疊加的防火牆規則沒有啟動，已停止分流引擎。",
   "strict_needs_admin": "嚴格模式已開啟，網路保持中斷。請以系統管理員身分重新開啟 ProxyFilterGUI，才能恢復分流或關閉嚴格模式。",
   "strict_failed": "嚴格模式操作失敗。網路可能仍被攔截，執行資料目錄裡的復原指令稿可以解除。",
+  "mode_start": "這個模式無法啟動，已換回原來的設定。",
+  "stack_change": "附加的 Windows 防火牆規則（WFP）沒有啟動，這次變更已復原。",
   "stop": "引擎未完全停止，請檢查監聽狀態後重試。",
   "unsupported": "此引擎尚未實裝，不能啟用。",
   "listener_stopped": "監聽意外停止。",

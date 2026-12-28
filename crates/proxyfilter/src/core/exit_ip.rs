@@ -4,26 +4,38 @@
 //! CONNECT), so the address shown is the one the current rules give that
 //! traffic: direct, a node or a group. Only a plain `GET /` for an address
 //! echo is sent; no credentials, cookies or local data. The connection shows
-//! up in the connection log like any other.
+//! up in the connection log like any other, and the result names the rule and
+//! route it took.
+//!
+//! One site that is slow or blocked on the chosen route must not fail the
+//! check, so the next one is asked when the one before fails or stays quiet.
 
-pub(crate) use super::shared::ExitCheck;
+pub(crate) use super::shared::{ExitCheck, ExitRoute};
 use super::{notices, UnifiedCore};
 use crate::{i18n::engines as tr, problem::Problem};
 use anyhow::{ensure, Result};
 use parking_lot::RwLock;
 use proxyfilter_core::PortAuth;
+use proxyfilter_core::TelemetryStore;
 use proxyfilter_engine::EngineStatus;
+use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::task::AbortHandle;
-use tokio::time::timeout;
+use tokio::task::{AbortHandle, JoinSet};
+use tokio::time::{sleep, timeout};
 
-/// A plain-text address echo reachable over port 80, so no TLS is needed.
-pub(super) const ECHO_HOST: &str = "api.ipify.org";
-const TIMEOUT: Duration = Duration::from_secs(8);
+/// Plain-text address echoes reachable over port 80, so no TLS is needed.
+pub(super) const ECHO_HOSTS: [&str; 3] = [
+    "api.ipify.org",
+    "ipv4.icanhazip.com",
+    "checkip.amazonaws.com",
+];
+/// How long a site may stay quiet before the next one is asked as well.
+const HEDGE: Duration = Duration::from_secs(3);
+const TIMEOUT: Duration = Duration::from_secs(12);
 /// Enough for the status line, headers and one address; anything longer is not an echo.
 const MAX_REPLY: usize = 8 * 1024;
 
@@ -61,23 +73,15 @@ impl UnifiedCore {
             task.abort();
         }
         let weak = Arc::downgrade(&slot);
-        let log = Arc::clone(self.telemetry.mem_logs());
+        let telemetry = Arc::clone(&self.telemetry);
         let task = self.runtime().spawn(async move {
-            let started = Instant::now();
-            let result = match timeout(TIMEOUT, fetch(local, login)).await {
-                Ok(Ok(ip)) => ExitCheck::Found {
-                    ip,
-                    ms: started.elapsed().as_millis().min(u32::MAX as u128) as u32,
-                },
-                Ok(Err(problem)) => ExitCheck::Failed(problem),
-                Err(_) => ExitCheck::Failed(Problem::new(tr::exit_timeout, "PF4013")),
-            };
+            let result = run(local, login, &telemetry).await;
             if let Some(slot) = weak.upgrade() {
                 let mut current = slot.0.write();
                 if matches!(&*current, Some((_, State::Running(h))) if h.id() == tokio::task::id())
                 {
-                    if let ExitCheck::Failed(problem) = &result {
-                        notices::check_failed(&log, *problem);
+                    if let ExitCheck::Failed { problem, .. } = &result {
+                        notices::check_failed(telemetry.mem_logs(), *problem);
                     }
                     *current = Some((local, State::Done(result)));
                 }
@@ -109,11 +113,101 @@ fn login_header(auth: Option<&PortAuth>) -> String {
     format!("Proxy-Authorization: Basic {token}\r\n")
 }
 
-async fn fetch(local: SocketAddr, login: String) -> Result<IpAddr, Problem> {
-    let mut stream = TcpStream::connect(local)
-        .await
-        .map_err(|_| Problem::new(tr::exit_no_listener, "PF4011"))?;
-    connect_and_get(&mut stream, &login).await
+/// One whole check: ask the echo sites, then look up how the rules routed it.
+async fn run(local: SocketAddr, login: String, telemetry: &TelemetryStore) -> ExitCheck {
+    let started = Instant::now();
+    // The client address of each attempt, by which the connection list knows it.
+    let sent: Arc<[OnceLock<SocketAddr>; ECHO_HOSTS.len()]> = Arc::default();
+    let attempts = {
+        let sent = Arc::clone(&sent);
+        hedged(ECHO_HOSTS.len(), HEDGE, move |index| {
+            let (login, sent) = (login.clone(), Arc::clone(&sent));
+            async move {
+                let mut stream = TcpStream::connect(local)
+                    .await
+                    .map_err(|_| Problem::new(tr::exit_no_listener, "PF4011"))?;
+                if let Ok(client) = stream.local_addr() {
+                    let _ = sent[index].set(client);
+                }
+                connect_and_get(&mut stream, ECHO_HOSTS[index], &login).await
+            }
+        })
+    };
+    let outcome = timeout(TIMEOUT, attempts).await;
+    let ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+    // The site that answered, else the first one asked.
+    let index = match &outcome {
+        Ok(Ok((index, _))) => *index,
+        _ => 0,
+    };
+    let route = sent[index]
+        .get()
+        .and_then(|client| route_of(telemetry, *client));
+    match outcome {
+        Ok(Ok((_, ip))) => ExitCheck::Found { ip, ms, route },
+        Ok(Err(problem)) => ExitCheck::Failed { problem, route },
+        Err(_) => ExitCheck::Failed {
+            problem: Problem::new(tr::exit_timeout, "PF4013"),
+            route,
+        },
+    }
+}
+
+/// Start attempt 0, then the next one whenever the last has failed or `wait`
+/// has passed. The first success wins; if all fail, the first failure counts.
+async fn hedged<T, F, Fut>(count: usize, wait: Duration, attempt: F) -> Result<(usize, T), Problem>
+where
+    T: Send + 'static,
+    F: Fn(usize) -> Fut,
+    Fut: Future<Output = Result<T, Problem>> + Send + 'static,
+{
+    let mut running = JoinSet::new();
+    let mut next = 0;
+    let mut failure = None;
+    loop {
+        if running.is_empty() && next < count {
+            let work = attempt(next);
+            let index = next;
+            running.spawn(async move { (index, work.await) });
+            next += 1;
+        }
+        tokio::select! {
+            done = running.join_next() => match done {
+                Some(Ok((index, Ok(value)))) => return Ok((index, value)),
+                Some(Ok((index, Err(problem)))) => {
+                    if index == 0 || failure.is_none() {
+                        failure = Some(problem);
+                    }
+                }
+                Some(Err(_)) => {}
+                None => break,
+            },
+            _ = sleep(wait), if next < count => {
+                let work = attempt(next);
+                let index = next;
+                running.spawn(async move { (index, work.await) });
+                next += 1;
+            }
+        }
+    }
+    Err(failure.unwrap_or_else(|| Problem::new(tr::exit_refused, "PF4012")))
+}
+
+/// The newest connection this client address opened, if the list records it.
+fn route_of(telemetry: &TelemetryStore, client: SocketAddr) -> Option<ExitRoute> {
+    let client = client.to_string();
+    telemetry
+        .snapshot(usize::MAX)
+        .recent_connections
+        .into_iter()
+        .filter(|row| row.src_addr == client)
+        .max_by_key(|row| row.id)
+        .map(|row| ExitRoute {
+            source: row.rule_source,
+            rule: row.rule_name,
+            action: row.action_label,
+            failure: row.failure,
+        })
 }
 
 /// CONNECT to the echo host, then one plain request inside the tunnel.
@@ -122,15 +216,15 @@ async fn exchange<S>(stream: &mut S) -> Result<IpAddr, Problem>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    connect_and_get(stream, "").await
+    connect_and_get(stream, ECHO_HOSTS[0], "").await
 }
 
-async fn connect_and_get<S>(stream: &mut S, login: &str) -> Result<IpAddr, Problem>
+async fn connect_and_get<S>(stream: &mut S, host: &str, login: &str) -> Result<IpAddr, Problem>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let refused = || Problem::new(tr::exit_refused, "PF4012");
-    let connect = format!("CONNECT {ECHO_HOST}:80 HTTP/1.1\r\nHost: {ECHO_HOST}:80\r\n{login}\r\n");
+    let connect = format!("CONNECT {host}:80 HTTP/1.1\r\nHost: {host}:80\r\n{login}\r\n");
     stream
         .write_all(connect.as_bytes())
         .await
@@ -140,7 +234,7 @@ where
         return Err(refused());
     }
     let get = format!(
-        "GET / HTTP/1.1\r\nHost: {ECHO_HOST}\r\nAccept: text/plain\r\nConnection: close\r\n\r\n"
+        "GET / HTTP/1.1\r\nHost: {host}\r\nAccept: text/plain\r\nConnection: close\r\n\r\n"
     );
     stream
         .write_all(get.as_bytes())
@@ -181,8 +275,9 @@ pub(super) fn parse_reply(reply: &[u8]) -> Option<IpAddr> {
 
 #[cfg(test)]
 mod tests {
-    use super::{exchange, parse_reply, ECHO_HOST};
+    use super::{exchange, hedged, parse_reply, Problem, ECHO_HOSTS};
     use std::net::IpAddr;
+    use std::time::Duration;
     use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
 
     #[test]
@@ -226,7 +321,8 @@ mod tests {
         let ip = exchange(&mut client).await.unwrap();
         assert_eq!(ip, "198.51.100.9".parse::<IpAddr>().unwrap());
         let (connect, get) = server.await.unwrap();
-        assert!(connect.starts_with(&format!("CONNECT {ECHO_HOST}:80 HTTP/1.1\r\n")));
+        let first = ECHO_HOSTS[0];
+        assert!(connect.starts_with(&format!("CONNECT {first}:80 HTTP/1.1\r\n")));
         assert!(get.starts_with("GET / HTTP/1.1\r\n"));
         // Nothing beyond the request line and fixed headers leaves the machine.
         assert!(!get.to_ascii_lowercase().contains("cookie"));
@@ -251,5 +347,29 @@ mod tests {
         assert_eq!(error.code(), "PF4012");
         drop(client);
         assert!(server.await.unwrap().is_empty());
+    }
+
+    fn failed(code: &'static str) -> Problem {
+        Problem::new(crate::i18n::engines::exit_refused, code)
+    }
+
+    #[tokio::test]
+    async fn a_quiet_or_failing_site_does_not_stop_the_next_one() {
+        // The first never answers, the second fails, the third replies.
+        let won = hedged(3, Duration::from_millis(20), |index| async move {
+            match index {
+                0 => std::future::pending().await,
+                1 => Err(failed("PF4012")),
+                _ => Ok(index),
+            }
+        })
+        .await;
+        assert_eq!(won.map(|(index, _)| index).ok(), Some(2));
+
+        let all = hedged(3, Duration::from_millis(20), |index| async move {
+            Err::<(), _>(failed(if index == 0 { "PF4012" } else { "PF4014" }))
+        })
+        .await;
+        assert_eq!(all.unwrap_err().code(), "PF4012");
     }
 }

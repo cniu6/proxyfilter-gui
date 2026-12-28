@@ -114,3 +114,99 @@ fn verify_rollback(apply: impl Fn(&UnifiedCore, AppConfig) -> Result<u64>) {
         b"{broken"
     );
 }
+
+/// A mode whose driver is missing: it prepares, then fails to start.
+struct CannotStart(EngineMode);
+
+impl TrafficEngine for CannotStart {
+    fn mode(&self) -> EngineMode {
+        self.0
+    }
+    fn name(&self) -> &'static str {
+        "cannot start"
+    }
+    fn stage(&self) -> ImplementationStage {
+        ImplementationStage::Real
+    }
+    fn capabilities(&self) -> EngineCapabilities {
+        MixedInboundEngine::new().capabilities()
+    }
+    fn status(&self) -> EngineStatus {
+        EngineStatus::Stopped
+    }
+    fn start(&self, _: Arc<EngineContext>) -> Result<()> {
+        anyhow::bail!("driver for C:\\private\\app.exe refused (code 0x80320009)")
+    }
+    fn stop(&self) -> Result<()> {
+        Ok(())
+    }
+    fn replace_context(&self, _: Arc<EngineContext>) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Switching a mode on and adding the firewall rules each name what failed,
+/// keep the running port, and leave only the Windows code in the live log.
+#[test]
+fn a_mode_or_added_rules_that_cannot_start_are_named_and_undone() {
+    let primary = free_addr();
+    let dir = profile(primary);
+    let mut registry = EngineRegistry::empty();
+    registry.register(EngineMode::MixedInbound, || {
+        Arc::new(MixedInboundEngine::new())
+    });
+    registry.register(EngineMode::Tun, || Arc::new(CannotStart(EngineMode::Tun)));
+    registry.register(EngineMode::WfpFirewall, || {
+        Arc::new(CannotStart(EngineMode::WfpFirewall))
+    });
+    let core = UnifiedCore::boot_with(dir.path().to_owned(), registry).unwrap();
+    let original = fs::read(dir.path().join("config.toml")).unwrap();
+
+    let mut stacked = core.config.read().clone();
+    stacked.set_stacked(EngineMode::WfpFirewall, true);
+    for (switching, code) in [(true, "PF1052"), (false, "PF1053")] {
+        let error = if switching {
+            core.switch_engine(EngineMode::Tun)
+        } else {
+            core.apply_config(stacked.clone()).map(drop)
+        }
+        .unwrap_err();
+        assert_eq!(Problem::from_error(&error).code(), code);
+        assert!(core.diagnostic().unwrap().contains(code));
+        assert_eq!(core.engine_status(), EngineStatus::Running);
+        assert_eq!(core.config.read().active_engine, EngineMode::MixedInbound);
+        assert!(TcpListener::bind(primary).is_err());
+        assert_eq!(fs::read(dir.path().join("config.toml")).unwrap(), original);
+        let logs = core.telemetry.mem_logs();
+        assert!(logs.snapshot("private", None, 10).entries.is_empty());
+        #[cfg(feature = "console")]
+        assert!(!logs.snapshot("0x80320009", None, 10).entries.is_empty());
+    }
+}
+
+/// The exit check goes through the rules like any app and says which one
+/// decided, so a failure names the route instead of only "timed out".
+#[cfg(feature = "console")]
+#[test]
+fn the_exit_check_names_the_rule_that_decided() {
+    let primary = free_addr();
+    let dir = profile(primary);
+    let core = UnifiedCore::boot(dir.path().to_owned()).unwrap();
+    core.check_exit_ip().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let check = loop {
+        match core.exit_ip() {
+            Some(ExitCheck::Running) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            other => break other,
+        }
+    };
+    let Some(ExitCheck::Failed { problem, route }) = check else {
+        panic!("a blocked default must fail the check: {check:?}");
+    };
+    assert_eq!(problem.code(), "PF4012");
+    let route = route.expect("the connection list records the check");
+    assert_eq!(route.source, proxyfilter_core::RuleSource::Default);
+    assert_eq!(route.action, RuleAction::Block.summary());
+}
