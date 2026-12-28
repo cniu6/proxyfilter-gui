@@ -236,6 +236,11 @@ impl Relay {
         let upstream = match upstream::connect_tcp(&req, req.dst).await {
             Ok(stream) => stream,
             Err(err) => {
+                // A failed connection is listed by name too, if its app has spoken.
+                let mut first = vec![0u8; 16 * 1024];
+                if let Ok(n) = client.try_read(&mut first) {
+                    sniff::NameProbe::new(&req.flow).stream(&req.flow, &first[..n]);
+                }
                 let proxied = matches!(req.action, RuleAction::Proxy(_));
                 req.flow.fail_with(crate::failure::classify(&err, proxied));
                 ctx.telemetry.mem_logs().push(
@@ -312,11 +317,17 @@ pub(crate) async fn pump(
     const MAX_RELAY_BUF: usize = 128 * 1024;
     let mut buf = vec![0u8; 16 * 1024];
     let mut frames = crate::loop_guard::DnsFrames::default();
+    let mut name = if upload {
+        sniff::NameProbe::new(flow)
+    } else {
+        sniff::NameProbe::off()
+    };
     loop {
         let n = input.read(&mut buf).await?;
         if n == 0 {
             break;
         }
+        name.stream(flow, &buf[..n]);
         let was_full = dns.is_none() && n == buf.len();
         let ready;
         let out = match dns {

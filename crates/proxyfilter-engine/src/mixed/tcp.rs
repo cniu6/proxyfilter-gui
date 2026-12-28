@@ -295,6 +295,9 @@ impl Session {
         // directly from the kernel socket into the adaptive pump buffer.
         let early_tunnel_bytes = client.buffer().to_vec();
         let client = client.into_inner();
+        let mut name = sniff::NameProbe::new(&flow);
+        name.stream(&flow, &initial_payload);
+        name.stream(&flow, &early_tunnel_bytes);
         let check_dns = target.port == 53
             && (self.protection.loop_detection.infinite_dns_loop_detection
                 || (node.is_some() && self.protection.block_non_a_aaaa_dns_over_proxy));
@@ -328,14 +331,36 @@ impl Session {
                 let mut pre = initial_payload;
                 pre.extend_from_slice(&early_tunnel_bytes);
                 let chained = std::io::Cursor::new(pre).chain(client_in);
+                // Port 53 carries DNS messages, not a host name.
                 tokio::try_join!(
-                    pump(chained, upstream_out, &flow, true, dns_arg),
-                    pump(upstream_in, client_out, &flow, false, None),
+                    pump(
+                        chained,
+                        upstream_out,
+                        &flow,
+                        true,
+                        dns_arg,
+                        sniff::NameProbe::off()
+                    ),
+                    pump(
+                        upstream_in,
+                        client_out,
+                        &flow,
+                        false,
+                        None,
+                        sniff::NameProbe::off()
+                    ),
                 )
             } else {
                 tokio::try_join!(
-                    pump(client_in, upstream_out, &flow, true, dns_arg),
-                    pump(upstream_in, client_out, &flow, false, None),
+                    pump(client_in, upstream_out, &flow, true, dns_arg, name),
+                    pump(
+                        upstream_in,
+                        client_out,
+                        &flow,
+                        false,
+                        None,
+                        sniff::NameProbe::off()
+                    ),
                 )
             };
         match transfer {
@@ -387,6 +412,7 @@ async fn pump(
     flow: &FlowGuard,
     upload: bool,
     dns: Option<(&LoopGuard, &AdvancedProtectionConfig, bool)>,
+    mut name: sniff::NameProbe,
 ) -> Result<()> {
     let mut buf = vec![0; MIN_PUMP_BUF];
     loop {
@@ -414,6 +440,7 @@ async fn pump(
         if n == 0 {
             break;
         }
+        name.stream(flow, &buf[..n]);
         let was_full = dns.is_none() && n == buf.len();
         let mut pending = &buf[..n];
         let mut chunk_written = 0u64;

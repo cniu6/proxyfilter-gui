@@ -2,6 +2,19 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 连接记录优先显示域名（2026-12-28）
+
+分支 `fix/connection-host-names`，基于 `main` 的 `ec7c1fc`。Ubuntu 24.04，rustc 1.100.1。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings` | 通过 |
+| `cargo test --locked --workspace` | 通过，0 失败 |
+| `scripts/netns/run-all.sh` | 通过 |
+
+- **界面实测（Linux，TUN，Xvfb，网络命名空间，没有任何域名规则）：** HTTPS 和 HTTP 连接的目标显示域名，详情里带 IP；服务器先开口的端口仍显示 IP，客户端收到问候用了约 4 ms；非 QUIC 的 UDP 显示 IP。
+- **未覆盖。** Windows 实机（TUN、WinDivert、NDIS、进程注入）、真实浏览器的 QUIC 与 ECH。
+
 ## Linux 进程注入与局域网网关（2026-12-28）
 
 分支 `feat/linux-inject-gateway`，Ubuntu 24.04（云端容器，内核没开 IPv6）。

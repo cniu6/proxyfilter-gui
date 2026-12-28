@@ -6,6 +6,7 @@ use crate::mixed::udp::wire;
 use crate::nic::{
     bind_udp_interface_or_fallback, connect_tcp_interface, resolve_interface, MEMBER_TIMEOUT,
 };
+use crate::sniff::NameProbe;
 use crate::upstream::{shadowsocks, socks5, Credentials, UpstreamStream};
 use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
@@ -132,10 +133,16 @@ pub(super) async fn run_tcp(
     from_upstream: mpsc::Sender<Vec<u8>>,
     reset: &AtomicBool,
 ) {
+    let mut name = NameProbe::new(&req.flow);
+    name.stream(&req.flow, &head);
     let start = Instant::now();
     let upstream = match connect_tcp(&req, canonical(req.dst)).await {
         Ok(upstream) => upstream,
         Err(err) => {
+            // A failed connection is listed by name too, if its app has spoken.
+            while let Ok(chunk) = to_upstream.try_recv() {
+                name.stream(&req.flow, &chunk);
+            }
             let proxied = matches!(req.action, RuleAction::Proxy(_));
             req.flow.fail_with(crate::failure::classify(&err, proxied));
             reset.store(true, Ordering::Release);
@@ -157,7 +164,10 @@ pub(super) async fn run_tcp(
             let chunk = match head.take() {
                 Some(chunk) => chunk,
                 None => match to_upstream.recv().await {
-                    Some(chunk) => chunk,
+                    Some(chunk) => {
+                        name.stream(flow, &chunk);
+                        chunk
+                    }
                     None => break,
                 },
             };
@@ -192,6 +202,7 @@ pub(super) async fn run_tcp(
                     flow.add_bytes(chunk.len() as u64, 0);
                 }
                 Ok(second) => {
+                    name.stream(flow, &second);
                     batch.clear();
                     batch.reserve(65_536.max(chunk.len() + second.len()));
                     batch.extend_from_slice(&chunk);
@@ -200,6 +211,7 @@ pub(super) async fn run_tcp(
                         let Ok(more) = to_upstream.try_recv() else {
                             break;
                         };
+                        name.stream(flow, &more);
                         batch.extend_from_slice(&more);
                     }
                     if writer.write_all(&batch).await.is_err() {
@@ -681,6 +693,7 @@ pub(crate) async fn run_udp(
     reply: UdpReply,
 ) {
     let start = Instant::now();
+    let mut name = NameProbe::new(&req.flow);
     let dst = canonical(req.dst);
     // A FakeIP destination carries its domain: direct flows go to the real
     // address, proxied flows hand the domain to the SOCKS5/Shadowsocks relay.
@@ -790,6 +803,7 @@ pub(crate) async fn run_udp(
             _ = &mut deadline => break,
             maybe = rx.recv() => {
                 let Some(data) = maybe else { break; };
+                name.datagram(&req.flow, &data);
                 // Port 53 questions get the same checks as Mixed; a refused
                 // datagram is dropped, the session stays.
                 if dst.port() == 53 {

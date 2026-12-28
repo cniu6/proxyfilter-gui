@@ -95,9 +95,14 @@ pub(in crate::ui) type ProxyNames = std::collections::HashMap<String, String>;
 /// Only fields already represented by the table, with the precise timings.
 /// Never derive an error from a rule name or include a local source address.
 pub(super) fn details(row: &ConnectionRecord) -> Vec<(&'static str, String)> {
+    // Under a host name the address it connects to is still worth seeing.
+    let mut target = endpoint(&row.dst_host, row.dst_port);
+    if let Some(ip) = row.dst_ip.filter(|ip| ip.to_string() != row.dst_host) {
+        target = format!("{target} ({ip})");
+    }
     let mut fields = vec![
         (tr::app(), process(row)),
-        (tr::target(), endpoint(&row.dst_host, row.dst_port)),
+        (tr::target(), target),
         (
             tr::protocol_engine(),
             format!(
