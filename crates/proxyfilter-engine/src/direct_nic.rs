@@ -5,23 +5,23 @@
 //!   (`CreateIpForwardEntry2` on Windows, `ip route` on Linux, `route` on macOS)
 //!   — zero driver, zero proxy port, wire speed. Only routes this engine added
 //!   are removed again.
-//! - When per-app `DirectNic` rules exist and a zero-port transparent capture driver
-//!   (Wintun TUN or WinDivert) is ready on this host, transparently delegates packet capture
-//!   so per-app NIC binding (`IP_UNICAST_IF` / `SO_BINDTODEVICE` / `IP_BOUND_IF`) also runs
-//!   without exposing any local loopback proxy port.
+//! - Rules a route cannot express (per app, domain, port, proxy, block) are
+//!   captured by WinDivert on Windows, eBPF or nftables on Linux and pf on
+//!   macOS, so NIC binding (`IP_UNICAST_IF` / `SO_BINDTODEVICE` / `IP_BOUND_IF`)
+//!   also runs for them. This engine never creates a virtual adapter: TUN is a
+//!   separate engine the person picks themselves.
 //! - Atomically reloads routes on rule updates and cleans up every installed route on stop/drop.
 
 use crate::nic::try_list_system_interfaces;
 use crate::os_compat::{assess_engine, probe_host, ReadinessLevel};
-use crate::tun::TunEngine;
 use crate::windivert_engine::WinDivertEngine;
 use crate::{EngineCapabilities, EngineContext, EngineStatus, TrafficEngine};
 use anyhow::{ensure, Context, Result};
 use ipnet::IpNet;
 use parking_lot::Mutex;
 use proxyfilter_core::{
-    CompiledRuleSnapshot, EngineMode, ImplementationStage, MemLogCategory, MemLogLevel,
-    NetworkInterfaceInfo, NicMissingPolicy, RoutingRule, RuleAction,
+    issue::Issue, CompiledRuleSnapshot, EngineMode, ImplementationStage, MemLogCategory,
+    MemLogLevel, NetworkInterfaceInfo, NicMissingPolicy, RoutingRule, RuleAction,
 };
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -201,11 +201,19 @@ fn has_relay_only_rules(
         })
 }
 
+/// Capture engines this mode may borrow, tried in order. None of them creates
+/// a virtual adapter.
+const DELEGATES: [EngineMode; 4] = [
+    EngineMode::WinDivert,
+    EngineMode::EbpfRedirect,
+    EngineMode::NftRedirect,
+    EngineMode::PfRedirect,
+];
+
 enum TransparentDelegate {
     None,
-    Tun(TunEngine),
     WinDivert(WinDivertEngine),
-    /// eBPF or nftables on Linux, pf on macOS: used when TUN is not ready.
+    /// eBPF or nftables on Linux, pf (TCP only) on macOS.
     Redirect(Arc<dyn TrafficEngine>),
 }
 
@@ -213,7 +221,6 @@ impl TransparentDelegate {
     fn status_ok(&self) -> bool {
         match self {
             Self::None => true,
-            Self::Tun(t) => t.status() == EngineStatus::Running,
             Self::WinDivert(w) => w.status() == EngineStatus::Running,
             Self::Redirect(r) => r.status() == EngineStatus::Running,
         }
@@ -222,7 +229,6 @@ impl TransparentDelegate {
     fn label(&self) -> &'static str {
         match self {
             Self::None => "kernel-routes-only",
-            Self::Tun(_) => "zero-port-tun",
             Self::WinDivert(_) => "zero-port-windivert",
             Self::Redirect(r) => match r.mode() {
                 EngineMode::EbpfRedirect => "zero-port-ebpf",
@@ -235,7 +241,6 @@ impl TransparentDelegate {
     fn replace_context(&self, ctx: Arc<EngineContext>) -> Result<()> {
         match self {
             Self::None => Ok(()),
-            Self::Tun(t) => t.replace_context(ctx),
             Self::WinDivert(w) => w.replace_context(ctx),
             Self::Redirect(r) => r.replace_context(ctx),
         }
@@ -244,7 +249,6 @@ impl TransparentDelegate {
     fn on_rules_reloaded(&self, version: u64) -> Result<()> {
         match self {
             Self::None => Ok(()),
-            Self::Tun(t) => t.on_rules_reloaded(version),
             Self::WinDivert(w) => w.on_rules_reloaded(version),
             Self::Redirect(r) => r.on_rules_reloaded(version),
         }
@@ -253,9 +257,6 @@ impl TransparentDelegate {
     fn stop(&self) {
         match self {
             Self::None => {}
-            Self::Tun(t) => {
-                let _ = t.stop();
-            }
             Self::WinDivert(w) => {
                 let _ = w.stop();
             }
@@ -364,42 +365,49 @@ impl DirectNicEngine {
         }
         let env = probe_host(None);
         let mut last_err: Option<anyhow::Error> = None;
-        if assess_engine(EngineMode::Tun, &env).level == ReadinessLevel::Ready {
-            let tun = TunEngine::new();
-            match tun.start(Arc::clone(ctx)) {
-                Ok(()) => return Ok(TransparentDelegate::Tun(tun)),
-                Err(err) => last_err = Some(err),
-            }
-        }
-        if assess_engine(EngineMode::WinDivert, &env).level == ReadinessLevel::Ready {
-            let divert = WinDivertEngine::new();
-            match divert.start(Arc::clone(ctx)) {
-                Ok(()) => return Ok(TransparentDelegate::WinDivert(divert)),
-                Err(err) => last_err = Some(err),
-            }
-        }
-        // Without TUN, the redirect engines capture per app just as well; the
-        // relay pins each upstream socket to the chosen NIC the same way.
-        for mode in [
-            EngineMode::EbpfRedirect,
-            EngineMode::NftRedirect,
-            EngineMode::PfRedirect,
-        ] {
-            if assess_engine(mode, &env).level != ReadinessLevel::Ready {
+        let mut not_ready = Vec::new();
+        for mode in DELEGATES {
+            let readiness = assess_engine(mode, &env);
+            if readiness.level != ReadinessLevel::Ready {
+                if readiness.level != ReadinessLevel::UnsupportedOs {
+                    not_ready.push(format!("{}: {}", mode.short_name(), readiness.reason));
+                }
                 continue;
             }
-            if let Ok(engine) = crate::EngineRegistry::with_defaults().try_create(mode) {
+            if mode == EngineMode::WinDivert {
+                let divert = WinDivertEngine::new();
+                match divert.start(Arc::clone(ctx)) {
+                    Ok(()) => return Ok(TransparentDelegate::WinDivert(divert)),
+                    Err(err) => last_err = Some(err),
+                }
+            } else if let Ok(engine) = crate::EngineRegistry::with_defaults().try_create(mode) {
                 match engine.start(Arc::clone(ctx)) {
-                    Ok(()) => return Ok(TransparentDelegate::Redirect(engine)),
+                    Ok(()) => {
+                        if mode == EngineMode::PfRedirect {
+                            ctx.telemetry.mem_logs().push(
+                                MemLogLevel::Warn,
+                                MemLogCategory::Engine,
+                                "direct-nic",
+                                "pf 只接管 TCP：UDP（含 QUIC、DNS）和 root 进程按系统默认出站，不受按应用、代理或阻断规则限制",
+                            );
+                        }
+                        return Ok(TransparentDelegate::Redirect(engine));
+                    }
                     Err(err) => last_err = Some(err),
                 }
             }
         }
-        Err(last_err.unwrap_or_else(|| {
-            anyhow::anyhow!(
-                "当前规则需要逐条连接判定（代理、阻断，或按应用/域名/端口的指定网卡），但没有就绪的透明接管引擎（TUN/WinDivert/eBPF/nft/pf）"
-            )
-        }))
+        let why = not_ready.join("; ");
+        if !why.is_empty() {
+            ctx.telemetry.mem_logs().push(
+                MemLogLevel::Warn,
+                MemLogCategory::Engine,
+                "direct-nic",
+                format!("No capture engine without a virtual adapter is ready: {why}"),
+            );
+        }
+        let cause = last_err.map_or_else(|| why.clone(), |err| format!("{err:#}"));
+        Err(anyhow::Error::new(Issue::NicCapture).context(cause))
     }
 }
 
@@ -771,6 +779,12 @@ pub(crate) mod windows_routes {
 mod tests {
     use super::*;
     use proxyfilter_core::RuleEngine;
+
+    #[test]
+    fn capture_never_borrows_a_virtual_adapter() {
+        assert!(!DELEGATES.contains(&EngineMode::Tun));
+        assert!(DELEGATES.contains(&EngineMode::WinDivert));
+    }
 
     #[test]
     fn compiles_cidr_routes_for_up_adapters_without_opening_ports() {

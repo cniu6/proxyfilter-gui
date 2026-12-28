@@ -29,6 +29,7 @@
   "port_stop_first": "Dinleme bağdaştırıcısını veya izin verilen istemcileri değiştirmeden önce bu portu durdurun.",
   "tun_stop_first": "IPv6, arabirim adı veya MTU'yu değiştirmeden önce TUN'u durdurun.",
   "tun_rival": "Tüm trafiği başka bir sanal bağdaştırıcı taşıyor ve ikisi aynı anda çalışamaz. O programda kapatın (Clash’te TUN modunu kapatıp proxy portunu açık tutun), sonra TUN’u başlatın.",
+  "nic_capture": "Bağdaştırıcı çıkışı sanal bağdaştırıcı oluşturmaz ve kullanılabilir bir yakalama bileşeni yok, bu yüzden bu kurallar uygulanamıyor. Windows için WinDivert (ARM64'te ve Bellek Bütünlüğü açık Windows 11 24H2+ sürümlerinde kullanılamaz), Linux için eBPF veya nftables, macOS için pf gerekir. Nedeni motor sayfasında görün veya başka bir motor seçin.",
   "port_startup": "Bazı proxy portları başlatılamadı. Adres kullanımını ve bağdaştırıcıları denetleyin, ardından etkilenen portları kapatıp yeniden açın.",
   "listener_port": "Yerel dinleyici için 1 ile 65535 arasında bir port kullanın.",
   "listener_address": "127.0.0.1:17890 gibi bir geri döngü IP adresi ve portu girin.",

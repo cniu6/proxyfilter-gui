@@ -471,7 +471,10 @@ fn check_engine(engine: &dyn TrafficEngine, cfg: &AppConfig) -> Result<()> {
 /// Put `problem` over a failed start, unless the engine already says what the
 /// person has to do about it.
 fn say_why(error: anyhow::Error, problem: Problem) -> anyhow::Error {
-    if error.downcast_ref::<Issue>() == Some(&Issue::TunRival) {
+    if matches!(
+        error.downcast_ref::<Issue>(),
+        Some(Issue::TunRival | Issue::NicCapture)
+    ) {
         error
     } else {
         error.context(problem)

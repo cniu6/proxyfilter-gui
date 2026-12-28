@@ -477,6 +477,15 @@ fn check_exits(mode: EngineMode) -> Vec<String> {
     // TUN routes and the redirect hooks settle shortly after start.
     std::thread::sleep(Duration::from_millis(700));
     assert_eq!(engine.status(), EngineStatus::Running);
+    if mode == EngineMode::DirectNic {
+        // DirectNIC borrows a redirect engine; it never adds a virtual adapter.
+        let tun = std::process::Command::new("ip")
+            .args(["-o", "link", "show", "type", "tun"])
+            .output()
+            .expect("ip link");
+        let tun = String::from_utf8_lossy(&tun.stdout);
+        assert!(tun.is_empty(), "DirectNIC created an adapter: {tun}");
+    }
     let socks = mode == EngineMode::MixedInbound;
 
     let cases: [(&str, &Path, &str, u16, &str); 28] = [

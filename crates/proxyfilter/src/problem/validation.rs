@@ -17,6 +17,7 @@ pub(super) fn describe(issue: Issue) -> Problem {
         Issue::TunStopFirst => Problem::new(tr::tun_stop_first, "PF3088"),
         Issue::PortStartup => Problem::new(tr::port_startup, "PF3089"),
         Issue::TunRival => Problem::new(tr::tun_rival, "PF3093"),
+        Issue::NicCapture => Problem::new(tr::nic_capture, "PF3094"),
         Issue::FutureVersion => Problem::new(tr::future_version, "PF3001"),
         Issue::InvalidFields => Problem::new(tr::invalid_fields, "PF3002"),
         Issue::UnknownFields => Problem::new(tr::unknown_fields, "PF3003"),

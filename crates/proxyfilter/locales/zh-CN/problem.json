@@ -29,6 +29,7 @@
   "port_stop_first": "请先停用此端口，再更改监听网卡或允许的来源。",
   "tun_stop_first": "请先停止 TUN，再更改 IPv6、网卡名称或 MTU。",
   "tun_rival": "另一个虚拟网卡正在接管全部流量，两个不能同时开。请先在那个程序里关掉虚拟网卡（Clash 关闭 TUN 模式、保留代理端口），再启动 TUN。",
+  "nic_capture": "指定网卡出站不创建虚拟网卡，当前没有可用的接管组件，这些规则无法执行。Windows 需要 WinDivert（ARM64 和开启内存完整性的 Windows 11 24H2 起不可用），Linux 需要 eBPF 或 nftables，macOS 需要 pf。请到“代理分流引擎”页查看原因，或换一个引擎。",
   "port_startup": "部分代理端口未能启动。请检查地址占用和网卡状态，再停用并重新启用。",
   "listener_port": "本地监听端口无效",
   "listener_address": "本地监听地址需要包含回环 IP 和端口",

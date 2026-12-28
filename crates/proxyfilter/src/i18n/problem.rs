@@ -32,6 +32,7 @@ crate::i18n::catalog! {
     port_stop_first;
     tun_stop_first;
     tun_rival;
+    nic_capture;
     port_startup;
     listener_port;
     listener_address;
