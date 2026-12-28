@@ -6,7 +6,7 @@
 
 ### 프로그램마다 트래픽이 나갈 길을 정하세요
 
-프로그램·도메인·IP로 분기하는 데스크톱 프록시 클라이언트 · Windows / Linux / macOS · Rust 네이티브 · 프로세스 주입 없음
+프로그램·도메인·IP로 분기하는 데스크톱 프록시 클라이언트 · Windows / Linux / macOS · Rust 네이티브 · 기본값은 프로세스 주입 없음
 
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](#)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
@@ -155,7 +155,7 @@ macOS 이미지는 GitHub의 macOS 머신에서 2026-12-24에 촬영했습니다
 
 ## 엔진
 
-주 엔진은 하나를 선택합니다. 로컬 프록시 포트와 Windows 방화벽 규칙은 함께 켤 수 있습니다. DLL 주입이나 Winsock LSP는 쓰지 않습니다.
+주 엔진은 하나를 선택합니다. 로컬 프록시 포트와 Windows 방화벽 규칙은 함께 켤 수 있습니다. 다른 프로그램에 DLL을 넣는 모드는 '프로세스 주입'뿐이며, Winsock LSP는 쓰지 않습니다.
 
 | 모드 | OS | 필요 조건 |
 | :--- | :--- | :--- |
@@ -169,6 +169,8 @@ macOS 이미지는 GitHub의 macOS 머신에서 2026-12-24에 촬영했습니다
 | WFP 커널 리디렉션 | Windows | Microsoft 서명 드라이버 필요(미포함) |
 | Windows 방화벽 규칙 | Windows | 관리자. 차단·허용만 하며 전달은 불가 |
 | NIC 지정 송신 | Windows · Linux · macOS | 관리자/root |
+| 프로세스 주입 | Windows | 권한 상승 불필요. 규칙에 지정한 프로그램만, TCP만 |
+| NDIS 필터 드라이버 | Windows | 관리자. WinpkFilter를 직접 설치(비상업용 무료) |
 
 모드별 제약은 [엔진과 분기](../ENGINES_AND_ROUTING.md)를 참고하세요.
 

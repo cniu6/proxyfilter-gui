@@ -45,6 +45,7 @@
   - Windows 8 起微软正式弃用 Winsock2 LSP，UWP/Store AppContainer 进程拒绝加载非签名 LSP；
   - Windows 10/11 启用 **ACG（任意代码防护）/ CFG / PPL（受保护进程）** 及反作弊（BattlEye、EAC、Vanguard）环境时，外部 DLL 注入会直接失败或触发安全拦截。
 - **架构结论**：不向第三方进程注入未签名 DLL；本层保留实时系统安全策略探测，明确引导用户选用 **L5 TUN** 或 **L8 WinDivert** 实现零进程注入的透明分流。
+- **后续增补**：应用户要求另有一个默认不启用的[进程注入](ENGINES_AND_ROUTING.md#windows-进程注入与-ndis-过滤驱动)模式，只装进规则点名的程序；上述受保护进程与反作弊限制对它同样适用，装不进时只记录日志。
 
 ### L4：多网卡直连绑定引擎（`DirectNic`）
 - **跨平台套接字出站绑定**：

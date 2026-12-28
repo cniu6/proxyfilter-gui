@@ -6,7 +6,7 @@
 
 ### 决定每个程序的流量从哪里出去
 
-按程序、域名、IP 分流的桌面代理客户端 · Windows / Linux / macOS · Rust 原生 · 不注入任何进程
+按程序、域名、IP 分流的桌面代理客户端 · Windows / Linux / macOS · Rust 原生 · 默认不注入进程
 
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](#)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
@@ -155,7 +155,7 @@ macOS 图来自 GitHub 的 macOS 机器，拍摄于 2026-12-24。更多 Linux �
 
 ## 引擎
 
-主引擎一次选一个，本地代理端口和 Windows 防火墙规则可以同时开。都不使用 DLL 注入或 Winsock LSP。
+主引擎一次选一个，本地代理端口和 Windows 防火墙规则可以同时开。除「进程注入」外都不使用 DLL 注入，也都不使用 Winsock LSP。
 
 | 模式 | 系统 | 需要什么 |
 | :--- | :--- | :--- |
@@ -169,6 +169,8 @@ macOS 图来自 GitHub 的 macOS 机器，拍摄于 2026-12-24。更多 Linux �
 | WFP 内核重定向 | Windows | 需要微软签名的驱动，项目不附带 |
 | Windows 防火墙规则 | Windows | 管理员。只能拦截或放行，不能转发 |
 | 指定网卡出站 | Windows · Linux · macOS | 管理员／root |
+| 进程注入 | Windows | 无需提权。只管规则里点名的程序，仅 TCP |
+| NDIS 过滤驱动 | Windows | 管理员，自行安装 WinpkFilter 驱动（非商业免费） |
 
 各模式的边界见 [引擎与分流](docs/ENGINES_AND_ROUTING.md)。
 

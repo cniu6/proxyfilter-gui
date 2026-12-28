@@ -6,7 +6,7 @@
 
 ### Choisissez par où sort le trafic de chaque programme
 
-Client proxy de bureau qui route par programme, domaine et IP · Windows / Linux / macOS · Rust natif · aucune injection de processus
+Client proxy de bureau qui route par programme, domaine et IP · Windows / Linux / macOS · Rust natif · aucune injection de processus par défaut
 
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](#)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
@@ -155,7 +155,7 @@ Les images macOS viennent d'une machine macOS de GitHub, le 2026-12-24. Autres f
 
 ## Moteurs
 
-Un moteur principal au choix ; le port proxy local et les règles de pare-feu Windows peuvent tourner en même temps. Ni injection de DLL ni LSP Winsock.
+Un moteur principal au choix ; le port proxy local et les règles de pare-feu Windows peuvent tourner en même temps. Seule l’injection de processus charge une DLL dans d’autres programmes ; aucun mode n’utilise de LSP Winsock.
 
 | Mode | Système | Prérequis |
 | :--- | :--- | :--- |
@@ -169,6 +169,8 @@ Un moteur principal au choix ; le port proxy local et les règles de pare-feu Wi
 | Redirection WFP noyau | Windows | Pilote signé par Microsoft, non fourni |
 | Règles de pare-feu | Windows | Admin. Bloque ou autorise, ne relaie pas |
 | Interface de sortie | Windows · Linux · macOS | Admin/root |
+| Injection de processus | Windows | Aucune élévation. Programmes nommés dans les règles, TCP seulement |
+| Pilote de filtrage NDIS | Windows | Admin et WinpkFilter installé par vous (gratuit hors usage commercial) |
 
 Limites de chaque mode : [Moteurs et routage](../ENGINES_AND_ROUTING.md).
 

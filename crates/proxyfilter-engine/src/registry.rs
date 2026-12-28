@@ -51,7 +51,7 @@ impl EngineRegistry {
         }
     }
 
-    /// Registers all 10 built-in routing/interception engines in canonical display order.
+    /// Registers all 12 built-in routing/interception engines in canonical display order.
     pub fn with_defaults() -> Self {
         let mut reg = Self::empty();
         reg.register(EngineMode::MixedInbound, || {
@@ -59,6 +59,9 @@ impl EngineRegistry {
         });
         reg.register(EngineMode::WinDivert, || {
             Arc::new(windivert_engine::WinDivertEngine::new())
+        });
+        reg.register(EngineMode::NdisFilter, || {
+            Arc::new(windivert_engine::WinDivertEngine::ndis())
         });
         reg.register(EngineMode::Tun, || Arc::new(tun::TunEngine::new()));
         reg.register(EngineMode::NftRedirect, || {
@@ -75,6 +78,9 @@ impl EngineRegistry {
         });
         reg.register(EngineMode::WfpCalloutRedirect, || {
             Arc::new(RedirectEngine::new(&specs::WFP))
+        });
+        reg.register(EngineMode::ProcessHook, || {
+            Arc::new(RedirectEngine::new(&specs::INJECT))
         });
         reg.register(EngineMode::WfpFirewall, || {
             Arc::new(wfp::WfpFirewallEngine::new())

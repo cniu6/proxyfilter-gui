@@ -155,7 +155,7 @@ Die macOS-Bilder stammen von einem macOS-Rechner bei GitHub, 2026-12-24. Weitere
 
 ## Engines
 
-Eine Haupt-Engine wählen; lokaler Proxyport und Windows-Firewallregeln können parallel laufen. Keine DLL-Injektion, kein Winsock LSP.
+Eine Haupt-Engine wählen; lokaler Proxyport und Windows-Firewallregeln können parallel laufen. Nur die Prozessinjektion lädt eine DLL in andere Programme; kein Modus nutzt einen Winsock LSP.
 
 | Modus | System | Voraussetzung |
 | :--- | :--- | :--- |
@@ -169,6 +169,8 @@ Eine Haupt-Engine wählen; lokaler Proxyport und Windows-Firewallregeln können 
 | WFP-Kernelumleitung | Windows | Von Microsoft signierter Treiber, nicht enthalten |
 | Windows-Firewallregeln | Windows | Admin. Sperrt oder erlaubt, leitet nicht weiter |
 | Ausgangsschnittstelle | Windows · Linux · macOS | Admin/root |
+| Prozessinjektion | Windows | Keine erhöhten Rechte. Nur in Regeln genannte Programme, nur TCP |
+| NDIS-Filtertreiber | Windows | Admin und selbst installierter WinpkFilter (nichtkommerziell kostenlos) |
 
 Grenzen der Modi: [Engines und Routing](../ENGINES_AND_ROUTING.md).
 

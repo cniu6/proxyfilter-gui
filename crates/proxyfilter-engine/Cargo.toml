@@ -50,10 +50,14 @@ windows = { version = "0.61", features = [
     "Win32_Networking_WinInet",
     "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_System_Com",
     "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_System_Rpc",
@@ -73,6 +77,16 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Threading",
     "Win32_System_Services",
 ] }
+
+# User-mode calls to the WinpkFilter driver (MIT/Apache-2.0). The driver itself
+# is not ours to ship: the user installs it.
+[target.'cfg(windows)'.dependencies.ndisapi]
+version = "0.7"
+
+[target.'cfg(windows)'.dependencies.windows_62]
+package = "windows"
+version = "0.62"
+features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security"]
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

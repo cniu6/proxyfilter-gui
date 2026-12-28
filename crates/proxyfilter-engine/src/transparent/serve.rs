@@ -12,7 +12,7 @@ use tokio::sync::watch;
 /// accepted connection, or `None` for a connection the OS did not redirect
 /// (for example a stray local connect to our port), which is closed at once.
 ///
-/// Used by the Linux nft/eBPF and Windows WFP engines; macOS pf uses
+/// Used by the Linux nft/eBPF and Windows WFP and process injection engines; macOS pf uses
 /// [`tcp_accept_loop_blocking`].
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) async fn tcp_accept_loop<F>(

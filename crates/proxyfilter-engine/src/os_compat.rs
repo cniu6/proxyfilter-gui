@@ -408,11 +408,45 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
                 search_hint: None,
             }
         }
+        EngineMode::NdisFilter => {
+            let (level, reason, hint) = if env.os_family != "windows" {
+                (
+                    ReadinessLevel::UnsupportedOs,
+                    "WinpkFilter is Windows-only",
+                    None,
+                )
+            } else if !env.is_elevated {
+                (
+                    ReadinessLevel::NeedsElevation,
+                    "Requires Administrator privileges to filter packets",
+                    None,
+                )
+            } else if !crate::ndis_engine::driver_installed() {
+                (
+                    ReadinessLevel::MissingDriver,
+                    "Install the official Windows Packet Filter driver (WinpkFilter, free for non-commercial use)",
+                    Some(crate::ndis_engine::DRIVER_DOWNLOAD),
+                )
+            } else {
+                (
+                    ReadinessLevel::Ready,
+                    "WinpkFilter driver detected; ready",
+                    None,
+                )
+            };
+            EngineReadiness {
+                mode,
+                level,
+                reason: reason.to_owned(),
+                search_hint: hint.map(str::to_owned),
+            }
+        }
         EngineMode::NftRedirect
         | EngineMode::EbpfRedirect
         | EngineMode::PfRedirect
         | EngineMode::NetworkExtension
-        | EngineMode::WfpCalloutRedirect => unreachable!("handled by redirect::assess"),
+        | EngineMode::WfpCalloutRedirect
+        | EngineMode::ProcessHook => unreachable!("handled by redirect::assess"),
     }
 }
 

@@ -101,6 +101,27 @@ pub(crate) static NE: Spec = Spec {
     start: |ctx| not_here(ctx, "macOS"),
 };
 
+pub(crate) static INJECT: Spec = Spec {
+    mode: EngineMode::ProcessHook,
+    name: "进程注入",
+    available: cfg!(all(windows, not(target_arch = "aarch64"))),
+    stage: ImplementationStage::Experimental,
+    capabilities: || {
+        let mut caps = caps(
+            true,
+            false,
+            false,
+            "把一个小 DLL 装进规则里点名的程序，改写它们的 TCP 连接，和 proxychains、Proxifier 的做法一类。不需要驱动和管理员权限。只管 TCP；UDP、没被规则点名的程序、装入前已经打开的连接和应用商店应用都不经过它；以管理员运行的程序要本程序也以管理员运行才能装入。安全软件可能会拦。",
+        );
+        caps.requires_admin = false;
+        caps
+    },
+    #[cfg(all(windows, not(target_arch = "aarch64")))]
+    start: super::inject::start,
+    #[cfg(not(all(windows, not(target_arch = "aarch64"))))]
+    start: |ctx| not_here(ctx, "Windows x64/x86"),
+};
+
 pub(crate) static WFP: Spec = Spec {
     mode: EngineMode::WfpCalloutRedirect,
     name: "WFP 内核重定向",

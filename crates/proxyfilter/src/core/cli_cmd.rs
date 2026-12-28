@@ -318,6 +318,12 @@ fn parse_engine_mode(raw: &str) -> Result<EngineMode> {
         | "wfp-callout-redirect"
         | "wfp_callout_redirect" => EngineMode::WfpCalloutRedirect,
         "directnic" | "direct-nic" | "direct_nic" => EngineMode::DirectNic,
+        "inject" | "hook" | "processhook" | "process-hook" | "process_hook" => {
+            EngineMode::ProcessHook
+        }
+        "ndis" | "winpkfilter" | "ndisfilter" | "ndis-filter" | "ndis_filter" => {
+            EngineMode::NdisFilter
+        }
         "nft" | "nftables" | "nftredirect" | "nft-redirect" | "nft_redirect" => {
             EngineMode::NftRedirect
         }

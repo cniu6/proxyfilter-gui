@@ -68,9 +68,11 @@ impl Action {
                 | EngineMode::DirectNic
                 | EngineMode::WfpFirewall
                 | EngineMode::WinDivert
+                | EngineMode::NdisFilter
                 | EngineMode::NftRedirect
                 | EngineMode::EbpfRedirect,
             ) => Some(tr::switch_elevated_warning().into()),
+            Self::Switch(EngineMode::ProcessHook) => Some(tr::switch_inject_warning().into()),
             // Built and unit-tested, but not yet run on a real machine of that system.
             Self::Switch(
                 EngineMode::PfRedirect
@@ -174,6 +176,8 @@ mod tests {
             EngineMode::WinDivert,
             EngineMode::WfpFirewall,
             EngineMode::WfpCalloutRedirect,
+            EngineMode::ProcessHook,
+            EngineMode::NdisFilter,
         ] {
             let action = Action::Switch(mode);
             assert!(

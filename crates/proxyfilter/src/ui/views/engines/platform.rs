@@ -45,26 +45,30 @@ pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
         EngineMode::Tun | EngineMode::DirectNic => os != HostOs::Other,
         EngineMode::NftRedirect | EngineMode::EbpfRedirect => os == HostOs::Linux,
         EngineMode::PfRedirect | EngineMode::NetworkExtension => os == HostOs::MacOs,
-        EngineMode::WinDivert | EngineMode::WfpFirewall | EngineMode::WfpCalloutRedirect => {
-            os == HostOs::Windows
-        }
+        EngineMode::WinDivert
+        | EngineMode::WfpFirewall
+        | EngineMode::WfpCalloutRedirect
+        | EngineMode::ProcessHook
+        | EngineMode::NdisFilter => os == HostOs::Windows,
     }
 }
 
-/// How deep a mode reaches into the system, shallowest first: the routing
-/// table, the built-in packet filter, a virtual adapter, then kernel hooks on
-/// connections and last on packets. Modes that share a rank never appear on the
+/// How deep a mode reaches into the system, shallowest first: inside the
+/// program, the routing table, the built-in packet filter, a virtual adapter,
+/// then kernel hooks on connections, on packets and below the IP stack. Modes that share a rank never appear on the
 /// same system.
 pub(super) fn display_rank(mode: EngineMode) -> u8 {
     match mode {
-        EngineMode::DirectNic => 0,
-        EngineMode::WfpFirewall => 1,
-        EngineMode::Tun => 2,
+        EngineMode::ProcessHook => 0,
+        EngineMode::DirectNic => 1,
+        EngineMode::WfpFirewall => 2,
+        EngineMode::Tun => 3,
         EngineMode::WfpCalloutRedirect | EngineMode::NftRedirect | EngineMode::NetworkExtension => {
-            3
+            4
         }
-        EngineMode::WinDivert | EngineMode::EbpfRedirect | EngineMode::PfRedirect => 4,
-        EngineMode::MixedInbound => 5,
+        EngineMode::WinDivert | EngineMode::EbpfRedirect | EngineMode::PfRedirect => 5,
+        EngineMode::NdisFilter => 6,
+        EngineMode::MixedInbound => 7,
     }
 }
 
@@ -95,6 +99,8 @@ pub(super) fn usage(mode: EngineMode) -> &'static str {
         EngineMode::NetworkExtension => tr::ne_use(),
         EngineMode::DirectNic => tr::nic_use(),
         EngineMode::MixedInbound => tr::mixed_use(),
+        EngineMode::ProcessHook => tr::inject_use(),
+        EngineMode::NdisFilter => tr::ndis_use(),
     }
 }
 
@@ -103,7 +109,9 @@ mod tests {
     use super::*;
     use crate::i18n::{with_locale, Locale};
 
-    const ALL: [EngineMode; 10] = [
+    const ALL: [EngineMode; 12] = [
+        EngineMode::ProcessHook,
+        EngineMode::NdisFilter,
         EngineMode::NetworkExtension,
         EngineMode::PfRedirect,
         EngineMode::EbpfRedirect,
@@ -134,7 +142,15 @@ mod tests {
         use EngineMode::*;
         assert_eq!(
             listed(HostOs::Windows),
-            [DirectNic, WfpFirewall, Tun, WfpCalloutRedirect, WinDivert]
+            [
+                ProcessHook,
+                DirectNic,
+                WfpFirewall,
+                Tun,
+                WfpCalloutRedirect,
+                WinDivert,
+                NdisFilter
+            ]
         );
         assert_eq!(
             listed(HostOs::Linux),

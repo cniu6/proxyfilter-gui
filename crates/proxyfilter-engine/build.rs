@@ -34,6 +34,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=PROXYFILTER_EMBED_DRIVERS");
     println!("cargo:rustc-check-cfg=cfg(proxyfilter_embedded_drivers)");
 
+    embed_hook();
+
     // The option is defined only for Windows x64 portable packaging. Other
     // builds must not change behavior even if the variable is present.
     let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
@@ -78,4 +80,26 @@ fn main() {
     // Carry only a marker into the binary; no builder path or source content is
     // recorded in diagnostics.
     println!("cargo:rustc-cfg=proxyfilter_embedded_drivers");
+}
+
+/// The process injection DLL, built before the program by the packaging script:
+/// `PROXYFILTER_EMBED_HOOK` names a folder holding `x64\proxyfilter_hook.dll`
+/// and `x86\proxyfilter_hook.dll`. Without it the program looks beside itself.
+fn embed_hook() {
+    println!("cargo:rerun-if-env-changed=PROXYFILTER_EMBED_HOOK");
+    println!("cargo:rustc-check-cfg=cfg(proxyfilter_embedded_hook)");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let Some(dir) = env::var_os("PROXYFILTER_EMBED_HOOK").map(PathBuf::from) else {
+        return;
+    };
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"));
+    for arch in ["x64", "x86"] {
+        let source = dir.join(arch).join("proxyfilter_hook.dll");
+        println!("cargo:rerun-if-changed={}", source.display());
+        fs::copy(&source, out.join(format!("hook_{arch}.dll")))
+            .unwrap_or_else(|err| panic!("cannot read {}: {err}", source.display()));
+    }
+    println!("cargo:rustc-cfg=proxyfilter_embedded_hook");
 }

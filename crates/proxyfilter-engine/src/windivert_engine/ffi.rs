@@ -1,8 +1,10 @@
 //! Dynamic `WinDivert.dll` 2.2 FFI loader with exact 64-byte `WINDIVERT_ADDRESS`
 //! ABI layout, sibling `.sys` verification, and Win32 error code translation.
 
+use super::io::{PacketAddr, PacketIo, PacketStop};
 use crate::embedded_drivers::DriverLibrary;
 use anyhow::{bail, Context, Result};
+use proxyfilter_core::EngineMode;
 use std::ffi::{c_char, c_void, CString};
 use windows::core::PCSTR;
 use windows::Win32::Foundation::{GetLastError, HANDLE, HMODULE, INVALID_HANDLE_VALUE};
@@ -237,5 +239,39 @@ impl Drop for WinDivertHandle {
             }
             self.handle = INVALID_HANDLE_VALUE;
         }
+    }
+}
+
+impl PacketAddr for WinDivertAddress {
+    fn set_outbound(&mut self, outbound: bool) {
+        WinDivertAddress::set_outbound(self, outbound);
+    }
+
+    fn set_impostor(&mut self, impostor: bool) {
+        WinDivertAddress::set_impostor(self, impostor);
+    }
+
+    fn mark_checksums_valid(&mut self) {
+        WinDivertAddress::mark_checksums_valid(self);
+    }
+}
+
+impl PacketStop for WinDivertHandle {
+    fn shutdown(&self) {
+        WinDivertHandle::shutdown(self);
+    }
+}
+
+impl PacketIo for WinDivertHandle {
+    type Addr = WinDivertAddress;
+    const MODE: EngineMode = EngineMode::WinDivert;
+    const NAME: &'static str = "windivert";
+
+    fn recv(&self, buf: &mut [u8], addr: &mut WinDivertAddress) -> Result<usize> {
+        WinDivertHandle::recv(self, buf, addr)
+    }
+
+    fn send(&self, packet: &mut [u8], addr: &mut WinDivertAddress, recalc: bool) -> Result<()> {
+        WinDivertHandle::send(self, packet, addr, recalc)
     }
 }

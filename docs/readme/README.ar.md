@@ -169,7 +169,7 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 
 ## المحركات
 
-تختار محركاً رئيسياً واحداً، ويمكن تشغيل منفذ البروكسي المحلي وقواعد جدار Windows الناري معه. لا حقن DLL ولا Winsock LSP.
+تختار محركاً رئيسياً واحداً، ويمكن تشغيل منفذ البروكسي المحلي وقواعد جدار Windows الناري معه. حقن العمليات وحده يحمّل مكتبة DLL في برامج أخرى، ولا يستخدم أي وضع Winsock LSP.
 
 | الوضع | النظام | المتطلبات |
 | :--- | :--- | :--- |
@@ -183,6 +183,8 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 | إعادة توجيه WFP في النواة | Windows | مشغّل موقّع من Microsoft، غير مرفق |
 | قواعد الجدار الناري | Windows | مدير. يحظر أو يسمح ولا يمرّر |
 | واجهة الخروج | Windows · Linux · macOS | مدير/root |
+| حقن العمليات | Windows | دون رفع صلاحيات. البرامج المذكورة في القواعد فقط، وTCP فقط |
+| برنامج تشغيل ترشيح NDIS | Windows | مسؤول، مع تثبيت WinpkFilter بنفسك (مجاني للاستخدام غير التجاري) |
 
 حدود كل وضع: [المحركات والتوجيه](../ENGINES_AND_ROUTING.md).
 

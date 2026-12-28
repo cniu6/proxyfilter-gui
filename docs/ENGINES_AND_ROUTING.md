@@ -13,8 +13,8 @@
 | 叠加项 | 能和谁一起运行 | 说明 |
 | --- | --- | --- |
 | 本机端口（默认开） | 任何主引擎 | 只接主动连它的客户端，和接管流量不冲突。叠加时不另开内置 DNS。端口被占用时主引擎照常运行，诊断里提示 |
-| WFP 防火墙规则（默认关） | TUN、WinDivert、指定网卡、Mixed | 只做拦截。叠加时不装默认阻断，只装阻断和防泄漏规则。启动失败时整个启动失败 |
-| TUN、WinDivert、指定网卡、WFP 重定向、nftables、eBPF、pf、Network Extension | 互相不能叠加 | 都在抢同一批连接，同时开会绕圈或漏掉。TUN 本身已能按规则指定出口网卡 |
+| WFP 防火墙规则（默认关） | TUN、WinDivert、NDIS 过滤驱动、指定网卡、Mixed | 只做拦截。叠加时不装默认阻断，只装阻断和防泄漏规则。启动失败时整个启动失败 |
+| TUN、WinDivert、NDIS 过滤驱动、指定网卡、WFP 重定向、进程注入、nftables、eBPF、pf、Network Extension | 互相不能叠加 | 都在抢同一批连接，同时开会绕圈或漏掉。TUN 本身已能按规则指定出口网卡 |
 
 ## 引擎和平台支持
 
@@ -48,7 +48,7 @@
 
 ## 各系统的不注入方案
 
-“不注入”指不往别的程序里塞 DLL 或改它的代码，只在网络层面接管。按系统整理如下，全部都会出现在引擎页。“实验”表示代码已完成并有单元测试，但还没在该系统的真机上跑过，切换时会多一句提醒：
+“不注入”指不往别的程序里塞 DLL 或改它的代码，只在网络层面接管（Windows 另有一个按需选用的[进程注入](#windows-进程注入与-ndis-过滤驱动)模式，不在此列）。按系统整理如下，全部都会出现在引擎页。“实验”表示代码已完成并有单元测试，但还没在该系统的真机上跑过，切换时会多一句提醒：
 
 | 系统 | 方案 | 状态 | 说明 |
 | --- | --- | --- | --- |
@@ -62,6 +62,24 @@
 | Linux | eBPF cgroup 连接钩子 | 已实装 | 在 `connect4/6`、`sendmsg4/6` 钩子里把目标改成 `127.a.b.c` / `fd70:6672:6f78::7fab:cdef`（`src ::1` 本地路由）槽位并记下进程号，`recvmsg4/6` 还原回包来源（`BPF_PROG_TYPE_CGROUP_SOCK_ADDR`，见 [docs.ebpf.io](https://docs.ebpf.io/linux/program-type/BPF_PROG_TYPE_CGROUP_SOCK_ADDR/)）；字节码手写、无需 clang；路由不可用时回退 `[::1]` + `socket_cookie` 4-stripe。已在隔离网络命名空间实测（含单未连接 UDPv6 socket 访问 6 个不同目的地址） |
 | macOS | Network Extension 透明代理 | 实验 | `NETransparentProxyProvider`（macOS 11+），TCP 与 UDP 按程序接管；需要打包成 `.app`、Apple 开发者签名、Network Extension 权限和公证 |
 | macOS | pf 重定向 | 实验 | 系统自带包过滤做 `rdr`，不需要签名；按 libproc 反查程序，只管 TCP |
+
+## Windows 进程注入与 NDIS 过滤驱动
+
+这两个模式都是实验状态。
+
+**进程注入**（[inject](../crates/proxyfilter-engine/src/redirect/inject/mod.rs)、[proxyfilter-hook](../crates/proxyfilter-hook/src/lib.rs)）是本页唯一往别的程序里装代码的模式，做法和 proxychains、Proxifier 一类：引擎用 `CreateRemoteThread` + `LoadLibraryW` 把一个小 DLL 装进规则里点名的程序，DLL 只钩 `connect`、`WSAConnect` 和 `ConnectEx`，经命名管道告诉引擎原目的地，再连到本机回环中转，之后按同一套规则处理。不做任何隐藏或绕过安全软件的处理。
+
+- 目标：启用中、动作不是直连、写了程序名的规则所匹配的程序。只写通配符的模式和系统进程（`lsass.exe`、`csrss.exe` 等）永远不处理。
+- 不覆盖：UDP（含 QUIC、DNS 查询）；装入前已打开的连接，以及程序启动后约 200 毫秒内发起的连接；应用商店（AppContainer）应用；不走 Winsock 的程序；绑定到某块网卡地址的套接字会直接连接失败，不会绕开规则。
+- 以管理员身份运行的程序，引擎也要以管理员身份运行才能装入。
+- 引擎停止后 DLL 仍留在程序里，找不到引擎就照常直连；引擎在运行但无法转交时拒绝连接。
+- DLL 由打包脚本内嵌进 x64 程序（含 64 位和 32 位两份）。开发构建从程序旁的 `hook\x64\`、`hook\x86\` 读取。ARM64 和 Win7 包不带。
+
+**NDIS 过滤驱动**（[ndis_engine](../crates/proxyfilter-engine/src/ndis_engine/mod.rs)）经 [WinpkFilter](https://www.ntkernel.com/windows-packet-filter/) 驱动在 IP 协议栈下面截取本机发出的以太网帧，复用 WinDivert 引擎的改包和路由判定。
+
+- 驱动不随包分发：作者的免费版只用于个人、教育和非营利等非商业用途，不含商业再分发权，本项目按 MIT 公开发布（可被商用），所以由用户自己安装官方签名的安装包。要内置需向作者购买开发者授权或取得书面许可。
+- 只接管已启动时和之后出现的 TCP/IP 网卡的发出方向；IP 分片和超过一个以太网帧的 UDP 回包不处理。
+- 需要管理员权限。尚未在装了驱动的真实 Windows 上验证。
 
 ### macOS 方案选型（调研对比）
 

@@ -155,7 +155,7 @@ As imagens do macOS vêm de uma máquina macOS do GitHub, de 2026-12-24. Mais ja
 
 ## Motores
 
-Escolha um motor principal; a porta proxy local e as regras de firewall do Windows podem rodar junto. Sem injeção de DLL nem Winsock LSP.
+Escolha um motor principal; a porta proxy local e as regras de firewall do Windows podem rodar junto. Só a injeção de processo carrega uma DLL em outros programas; nenhum modo usa Winsock LSP.
 
 | Modo | Sistema | Requisitos |
 | :--- | :--- | :--- |
@@ -169,6 +169,8 @@ Escolha um motor principal; a porta proxy local e as regras de firewall do Windo
 | Redirecionamento WFP no kernel | Windows | Driver assinado pela Microsoft, não incluído |
 | Regras de firewall | Windows | Admin. Bloqueia ou libera, não encaminha |
 | Interface de saída | Windows · Linux · macOS | Admin/root |
+| Injeção de processo | Windows | Sem elevação. Só programas citados nas regras, só TCP |
+| Driver de filtro NDIS | Windows | Admin e WinpkFilter instalado por você (grátis para uso não comercial) |
 
 Limites de cada modo: [Motores e roteamento](../ENGINES_AND_ROUTING.md).
 

@@ -155,7 +155,7 @@ macOS görselleri GitHub'ın bir macOS makinesinden, 2026-12-24. Diğer Linux pe
 
 ## Motorlar
 
-Bir ana motor seçilir; yerel proxy portu ve Windows güvenlik duvarı kuralları yanında çalışabilir. DLL enjeksiyonu veya Winsock LSP yoktur.
+Bir ana motor seçilir; yerel proxy portu ve Windows güvenlik duvarı kuralları yanında çalışabilir. Başka programlara yalnızca işlem enjeksiyonu DLL yükler; hiçbir mod Winsock LSP kullanmaz.
 
 | Mod | Sistem | Gerekenler |
 | :--- | :--- | :--- |
@@ -169,6 +169,8 @@ Bir ana motor seçilir; yerel proxy portu ve Windows güvenlik duvarı kurallar�
 | WFP çekirdek yönlendirme | Windows | Microsoft imzalı sürücü, dahil değil |
 | Güvenlik duvarı kuralları | Windows | Yönetici. Engeller veya izin verir, iletmez |
 | Çıkış arayüzü | Windows · Linux · macOS | Yönetici/root |
+| İşlem enjeksiyonu | Windows | Yetki yükseltme yok. Yalnız kurallarda adı geçen programlar, yalnız TCP |
+| NDIS filtre sürücüsü | Windows | Yönetici ve kendi kurduğunuz WinpkFilter (ticari olmayan kullanım ücretsiz) |
 
 Modların sınırları: [Motorlar ve yönlendirme](../ENGINES_AND_ROUTING.md).
 

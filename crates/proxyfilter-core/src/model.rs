@@ -25,6 +25,12 @@ pub enum EngineMode {
     PfRedirect,
     /// macOS Network Extension transparent proxy (needs an Apple-signed system extension).
     NetworkExtension,
+    /// Windows: a DLL loaded into the programs the rules name hooks their TCP
+    /// connects, as proxychains and Proxifier do.
+    ProcessHook,
+    /// Windows: the separately installed WinpkFilter NDIS driver rewrites
+    /// packets below the IP stack.
+    NdisFilter,
 }
 
 impl EngineMode {
@@ -41,6 +47,8 @@ impl EngineMode {
             Self::EbpfRedirect => "eBPF",
             Self::PfRedirect => "pf",
             Self::NetworkExtension => "NE",
+            Self::ProcessHook => "Inject",
+            Self::NdisFilter => "NDIS",
         }
     }
 }
