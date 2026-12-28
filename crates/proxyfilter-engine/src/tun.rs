@@ -194,6 +194,16 @@ impl TunEngine {
     }
 }
 
+/// IPv4 addresses of every other adapter.
+fn addresses_in_use(own: &str) -> Vec<std::net::Ipv4Addr> {
+    crate::nic::list_system_interfaces()
+        .into_iter()
+        .filter(|nic| nic.name != own && nic.friendly_name != own)
+        .flat_map(|nic| nic.ipv4)
+        .filter_map(|text| text.split(['/', '%']).next()?.parse().ok())
+        .collect()
+}
+
 /// A node's server address with the DNS the profile chose, so starting the
 /// tunnel does not ask the system resolver behind its back.
 fn lookup_node(node: &proxyfilter_core::ProxyNode, host: &str) -> Option<Vec<SocketAddr>> {
@@ -269,6 +279,9 @@ impl TrafficEngine for TunEngine {
         let mut cfg =
             TunConfig::from_engine_params(&ctx.tun_name, ctx.tun_mtu, bypass_ips, ctx.tun_ipv6);
         cfg.buffer = ctx.protection.load().tun_buffer.clone();
+        cfg.ipv4_addr = device::free_tun_ipv4(&addresses_in_use(&cfg.name))
+            .context("备用的 TUN 网卡地址都被其他网卡占用")?;
+        device::set_active_tun_ipv4(cfg.ipv4_addr);
         debug_assert_eq!(
             ipv6_routes_requested(&cfg),
             ctx.tun_ipv6,

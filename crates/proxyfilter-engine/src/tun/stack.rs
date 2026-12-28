@@ -1334,7 +1334,7 @@ fn decide_tcp(
     let (proc_pid, proc_name, proc_path) = owner_fields(owner);
     let snapshot = ctx.rules.snapshot();
     let dns_svc = crate::dns::current();
-    // A DNS query aimed at the pool's reserved adapter IP (.1 / ::1) is
+    // A DNS query aimed at the pool's reserved gateway address (.1 / ::1) is
     // answered locally instead of failing closed as an unmapped FakeIP.
     let is_dns_gateway =
         dst.port() == 53 && dns_svc.as_ref().is_some_and(|s| s.is_gateway(dst.ip()));

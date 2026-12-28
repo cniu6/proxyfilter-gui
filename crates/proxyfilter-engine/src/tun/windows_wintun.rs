@@ -2,7 +2,7 @@
 //! supporting Windows 7 SP1+, 8.1, 10, and 11 (x64, ARM64, x86) with Secure Boot
 //! and HVCI enabled.
 
-use super::device::{beats_split_routes, OutboundGuard, TunConfig, TunDevice};
+use super::device::{active_tun_ipv4, beats_split_routes, OutboundGuard, TunConfig, TunDevice};
 use crate::embedded_drivers::DriverLibrary;
 use anyhow::{ensure, Context, Result};
 use std::ffi::{c_void, OsStr};
@@ -15,8 +15,9 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
-    DeleteIpForwardEntry2, DeleteUnicastIpAddressEntry, GetBestRoute2, InitializeIpForwardEntry,
-    InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2, MIB_UNICASTIPADDRESS_ROW,
+    DeleteIpForwardEntry2, DeleteUnicastIpAddressEntry, GetBestRoute2, GetUnicastIpAddressEntry,
+    InitializeIpForwardEntry, InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2,
+    MIB_UNICASTIPADDRESS_ROW,
 };
 use windows::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows::Win32::Networking::WinSock::{
@@ -243,6 +244,16 @@ impl RouteGuard {
             "配置 Wintun 网卡 IPv4 地址失败 (code {})",
             ip_err.0
         );
+        // "Already exists" also means another adapter holds the address. Taking
+        // over the routes then would swallow every connection and answer none.
+        if ip_err == ERROR_OBJECT_ALREADY_EXISTS {
+            let mut held = ip_row;
+            ensure!(
+                unsafe { GetUnicastIpAddressEntry(&mut held) } == ERROR_SUCCESS,
+                "TUN 地址 {} 已被另一张网卡占用，请先停掉占用它的程序",
+                cfg.ipv4_addr
+            );
+        }
 
         let mut guard = Self {
             installed: Vec::new(),
@@ -466,11 +477,11 @@ fn bypass_via(ip: IpAddr, adapter_luid: u64, default: PhysicalRoute) -> Option<P
 /// connected network, a static route or a VPN. Such a socket must not be
 /// pinned to the default interface, which may not reach that network at all.
 pub(super) fn routed_around_tunnel(ip: IpAddr) -> bool {
-    let tunnel = TunConfig::default();
+    let tunnel_v6 = TunConfig::default().ipv6_addr;
     best_route(ip).is_some_and(|(route, source)| {
         beats_split_routes(route.DestinationPrefix.PrefixLength)
-            && source != Some(IpAddr::V4(tunnel.ipv4_addr))
-            && source != Some(IpAddr::V6(tunnel.ipv6_addr))
+            && source != Some(IpAddr::V4(active_tun_ipv4()))
+            && source != Some(IpAddr::V6(tunnel_v6))
     })
 }
 
