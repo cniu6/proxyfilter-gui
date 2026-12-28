@@ -27,7 +27,7 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 
 ## 子命令速查
 
-全局参数 `--data-dir <PATH>` 可放在**任意子命令之前或之后**（例如 `proxyfilter --data-dir ./tmp status` 或 `proxyfilter status --data-dir ./tmp`）。遇到加密数据目录时，通过环境变量 `PROXYFILTER_PASSPHRASE_FILE` 传入口令文件路径。
+全局参数 `--data-dir <PATH>` 可放在**任意子命令之前或之后**（`run` 例外，只能放在它前面）（例如 `proxyfilter --data-dir ./tmp status` 或 `proxyfilter status --data-dir ./tmp`）。遇到加密数据目录时，通过环境变量 `PROXYFILTER_PASSPHRASE_FILE` 传入口令文件路径。
 
 | 子命令 | 用法 | 说明 |
 | --- | --- | --- |
@@ -72,6 +72,7 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 | `encryption` | `encryption status` | 返回 `{"ok":true,"encrypted":bool,"passphrase_file_configured":bool}`，绝不读取或打印口令文件内容。 |
 | `autostart` | `autostart [status]` / `autostart on` / `autostart off` | 与设置页“开机自动启动”同一个开关：当前账户的登录项加上登录前运行的开机服务。管理服务需要管理员/root：Windows 会弹 UAC；Linux/macOS 只改登录项，返回 `needs_admin` 和要执行的 `admin_command`。配置加密时只写登录项并返回 `sign_in_only`。以 `sudo` 运行时不写登录项。 |
 | `prompt` | `prompt [--lang <TAG>]` | 返回指定语言（或当前语言）的一键 Agent 提示词 JSON（与桌面端「设置 → CLI / Agent 模式」一致）。 |
+| `run` | `run [--] <程序> [参数…]` | 仅 Linux：让这个程序和它子进程的 TCP 连接走正在运行的“进程注入”引擎（LD_PRELOAD）。引擎没在运行、或程序装不进去（静态链接、其他架构、setuid、Go）时拒绝启动并返回 JSON 错误；启动成功后输出就是程序自己的输出。`run` 之后的参数都交给该程序，`--data-dir` 要写在 `run` 之前。 |
 
 ### 网页接口（HTTP）
 

@@ -1,11 +1,13 @@
-//! One request and one reply on a named pipe, per connection a hooked program
-//! opens. The engine compiles this same file, so both sides always agree.
+//! One request and one reply on a named pipe (Unix socket on Linux), per
+//! connection a hooked program opens. The engine compiles this same file, so both sides always agree.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// Where a running engine listens. No server there means no engine, and the
 /// program connects as it would without the hook.
 pub const PIPE_NAME: &str = r"\\.\pipe\ProxyFilterGUI-hook";
+/// The same on Linux: a Unix socket in the abstract namespace.
+pub const SOCKET_NAME: &str = "proxyfilter-hook";
 
 const MAGIC: [u8; 4] = *b"PFH1";
 pub const REQUEST_LEN: usize = 4 + 4 + 2 + 2 + 1 + 16;

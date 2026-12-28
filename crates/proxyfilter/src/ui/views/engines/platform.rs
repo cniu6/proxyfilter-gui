@@ -27,6 +27,10 @@ impl HostOs {
         }
     }
 
+    pub(super) fn is_linux(self) -> bool {
+        self == Self::Linux
+    }
+
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Windows => "Windows",
@@ -48,8 +52,8 @@ pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
         EngineMode::WinDivert
         | EngineMode::WfpFirewall
         | EngineMode::WfpCalloutRedirect
-        | EngineMode::ProcessHook
         | EngineMode::NdisFilter => os == HostOs::Windows,
+        EngineMode::ProcessHook => matches!(os, HostOs::Windows | HostOs::Linux),
     }
 }
 
@@ -86,6 +90,14 @@ fn tun_usage(os: HostOs) -> &'static str {
     }
 }
 
+/// Injection is automatic on Windows and started by hand on Linux.
+fn inject_usage(os: HostOs) -> &'static str {
+    match os {
+        HostOs::Linux => tr::inject_linux_use(),
+        _ => tr::inject_use(),
+    }
+}
+
 /// When to pick a mode and what it needs, under the guide's how-it-works text.
 pub(super) fn usage(mode: EngineMode) -> &'static str {
     match mode {
@@ -99,7 +111,7 @@ pub(super) fn usage(mode: EngineMode) -> &'static str {
         EngineMode::NetworkExtension => tr::ne_use(),
         EngineMode::DirectNic => tr::nic_use(),
         EngineMode::MixedInbound => tr::mixed_use(),
-        EngineMode::ProcessHook => tr::inject_use(),
+        EngineMode::ProcessHook => inject_usage(HostOs::current()),
         EngineMode::NdisFilter => tr::ndis_use(),
     }
 }
@@ -154,7 +166,7 @@ mod tests {
         );
         assert_eq!(
             listed(HostOs::Linux),
-            [DirectNic, Tun, NftRedirect, EbpfRedirect]
+            [ProcessHook, DirectNic, Tun, NftRedirect, EbpfRedirect]
         );
         assert_eq!(
             listed(HostOs::MacOs),

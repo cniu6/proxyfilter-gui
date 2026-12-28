@@ -118,7 +118,7 @@ pub(crate) fn is_subcommand_invocation(args: &[OsString]) -> bool {
 
 /// Locate the first positional token (skipping value-taking global flags) if it
 /// names a built-in CLI subcommand.
-fn find_subcommand(args: &[OsString]) -> Option<(usize, String)> {
+pub(crate) fn find_subcommand(args: &[OsString]) -> Option<(usize, String)> {
     let mut i = 0;
     while i < args.len() {
         let token = args[i].to_str()?;

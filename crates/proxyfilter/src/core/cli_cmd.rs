@@ -48,6 +48,7 @@ pub(crate) const SUBCOMMANDS: &[&str] = &[
     "encryption",
     "autostart",
     "prompt",
+    "run",
 ];
 
 /// Signals `main` that a structured JSON error was already written to stderr.

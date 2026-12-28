@@ -108,6 +108,8 @@ fn known(word: &str) -> bool {
             | "WS"
             | "GitHub"
             | "Rust"
+            | "Go"
+            | "setuid"
             | "Apache"
             | "License"
             | "WinINet"

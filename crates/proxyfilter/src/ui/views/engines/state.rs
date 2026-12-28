@@ -72,7 +72,13 @@ impl Action {
                 | EngineMode::NftRedirect
                 | EngineMode::EbpfRedirect,
             ) => Some(tr::switch_elevated_warning().into()),
-            Self::Switch(EngineMode::ProcessHook) => Some(tr::switch_inject_warning().into()),
+            Self::Switch(EngineMode::ProcessHook) => {
+                Some(if super::platform::HostOs::current().is_linux() {
+                    tr::switch_inject_linux_warning().into()
+                } else {
+                    tr::switch_inject_warning().into()
+                })
+            }
             // Built and unit-tested, but not yet run on a real machine of that system.
             Self::Switch(
                 EngineMode::PfRedirect

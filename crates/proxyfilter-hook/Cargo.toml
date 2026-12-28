@@ -4,11 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Windows DLL of the process injection engine: sends one program's TCP connects to ProxyFilterGUI"
+description = "Library of the process injection engine: sends one program's TCP connects to ProxyFilterGUI"
 
 [lib]
 name = "proxyfilter_hook"
 crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 minhook = "0.9"

@@ -32,7 +32,12 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
         EngineMode::ProcessHook => ("windows", "Process injection"),
         _ => return None,
     };
-    if env.os_family != os {
+    let hook_on_linux = mode == EngineMode::ProcessHook && env.os_family == "linux";
+    if env.os_family != os && !hook_on_linux {
+        let os = match mode {
+            EngineMode::ProcessHook => "windows and linux",
+            _ => os,
+        };
         let reason = format!("{name} is only available on {os}");
         return Some(result(mode, ReadinessLevel::UnsupportedOs, &reason, None));
     }
@@ -95,7 +100,14 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
                 Some(&hint),
             )
         }
-        EngineMode::ProcessHook if env.arch == "aarch64" => result(
+        #[cfg(target_os = "linux")]
+        EngineMode::ProcessHook if !crate::redirect::inject::preload::available() => result(
+            mode,
+            ReadinessLevel::MissingComponent,
+            "libproxyfilter_hook.so is missing; use a packaged build or place it next to the app",
+            Some("libproxyfilter_hook.so"),
+        ),
+        EngineMode::ProcessHook if env.os_family == "windows" && env.arch == "aarch64" => result(
             mode,
             ReadinessLevel::BlockedByPolicy,
             "Process injection is built for x64 and x86 Windows only; use TUN on ARM64",

@@ -5674,6 +5674,7 @@ dependencies = [
 name = "proxyfilter-hook"
 version = "0.0.1"
 dependencies = [
+ "libc",
  "minhook",
  "windows-sys 0.61.2",
 ]

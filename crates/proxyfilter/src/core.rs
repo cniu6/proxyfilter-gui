@@ -26,6 +26,7 @@ pub(crate) use private_file::write_private;
 mod probes;
 mod profiles;
 mod remote;
+pub(crate) mod run_program;
 #[cfg(all(windows, feature = "console"))]
 mod session_end;
 pub(crate) mod shared;

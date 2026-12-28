@@ -34,6 +34,9 @@ pub(super) fn description(desc: &EngineDescriptor) -> String {
             parts.join(" ")
         }
         EngineMode::WinDivert => tr::divert_detail().to_owned(),
+        EngineMode::ProcessHook if super::platform::HostOs::current().is_linux() => {
+            tr::inject_linux_detail().to_owned()
+        }
         EngineMode::ProcessHook => tr::inject_detail().to_owned(),
         EngineMode::NdisFilter => tr::ndis_detail().to_owned(),
         EngineMode::Tun => tr::tun_detail().to_owned(),

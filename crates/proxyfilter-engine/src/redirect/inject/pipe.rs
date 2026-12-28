@@ -2,13 +2,11 @@
 //! to go before it arrives at the relay.
 
 use super::protocol::{Reply, Request, PIPE_NAME, REQUEST_LEN};
+use super::table::{Ports, Table};
 use anyhow::{Context, Result};
-use parking_lot::Mutex;
-use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::os::windows::io::AsRawHandle;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use windows::core::PCWSTR;
@@ -19,57 +17,10 @@ use windows::Win32::Security::Authorization::{
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::Pipes::GetNamedPipeClientProcessId;
 
-/// How long an announced connection has to reach the relay.
-const KEEP: Duration = Duration::from_secs(30);
 /// How long a client has to send its request or take its reply.
 const PATIENCE: Duration = Duration::from_secs(2);
-const MAX_PENDING: usize = 4096;
 /// Read and write data, without making further instances of the pipe.
 const CLIENT_RIGHTS: u32 = 0x0012_019B;
-
-struct Pending {
-    pid: u32,
-    dst: SocketAddr,
-    at: Instant,
-}
-
-/// Announced connections by the address family and port they will come from.
-#[derive(Default)]
-pub(super) struct Table(Mutex<HashMap<(bool, u16), Pending>>);
-
-impl Table {
-    fn announce(&self, request: Request) {
-        let mut map = self.0.lock();
-        if map.len() >= MAX_PENDING {
-            map.retain(|_, p| p.at.elapsed() < KEEP);
-            if map.len() >= MAX_PENDING {
-                return;
-            }
-        }
-        map.insert(
-            (request.dst.is_ipv6(), request.src_port),
-            Pending {
-                pid: request.pid,
-                dst: request.dst,
-                at: Instant::now(),
-            },
-        );
-    }
-
-    /// The process and destination of the connection from `peer`, once.
-    pub(super) fn take(&self, peer: SocketAddr) -> Option<(u32, SocketAddr)> {
-        let key = (peer.ip().to_canonical().is_ipv6(), peer.port());
-        let pending = self.0.lock().remove(&key)?;
-        (pending.at.elapsed() < KEEP).then_some((pending.pid, pending.dst))
-    }
-}
-
-/// The relay ports a redirect points at; 0 when a family has no listener.
-#[derive(Clone, Copy)]
-pub(super) struct Ports {
-    pub v4: u16,
-    pub v6: u16,
-}
 
 /// The pipe's owner is what the DLL checks, so an elevated engine names the
 /// administrators group. Interactive users may connect, since the engine may
@@ -161,15 +112,10 @@ async fn answer(mut pipe: NamedPipeServer, table: Arc<Table>, ports: Ports) {
     let Some(request) = Request::decode(&bytes).filter(|r| Some(r.pid) == client_pid(&pipe)) else {
         return;
     };
-    let port = if request.dst.is_ipv6() {
-        ports.v6
-    } else {
-        ports.v4
-    };
     // No listener for this family: hang up, and the program's connect fails.
-    if port == 0 {
+    let Some(port) = ports.for_dst(request.dst) else {
         return;
-    }
+    };
     table.announce(request);
     let reply = Reply::Redirect(port).encode();
     let sent = tokio::time::timeout(PATIENCE, pipe.write_all(&reply)).await;

@@ -82,23 +82,29 @@ fn main() {
     println!("cargo:rustc-cfg=proxyfilter_embedded_drivers");
 }
 
-/// The process injection DLL, built before the program by the packaging script:
-/// `PROXYFILTER_EMBED_HOOK` names a folder holding `x64\proxyfilter_hook.dll`
-/// and `x86\proxyfilter_hook.dll`. Without it the program looks beside itself.
+/// The process injection library, built before the program by the packaging
+/// script: `PROXYFILTER_EMBED_HOOK` names a folder holding, for Windows,
+/// `x64\proxyfilter_hook.dll` and `x86\proxyfilter_hook.dll`, and for Linux
+/// `linux/libproxyfilter_hook.so`. Without it the program looks beside itself.
 fn embed_hook() {
     println!("cargo:rerun-if-env-changed=PROXYFILTER_EMBED_HOOK");
     println!("cargo:rustc-check-cfg=cfg(proxyfilter_embedded_hook)");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
+    let files: &[(&str, &str)] = match env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("windows") => &[
+            ("x64/proxyfilter_hook.dll", "hook_x64.dll"),
+            ("x86/proxyfilter_hook.dll", "hook_x86.dll"),
+        ],
+        Ok("linux") => &[("linux/libproxyfilter_hook.so", "hook_linux.so")],
+        _ => return,
+    };
     let Some(dir) = env::var_os("PROXYFILTER_EMBED_HOOK").map(PathBuf::from) else {
         return;
     };
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"));
-    for arch in ["x64", "x86"] {
-        let source = dir.join(arch).join("proxyfilter_hook.dll");
+    for (name, staged) in files {
+        let source = dir.join(name);
         println!("cargo:rerun-if-changed={}", source.display());
-        fs::copy(&source, out.join(format!("hook_{arch}.dll")))
+        fs::copy(&source, out.join(staged))
             .unwrap_or_else(|err| panic!("cannot read {}: {err}", source.display()));
     }
     println!("cargo:rustc-cfg=proxyfilter_embedded_hook");

@@ -104,22 +104,29 @@ pub(crate) static NE: Spec = Spec {
 pub(crate) static INJECT: Spec = Spec {
     mode: EngineMode::ProcessHook,
     name: "进程注入",
-    available: cfg!(all(windows, not(target_arch = "aarch64"))),
+    available: cfg!(any(
+        target_os = "linux",
+        all(windows, not(target_arch = "aarch64"))
+    )),
     stage: ImplementationStage::Experimental,
     capabilities: || {
         let mut caps = caps(
             true,
             false,
             false,
-            "把一个小 DLL 装进规则里点名的程序，改写它们的 TCP 连接，和 proxychains、Proxifier 的做法一类。不需要驱动和管理员权限。只管 TCP；UDP、没被规则点名的程序、装入前已经打开的连接和应用商店应用都不经过它；以管理员运行的程序要本程序也以管理员运行才能装入。安全软件可能会拦。",
+            if cfg!(target_os = "linux") {
+                "用 proxyfilter run <程序> 启动的程序会预加载一个小库（LD_PRELOAD），改写它和它子进程的 TCP 连接，和 proxychains 一类。不需要 root，不改系统设置。只管 TCP；UDP、不是用这条命令启动的程序、静态链接和带 setuid 的程序都不经过它。"
+            } else {
+                "把一个小 DLL 装进规则里点名的程序，改写它们的 TCP 连接，和 proxychains、Proxifier 的做法一类。不需要驱动和管理员权限。只管 TCP；UDP、没被规则点名的程序、装入前已经打开的连接和应用商店应用都不经过它；以管理员运行的程序要本程序也以管理员运行才能装入。安全软件可能会拦。"
+            },
         );
         caps.requires_admin = false;
         caps
     },
-    #[cfg(all(windows, not(target_arch = "aarch64")))]
+    #[cfg(any(target_os = "linux", all(windows, not(target_arch = "aarch64"))))]
     start: super::inject::start,
-    #[cfg(not(all(windows, not(target_arch = "aarch64"))))]
-    start: |ctx| not_here(ctx, "Windows x64/x86"),
+    #[cfg(not(any(target_os = "linux", all(windows, not(target_arch = "aarch64")))))]
+    start: |ctx| not_here(ctx, "Windows x64/x86 或 Linux"),
 };
 
 pub(crate) static WFP: Spec = Spec {
