@@ -1,6 +1,6 @@
 # Temporary: a real Clash core (mihomo) on the same machine as the TUN engine.
 # Removed before the pull request is merged.
-param([string]$Exe = 'verge-mihomo.exe', [string]$Dns = 'udp', [string]$Engine = 'tun', [switch]$CoreTun, [switch]$CoreSecond)
+param([string]$Exe = 'verge-mihomo.exe', [string]$Dns = 'udp', [string]$Engine = 'tun', [switch]$CoreTun, [switch]$CoreSecond, [switch]$Alone)
 $ErrorActionPreference = 'Continue'
 $root = Join-Path $env:RUNNER_TEMP "diag-$Engine-$Dns-$($CoreTun.IsPresent)-$($CoreSecond.IsPresent)"
 $data = Join-Path $root 'pf'; $clash = Join-Path $root 'clash'
@@ -84,6 +84,12 @@ function Probes($when) {
 }
 
 Probes 'baseline'
+# Control: the same core with no ProxyFilter at all.
+if ($Alone) {
+  foreach ($round in 1..15) { Probe "alone $round plain https" @('https://www.microsoft.com/'); Start-Sleep 2 }
+  Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+  return
+}
 
 & $pf --data-dir $data proxies add --name clash --protocol socks5 --host 127.0.0.1 --port 7890 --udp | Out-Host
 & $pf --data-dir $data engine mode $Engine | Out-Host

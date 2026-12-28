@@ -43,3 +43,8 @@ jobs:
         shell: pwsh
         timeout-minutes: 8
         run: ./scripts/diag/clash-tun.ps1 -CoreTun -CoreSecond
+      - name: Control, core in TUN mode without ProxyFilter
+        if: always()
+        shell: pwsh
+        timeout-minutes: 8
+        run: ./scripts/diag/clash-tun.ps1 -CoreTun -Alone
