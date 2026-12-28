@@ -98,24 +98,62 @@ function Variants($phase) {
   }
 }
 
-Variants 'clash-only'
+Add-Type -Namespace Diag -Name Net -MemberDefinition @"
+[DllImport("iphlpapi.dll")] public static extern uint GetBestRoute2(IntPtr luid, uint index, IntPtr src, byte[] dst, uint options, byte[] row, byte[] source);
+"@
+function Best($dst, $if) {
+  $d = [byte[]]::new(28); $d[0] = 2; [System.Net.IPAddress]::Parse($dst).GetAddressBytes().CopyTo($d, 4)
+  $row = [byte[]]::new(128); $src = [byte[]]::new(28)
+  $rc = [Diag.Net]::GetBestRoute2([IntPtr]::Zero, $if, [IntPtr]::Zero, $d, 0, $row, $src)
+  Write-Host "BEST $script:phase dst=$dst asked=$if rc=$rc index=$([BitConverter]::ToUInt32($row, 8)) source=$(($src[4..7]) -join '.')"
+}
+function Pins($phase, $to) {
+  $script:phase = $phase
+  $script:ports = [ordered]@{}
+  Best $to 0; Best $to $meta; Best $to $eth
+  Udp "pin meta $to" '0.0.0.0' $meta $to
+  Tcp "pin meta $to" '0.0.0.0' $meta $to
+  $hits = Select-String -Path (Join-Path $root 'clash.log') -Pattern '198\.18\.0\.1:(\d+)' -AllMatches |
+    ForEach-Object { $_.Matches } | ForEach-Object { [int]$_.Groups[1].Value }
+  foreach ($label in $script:ports.Keys) {
+    $port = $script:ports[$label]
+    $line = "PATH $phase [$label] port=$port seenByClash=$($hits -contains $port)"
+    if ($script:pfRunning) {
+      $records = (& $pf --data-dir $data connections --limit 1000 | Out-String | ConvertFrom-Json).records
+      $line += " capturedByProxyFilter=$(@($records | Where-Object { $_.src_addr -like "*:$port" }).Count)"
+    }
+    Write-Host $line
+  }
+}
+$gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceIndex $eth | Select-Object -First 1).NextHop
+Pins 'clash-only' '1.0.0.1'
+# The best route for 9.9.9.9 is Ethernet here: does pinning to Meta still win?
+New-NetRoute -DestinationPrefix '9.9.9.9/32' -InterfaceIndex $eth -NextHop $gw -PolicyStore ActiveStore | Out-Null
+Pins 'clash-only, host route on ethernet' '9.9.9.9'
+Remove-NetRoute -DestinationPrefix '9.9.9.9/32' -Confirm:$false
+
 & $pf --data-dir $data engine mode tun | Out-Host
 $config = Join-Path $data 'config.toml'
 (Get-Content $config -Raw) -replace 'default_action = "Direct"', 'default_action = "Block"' | Set-Content -Encoding ascii $config
-$run = Start-Process -PassThru -NoNewWindow $pf -ArgumentList '--data-dir', $data, '--headless', '--run-for', '120' `
+$run = Start-Process -PassThru -NoNewWindow $pf -ArgumentList '--data-dir', $data, '--headless', '--run-for', '150' `
   -RedirectStandardOutput (Join-Path $root 'pf.log') -RedirectStandardError (Join-Path $root 'pf.err')
 Start-Sleep 6
 $script:pfRunning = $true
-Write-Host "ProxyFilter=$((Get-NetAdapter -Name 'ProxyFilter-TUN').ifIndex)"
-Variants 'both'
-Find-NetRoute -RemoteIPAddress 8.8.8.8 -InterfaceIndex $meta -ErrorAction Continue | Format-List IPAddress, InterfaceAlias, DestinationPrefix, NextHop | Out-String | Out-Host
-Get-NetIPInterface -AddressFamily IPv4 | Format-Table ifIndex, InterfaceAlias, InterfaceMetric, WeakHostSend, WeakHostReceive, Forwarding -AutoSize | Out-String | Out-Host
+$ours = (Get-NetAdapter -Name 'ProxyFilter-TUN').ifIndex
+Write-Host "ProxyFilter=$ours"
+Pins 'both' '1.0.0.1'
+netsh interface ipv4 show interfaces $meta | Out-Host
+netsh interface ipv4 show interfaces $eth | Out-Host
+Set-NetIPInterface -InterfaceIndex $meta -AddressFamily IPv4 -InterfaceMetric 1
+Pins 'both, meta metric 1' '1.0.0.1'
+Set-NetIPInterface -InterfaceIndex $meta -AddressFamily IPv4 -WeakHostSend Enabled -WeakHostReceive Enabled
+Pins 'both, meta weak host' '1.0.0.1'
+New-NetRoute -DestinationPrefix '1.0.0.1/32' -InterfaceIndex $meta -NextHop 198.18.0.2 -PolicyStore ActiveStore | Out-Null
+Pins 'both, host route on meta' '1.0.0.1'
+Remove-NetRoute -DestinationPrefix '1.0.0.1/32' -Confirm:$false
+# Same prefix length as ours but a worse metric on the pinned adapter.
+New-NetRoute -DestinationPrefix '0.0.0.0/1' -InterfaceIndex $meta -NextHop 198.18.0.2 -RouteMetric 0 -PolicyStore ActiveStore | Out-Null
+Pins 'both, /1 on meta' '1.0.0.1'
 
-# Does an explicit route through the other tunnel make the pinned socket use it?
-New-NetRoute -DestinationPrefix '0.0.0.0/1' -InterfaceIndex $meta -NextHop 198.18.0.2 -RouteMetric 500 -PolicyStore ActiveStore | Out-Null
-New-NetRoute -DestinationPrefix '128.0.0.0/1' -InterfaceIndex $meta -NextHop 198.18.0.2 -RouteMetric 500 -PolicyStore ActiveStore | Out-Null
-Start-Sleep 1
-Variants 'both+halves-on-meta'
-
-if (-not $run.HasExited) { $run.WaitForExit(130000) | Out-Null }
+if (-not $run.HasExited) { $run.WaitForExit(160000) | Out-Null }
 Stop-Process -Id $core.Id -Force -ErrorAction SilentlyContinue
