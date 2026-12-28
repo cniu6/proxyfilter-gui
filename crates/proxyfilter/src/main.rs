@@ -211,7 +211,16 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
             }
             return Ok(());
         }
-        #[cfg(not(feature = "desktop"))]
+        #[cfg(all(feature = "web-shell", not(feature = "desktop")))]
+        {
+            let _ = locked;
+            return shell::run_after_elevation(
+                waited_boot,
+                options.data_dir,
+                options.auto_activate,
+            );
+        }
+        #[cfg(not(any(feature = "desktop", feature = "web-shell")))]
         {
             let _ = (waited_boot, locked);
             return Ok(());

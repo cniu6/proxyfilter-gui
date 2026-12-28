@@ -580,6 +580,16 @@ impl UnifiedCore {
             }
         })
     }
+
+    pub(crate) fn start_elevation(&self, target: &str) -> Task<Result<u64>> {
+        let answer = remote::later::<u64>("start_elevation", json!([target]));
+        Task::new(async move { answer.await })
+    }
+
+    pub(crate) fn poll_elevation(&self) -> Task<Result<Value>> {
+        let answer = remote::later::<Value>("poll_elevation", Value::Null);
+        Task::new(async move { answer.await })
+    }
 }
 
 /// A failed call reads like a failed check.

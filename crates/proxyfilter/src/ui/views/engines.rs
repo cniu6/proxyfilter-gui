@@ -118,7 +118,7 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
     let missing_drivers = crate::core::os_is("windows")
         && (!env.has_wintun() || (env.arch != "aarch64" && !env.has_windivert()));
     let mut actions = h_flex().items_center().gap_1p5().flex_wrap();
-    if !cfg!(target_arch = "wasm32") && !env.is_elevated {
+    if !env.is_elevated {
         actions = actions.child(
             Button::new("request-elevation-btn")
                 .primary()

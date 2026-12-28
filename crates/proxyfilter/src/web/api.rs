@@ -94,6 +94,24 @@ const SHARED_FOLDER_METHODS: &[&str] = &[
     "scripts_results",
 ];
 
+/// Live state for a local browser-initiated OS elevation handshake.
+#[derive(Clone, Debug, serde::Serialize)]
+struct ElevationJobState {
+    generation: u64,
+    phase: &'static str,
+    reason: Option<String>,
+}
+
+impl Default for ElevationJobState {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            phase: "idle",
+            reason: None,
+        }
+    }
+}
+
 /// State the page needs that no window holds.
 #[derive(Default)]
 pub(super) struct PageState {
@@ -102,6 +120,7 @@ pub(super) struct PageState {
     wifi: Mutex<Option<crate::core::wifi::WifiController>>,
     codes: Mutex<std::collections::BTreeSet<&'static str>>,
     update: Mutex<Update>,
+    elevation: Arc<Mutex<ElevationJobState>>,
 }
 
 /// An update the page asked for, downloaded and installed here.
@@ -551,6 +570,7 @@ fn run(
                 .or_else(|| update(core, page, method, params, local))
                 .or_else(|| scripts(core, method, params, local))
                 .or_else(|| web_card(core, method, params, local))
+                .or_else(|| elevation_rpc(core, page, method, params, local))
         }
     })
 }
@@ -873,6 +893,146 @@ fn scripts(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opt
             let result = scripts::run_script_blocking(&arg(params, 0)?);
             scripts::record_result(result.clone());
             value(result)
+        }),
+        _ => return None,
+    })
+}
+
+fn elevation_rpc(
+    core: &std::sync::Arc<UnifiedCore>,
+    page: &PageState,
+    method: &str,
+    params: &Value,
+    local: bool,
+) -> Option<Result<Value>> {
+    Some(match method {
+        "poll_elevation" => require_local(local).and_then(|()| {
+            let snap = page.elevation.lock().clone();
+            value(snap)
+        }),
+        "start_elevation" => require_local(local).and_then(|()| {
+            let token: String = arg(params, 0)?;
+            let target = crate::elevation::ElevationTarget::from_token(&token)
+                .ok_or_else(|| anyhow!("invalid elevation target"))?;
+            ensure!(
+                !proxyfilter_engine::is_process_elevated(),
+                "already elevated"
+            );
+            let gen = {
+                let mut state = page.elevation.lock();
+                if matches!(state.phase, "waiting_uac" | "verifying" | "verified") {
+                    return value(state.generation);
+                }
+                state.generation = state.generation.wrapping_add(1);
+                state.phase = "waiting_uac";
+                state.reason = None;
+                state.generation
+            };
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            {
+                let data_dir = core.data_dir.clone();
+                let shared = Arc::clone(&page.elevation);
+                let core_weak = Arc::downgrade(core);
+                std::thread::Builder::new()
+                    .name("proxyfilter-web-elevate".into())
+                    .spawn(move || {
+                        use crate::elevation::{self, ChildState, UacLaunchOutcome};
+                        use std::time::{Duration, Instant};
+                        let set_phase = |phase: &'static str, reason: Option<String>| {
+                            let mut st = shared.lock();
+                            if st.generation == gen {
+                                st.phase = phase;
+                                st.reason = reason;
+                            }
+                        };
+                        let nonce = elevation::fresh_nonce();
+                        if let Err(err) = elevation::init_verify_file(&data_dir, &nonce) {
+                            set_phase("failed", Some(err.to_string()));
+                            return;
+                        }
+                        let outcome = elevation::launch_elevated_uac(&data_dir, &nonce, target);
+                        let child = match outcome {
+                            UacLaunchOutcome::Spawned(child) => child,
+                            UacLaunchOutcome::Cancelled => {
+                                elevation::cleanup_verify_file(&data_dir, &nonce);
+                                set_phase("cancelled", None);
+                                return;
+                            }
+                            UacLaunchOutcome::Failed(reason) => {
+                                elevation::cleanup_verify_file(&data_dir, &nonce);
+                                set_phase("failed", Some(reason));
+                                return;
+                            }
+                        };
+                        set_phase("verifying", None);
+                        let wait_limit = if cfg!(windows) {
+                            Duration::from_secs(12)
+                        } else {
+                            Duration::from_secs(60)
+                        };
+                        let deadline = Instant::now() + wait_limit;
+                        let verified = loop {
+                            if let Some(is_admin) =
+                                elevation::read_verified_result(&data_dir, &nonce)
+                            {
+                                break if is_admin {
+                                    Ok(())
+                                } else {
+                                    Err(Some(
+                                        crate::i18n::engines::elevate_err_no_token().to_owned(),
+                                    ))
+                                };
+                            }
+                            match child.poll_state() {
+                                ChildState::Running => {}
+                                ChildState::Cancelled => break Err(None),
+                                ChildState::Exited => {
+                                    break Err(Some(
+                                        crate::i18n::engines::elevate_err_exited().to_owned(),
+                                    ))
+                                }
+                            }
+                            if Instant::now() >= deadline {
+                                break Err(Some(
+                                    crate::i18n::engines::elevate_err_timeout().to_owned(),
+                                ));
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        };
+                        match verified {
+                            Ok(()) => {
+                                set_phase("verified", None);
+                                std::thread::sleep(Duration::from_millis(600));
+                                #[cfg(feature = "desktop")]
+                                if crate::tray::request_exit() {
+                                    return;
+                                }
+                                if let Some(core) = core_weak.upgrade() {
+                                    core.request_exit();
+                                }
+                            }
+                            Err(None) => {
+                                elevation::cleanup_verify_file(&data_dir, &nonce);
+                                set_phase("cancelled", None);
+                            }
+                            Err(Some(reason)) => {
+                                elevation::cleanup_verify_file(&data_dir, &nonce);
+                                set_phase("failed", Some(reason));
+                            }
+                        }
+                    })
+                    .ok();
+            }
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+            {
+                let _ = (core, target);
+                let mut state = page.elevation.lock();
+                if state.generation == gen {
+                    state.phase = "failed";
+                    state.reason = Some("Elevation is not supported on this platform".into());
+                }
+            }
+            value(gen)
         }),
         _ => return None,
     })

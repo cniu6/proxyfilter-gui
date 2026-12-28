@@ -177,8 +177,6 @@ crate::i18n::catalog! {
     tun_invalid_name;
     tun_invalid_mtu;
     tun_invalid_ipv6_mtu;
-    #[cfg(windows)]
     elevate_err_exited;
-    #[cfg(windows)]
     elevate_err_timeout;
 }

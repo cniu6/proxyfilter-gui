@@ -730,8 +730,110 @@ impl ProxyFilterApp {
         .detach();
     }
 
-    /// Elevation is only supported on Windows, Linux and macOS desktops.
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    /// Trigger OS elevation on the local host behind the Web console (including Windows 7 web-shell).
+    #[cfg(target_arch = "wasm32")]
+    pub(in crate::ui) fn start_elevation_flow(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::elevation::ElevationPhase;
+        let Some(Confirm::Elevate(modal)) = &mut self.confirm else {
+            return;
+        };
+        if modal.is_busy() {
+            return;
+        }
+        let target = modal.target;
+        self.elevation_epoch = self.elevation_epoch.wrapping_add(1);
+        let gen = self.elevation_epoch;
+        modal.generation = gen;
+        modal.phase = ElevationPhase::WaitingUac;
+        let start_task = self.core.start_elevation(target.as_token());
+        let core = std::sync::Arc::clone(&self.core);
+        cx.notify();
+
+        cx.spawn_in(window, async move |weak, cx| {
+            let server_gen = match start_task.await {
+                Ok(Ok(id)) => id,
+                Ok(Err(err)) => {
+                    let _ = weak.update(cx, |app, cx| {
+                        if let Some(Confirm::Elevate(m)) = &mut app.confirm {
+                            if m.generation == gen {
+                                m.phase = ElevationPhase::Failed(err.to_string());
+                            }
+                        }
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let snap = match core.poll_elevation().await {
+                    Ok(Ok(v)) => v,
+                    _ => {
+                        // Once verified, the old host exits to hand off the lock.
+                        return;
+                    }
+                };
+                if snap.get("generation").and_then(|v| v.as_u64()) != Some(server_gen) {
+                    continue;
+                }
+                let phase = snap.get("phase").and_then(|v| v.as_str()).unwrap_or("");
+                let reason = snap
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned);
+                let mut done = false;
+                let _ = weak.update(cx, |app, cx| {
+                    if let Some(Confirm::Elevate(m)) = &mut app.confirm {
+                        if m.generation != gen {
+                            done = true;
+                            return;
+                        }
+                        match phase {
+                            "waiting_uac" => m.phase = ElevationPhase::WaitingUac,
+                            "verifying" => m.phase = ElevationPhase::Verifying,
+                            "verified" => {
+                                m.phase = ElevationPhase::Verified;
+                                done = true;
+                            }
+                            "cancelled" => {
+                                m.phase = ElevationPhase::Cancelled;
+                                done = true;
+                            }
+                            "failed" => {
+                                m.phase =
+                                    ElevationPhase::Failed(reason.unwrap_or_else(|| {
+                                        eng_tr::elevate_err_exited().to_owned()
+                                    }));
+                                done = true;
+                            }
+                            _ => {}
+                        }
+                    } else {
+                        done = true;
+                    }
+                    cx.notify();
+                });
+                if done {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Elevation is only supported on Windows, Linux and macOS desktops and the local Web console.
+    #[cfg(not(any(
+        windows,
+        target_os = "linux",
+        target_os = "macos",
+        target_arch = "wasm32"
+    )))]
     pub(in crate::ui) fn start_elevation_flow(
         &mut self,
         _window: &mut Window,

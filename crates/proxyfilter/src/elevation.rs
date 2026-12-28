@@ -26,7 +26,13 @@ pub(crate) enum ElevationTarget {
 }
 
 impl ElevationTarget {
-    #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+    #[cfg(any(
+        windows,
+        target_os = "linux",
+        target_os = "macos",
+        target_arch = "wasm32",
+        test
+    ))]
     pub(crate) fn as_token(self) -> &'static str {
         match self {
             Self::Engine(EngineMode::Tun) => "engine:tun",
