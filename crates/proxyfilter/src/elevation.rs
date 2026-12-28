@@ -11,9 +11,9 @@
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::EngineMode;
 use std::path::{Path, PathBuf};
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 use std::sync::atomic::{AtomicU64, Ordering};
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 use web_time::{SystemTime, UNIX_EPOCH};
 
 /// What the elevated instance should automatically activate once secondary
@@ -207,8 +207,8 @@ fn write_new_regular(path: &Path, body: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Prepare a pending verification slot in `data_dir` before invoking UAC.
-#[cfg(any(windows, test))]
+/// Prepare a pending verification slot in `data_dir` before invoking OS elevation.
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 pub(crate) fn init_verify_file(data_dir: &Path, nonce: &str) -> Result<PathBuf> {
     let path = verify_file_path(data_dir, nonce)?;
     let body = serde_json::to_vec(&VerifyPayload {
@@ -231,6 +231,12 @@ pub(crate) fn write_verified_result(data_dir: &Path, nonce: &str, is_elevated: b
     })?;
     let _ = std::fs::remove_file(&tmp);
     write_new_regular(&tmp, &body)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Ensure the non-root parent can read the non-secret status even under umask 0077.
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644));
+    }
     if let Err(err) = std::fs::rename(&tmp, &path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(anyhow::Error::new(err).context("unable to commit elevation verification"));
@@ -241,7 +247,7 @@ pub(crate) fn write_verified_result(data_dir: &Path, nonce: &str, is_elevated: b
 /// Poll the verification file written by the elevated child.
 /// Returns `Some(true)` if secondary admin verification succeeded,
 /// `Some(false)` if the child reported non-elevated, or `None` while still pending.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 pub(crate) fn read_verified_result(data_dir: &Path, nonce: &str) -> Option<bool> {
     let path = verify_file_path(data_dir, nonce).ok()?;
     let raw = std::fs::read_to_string(path).ok()?;
@@ -336,6 +342,7 @@ impl ElevatedChild {
                 if code == Some(126) {
                     return ChildState::Cancelled;
                 }
+                #[cfg(target_os = "macos")]
                 if self.background_launcher {
                     use std::io::Read as _;
                     let mut text = String::new();
@@ -410,7 +417,7 @@ pub(crate) fn launch_elevated_uac(
     let Ok(exe) = std::env::current_exe() else {
         return UacLaunchOutcome::Failed("Unable to locate current executable".into());
     };
-    let Some(pkexec) = proxyfilter_engine::find_in_path("pkexec") else {
+    let Some(pkexec) = proxyfilter_engine::os_compat::find_in_path("pkexec") else {
         return UacLaunchOutcome::Failed("pkexec is not installed".into());
     };
     let mut cmd = std::process::Command::new(pkexec);
@@ -444,7 +451,7 @@ pub(crate) fn launch_elevated_uac(
 #[cfg(target_os = "linux")]
 pub(crate) fn run_service_command(flag: &str, data_dir: &Path) -> Result<Option<u32>, ()> {
     let exe = std::env::current_exe().map_err(|_| ())?;
-    let pkexec = proxyfilter_engine::find_in_path("pkexec").ok_or(())?;
+    let pkexec = proxyfilter_engine::os_compat::find_in_path("pkexec").ok_or(())?;
     let status = std::process::Command::new(pkexec)
         .arg(&exe)
         .arg(flag)

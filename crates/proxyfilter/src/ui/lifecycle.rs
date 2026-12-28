@@ -650,7 +650,14 @@ impl ProxyFilterApp {
             let verify_result = cx
                 .background_executor()
                 .spawn(async move {
-                    let deadline = web_time::Instant::now() + Duration::from_secs(12);
+                    // Windows blocks in ShellExecuteExW until UAC completes; pkexec and
+                    // osascript return before the user finishes typing their password.
+                    let wait_limit = if cfg!(windows) {
+                        Duration::from_secs(12)
+                    } else {
+                        Duration::from_secs(60)
+                    };
+                    let deadline = web_time::Instant::now() + wait_limit;
                     loop {
                         if let Some(is_admin) =
                             elevation::read_verified_result(&poll_dir, &poll_nonce)
