@@ -114,6 +114,29 @@ impl FlowGuard {
         }
     }
 
+    /// Whether the listed row still shows a bare address as its target.
+    pub fn unnamed(&self) -> bool {
+        let state = self.store.state.lock();
+        let active = self.slot.and_then(|slot| state.active.get(&slot));
+        active
+            .and_then(|active| active.record.as_ref())
+            .is_some_and(|row| row.dst_host.parse::<std::net::IpAddr>().is_ok())
+    }
+
+    /// Lists the flow under the host name its app asked for, in place of a
+    /// bare address. Only the row changes; `dst_ip` and the route stay.
+    pub fn name_host(&self, host: &str) {
+        let mut state = self.store.state.lock();
+        let active = self.slot.and_then(|slot| state.active.get_mut(&slot));
+        let Some(row) = active.and_then(|active| active.record.as_mut()) else {
+            return;
+        };
+        if row.dst_host.parse::<std::net::IpAddr>().is_ok() {
+            row.dst_host = host.to_owned();
+            super::log::bound_text(&mut row.dst_host, 512);
+        }
+    }
+
     /// Publishes the measured connection setup time in milliseconds.
     pub fn set_rtt_ms(&self, ms: u32) {
         self.pending.rtt.store(ms, Relaxed);

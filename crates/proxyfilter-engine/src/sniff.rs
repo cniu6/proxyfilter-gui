@@ -4,14 +4,17 @@
 //! `*.example.org` had nothing to match unless FakeIP was on. Most traffic
 //! names its host up front: TLS in the ClientHello, plain HTTP in the `Host`
 //! header, QUIC in its (publicly decryptable) Initial packet. The bytes are
-//! only read, never changed, and only when a domain rule could still win
-//! ([`wants_host`]); every other flow is decided at once as before.
+//! only read, never changed, and a flow only waits for them when a domain rule
+//! could still win ([`wants_host`]); every other flow is decided at once.
+//! Those still get their name in the connection list, read from the bytes as
+//! they are relayed ([`NameProbe`]).
 
 mod quic;
 
 use crate::process::RunningProcessInfo;
 use crate::tun::stack::{evaluate_flow_target, preview_flow_target};
 use crate::{EngineContext, LoopGuard};
+use proxyfilter_core::telemetry::FlowGuard;
 use proxyfilter_core::{
     CompiledRuleSnapshot, DnsAndLeakConfig, FlowQuery, MatchOutcome, TransportProtocol,
 };
@@ -55,6 +58,88 @@ impl Found {
             Self::More | Self::Nothing => None,
         }
     }
+}
+
+/// Datagrams looked at for a QUIC ClientHello.
+const MAX_DATAGRAMS: usize = 4;
+/// The outer name of Encrypted Client Hello, shared by every site behind it, so
+/// listing it would hide which connection is which.
+const ECH_OUTER: &str = "cloudflare-ech.com";
+
+/// Names a listed flow after the host its app asked for, from what is relayed
+/// anyway: nothing waits for it and the route is already decided. Feed it what
+/// the app sends, from the first byte on.
+#[derive(Default)]
+pub(crate) struct NameProbe {
+    stream: Vec<u8>,
+    datagrams: Vec<Vec<u8>>,
+    done: bool,
+}
+
+impl NameProbe {
+    pub(crate) fn new(flow: &FlowGuard) -> Self {
+        Self {
+            done: !flow.unnamed(),
+            ..Self::default()
+        }
+    }
+
+    /// For a direction that carries no name.
+    pub(crate) fn off() -> Self {
+        Self {
+            done: true,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn stream(&mut self, flow: &FlowGuard, data: &[u8]) {
+        if self.done || data.is_empty() {
+            return;
+        }
+        let data = &data[..data.len().min(MAX_BYTES - self.stream.len())];
+        // The usual case is one whole ClientHello, parsed without a copy.
+        let found = if self.stream.is_empty() {
+            let found = listed_host(data);
+            if found == Found::More {
+                self.stream.extend_from_slice(data);
+            }
+            found
+        } else {
+            self.stream.extend_from_slice(data);
+            listed_host(&self.stream)
+        };
+        if found != Found::More || self.stream.len() >= MAX_BYTES {
+            self.finish(flow, found);
+        }
+    }
+
+    pub(crate) fn datagram(&mut self, flow: &FlowGuard, data: &[u8]) {
+        if self.done {
+            return;
+        }
+        self.datagrams.push(data.to_vec());
+        let found = quic_host(&self.datagrams);
+        if found != Found::More || self.datagrams.len() >= MAX_DATAGRAMS {
+            self.finish(flow, found);
+        }
+    }
+
+    fn finish(&mut self, flow: &FlowGuard, found: Found) {
+        if let Some(host) = found.host().filter(|host| host != ECH_OUTER) {
+            flow.name_host(&host);
+        }
+        *self = Self::off();
+    }
+}
+
+/// [`tcp_host`], except for a request to an HTTP proxy: the site it names is
+/// not what this connection goes to.
+fn listed_host(data: &[u8]) -> Found {
+    let target = data.split(|b| *b == b' ').nth(1);
+    if data.starts_with(b"CONNECT ") || target.is_some_and(|t| t.starts_with(b"http://")) {
+        return Found::Nothing;
+    }
+    tcp_host(data)
 }
 
 /// Identity of the app behind a flow, as the rules take it.

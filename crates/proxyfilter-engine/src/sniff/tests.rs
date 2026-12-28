@@ -1,4 +1,6 @@
 use super::*;
+use crate::tun::stack::build_record_for_target;
+use proxyfilter_core::{EngineMode, RuleAction, RuleSource, TelemetryStore};
 use ring::aead;
 
 fn len16(body: &[u8]) -> Vec<u8> {
@@ -197,4 +199,77 @@ fn tls13_coalesced_ccs_and_early_data_keep_sni_and_complete_no_ext_hello_returns
     let mut bad_hello = vec![1, 0];
     bad_hello.extend(len16(&bad_body));
     assert_eq!(tcp_host(&records(&bad_hello, 512)), Found::Nothing);
+}
+
+fn listed_flow() -> (std::sync::Arc<TelemetryStore>, FlowGuard) {
+    let store = std::sync::Arc::new(TelemetryStore::new());
+    let addr = "192.0.2.7:443".parse().unwrap();
+    let record = build_record_for_target(
+        EngineMode::Tun,
+        "tun-client",
+        1,
+        "app",
+        "",
+        TransportProtocol::Tcp,
+        "192.0.2.1:5000".parse().unwrap(),
+        None,
+        addr,
+        &MatchOutcome {
+            rule_id: "default".into(),
+            rule_name: "default".into(),
+            rule_source: RuleSource::UdpGuard,
+            action: RuleAction::Direct,
+            via_nic: None,
+            nic_missing_policy: Default::default(),
+            eval_ns: 0,
+        },
+        None,
+    );
+    let flow = store.begin_flow(record, 0, &RuleAction::Direct, true);
+    (store, flow)
+}
+
+fn listed(store: &TelemetryStore) -> String {
+    store.snapshot(1).recent_connections[0].dst_host.clone()
+}
+
+#[test]
+fn a_listed_flow_takes_the_name_from_what_it_sends() {
+    let hello = records(&client_hello(Some("www.example.org"), 1_700), 16_000);
+    let http = |line: &str| format!("{line}\r\nHost: www.example.org\r\n\r\n").into_bytes();
+    let ech = records(&client_hello(Some("cloudflare-ech.com"), 0), 500);
+    for (sent, shown) in [
+        (hello.clone(), "www.example.org"),
+        (http("GET / HTTP/1.1"), "www.example.org"),
+        // A request to an HTTP proxy names a site this connection does not go to.
+        (http("CONNECT www.example.org:443 HTTP/1.1"), "192.0.2.7"),
+        (http("GET http://www.example.org/ HTTP/1.1"), "192.0.2.7"),
+        (ech, "192.0.2.7"),
+        (b"SSH-2.0-client\r\n".to_vec(), "192.0.2.7"),
+    ] {
+        for size in [sent.len(), 100, 7] {
+            let (store, flow) = listed_flow();
+            let mut probe = NameProbe::new(&flow);
+            sent.chunks(size).for_each(|part| probe.stream(&flow, part));
+            assert_eq!(listed(&store), shown, "{size}: {sent:?}");
+        }
+    }
+    // Only the first message is read.
+    let (store, flow) = listed_flow();
+    let mut probe = NameProbe::new(&flow);
+    probe.stream(&flow, b"\x05\x01\x00");
+    probe.stream(&flow, &hello);
+    assert_eq!(listed(&store), "192.0.2.7");
+}
+
+#[test]
+fn a_quic_hello_split_over_two_datagrams_names_its_flow() {
+    let hello = client_hello(Some("quic.example.org"), 1_200);
+    let (head, tail) = hello.split_at(600);
+    let (store, flow) = listed_flow();
+    let mut probe = NameProbe::new(&flow);
+    probe.datagram(&flow, &initial(&[7; 8], 0, &[(0, head)]));
+    assert_eq!(listed(&store), "192.0.2.7");
+    probe.datagram(&flow, &initial(&[7; 8], 1, &[(600, tail)]));
+    assert_eq!(listed(&store), "quic.example.org");
 }
