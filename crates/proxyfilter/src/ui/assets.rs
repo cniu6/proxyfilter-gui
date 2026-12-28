@@ -142,6 +142,9 @@ pub(crate) struct ProductAssets;
 
 impl AssetSource for ProductAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = crate::ui::mode_icons::load(path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         if path == LOGO_PATH {
             return Ok(Some(Cow::Borrowed(LOGO_SVG)));
         }

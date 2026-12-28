@@ -1,8 +1,9 @@
 //! The engine page: host compatibility strip, the current mode card (with the
 //! loopback port, exit IP check and opt-in system proxy only for modes that
-//! open a port), the modes this system offers with live readiness badges and
+//! open a port), the modes this system offers with live readiness and
 //! switches, and below them what each mode does and when to use it.
 use crate::ui::widgets::prose::prose;
+pub(in crate::ui) mod availability;
 mod commands;
 mod dependencies;
 mod descriptor;
@@ -23,10 +24,9 @@ use crate::i18n::{common, engines as tr, shell};
 use crate::ui::widgets::control::{refresh_button, ControlExt};
 use crate::ui::{
     components::{card, hint, horizontal_rule},
-    palette, tokens,
-    widgets::pill::semantic_badge,
-    ProxyFilterApp,
+    palette, tokens, ProxyFilterApp,
 };
+use availability::{readiness_label, FADED};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -51,71 +51,46 @@ pub(in crate::ui) fn offered_here(mode: EngineMode) -> bool {
     platform::offered(mode, platform::HostOs::current())
 }
 
-fn readiness_badge(readiness: &proxyfilter_engine::EngineReadiness, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let (label, color) = match readiness.level {
-        ReadinessLevel::Ready => (tr::ready_ready().to_owned(), theme.success),
-        ReadinessLevel::NeedsElevation => (tr::ready_admin().to_owned(), theme.warning),
-        ReadinessLevel::MissingDriver => (tr::ready_driver().to_owned(), theme.warning),
-        ReadinessLevel::MissingComponent => (
-            readiness
-                .search_hint
-                .as_deref()
-                .map(tr::host_driver_missing)
-                .unwrap_or_else(|| tr::unavailable().to_owned()),
-            theme.warning,
-        ),
-        ReadinessLevel::BlockedByPolicy => (tr::ready_policy().to_owned(), theme.danger),
-        ReadinessLevel::UnsupportedOs => {
-            (tr::ready_unsupported().to_owned(), theme.muted_foreground)
-        }
-    };
-    let description = format!("{} · {label}", descriptor::title(readiness.mode));
-    semantic_badge(label, color, cx)
-        .id(("engine-readiness", readiness.mode as usize))
-        .role(Role::Status)
-        .aria_label(description)
-}
-
 fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     let theme = cx.theme().clone();
     let env = &app.host_env;
-    let priv_badge = if env.is_elevated {
-        semantic_badge(tr::host_elevated_yes(), theme.success, cx)
+    // Plain facts in one line; only what is missing is coloured.
+    let privilege = if env.is_elevated {
+        (tr::host_elevated_yes().to_owned(), false)
     } else {
-        semantic_badge(tr::host_elevated_no(), theme.warning, cx)
+        (tr::host_elevated_no().to_owned(), true)
     };
-    let mut badges = h_flex()
-        .items_center()
-        .gap_1p5()
-        .flex_wrap()
-        .child(semantic_badge(
-            format!("{} · {}", env.os_version, env.arch),
-            theme.info,
-            cx,
-        ))
-        .child(priv_badge);
+    let mut facts = vec![
+        (format!("{} · {}", env.os_version, env.arch), false),
+        privilege,
+    ];
     if crate::core::os_is("windows") {
-        let wintun = if env.has_wintun() {
-            semantic_badge(tr::host_driver_ready("wintun.dll"), theme.success, cx)
-        } else {
-            semantic_badge(
-                tr::host_driver_missing("wintun.dll"),
-                theme.muted_foreground,
-                cx,
-            )
-        };
-        let divert = if env.has_windivert() {
-            semantic_badge(tr::host_driver_ready("WinDivert"), theme.success, cx)
-        } else {
-            semantic_badge(
-                tr::host_driver_missing("WinDivert"),
-                theme.muted_foreground,
-                cx,
-            )
-        };
-        badges = badges.child(wintun).child(divert);
+        for (name, present) in [
+            ("wintun.dll", env.has_wintun()),
+            ("WinDivert", env.has_windivert()),
+        ] {
+            facts.push(if present {
+                (tr::host_driver_ready(name), false)
+            } else {
+                (tr::host_driver_missing(name), true)
+            });
+        }
     }
+    let facts = h_flex()
+        .flex_wrap()
+        .gap_x_3()
+        .gap_y_0p5()
+        .text_size(tokens::CAPTION)
+        .children(facts.into_iter().map(|(text, warn)| {
+            div()
+                .whitespace_nowrap()
+                .text_color(if warn {
+                    theme.warning
+                } else {
+                    theme.muted_foreground
+                })
+                .child(text)
+        }));
 
     let missing_drivers = crate::core::os_is("windows")
         && (!env.has_wintun() || (env.arch != "aarch64" && !env.has_windivert()));
@@ -173,7 +148,8 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
             .child(
                 v_flex()
                     .gap_1()
-                    .min_w_0()
+                    // Below this the buttons move under the facts.
+                    .min_w(px(260.))
                     .flex_1()
                     .child(
                         div()
@@ -182,7 +158,7 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
                             .text_color(theme.foreground)
                             .child(tr::host_compat_title()),
                     )
-                    .child(badges),
+                    .child(facts),
             )
             .child(actions),
     )
@@ -389,17 +365,6 @@ fn layer_switch(
     }
 }
 
-/// Turning the mode on would only fail: a driver, a tool or the system it
-/// needs is not there. Missing privileges are not this, the app can ask.
-fn cannot_start(level: &ReadinessLevel) -> bool {
-    matches!(
-        level,
-        ReadinessLevel::MissingDriver
-            | ReadinessLevel::MissingComponent
-            | ReadinessLevel::UnsupportedOs
-    )
-}
-
 /// The modes both lists on this page show, shallowest first. A profile
 /// imported from another system keeps its own mode visible.
 fn listed(app: &ProxyFilterApp, view: View) -> Vec<&EngineDescriptor> {
@@ -416,19 +381,97 @@ fn listed(app: &ProxyFilterApp, view: View) -> Vec<&EngineDescriptor> {
     ordered
 }
 
+/// What is true of a mode right now, as one line of words: whether it runs,
+/// whether it is stacked or recommended, and why it can or cannot start.
+fn row_state(
+    app: &ProxyFilterApp,
+    view: View,
+    desc: &EngineDescriptor,
+    switch: LayerSwitch,
+    blocked: Option<String>,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let title = descriptor::title(desc.mode);
+    let word = |text: SharedString, color: Hsla| div().text_color(color).child(text);
+    let mut line = h_flex()
+        .w_full()
+        .flex_wrap()
+        .items_center()
+        .gap_x_3()
+        .gap_y_0p5()
+        .text_size(tokens::CAPTION);
+    // Runtime status belongs only to the selected mode. Readiness answers a
+    // different question.
+    if desc.mode == view.mode {
+        let (label, color) = match view.status {
+            EngineStatus::Running => (shell::running(), theme.success),
+            EngineStatus::Degraded => (shell::degraded(), theme.danger),
+            EngineStatus::StubReady => (tr::reserved_layer(), theme.warning),
+            EngineStatus::Stopped => (tr::engine_not_running(), theme.muted_foreground),
+        };
+        line = line.child(
+            h_flex()
+                .id(("engine-runtime", desc.mode as usize))
+                .items_center()
+                .gap_1()
+                .role(Role::Status)
+                .aria_label(format!("{title} · {label}"))
+                .child(
+                    div()
+                        .w(px(6.))
+                        .h(px(6.))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(color),
+                )
+                .child(word(label.into(), theme.foreground)),
+        );
+    }
+    if matches!(switch, LayerSwitch::Stacked { on: true, .. }) {
+        line = line.child(word(tr::stacked_badge().into(), theme.success));
+    }
+    if platform::recommended(desc.mode) && blocked.is_none() {
+        line = line.child(word(tr::recommended_badge().into(), theme.success));
+    }
+    let (label, color) = match blocked {
+        Some(reason) => (reason, theme.warning),
+        None => {
+            let readiness = assess_engine(desc.mode, &app.host_env);
+            // Needing administrator is ordinary; the app asks when switched on.
+            let color = match readiness.level {
+                ReadinessLevel::Ready | ReadinessLevel::NeedsElevation => theme.muted_foreground,
+                _ => theme.warning,
+            };
+            (readiness_label(&readiness), color)
+        }
+    };
+    line.child(
+        div()
+            .id(("engine-readiness", desc.mode as usize))
+            .role(Role::Status)
+            .aria_label(format!("{title} · {label}"))
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .text_color(color)
+            .child(label),
+    )
+}
+
 /// The switches only: what each mode does is explained in the guide below,
-/// under the same numbers.
+/// under the same icons.
 fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) -> Div {
     let theme = cx.theme().clone();
     let stack = app.core.config.read().stacked_engines.clone();
     let rows = listed(app, view).into_iter().enumerate().map(|(i, desc)| {
         let switch = layer_switch(desc.mode, desc.stage, view, &stack);
-        let readiness = assess_engine(desc.mode, &app.host_env);
         let on = matches!(
             switch,
             LayerSwitch::Exclusive { on: true, .. } | LayerSwitch::Stacked { on: true, .. }
         );
-        let implemented = desc.stage.runnable();
+        let blocked = availability::blocker(desc, &app.host_env);
+        // A blocked mode that is still on keeps its switch in full colour.
+        let dim = blocked.is_some();
         let title = descriptor::title(desc.mode);
         let control = Switch::new(("layer", i))
             .accessibility_label(title)
@@ -447,13 +490,9 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                 LayerSwitch::Reserved => s.disabled(true).tooltip(tr::reserved_layer()),
             })
             // Switching one off stays possible whatever it is missing.
-            .when(!on && implemented && cannot_start(&readiness.level), |s| {
+            .when(!on && dim && switch != LayerSwitch::Reserved, |s| {
                 s.disabled(true).tooltip(tr::mode_not_ready())
             });
-        // Only the opt-in port mode advertises its port. "No port" is the
-        // default for every mode here and adds no decision-relevant info.
-        let port_badge = platform::opens_port(desc.mode)
-            .then(|| semantic_badge(tr::port_badge(), theme.warning, cx));
         h_flex()
             .w_full()
             .min_w_0()
@@ -462,73 +501,37 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
             .px_3()
             .py_2()
             .when(i > 0, |r| r.border_t_1().border_color(theme.border))
-            .when(i % 2 == 1, |r| r.bg(theme.muted.opacity(0.24)))
+            .when(dim, |r| r.bg(availability::shade(cx)))
             .child(
                 div()
                     .w(px(3.))
-                    .h_full()
+                    .h(px(32.))
                     .rounded_full()
                     .flex_shrink_0()
                     .when(on, |rail| rail.bg(theme.primary)),
             )
-            .child(matrix::step(i, desc, cx))
+            .child(availability::icon_tile(desc.mode, on, dim, cx))
             .child(
-                h_flex()
+                v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_1p5()
-                    .items_center()
-                    .flex_wrap()
+                    .gap_0p5()
                     .child(
                         div()
                             .text_size(tokens::TABLE_TEXT)
                             .font_semibold()
-                            .text_color(if implemented {
-                                theme.foreground
-                            } else {
-                                theme.muted_foreground
-                            })
+                            .text_color(theme.foreground)
+                            .opacity(if dim { FADED } else { 1. })
                             .child(title),
                     )
-                    .when(platform::recommended(desc.mode) && implemented, |r| {
-                        r.child(semantic_badge(tr::recommended_badge(), theme.success, cx))
-                    })
-                    .when_some(port_badge, |r, badge| r.child(badge))
-                    // Runtime status belongs only to the selected mode.
-                    // Readiness below answers a different question.
-                    .when(desc.mode == view.mode, |r| {
-                        let (label, color) = match view.status {
-                            EngineStatus::Running => (shell::running(), theme.success),
-                            EngineStatus::Degraded => (shell::degraded(), theme.danger),
-                            EngineStatus::StubReady => (tr::reserved_layer(), theme.warning),
-                            EngineStatus::Stopped => {
-                                (tr::engine_not_running(), theme.muted_foreground)
-                            }
-                        };
-                        r.child(
-                            h_flex()
-                                .id(("engine-runtime", desc.mode as usize))
-                                .gap_1()
-                                .role(Role::Status)
-                                .aria_label(format!("{} · {label}", title))
-                                .child(
-                                    div()
-                                        .w(px(6.))
-                                        .h(px(6.))
-                                        .flex_shrink_0()
-                                        .rounded_full()
-                                        .bg(color),
-                                )
-                                .child(semantic_badge(label, color, cx)),
-                        )
-                    })
-                    .when(
-                        matches!(switch, LayerSwitch::Stacked { on: true, .. }),
-                        |r| r.child(semantic_badge(tr::stacked_badge(), theme.success, cx)),
-                    )
-                    .child(readiness_badge(&readiness, cx)),
+                    .child(row_state(app, view, desc, switch, blocked, cx)),
             )
-            .child(div().flex_shrink_0().child(control))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .opacity(if dim && !on { FADED } else { 1. })
+                    .child(control),
+            )
     });
     v_flex()
         .relative()
@@ -553,7 +556,9 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
             h_flex()
                 .w_full()
                 .min_w_0()
-                .h(tokens::TABLE_HEADER_H)
+                // Grows when the title wraps in a narrow window.
+                .min_h(tokens::TABLE_HEADER_H)
+                .py_1()
                 .items_center()
                 .gap_2()
                 .px_3()
