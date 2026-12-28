@@ -6,6 +6,8 @@
 
 #[cfg(windows)]
 pub(crate) mod driver;
+// Not in the web page, which has no packet NAT to take its checksums from.
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) mod frame;
 #[cfg(windows)]
