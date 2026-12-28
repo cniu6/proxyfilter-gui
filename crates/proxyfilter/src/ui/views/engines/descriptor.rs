@@ -50,6 +50,19 @@ mod tests {
     use proxyfilter_engine::EngineRegistry;
 
     #[test]
+    fn firewall_name_beside_the_switch_says_it_only_blocks() {
+        use crate::i18n::engines as tr;
+        with_locale(Locale::En, || {
+            assert!(title(EngineMode::WfpFirewall).contains("block only, no proxy"));
+            assert!(tr::stacked_hint().contains("never proxies"));
+        });
+        with_locale(Locale::Zh, || {
+            assert!(title(EngineMode::WfpFirewall).contains("只拦截，不分流"));
+            assert!(tr::stacked_hint().contains("只拦截，不分流"));
+        });
+    }
+
+    #[test]
     fn engine_list_uses_localized_metadata_not_raw_diagnostics() {
         let engines = EngineRegistry::with_defaults().descriptors();
         assert_eq!(engines.len(), 10);
