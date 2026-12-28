@@ -75,7 +75,7 @@
 - 引擎停止后 DLL 仍留在程序里，找不到引擎就照常直连；引擎在运行但无法转交时拒绝连接。
 - DLL 由打包脚本内嵌进 x64 程序（含 64 位和 32 位两份）。开发构建从程序旁的 `hook\x64\`、`hook\x86\` 读取。ARM64 和 Win7 包不带。
 
-**NDIS 过滤驱动**（[ndis_engine](../crates/proxyfilter-engine/src/ndis_engine/mod.rs)）经 [WinpkFilter](https://www.ntkernel.com/windows-packet-filter/) 驱动在 IP 协议栈下面截取本机发出的以太网帧，复用 WinDivert 引擎的改包和路由判定。
+**NDIS 过滤驱动**（[ndis_engine](../crates/proxyfilter-engine/src/ndis_engine/mod.rs)）经 [WinpkFilter](https://www.ntkernel.com/windows-packet-filter/) 驱动在 IP 协议栈下面截取本机发出的以太网帧，复用 WinDivert 引擎的改包和路由判定。驱动截不到本机发给自己的包，所以转给本机中转的 TCP 会交换源和目的地址，让中转的回包从网卡发出；发出方向的校验和本来由网卡补，截下后由引擎自己算。
 
 - Windows 安装包和便携包自带驱动：NT KERNEL 官方的 3.6.2 签名安装包，原样附带（下载地址和 SHA-256 固定在 [fetch_drivers.ps1](../installer/fetch_drivers.ps1)）。驱动不是开源软件，不适用本项目的 MIT 许可证，仅限非商业使用，见 [WinpkFilter-NOTICE.txt](../installer/WinpkFilter-NOTICE.txt)。
 - 电脑上没有该驱动时，第一次启动本模式会静默安装，安装包会把作者的代码签名证书加入“受信任的发布者”。已经装过的直接使用，不升级也不卸载。

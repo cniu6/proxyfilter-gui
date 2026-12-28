@@ -176,6 +176,7 @@ impl PacketIo for NdisHandle {
     type Addr = Link;
     const MODE: EngineMode = EngineMode::NdisFilter;
     const NAME: &'static str = "ndis";
+    const REFLECTS: bool = true;
 
     fn recv(&self, out: &mut [u8], link: &mut Link) -> Result<usize> {
         let mut reader = self.reader.lock();
@@ -223,8 +224,9 @@ impl PacketIo for NdisHandle {
     }
 
     fn send(&self, packet: &mut [u8], link: &mut Link, recalc: bool) -> Result<()> {
-        if recalc {
-            crate::windivert_engine::nat::recalc_checksums(packet);
+        // Outgoing frames were taken before the adapter's checksum offload.
+        if recalc || link.outbound {
+            frame::complete_checksums(packet);
         }
         self.deliver(link, packet)
     }

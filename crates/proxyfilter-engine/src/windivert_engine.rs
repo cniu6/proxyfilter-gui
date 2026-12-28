@@ -405,7 +405,7 @@ impl TrafficEngine for WinDivertEngine {
         match (self.capture.supported(), self.capture) {
             (false, _) => ImplementationStage::PreRegisteredStub,
             (true, Capture::WinDivert) => ImplementationStage::Real,
-            // Not yet run against the driver on a real machine.
+            // Only run on CI machines so far.
             (true, Capture::Ndis) => ImplementationStage::Experimental,
         }
     }
@@ -551,9 +551,9 @@ impl TrafficEngine for WinDivertEngine {
 mod win_worker {
     use super::io::{PacketAddr, PacketIo};
     use super::nat::{
-        action_fails_closed, build_udp_reply_packet, inspect_packet, relay_peer_matches,
-        rewrite_outbound_to_relay, rewrite_relay_reply_to_client, DivertedFlow, DivertedFlowTable,
-        FlowKey, PortDecisionBitmap, UdpFlowKey,
+        action_fails_closed, build_udp_reply_packet, inspect_packet, redirect_to_relay,
+        relay_peer_matches, restore_relay_reply, DivertedFlow, DivertedFlowTable, FlowKey,
+        PortDecisionBitmap, UdpFlowKey,
     };
     use super::verdict::{UdpDecision, UdpVerdicts};
     use crate::sniff::{self, Found};
@@ -691,6 +691,18 @@ mod win_worker {
         Shutdown,
     }
 
+    /// How the relay knows a diverted connection: by the address it accepts it
+    /// from, which a reflecting capture turns into the one the app called.
+    fn tcp_key<H: PacketIo>(meta: &super::nat::PacketMeta) -> FlowKey {
+        let ip = if H::REFLECTS { meta.dst } else { meta.src }.ip();
+        FlowKey {
+            proto: 6,
+            is_ipv6: meta.is_ipv6,
+            src_ip: ip.to_canonical(),
+            src_port: meta.src.port(),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn packet_loop<H: PacketIo>(
         handle: Arc<H>,
@@ -742,7 +754,7 @@ mod win_worker {
                     src_port: meta.dst.port(),
                 };
                 if let Some(flow) = flows.get_and_touch(&key) {
-                    if rewrite_relay_reply_to_client(pkt, flow.orig_dst) {
+                    if restore_relay_reply(pkt, flow.orig_dst, H::REFLECTS) {
                         addr.set_outbound(false);
                         addr.set_impostor(true);
                         addr.mark_checksums_valid();
@@ -779,13 +791,8 @@ mod win_worker {
                             continue;
                         }
                         // Established intercepted TCP flow -> redirect to local TCP relay.
-                        flows.touch(&FlowKey {
-                            proto: 6,
-                            is_ipv6: meta.is_ipv6,
-                            src_ip: meta.src.ip().to_canonical(),
-                            src_port: meta.src.port(),
-                        });
-                        if rewrite_outbound_to_relay(pkt, tcp_relay_port).is_some() {
+                        flows.touch(&tcp_key::<H>(&meta));
+                        if redirect_to_relay(pkt, tcp_relay_port, H::REFLECTS).is_some() {
                             addr.set_outbound(false);
                             addr.set_impostor(true);
                             addr.mark_checksums_valid();
@@ -1037,12 +1044,7 @@ mod win_worker {
             if meta.proto == 6 {
                 // Clear any stale `intercept` bit/entry when a reused port's SYN is blocked.
                 bitmap.clear_port(meta.src.port(), meta.is_ipv6);
-                flows.remove(&FlowKey {
-                    proto: 6,
-                    is_ipv6: meta.is_ipv6,
-                    src_ip: meta.src.ip().to_canonical(),
-                    src_port: meta.src.port(),
-                });
+                flows.remove(&tcp_key::<H>(&meta));
             }
             // Fail closed for Block and an unresolved AdaptiveGroup. The app gets
             // a reset, as from a firewall reject, instead of a long wait.
@@ -1130,15 +1132,10 @@ mod win_worker {
                     // The relay evaluates the rules again and counts the hit.
                     snapshot.uncount(&decided);
                     bitmap.mark_intercept(meta.src.port(), meta.is_ipv6);
-                    let key = FlowKey {
-                        proto: 6,
-                        is_ipv6: meta.is_ipv6,
-                        src_ip: meta.src.ip().to_canonical(),
-                        src_port: meta.src.port(),
-                    };
-                    flows.insert(key, flow);
+                    flows.insert(tcp_key::<H>(&meta), flow);
                     for mut pkt in packets {
-                        if rewrite_outbound_to_relay(&mut pkt.bytes, tcp_relay_port).is_some() {
+                        if redirect_to_relay(&mut pkt.bytes, tcp_relay_port, H::REFLECTS).is_some()
+                        {
                             pkt.addr.set_outbound(false);
                             pkt.addr.set_impostor(true);
                             pkt.addr.mark_checksums_valid();
@@ -1205,7 +1202,12 @@ mod win_worker {
                     // Validate peer identity before mutating `active`/`closed_at` so a
                     // mismatched local connect cannot close another client's active flow.
                     let Some((flow_id, flow_meta)) = flows.mark_active_if(&key, |flow| {
-                        relay_peer_matches(peer.ip(), flow.orig_src.ip())
+                        let expected = if H::REFLECTS {
+                            flow.orig_dst
+                        } else {
+                            flow.orig_src
+                        };
+                        relay_peer_matches(peer.ip(), expected.ip())
                     }) else {
                         continue;
                     };

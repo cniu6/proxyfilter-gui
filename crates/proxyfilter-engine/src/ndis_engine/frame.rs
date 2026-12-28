@@ -1,5 +1,7 @@
 //! Ethernet framing around the IP packets the NAT works on.
 
+use crate::windivert_engine::nat;
+
 pub(crate) const HEADER: usize = 14;
 const IPV4: [u8; 2] = [0x08, 0x00];
 const IPV6: [u8; 2] = [0x86, 0xdd];
@@ -24,6 +26,29 @@ pub(crate) fn split(frame: &[u8]) -> Option<([u8; HEADER], &[u8])> {
         .then_some((header, packet))
 }
 
+/// Compute the checksums of a packet. The stack leaves them to the adapter,
+/// and a frame captured on its way there does not have them yet.
+pub(crate) fn complete_checksums(packet: &mut [u8]) {
+    let Some(&first) = packet.first() else {
+        return;
+    };
+    if first >> 4 == 4 {
+        let header = usize::from(first & 0x0f) * 4;
+        if header < 20 || packet.len() < header {
+            return;
+        }
+        packet[10..12].fill(0);
+        let sum = nat::rfc1071_checksum(0, &packet[..header]);
+        packet[10..12].copy_from_slice(&sum.to_be_bytes());
+        // A fragment's transport checksum covers the whole datagram, which the
+        // stack computed before cutting it up.
+        if u16::from_be_bytes([packet[6], packet[7]]) & 0x3fff != 0 {
+            return;
+        }
+    }
+    nat::recalc_checksums(packet);
+}
+
 /// Write `packet` into `out` behind the header it needs. A packet turned back
 /// to this machine arrives from where it was going: the addresses swap.
 pub(crate) fn join(link: &Link, packet: &[u8], out: &mut [u8]) -> Option<usize> {
@@ -46,7 +71,6 @@ pub(crate) fn join(link: &Link, packet: &[u8], out: &mut [u8]) -> Option<usize> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::windivert_engine::nat;
 
     fn frame() -> Vec<u8> {
         let mut frame = vec![
@@ -102,5 +126,20 @@ mod tests {
         let link = Link::default();
         let mut out = [0u8; 1514];
         assert!(join(&link, &[0x45; 1501], &mut out).is_none());
+    }
+
+    #[test]
+    fn checksums_left_to_the_adapter_are_filled_in() {
+        let whole = frame()[HEADER..].to_vec();
+        let mut partial = whole.clone();
+        partial[10..12].fill(0);
+        partial[26..28].fill(0xab);
+        complete_checksums(&mut partial);
+        assert_eq!(partial, whole);
+        // Only the header of a fragment is this packet's own.
+        partial[6] = 0x20;
+        partial[26..28].fill(0xab);
+        complete_checksums(&mut partial);
+        assert_eq!(partial[26..28], [0xab, 0xab]);
     }
 }
