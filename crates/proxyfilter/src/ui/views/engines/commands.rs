@@ -190,6 +190,14 @@ fn run(
             )),
             _ => None,
         };
+        // The rules toolbar reaches here too, where no switch is greyed out.
+        if let Action::Switch(target) = &action {
+            let level = proxyfilter_engine::assess_engine(*target, &app.host_env).level;
+            ensure!(
+                !super::cannot_start(&level),
+                Problem::new(tr::mode_not_ready, "PF4017")
+            );
+        }
         if let Some((check_mode, elevate_target)) = maybe_elevate {
             let readiness = proxyfilter_engine::assess_engine(check_mode, &app.host_env);
             if crate::core::os_is("windows")

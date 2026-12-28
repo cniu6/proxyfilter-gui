@@ -389,6 +389,17 @@ fn layer_switch(
     }
 }
 
+/// Turning the mode on would only fail: a driver, a tool or the system it
+/// needs is not there. Missing privileges are not this, the app can ask.
+fn cannot_start(level: &ReadinessLevel) -> bool {
+    matches!(
+        level,
+        ReadinessLevel::MissingDriver
+            | ReadinessLevel::MissingComponent
+            | ReadinessLevel::UnsupportedOs
+    )
+}
+
 /// The modes both lists on this page show, shallowest first. A profile
 /// imported from another system keeps its own mode visible.
 fn listed(app: &ProxyFilterApp, view: View) -> Vec<&EngineDescriptor> {
@@ -434,6 +445,10 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                     }),
                 ),
                 LayerSwitch::Reserved => s.disabled(true).tooltip(tr::reserved_layer()),
+            })
+            // Switching one off stays possible whatever it is missing.
+            .when(!on && implemented && cannot_start(&readiness.level), |s| {
+                s.disabled(true).tooltip(tr::mode_not_ready())
             });
         // Only the opt-in port mode advertises its port. "No port" is the
         // default for every mode here and adds no decision-relevant info.

@@ -33,6 +33,8 @@ pub(super) const STACK_PORT: Problem = Problem::new(tr::stack_port, "PF1038");
 pub(super) const STACK_GUARD: Problem = Problem::new(tr::stack_guard, "PF1039");
 pub(super) const STRICT_NEEDS_ADMIN: Problem = Problem::new(tr::strict_needs_admin, "PF1050");
 pub(super) const STRICT_FAILED: Problem = Problem::new(tr::strict_failed, "PF1051");
+pub(super) const MODE_START: Problem = Problem::new(tr::mode_start, "PF1052");
+pub(super) const STACK_CHANGE: Problem = Problem::new(tr::stack_change, "PF1053");
 pub(super) const STOP: Problem = Problem::new(tr::stop, "PF1023");
 pub(super) const UNSUPPORTED: Problem = Problem::new(tr::unsupported, "PF1026");
 pub(super) const LISTENER_STOPPED: Problem = Problem::new(tr::listener_stopped, "PF1029");
@@ -97,6 +99,27 @@ pub(super) fn classify(error: anyhow::Error, fallback: Problem) -> anyhow::Error
 pub(super) fn check_failed(log: &MemoryLogRing, problem: Problem) {
     let (level, category) = (MemLogLevel::Warn, MemLogCategory::Error);
     log.push_once(level, category, problem.code(), problem.text());
+}
+
+/// The Windows error code inside an engine error, such as `0x80320009`. It
+/// says why without repeating any rule, address or program from the settings.
+#[cfg(feature = "console")]
+pub(super) fn os_code(error: &anyhow::Error) -> Option<String> {
+    let text = format!("{error:#}");
+    let code = text.split_once("code 0x")?.1.get(..8)?;
+    code.bytes()
+        .all(|c| c.is_ascii_hexdigit())
+        .then(|| format!("0x{code}"))
+}
+
+/// Put a failed change's event and Windows code in the live log.
+#[cfg(feature = "console")]
+pub(super) fn change_failed(log: &MemoryLogRing, error: &anyhow::Error) {
+    if let Some(code) = os_code(error) {
+        let event = Problem::from_error(error).code();
+        let (level, category) = (MemLogLevel::Warn, MemLogCategory::Error);
+        log.push_once(level, category, event, &code);
+    }
 }
 
 pub(super) fn record(journal: &Journal, error: &anyhow::Error) {

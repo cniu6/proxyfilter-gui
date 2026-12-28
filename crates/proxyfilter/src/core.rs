@@ -45,7 +45,7 @@ use commands::Commands;
 pub use commands::{AppCommand, CommandState};
 #[cfg(feature = "console")]
 #[cfg(feature = "desktop")]
-pub(crate) use exit_ip::ExitCheck;
+pub(crate) use exit_ip::{ExitCheck, ExitRoute};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use policy::LiveRules;
 use preferences::LocalSettings;

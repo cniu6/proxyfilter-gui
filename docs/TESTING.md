@@ -2,6 +2,21 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 出口测试写明走向，模式启动失败说清原因（2026-12-28）
+
+分支 `claude/exit-check-route`，基于 `main` 的 `0a2ad9a`。Ubuntu 24.04，rustc 1.100.1。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`（默认特性与 `--no-default-features`） | 通过 |
+| `cargo test --locked --workspace` | 1521 通过，0 失败 |
+| `cargo test --locked --workspace --no-default-features` | 通过，0 失败 |
+| `cargo check --locked --target wasm32-unknown-unknown -p proxyfilter-web`、Windows 交叉 Clippy（`x86_64-pc-windows-gnu`） | 通过，只证明能编译 |
+
+**界面实测（Linux，Xvfb，软件渲染）。** 检测网站用本机假服务器代替：第一个网站不回应时由下一个给出 IP；默认走 SOCKS5 节点时显示节点名；节点不回应时报超时并写明节点。缺 `iproute2` 的两个模式开关置灰。
+
+**未覆盖。** Windows 实机（包括 WFP 内核重定向缺驱动时的开关和 PF1052、PF1053 提示）、真实公网下三个检测网站的回复。
+
 ## 主题色默认蓝色并可自选（2026-12-27）
 
 分支 `feat/accent-choice`，已合入 `main` 的 `b7cb570`。Ubuntu 24.04，rustc 1.100.1。

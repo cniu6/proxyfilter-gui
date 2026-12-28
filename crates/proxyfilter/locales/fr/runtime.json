@@ -23,6 +23,8 @@
   "stack_guard": "Les règles de pare-feu superposées à ce moteur n’ont pas démarré, le moteur a donc été arrêté.",
   "strict_needs_admin": "Le mode strict est activé et le réseau reste bloqué. Relancez ProxyFilterGUI en tant qu’administrateur pour router le trafic ou désactiver le mode strict.",
   "strict_failed": "Impossible de modifier le mode strict. Le trafic peut rester bloqué ; strict-recovery.cmd dans le dossier de données lève le blocage.",
+  "mode_start": "Ce mode n’a pas démarré, les réglages précédents sont rétablis.",
+  "stack_change": "Les règles de pare-feu Windows (WFP) ajoutées n’ont pas démarré, la modification a été annulée.",
   "stop": "Impossible d’arrêter complètement l’écouteur. Vérifiez son état et réessayez.",
   "unsupported": "Ce moteur n’est pas implémenté et ne peut pas être activé.",
   "listener_stopped": "L’écouteur s’est arrêté de façon inattendue.",

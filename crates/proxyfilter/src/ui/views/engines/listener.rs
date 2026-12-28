@@ -5,9 +5,10 @@
 use super::commands::{click, Event};
 use super::state::{Action, View};
 use super::{descriptor, platform};
-use crate::core::ExitCheck;
-use crate::i18n::engines as tr;
+use crate::core::{ExitCheck, ExitRoute};
+use crate::i18n::{connections as conn_tr, engines as tr};
 use crate::ui::components::{card, engine_status_tag, hint, horizontal_rule};
+use crate::ui::views::connections::{display, proxy_names};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{tokens, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
@@ -16,7 +17,7 @@ use gpui_kit::component::{
     h_flex,
     switch::Switch,
     theme::ActiveTheme,
-    Disableable, Icon, IconName, Sizable, StyledExt,
+    v_flex, Disableable, Icon, IconName, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -208,13 +209,13 @@ fn status_button(
     })
 }
 
-/// The last exit check for the saved address, in one line.
+/// The last exit check for the saved address, and the route it took.
 fn exit_line(app: &ProxyFilterApp, running: bool, cx: &App) -> Div {
     let theme = cx.theme();
     let row = h_flex().flex_1().min_w_0().items_center().gap_1p5();
-    match app.core.exit_ip() {
-        Some(ExitCheck::Found { ip, ms }) => row
-            .child(
+    let (row, route) = match app.core.exit_ip() {
+        Some(ExitCheck::Found { ip, ms, route }) => (
+            row.child(
                 Icon::new(IconName::CircleCheck)
                     .with_size(px(14.))
                     .text_color(theme.success),
@@ -225,8 +226,10 @@ fn exit_line(app: &ProxyFilterApp, running: bool, cx: &App) -> Div {
                     .text_color(theme.foreground)
                     .child(tr::exit_found(ip, ms)),
             ),
-        Some(ExitCheck::Failed(problem)) => row
-            .child(
+            route,
+        ),
+        Some(ExitCheck::Failed { problem, route }) => (
+            row.child(
                 Icon::new(IconName::CircleX)
                     .with_size(px(14.))
                     .text_color(theme.danger),
@@ -239,10 +242,33 @@ fn exit_line(app: &ProxyFilterApp, running: bool, cx: &App) -> Div {
                     .truncate()
                     .child(tr::exit_failed(problem.text(), problem.code())),
             ),
-        Some(ExitCheck::Running) => row.child(hint(tr::exit_testing(), cx)),
-        None if running => row.child(hint(tr::exit_idle(), cx)),
-        None => row.child(hint(tr::exit_needs_listener(), cx)),
+            route,
+        ),
+        Some(ExitCheck::Running) => (row.child(hint(tr::exit_testing(), cx)), None),
+        None if running => (row.child(hint(tr::exit_idle(), cx)), None),
+        None => (row.child(hint(tr::exit_needs_listener(), cx)), None),
+    };
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .child(row)
+        .when_some(route, |lines, route| {
+            lines.child(hint(route_text(app, &route), cx))
+        })
+}
+
+/// "Rule → where it went", and why it failed there when the engine could tell.
+fn route_text(app: &ProxyFilterApp, route: &ExitRoute) -> String {
+    let action = crate::format::proxy_id(&route.action)
+        .and_then(|id| proxy_names(app).get(id).map(conn_tr::via_proxy))
+        .unwrap_or_else(|| crate::format::action_label(&route.action));
+    let mut text = tr::exit_route(conn_tr::rule_name(route.source, &route.rule), &action);
+    if route.failure.is_some() {
+        text.push_str(" · ");
+        text.push_str(display::failure(route.failure));
     }
+    text
 }
 
 #[cfg(test)]

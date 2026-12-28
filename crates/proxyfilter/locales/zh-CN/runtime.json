@@ -23,6 +23,8 @@
   "stack_guard": "叠加的防火墙规则没有启动，已停止分流引擎。",
   "strict_needs_admin": "严格模式已开启，网络保持断开。请以管理员身份重新打开 ProxyFilterGUI，才能恢复分流或关闭严格模式。",
   "strict_failed": "严格模式操作失败。网络可能仍被拦截，运行数据目录里的恢复脚本可以解除。",
+  "mode_start": "这个模式没能启动，已换回原来的设置。",
+  "stack_change": "附加的 Windows 防火墙规则（WFP）没有启动，这次改动已撤销。",
   "stop": "引擎未完全停止，请检查监听状态后重试。",
   "unsupported": "此引擎尚未实装，不能启用。",
   "listener_stopped": "监听意外停止。",

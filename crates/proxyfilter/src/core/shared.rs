@@ -75,8 +75,26 @@ pub(crate) struct StrictStatus {
 #[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub(crate) enum ExitCheck {
     Running,
-    Found { ip: IpAddr, ms: u32 },
-    Failed(Problem),
+    Found {
+        ip: IpAddr,
+        ms: u32,
+        route: Option<ExitRoute>,
+    },
+    Failed {
+        problem: Problem,
+        route: Option<ExitRoute>,
+    },
+}
+
+/// Where the current rules sent an exit check, as the connection list records it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct ExitRoute {
+    pub source: proxyfilter_core::RuleSource,
+    pub rule: String,
+    /// The record's action label: direct, a node, a group or block.
+    pub action: String,
+    pub failure: Option<proxyfilter_core::FailureReason>,
 }
 
 /// Default direct TCP reachability target (no payload, bare connect).
