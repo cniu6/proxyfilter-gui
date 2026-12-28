@@ -15,7 +15,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 source "$here/unix/version.sh"
 
-toolchain=${PROXYFILTER_WIN7_TOOLCHAIN:-nightly-2026-12-26}
+# Older than Rust 1.101, which moved *-windows-gnu to native thread storage
+# (see the check below).
+toolchain=${PROXYFILTER_WIN7_TOOLCHAIN:-nightly-2026-09-01}
 arch=x64
 out=$root/dist
 drivers=
@@ -59,6 +61,14 @@ exe=$target/$triple/release/proxyfilter.exe
 # A single import that Windows 7 lacks stops the program before it starts, so
 # check the finished file rather than trusting the target name.
 "$here/check-win7-imports.sh" "$cross-objdump" "$exe"
+# Native thread storage needs GNU ld 2.44. With the 2.41 of Ubuntu 24.04 the
+# program links, passes every check and dies with an access violation as it
+# starts (rust-lang/rust#159021). Wine does not show it.
+# No grep -q: it would end the pipe early and pipefail would hide the match.
+if "$cross-objdump" -d "$exe" | grep -E '%gs:0x58|%fs:0x2c' >/dev/null; then
+    echo "$exe uses native thread storage; build it with a compiler older than Rust 1.101" >&2
+    exit 1
+fi
 # The shortcut, the taskbar and the list of installed programs show the icon
 # compiled into the program.
 "$cross-objdump" -h "$exe" | grep -q ' \.rsrc ' || { echo "$exe has no icon resource" >&2; exit 1; }

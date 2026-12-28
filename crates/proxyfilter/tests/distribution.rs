@@ -336,6 +336,18 @@ fn windows7_import_check_reads_every_row() {
 }
 
 #[test]
+fn windows7_programs_are_built_without_native_thread_storage() {
+    // The linker on the build machine is too old for it: the program would die
+    // on a real Windows 7 as it starts.
+    let build = include_str!("../../../installer/build-win7.sh");
+    assert!(build.contains("%gs:0x58|%fs:0x2c"));
+    let workflow = include_str!("../../../.github/workflows/ci.yml");
+    let pin = "PROXYFILTER_WIN7_TOOLCHAIN: nightly-2026-09-01";
+    assert!(workflow.contains(pin));
+    assert!(build.contains("PROXYFILTER_WIN7_TOOLCHAIN:-nightly-2026-09-01}"));
+}
+
+#[test]
 fn windows_programs_carry_an_icon_every_windows_can_draw() {
     // Explorer, shortcuts and download lists show a blank page for small sizes
     // stored as PNG; only the 256-pixel one may be.
