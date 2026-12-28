@@ -273,6 +273,8 @@ fn matches_search(row: &ConnectionRecord, terms: &Terms) -> bool {
     let rule = display::rule(row);
     let endpoint = display::endpoint(&row.dst_host, row.dst_port);
     let shown = shown_name(row);
+    // Rows are listed by host name, and are still found by their address.
+    let address = row.dst_ip.map(|ip| ip.to_string()).unwrap_or_default();
     terms.any(|term| {
         if let Ok(number) = term.parse::<u32>() {
             if row.pid == number || u32::from(row.dst_port) == number {
@@ -284,6 +286,7 @@ fn matches_search(row: &ConnectionRecord, terms: &Terms) -> bool {
             display::process_name(row),
             &shown,
             &endpoint,
+            &address,
             &rule,
             &action,
         ]

@@ -2135,6 +2135,48 @@ mod tests {
         assert_eq!(ctx.telemetry.snapshot(5).blocked_connections, 1);
     }
 
+    /// With no domain rule nothing waits for the name, yet the list still
+    /// shows it: it is read from the bytes as they are relayed.
+    #[tokio::test]
+    async fn a_connection_is_listed_by_name_without_any_domain_rule() {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = upstream.local_addr().unwrap().port();
+        let ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+        let mock = MockTunDevice::new(1500);
+        let mut stack = TunStack::new(&TunConfig::default());
+        let handle = tokio::runtime::Handle::current();
+        mock.inject_from_host(craft_ipv4_tcp_syn(
+            Ipv4Addr::new(198, 18, 0, 2),
+            51_311,
+            Ipv4Addr::LOCALHOST,
+            port,
+        ));
+        stack.step(&mock, &ctx, &handle);
+        // Decided and dialed at the SYN, before the app has said anything.
+        let (mut sock, _) = upstream.accept().await.unwrap();
+        let row = ctx.telemetry.snapshot(1).recent_connections.remove(0);
+        assert_eq!(row.dst_host, "127.0.0.1");
+        let syn_ack = mock.take_to_host().expect("SYN-ACK");
+        let ask = "GET / HTTP/1.1\r\nHost: www.example.test\r\n\r\n";
+        mock.inject_from_host(first_data(&syn_ack, ask.as_bytes()));
+        let mut got = vec![0; ask.len()];
+        let read = sock.read_exact(&mut got);
+        tokio::pin!(read);
+        for _ in 0..200 {
+            stack.step(&mock, &ctx, &handle);
+            if tokio::time::timeout(Duration::from_millis(5), &mut read)
+                .await
+                .is_ok()
+            {
+                break;
+            }
+        }
+        assert_eq!(got, ask.as_bytes());
+        let row = ctx.telemetry.snapshot(1).recent_connections.remove(0);
+        assert_eq!(row.dst_host, "www.example.test");
+        assert_eq!(row.dst_ip, Some(Ipv4Addr::LOCALHOST.into()));
+    }
+
     #[test]
     fn reset_works_for_ipv6_and_ignores_other_packets() {
         let syn = tests_support::craft_ipv6_tcp_syn(

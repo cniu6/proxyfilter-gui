@@ -61,9 +61,27 @@ fn title(key: &str) -> &'static str {
     }
 }
 
+/// From this table width a host name is worth more than the last figures.
+const HOSTS_WHOLE_FROM: f32 = 800.;
+/// The widest the target column holds on to before others leave.
+const HOSTS_HOLD: f32 = 250.;
+
 /// The columns drawn in `room` logical pixels.
 pub(super) fn shown(app: &ProxyFilterApp, room: f32, natural: &Natural) -> Vec<Shown> {
-    columns::fit(KEY, &COLUMNS, &app.desk.tables, room, natural)
+    columns::fit(KEY, &sized(room, natural), &app.desk.tables, room, natural)
+}
+
+/// [`COLUMNS`], with the target held wide enough for the listed host names
+/// where there is room: rates and totals step aside before a name is cut.
+fn sized(room: f32, natural: &Natural) -> [Column; 11] {
+    let mut sized = COLUMNS;
+    let wanted = natural.get("target").copied().unwrap_or(0.);
+    if room >= HOSTS_WHOLE_FROM {
+        for column in sized.iter_mut().filter(|c| c.key == "target") {
+            column.col = Col::grow_by(wanted.clamp(130., HOSTS_HOLD), 1.1);
+        }
+    }
+    sized
 }
 
 /// What the columns need to show the listed lines whole.
@@ -681,7 +699,27 @@ pub(in crate::ui) fn clipped(value: impl Into<SharedString>) -> Div {
 mod tests {
     use super::*;
     use crate::ui::table_prefs::TablePrefs;
+    use crate::ui::widgets::dense_table::Width;
     use core::prelude::v1::test;
+
+    #[test]
+    fn long_host_names_push_out_figures_before_they_are_cut() {
+        let natural = Natural::from([("target", 290.)]);
+        let fit = |room| {
+            let columns = sized(room, &natural);
+            columns::fit(KEY, &columns, &TablePrefs::default(), room, &natural)
+        };
+        let shown = fit(900.);
+        let width = |key| shown.iter().find(|c| c.key == key).map(|c| c.col.width);
+        assert!(
+            matches!(width("target"), Some(Width::Grow { min, .. }) if min >= HOSTS_HOLD),
+            "{shown:?}"
+        );
+        assert!(width("up_rate").is_none(), "{shown:?}");
+        assert!(width("rule").is_some() && width("state").is_some());
+        // A narrow table keeps its usual columns.
+        assert_eq!(fit(770.).len(), 6);
+    }
 
     #[test]
     fn a_narrow_window_keeps_who_where_and_how() {

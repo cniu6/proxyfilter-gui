@@ -26,6 +26,8 @@ pub(super) struct Flow {
     pub expires: Instant,
     socket: UdpSocket,
     relay: connect::Relay,
+    /// Names the row from the datagrams, for a destination given by address.
+    name: parking_lot::Mutex<crate::sniff::NameProbe>,
     guard: Option<FlowGuard>,
 }
 
@@ -103,6 +105,7 @@ impl Flow {
             expires: Instant::now() + policy.idle(),
             socket,
             relay,
+            name: parking_lot::Mutex::new(crate::sniff::NameProbe::new(&guard)),
             guard: Some(guard),
         })
     }
@@ -165,6 +168,7 @@ impl Flow {
             break;
         }
         if let Some(guard) = &self.guard {
+            self.name.lock().datagram(guard, payload);
             guard.add_bytes(payload.len() as u64, 0);
         }
         Ok(())
