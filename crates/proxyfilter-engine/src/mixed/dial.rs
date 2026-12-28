@@ -113,6 +113,7 @@ impl Dial<'_> {
             let address = SocketAddr::new(ip, address.port());
             if proxy {
                 self.check_proxy(&ip.to_string(), address.port())?;
+                self.guard.note_local_upstream_dial(self.rules, ip);
                 if ip.is_ipv4()
                     && self.target.host.parse::<std::net::Ipv6Addr>().is_ok()
                     && self.protection.dns_ip_leak_protection

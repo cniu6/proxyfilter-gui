@@ -9,13 +9,20 @@
 use super::LoopGuard;
 use parking_lot::Mutex;
 use proxyfilter_core::{AutoBypassReason, CompiledRuleSnapshot, DnsAndLeakConfig};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Cores may restart with a new process id; look again at most this often.
 const REFRESH: Duration = Duration::from_secs(15);
+/// When dialing a local upstream address directly, refresh sooner to eliminate
+/// the blind window for newly launched unknown cores.
+const URGENT_REFRESH: Duration = Duration::from_secs(1);
+/// How long an unknown process caught in a confirmed local loop stays isolated
+/// as `LocalUpstreamPid` (still allowing physical `DirectNic` binding).
+const LEARNED_TTL: Duration = Duration::from_secs(10 * 60);
+const MAX_LEARNED: usize = 256;
 
 #[derive(Default)]
 struct State {
@@ -29,6 +36,8 @@ struct State {
     endpoints: Vec<(Option<IpAddr>, u16)>,
     /// Owners of those listeners at the last refresh.
     pids: HashSet<u32>,
+    /// Unknown PIDs temporarily quarantined after a confirmed local self-loop.
+    learned: HashMap<u32, Instant>,
     loaded_at: Option<Instant>,
     refreshing: bool,
 }
@@ -40,29 +49,122 @@ pub(super) struct LocalCores {
 }
 
 impl LocalCores {
-    fn contains(&self, guard: &LoopGuard, snapshot: &CompiledRuleSnapshot, pid: u32) -> bool {
-        if pid == 0 {
-            return false;
-        }
+    fn sync_version(state: &mut State, guard: &LoopGuard, snapshot: &CompiledRuleSnapshot) {
         let key = (std::ptr::from_ref(snapshot) as usize, snapshot.version);
-        let mut state = self.state.lock();
         if state.version != Some(key) {
             state.version = Some(key);
             state.generation = state.generation.wrapping_add(1);
             state.endpoints = local_node_endpoints(guard, snapshot);
             state.pids.clear();
+            state.learned.clear();
             state.loaded_at = None;
             state.refreshing = false;
         }
+    }
+
+    fn spawn_refresh(&self, state: &mut State) {
+        let endpoints = state.endpoints.clone();
+        let generation = state.generation;
+        state.refreshing = true;
+        let shared = Arc::clone(&self.state);
+        let spawn = std::thread::Builder::new().spawn(move || {
+            struct RefreshGuard {
+                shared: Arc<Mutex<State>>,
+                generation: u64,
+                done: bool,
+            }
+            impl Drop for RefreshGuard {
+                fn drop(&mut self) {
+                    if !self.done {
+                        let mut state = self.shared.lock();
+                        if state.generation == self.generation {
+                            state.refreshing = false;
+                        }
+                    }
+                }
+            }
+            let mut guard = RefreshGuard {
+                shared: Arc::clone(&shared),
+                generation,
+                done: false,
+            };
+            let pids = listener_owners(&endpoints);
+            let mut state = shared.lock();
+            if state.generation == generation {
+                state.pids = pids;
+                state.loaded_at = Some(Instant::now());
+                state.refreshing = false;
+            }
+            guard.done = true;
+        });
+        if spawn.is_err() {
+            state.refreshing = false;
+        }
+    }
+
+    fn note_local_dial(&self, guard: &LoopGuard, snapshot: &CompiledRuleSnapshot, ip: IpAddr) {
+        if !guard.this_host.contains(ip.to_canonical()) {
+            return;
+        }
+        let mut state = self.state.lock();
+        Self::sync_version(&mut state, guard, snapshot);
+        if state.endpoints.is_empty() || state.refreshing {
+            return;
+        }
+        let urgent = state
+            .loaded_at
+            .is_none_or(|at| at.elapsed() >= URGENT_REFRESH);
+        if urgent {
+            self.spawn_refresh(&mut state);
+        }
+    }
+
+    fn learn(&self, guard: &LoopGuard, snapshot: &CompiledRuleSnapshot, pid: u32) -> bool {
+        if pid == 0 || pid == std::process::id() {
+            return false;
+        }
+        let mut state = self.state.lock();
+        Self::sync_version(&mut state, guard, snapshot);
+        let now = Instant::now();
+        state.learned.retain(|_, until| *until > now);
+        if let std::collections::hash_map::Entry::Occupied(mut e) = state.learned.entry(pid) {
+            e.insert(now + LEARNED_TTL);
+            return false;
+        }
+        if state.learned.len() >= MAX_LEARNED {
+            if let Some(oldest) = state
+                .learned
+                .iter()
+                .min_by_key(|(_, until)| *until)
+                .map(|(k, _)| *k)
+            {
+                state.learned.remove(&oldest);
+            }
+        }
+        state.learned.insert(pid, now + LEARNED_TTL);
+        true
+    }
+
+    fn contains(&self, guard: &LoopGuard, snapshot: &CompiledRuleSnapshot, pid: u32) -> bool {
+        if pid == 0 {
+            return false;
+        }
+        let mut state = self.state.lock();
+        Self::sync_version(&mut state, guard, snapshot);
+        let now = Instant::now();
+        if state.learned.get(&pid).is_some_and(|until| *until > now) {
+            return true;
+        }
+        state.learned.retain(|_, until| *until > now);
         if state.endpoints.is_empty() {
             return false;
         }
         let stale = state.loaded_at.is_none_or(|at| at.elapsed() >= REFRESH);
         if stale && !state.refreshing {
-            let endpoints = state.endpoints.clone();
-            let generation = state.generation;
-            state.refreshing = true;
             if state.loaded_at.is_none() {
+                let endpoints = state.endpoints.clone();
+                let generation = state.generation;
+                state.refreshing = true;
                 // First look after a change: answer from fresh data while
                 // preventing concurrent callers from issuing duplicate scans.
                 struct RefreshReset {
@@ -97,40 +199,7 @@ impl LocalCores {
                 reset.done = true;
                 return hit;
             }
-            let shared = Arc::clone(&self.state);
-            let spawn = std::thread::Builder::new().spawn(move || {
-                struct RefreshGuard {
-                    shared: Arc<Mutex<State>>,
-                    generation: u64,
-                    done: bool,
-                }
-                impl Drop for RefreshGuard {
-                    fn drop(&mut self) {
-                        if !self.done {
-                            let mut state = self.shared.lock();
-                            if state.generation == self.generation {
-                                state.refreshing = false;
-                            }
-                        }
-                    }
-                }
-                let mut guard = RefreshGuard {
-                    shared: Arc::clone(&shared),
-                    generation,
-                    done: false,
-                };
-                let pids = listener_owners(&endpoints);
-                let mut state = shared.lock();
-                if state.generation == generation {
-                    state.pids = pids;
-                    state.loaded_at = Some(Instant::now());
-                    state.refreshing = false;
-                }
-                guard.done = true;
-            });
-            if spawn.is_err() {
-                state.refreshing = false;
-            }
+            self.spawn_refresh(&mut state);
         }
         state.pids.contains(&pid)
     }
@@ -278,6 +347,19 @@ impl LoopGuard {
             AutoBypassKind::LocalUpstreamPid => is_proxy || (!is_direct_nic && !explicit_process),
             AutoBypassKind::StaticNameList => !is_direct_nic && !explicit_process,
         }
+    }
+
+    /// Refresh cached local proxy listener owners promptly (at most once per
+    /// second) when dialing an upstream proxy on this machine.
+    pub(crate) fn note_local_upstream_dial(&self, snapshot: &CompiledRuleSnapshot, ip: IpAddr) {
+        self.cores.note_local_dial(self, snapshot, ip);
+    }
+
+    /// Quarantine an unknown process PID after a confirmed local self-loop so
+    /// it stops looping regardless of executable name. Returns `true` only the
+    /// first time `pid` is added so callers log once.
+    pub(crate) fn learn_looping_pid(&self, snapshot: &CompiledRuleSnapshot, pid: u32) -> bool {
+        self.cores.learn(self, snapshot, pid)
     }
 
     #[cfg(test)]
@@ -511,5 +593,83 @@ mod tests {
             &snap,
             &snap.preview(&local_nic_q)
         ));
+    }
+
+    #[test]
+    fn adaptive_loop_quarantine_isolates_unknown_core_and_resets_on_reload() {
+        use proxyfilter_core::{FlowQuery, RoutingRule, TransportProtocol};
+        let rules = RuleEngine::new(
+            vec![RoutingRule {
+                id: "r-unknown-nic".into(),
+                name: "r-unknown-nic".into(),
+                enabled: true,
+                priority: 100,
+                processes: vec!["brand-new-proxy-2027.exe".into()],
+                domains: vec![],
+                cidrs: vec![],
+                ports: vec![],
+                protocol: TransportProtocol::Any,
+                action: RuleAction::DirectNic("eth2".into()),
+                via_nic: None,
+                nic_missing_policy: Default::default(),
+                udp_action: None,
+                udp_egress: None,
+                match_any_host: false,
+                group: None,
+                tags: vec![],
+                hit_count: 0,
+            }],
+            vec![node("hk", "203.0.113.10", 443)],
+            RuleAction::Proxy("hk".into()),
+        );
+        let snap = rules.snapshot();
+        let guard = LoopGuard::new();
+        let dns = DnsAndLeakConfig::default();
+
+        assert!(guard
+            .auto_bypass_kind(&dns, &snap, 7777, "brand-new-proxy-2027.exe", "", 443)
+            .is_none());
+        assert!(guard.learn_looping_pid(&snap, 7777));
+        assert!(!guard.learn_looping_pid(&snap, 7777));
+
+        let kind = guard
+            .auto_bypass_kind(&dns, &snap, 7777, "brand-new-proxy-2027.exe", "", 443)
+            .unwrap();
+        assert_eq!(kind, AutoBypassKind::LocalUpstreamPid);
+
+        // Proxy fallback is blocked, but physical DirectNic still passes through.
+        let default_q = FlowQuery {
+            process_name: "other-renamed-core",
+            process_path: "",
+            dst_domain: None,
+            dst_ip: None,
+            dst_port: 443,
+            protocol: TransportProtocol::Tcp,
+        };
+        assert!(LoopGuard::bypass_applies(
+            kind,
+            &snap,
+            &snap.preview(&default_q)
+        ));
+        let nic_q = FlowQuery {
+            process_name: "brand-new-proxy-2027.exe",
+            ..default_q
+        };
+        assert!(!LoopGuard::bypass_applies(
+            kind,
+            &snap,
+            &snap.preview(&nic_q)
+        ));
+
+        // Reloading rules/nodes gives quarantined PIDs a clean slate.
+        let reloaded = RuleEngine::new(
+            vec![],
+            vec![node("hk", "203.0.113.10", 443)],
+            RuleAction::Proxy("hk".into()),
+        )
+        .snapshot();
+        assert!(guard
+            .auto_bypass_kind(&dns, &reloaded, 7777, "brand-new-proxy-2027.exe", "", 443)
+            .is_none());
     }
 }

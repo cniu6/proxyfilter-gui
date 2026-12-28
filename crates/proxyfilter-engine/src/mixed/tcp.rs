@@ -246,6 +246,31 @@ impl Session {
         let result = timeout(UPSTREAM_HANDSHAKE, dial.connect(node.as_ref()))
             .await
             .unwrap_or_else(|err| Err(err.into()));
+        if let Err(ref error) = result {
+            if error.is::<Blocked>() && process.pid != 0 {
+                let text = error.to_string();
+                if matches!(
+                    text.as_str(),
+                    "self-listen-port-loop" | "upstream-socket-loop" | "connection-burst-loop"
+                ) && self.loop_guard.learn_looping_pid(&self.rules, process.pid)
+                {
+                    let proc_name = if process.name.is_empty() {
+                        "mixed-client"
+                    } else {
+                        &process.name
+                    };
+                    self.telemetry.mem_logs().push(
+                        MemLogLevel::Info,
+                        MemLogCategory::Bypass,
+                        proc_name,
+                        format!(
+                            "Adaptive loop guard: PID {} quarantined to Direct (10m)",
+                            process.pid
+                        ),
+                    );
+                }
+            }
+        }
         // Long-lived tunnels must not retain retired rule tables.
         drop(self.rules);
         let mut upstream = match result {

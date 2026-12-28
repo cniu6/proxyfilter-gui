@@ -27,8 +27,9 @@
 
 1. 画出真实路径。例如，应用 → 本程序 → 本机 Xray 或 Mihomo → 目标。先检查两处监听端口不同，再核实上游的出口和解析器是否又指回本程序。开启 **自动绕过本机代理内核**（`auto_exempt_proxy_cores = true`）后，按如下优先级防止环路，同时保留对非上游内核的显式分流和物理网卡绑定能力：
    - **本程序自身连接**（TUN、按程序重定向、WinDivert）与 Windows DNS 客户端 `svchost.exe` 发往 53 端口的查询无条件直连（记为 `RuleSource::LoopGuard` 并写入纯内存实时日志）；
-   - **本程序上游节点的本地监听 PID**：如果配置了指向本机的节点，监听该端口的进程 PID **禁止再次走代理**（避免无限套娃），但用户显式配置的 `DirectNic` 物理网卡绑定、`Direct` 或 `Block` 仍会生效；
-   - **内置常见代理内核名单**（`mihomo`、`clash`、`verge-mihomo`、`xray`、`v2ray`、`sing-box`、`hysteria`、`tuic-client`、`sslocal`、`gost`、`nekobox_core` 等三十余个，有无 `.exe` 后缀、大小写如何都能匹配）及 `exempt_process_names`：只要**不是**本程序上游节点的监听 PID，且用户显式写了针对该进程的规则（不含裸 `*`）或命中 `DirectNic` 物理网卡绑定规则，就按用户规则执行；仅未显式配置（落入默认规则或泛匹配）时才兜底绕过直连。
+   - **本程序上游节点的本地监听 PID**：如果配置了指向本机的节点，监听该端口的进程 PID **禁止再次走代理**（避免无限套娃），但用户显式配置的 `DirectNic` 物理网卡绑定、`Direct` 或 `Block` 仍会生效；拨号到本机上游地址时按需 1 秒内即时刷新监听表，不再受 15 秒扫描周期影响；
+   - **未知内核自适应回环隔离（不依赖名单）**：无论客户端叫什么名字、是否改名或未收录，只要某进程 PID 在 Mixed TCP/UDP 中触发确认的本地回环（`self-listen-port-loop`、`upstream-socket-loop` 或 `connection-burst-loop`），会被自动加入有时效（10 分钟、上限 256 个 PID，配置重载即清空）的隔离表并按 `LocalUpstreamPid` 处理——代理请求自动直连，物理 `DirectNic` 规则仍可正常工作；
+   - **内置常见代理内核名单**（`mihomo`、`clash`、`verge-mihomo`、`xray`、`v2ray`、`sing-box`、`hysteria`、`tuic-client`、`sslocal`、`gost`、`nekobox_core` 等三十余个，有无 `.exe` 后缀、大小写如何都能匹配）及 `exempt_process_names`：仅作为常见内核的兜底提示；只要**不是**本程序上游节点的监听 PID，且用户显式写了针对该进程的规则（不含裸 `*`）或命中 `DirectNic` 物理网卡绑定规则，就按用户规则执行。
 
    进程归属查不到时不放行，按普通流量走规则。注意不要同时开启本程序和其他客户端各自的 TUN 模式，以免争抢默认路由与 DNS。
 2. 区分域名交给代理解析和真正传入 53 端口的 DNS 请求。直连域名和上游主机名可能使用系统解析。经代理传递目标域名时，远端 DNS 行为取决于上游配置。
