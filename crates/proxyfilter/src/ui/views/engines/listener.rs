@@ -8,6 +8,7 @@ use super::{descriptor, platform};
 use crate::core::{ExitCheck, ExitRoute};
 use crate::i18n::{connections as conn_tr, engines as tr};
 use crate::ui::components::{card, engine_status_tag, hint, horizontal_rule};
+use crate::ui::mode_icons::mode_icon;
 use crate::ui::views::connections::{display, proxy_names};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{tokens, ProxyFilterApp};
@@ -58,6 +59,11 @@ pub(super) fn render(
         .flex_wrap()
         .items_center()
         .gap_2()
+        .child(
+            mode_icon(view.mode)
+                .with_size(px(18.))
+                .text_color(theme.foreground),
+        )
         .child(
             div()
                 .min_w_0()

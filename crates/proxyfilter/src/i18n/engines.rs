@@ -130,7 +130,6 @@ crate::i18n::catalog! {
     no_port_note;
     stacked_port_note(address);
     recommended_badge;
-    port_badge;
     os_other;
     tun_use;
     tun_linux_use;

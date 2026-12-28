@@ -14,6 +14,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::NetworkManagement::IpHelper::GetBestInterface;
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_ANY,
     RRF_RT_REG_SZ,
@@ -65,9 +66,9 @@ fn beside_exe() -> Option<PathBuf> {
     crate::os_compat::locate_runtime_binary(FILE, None)
 }
 
-/// Whether this program carries the installer.
+/// Whether this program carries an installer it can use here.
 pub(crate) fn bundled() -> bool {
-    EMBEDDED.is_some() || beside_exe().is_some()
+    (EMBEDDED.is_some() || beside_exe().is_some()) && !foreign_system()
 }
 
 fn registry_has(key: PCWSTR, value: PCWSTR) -> bool {
@@ -203,6 +204,28 @@ fn answers_within(limit: Duration) -> bool {
     }
 }
 
+/// Whether there is a way out of this computer.
+fn has_route() -> bool {
+    let mut index = 0;
+    // SAFETY: a routing table lookup with a valid output.
+    unsafe { GetBestInterface(u32::from_ne_bytes([1, 1, 1, 1]), &mut index) == 0 }
+}
+
+/// Installing or removing a filter driver restarts the network adapters, and
+/// their routes come back a while later. Nothing that needs the network may
+/// start before that.
+fn wait_for_network(was_online: bool) {
+    if !was_online {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut steady = 0;
+    while steady < 3 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_secs(1));
+        steady = if has_route() { steady + 1 } else { 0 };
+    }
+}
+
 /// Make sure a driver is there, installing the bundled one if the computer has
 /// none. Needs administrator rights.
 pub(crate) fn ensure_driver() -> Result<()> {
@@ -227,7 +250,10 @@ pub(crate) fn ensure_driver() -> Result<()> {
     let (path, _files) = crate::embedded_drivers::staged_installer(FILE, &bytes)?;
     let mut command = msiexec()?;
     command.arg("/i").arg(&path).args(["/qn", "/norestart"]);
-    match run(command)? {
+    let online = has_route();
+    let code = run(command)?;
+    wait_for_network(online);
+    match code {
         0 => {}
         REBOOT_REQUIRED => {
             mark(product)?;
@@ -257,7 +283,10 @@ pub(crate) fn remove_driver() -> Result<bool> {
     );
     let mut command = msiexec()?;
     command.args(["/x", &product, "/qn", "/norestart"]);
-    match run(command)? {
+    let online = has_route();
+    let code = run(command)?;
+    wait_for_network(online);
+    match code {
         // 1605: already removed by hand.
         0 | 1605 | REBOOT_REQUIRED => {
             unmark();

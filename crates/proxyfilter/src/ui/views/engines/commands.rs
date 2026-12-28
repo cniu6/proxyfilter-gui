@@ -192,9 +192,13 @@ fn run(
         };
         // The rules toolbar reaches here too, where no switch is greyed out.
         if let Action::Switch(target) = &action {
-            let level = proxyfilter_engine::assess_engine(*target, &app.host_env).level;
+            let blocked = app
+                .descriptors
+                .iter()
+                .find(|d| d.mode == *target && d.stage.runnable())
+                .and_then(|d| super::availability::blocker(d, &app.host_env));
             ensure!(
-                !super::cannot_start(&level),
+                blocked.is_none(),
                 Problem::new(tr::mode_not_ready, "PF4017")
             );
         }

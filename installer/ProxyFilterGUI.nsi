@@ -235,6 +235,21 @@ LangString RUNNING ${LANG_PORTUGUESEBR} "O ProxyFilterGUI está em execução. F
 LangString RUNNING ${LANG_HEBREW} "ProxyFilterGUI פועל. סגרו אותו ונסו שוב."
 LangString RUNNING ${LANG_UKRAINIAN} "ProxyFilterGUI працює. Закрийте його та спробуйте ще раз."
 LangString RUNNING ${LANG_ARABIC} "ProxyFilterGUI قيد التشغيل. أغلقه ثم أعد المحاولة."
+
+LangString CLOSE_RUNNING ${LANG_ENGLISH} "ProxyFilterGUI is running. Choose OK to close it and continue. Proxy settings are restored first."
+LangString CLOSE_RUNNING ${LANG_SIMPCHINESE} "ProxyFilterGUI 正在运行。点“确定”自动关闭它并继续（会先还原代理设置）。"
+LangString CLOSE_RUNNING ${LANG_TRADCHINESE} "ProxyFilterGUI 正在執行中。按「確定」自動結束它並繼續（會先還原代理設定）。"
+LangString CLOSE_RUNNING ${LANG_JAPANESE} "ProxyFilterGUI は実行中です。「OK」を押すと終了して続行します（先にプロキシ設定を元に戻します）。"
+LangString CLOSE_RUNNING ${LANG_SPANISH} "ProxyFilterGUI se está ejecutando. Pulsa Aceptar para cerrarlo y continuar. Antes se restaura la configuración del proxy."
+LangString CLOSE_RUNNING ${LANG_GERMAN} "ProxyFilterGUI läuft. Mit OK wird es beendet und es geht weiter. Vorher werden die Proxyeinstellungen wiederhergestellt."
+LangString CLOSE_RUNNING ${LANG_KOREAN} "ProxyFilterGUI가 실행 중입니다. 확인을 누르면 종료하고 계속합니다(먼저 프록시 설정을 복원합니다)."
+LangString CLOSE_RUNNING ${LANG_FRENCH} "ProxyFilterGUI est en cours d’exécution. Cliquez sur OK pour le fermer et continuer. Les réglages du proxy sont d’abord rétablis."
+LangString CLOSE_RUNNING ${LANG_RUSSIAN} "ProxyFilterGUI запущен. Нажмите «ОК», чтобы закрыть его и продолжить. Сначала будут восстановлены настройки прокси."
+LangString CLOSE_RUNNING ${LANG_TURKISH} "ProxyFilterGUI çalışıyor. Kapatıp devam etmek için Tamam’ı seçin. Önce proxy ayarları geri yüklenir."
+LangString CLOSE_RUNNING ${LANG_PORTUGUESEBR} "O ProxyFilterGUI está em execução. Clique em OK para fechá-lo e continuar. Antes, as configurações de proxy são restauradas."
+LangString CLOSE_RUNNING ${LANG_HEBREW} "ProxyFilterGUI פועל. לחצו על אישור כדי לסגור אותו ולהמשיך. הגדרות ה-proxy ישוחזרו קודם."
+LangString CLOSE_RUNNING ${LANG_UKRAINIAN} "ProxyFilterGUI працює. Натисніть «OK», щоб закрити його й продовжити. Спершу буде відновлено налаштування проксі."
+LangString CLOSE_RUNNING ${LANG_ARABIC} "ProxyFilterGUI قيد التشغيل. اضغط موافق لإغلاقه والمتابعة. ستُستعاد إعدادات الوكيل أولاً."
 LangString KEEP_DATA ${LANG_ENGLISH} "Also delete settings and diagnostic logs in %LOCALAPPDATA%\ProxyFilterGUI?"
 LangString KEEP_DATA ${LANG_SIMPCHINESE} "是否同时删除 %LOCALAPPDATA%\ProxyFilterGUI 中的设置与诊断日志？"
 LangString KEEP_DATA ${LANG_TRADCHINESE} "是否一併刪除 %LOCALAPPDATA%\ProxyFilterGUI 中的設定與診斷記錄？"
@@ -366,10 +381,22 @@ LangString LANGDLL_INFO ${LANG_ARABIC} "اختر لغة:"
 
 Var WasServiceRunning
 
-; Refuse to replace or remove a running user-session copy rather than killing a
-; live proxy. Use full System32 paths so neither Downloads-folder binaries nor a
-; UNIX find.exe on PATH can hijack or bypass the check, and ignore Session 0 so
-; an isolated ProxyFilterService copy never blocks per-user updates or uninstall.
+Var QuitHelper
+Var WasRunning
+
+; Exit code of the program's --quit-installed: 0 nothing from that file is running,
+; anything else it still is. "cannot" when the helper itself did not start.
+!macro AskHelper DIR ARGS
+  ClearErrors
+  ExecWait '"$QuitHelper" --quit-installed "${DIR}\${APP_EXE}" ${ARGS}' $0
+  ${If} ${Errors}
+    StrCpy $0 "cannot"
+  ${EndIf}
+!macroend
+
+; The fallback when the helper cannot run: refuse rather than end a live proxy
+; blindly. Full System32 paths, so that nothing beside the installer stands in,
+; and Session 0 (the boot service's protected copy) does not count.
 !macro RefuseIfRunning
   nsExec::ExecToStack '"$SYSDIR\cmd.exe" /d /s /c ""$SYSDIR\tasklist.exe" /FI "IMAGENAME eq ${APP_EXE}" /FI "SESSION ne 0" /NH | "$SYSDIR\find.exe" /I "${APP_EXE}""'
   Pop $0
@@ -377,6 +404,31 @@ Var WasServiceRunning
   ${If} $0 == 0
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(RUNNING)" /SD IDOK
     Abort
+  ${EndIf}
+!macroend
+
+; Close the copy running from DIR before its files are replaced or removed. The
+; program does the closing, so that it restores system settings on the way out.
+; A silent run closes it too, but never raises an administrator prompt.
+!macro CloseRunning DIR
+  !insertmacro AskHelper "${DIR}" "--check"
+  ${If} $0 == "cannot"
+    !insertmacro RefuseIfRunning
+  ${ElseIf} $0 != 0
+    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(CLOSE_RUNNING)" /SD IDOK IDOK +2
+    Abort
+    StrCpy $WasRunning 1
+    !insertmacro AskHelper "${DIR}" ""
+    ${If} $0 != 0
+    ${AndIfNot} ${Silent}
+      ; A copy run as administrator only listens to another one.
+      ExecShellWait "runas" "$QuitHelper" '--quit-installed "${DIR}\${APP_EXE}"'
+      !insertmacro AskHelper "${DIR}" "--check"
+    ${EndIf}
+    ${If} $0 != 0
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(RUNNING)" /SD IDOK
+      Abort
+    ${EndIf}
   ${EndIf}
 !macroend
 
@@ -492,7 +544,6 @@ Function .onInit
       System::Call 'kernel32::CloseHandle(p r2)'
     ${EndIf}
   ${EndIf}
-  !insertmacro RefuseIfRunning
 FunctionEnd
 
 ; Runs before the first page, in the chosen language. A silent install has no
@@ -507,7 +558,6 @@ FunctionEnd
 Function un.onInit
   !insertmacro PrepareLanguageDialog
   !insertmacro MUI_UNGETLANGUAGE
-  !insertmacro RefuseIfRunning
 FunctionEnd
 
 ; Driver files and notes that one variant ships beside the program and another
@@ -552,8 +602,43 @@ FunctionEnd
 !endif
 !macroend
 
+; The new program closes the old one: an older release has no --quit-installed.
+!macro ExtractHelper NAME DEFINE
+!ifdef ${DEFINE}
+  ${If} $Payload == "${NAME}"
+    File "/oname=$QuitHelper" "${${DEFINE}}\${APP_EXE}"
+  ${EndIf}
+!endif
+!macroend
+
+Function CloseBeforeInstall
+  InitPluginsDir
+  StrCpy $QuitHelper "$PLUGINSDIR\pf-quit.exe"
+  !insertmacro ExtractHelper "gui-x64" GUI_X64
+  !insertmacro ExtractHelper "gui-arm64" GUI_ARM64
+  !insertmacro ExtractHelper "cli-x64" CLI_X64
+  !insertmacro ExtractHelper "cli-x86" CLI_X86
+  !insertmacro CloseRunning "$INSTDIR"
+  ; An earlier install in another folder would otherwise stay in charge.
+  ReadRegStr $1 HKCU "${APP_KEY}" "InstallDir"
+  ${If} $1 != ""
+  ${AndIf} $1 != $INSTDIR
+    StrCpy $3 $1
+    !insertmacro CloseRunning "$3"
+  ${EndIf}
+FunctionEnd
+
+; A silent upgrade has no finish page to start the program again from.
+Function .onInstSuccess
+  ${If} ${Silent}
+  ${AndIf} $WasRunning == 1
+    Exec '"$INSTDIR\${APP_EXE}" --minimized'
+  ${EndIf}
+FunctionEnd
+
 Section "$(SEC_CORE)" SecCore
   SectionIn RO
+  Call CloseBeforeInstall
   !insertmacro StopServiceAndWait $WasServiceRunning
   SetOutPath "$INSTDIR"
   !insertmacro DeletePayloadExtras
@@ -601,6 +686,10 @@ FunctionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
+  StrCpy $QuitHelper "$INSTDIR\${APP_EXE}"
+  ${If} ${FileExists} "$QuitHelper"
+    !insertmacro CloseRunning "$INSTDIR"
+  ${EndIf}
   ; Strict mode filters outlive the program; remove them before it is gone.
   ReadEnvStr $0 "ProgramData"
   ${If} ${FileExists} "$0\ProxyFilterGUI\strict-mode.on"

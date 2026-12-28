@@ -237,9 +237,10 @@ impl ProxyFilterApp {
         let theme = cx.theme();
         // The selection with what is stacked on it, and the main port's
         // address when the selection opens it.
-        let (mode, address) = {
+        let (active, mode, address) = {
             let cfg = self.core.config.read();
             (
+                cfg.active_engine,
                 SharedString::from(super::super::stack_label(&cfg)),
                 super::super::serves_main_port(&cfg).then(|| self.core.main_address(&cfg)),
             )
@@ -251,6 +252,11 @@ impl ProxyFilterApp {
             SharedString::from(tr::ports())
         } else {
             mode
+        };
+        let shown = if ports_only {
+            proxyfilter_core::EngineMode::MixedInbound
+        } else {
+            active
         };
         let address = address.filter(|_| !ports_only);
         let (dot, state) = match status {
@@ -278,6 +284,11 @@ impl ProxyFilterApp {
                 cx.notify();
             }))
             .child(div().size(px(6.)).rounded_full().bg(dot))
+            .child(
+                super::super::mode_icons::mode_icon(shown)
+                    .with_size(px(13.))
+                    .text_color(muted),
+            )
             .child(div().font_medium().child(mode))
             .child(
                 div()

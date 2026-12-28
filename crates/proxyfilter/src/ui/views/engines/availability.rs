@@ -1,0 +1,143 @@
+//! Why a mode cannot be turned on here, and how such a mode looks: its whole
+//! block is shaded and its text faded, with the reason left readable.
+use crate::i18n::engines as tr;
+use crate::ui::mode_icons::mode_icon;
+use crate::ui::palette;
+use gpui_kit::component::{theme::ActiveTheme, Sizable};
+use gpui_kit::*;
+use proxyfilter_core::EngineMode;
+use proxyfilter_engine::{
+    assess_engine, EngineDescriptor, EngineReadiness, HostEnvironment, ReadinessLevel,
+};
+
+/// How much of a blocked mode's text and controls shows through.
+pub(super) const FADED: f32 = 0.45;
+
+/// The words for a readiness level.
+pub(super) fn readiness_label(readiness: &EngineReadiness) -> String {
+    match readiness.level {
+        ReadinessLevel::Ready => tr::ready_ready().to_owned(),
+        ReadinessLevel::NeedsElevation => tr::ready_admin().to_owned(),
+        // A file to add is named; a driver to install has no file name.
+        ReadinessLevel::MissingDriver => readiness
+            .search_hint
+            .as_deref()
+            .and_then(driver_file)
+            .map(tr::host_driver_missing)
+            .unwrap_or_else(|| tr::ready_driver().to_owned()),
+        ReadinessLevel::MissingComponent => readiness
+            .search_hint
+            .as_deref()
+            .map(tr::host_driver_missing)
+            .unwrap_or_else(|| tr::unavailable().to_owned()),
+        ReadinessLevel::BlockedByPolicy => tr::ready_policy().to_owned(),
+        ReadinessLevel::UnsupportedOs => tr::ready_unsupported().to_owned(),
+    }
+}
+
+fn driver_file(hint: &str) -> Option<&str> {
+    let name = hint.rsplit('/').next()?;
+    (name.ends_with(".dll") || name.ends_with(".sys")).then_some(name)
+}
+
+/// `Some(reason)` when turning the mode on could only fail: it is not built
+/// yet, or a driver, tool or system it needs is not there. Missing privileges
+/// are not a reason, the app can ask for them.
+pub(crate) fn blocker(desc: &EngineDescriptor, env: &HostEnvironment) -> Option<String> {
+    if !desc.stage.runnable() {
+        return Some(tr::reserved_layer().to_owned());
+    }
+    let mut readiness = assess_engine(desc.mode, env);
+    // Some checks stop at "needs administrator" before they look for the
+    // driver, so look again as an administrator would.
+    if readiness.level == ReadinessLevel::NeedsElevation {
+        let mut admin = env.clone();
+        admin.is_elevated = true;
+        readiness = assess_engine(desc.mode, &admin);
+    }
+    cannot_start(&readiness.level, env.arch).then(|| readiness_label(&readiness))
+}
+
+/// A policy block is final on ARM64, where no driver or hook exists; elsewhere
+/// it is only a warning that Windows may refuse the driver.
+fn cannot_start(level: &ReadinessLevel, arch: &str) -> bool {
+    match level {
+        ReadinessLevel::MissingDriver
+        | ReadinessLevel::MissingComponent
+        | ReadinessLevel::UnsupportedOs => true,
+        ReadinessLevel::BlockedByPolicy => arch == "aarch64",
+        ReadinessLevel::Ready | ReadinessLevel::NeedsElevation => false,
+    }
+}
+
+/// The darker fill behind a blocked mode.
+pub(super) fn shade(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    if theme.is_dark() {
+        black().opacity(0.34)
+    } else {
+        theme.foreground.opacity(0.09)
+    }
+}
+
+/// The square that carries a mode's icon; lit while the mode is on.
+pub(super) fn icon_tile(mode: EngineMode, on: bool, blocked: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (fill, ink) = if on {
+        (
+            palette::status_tint(theme.primary, theme.is_dark()),
+            theme.primary,
+        )
+    } else {
+        (theme.muted.opacity(0.6), theme.foreground)
+    };
+    div()
+        .w(px(32.))
+        .h(px(32.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .bg(fill)
+        .text_color(ink)
+        .child(mode_icon(mode).with_size(px(18.)).text_color(ink))
+        .opacity(if blocked && !on { FADED } else { 1. })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cannot_start, readiness_label};
+    use crate::i18n::{engines as tr, with_locale, Locale};
+    use proxyfilter_core::EngineMode;
+    use proxyfilter_engine::{EngineReadiness, ReadinessLevel};
+
+    #[test]
+    fn only_a_missing_part_blocks_a_mode() {
+        use ReadinessLevel::*;
+        for level in [MissingDriver, MissingComponent, UnsupportedOs] {
+            assert!(cannot_start(&level, "x86_64"));
+        }
+        for level in [Ready, NeedsElevation, BlockedByPolicy] {
+            assert!(!cannot_start(&level, "x86_64"));
+        }
+        assert!(cannot_start(&BlockedByPolicy, "aarch64"));
+    }
+
+    #[test]
+    fn a_missing_driver_is_named_by_its_file() {
+        let readiness = |hint: Option<&str>| EngineReadiness {
+            mode: EngineMode::WinDivert,
+            level: ReadinessLevel::MissingDriver,
+            reason: String::new(),
+            search_hint: hint.map(str::to_owned),
+        };
+        with_locale(Locale::En, || {
+            let file = readiness_label(&readiness(Some("drivers/amd64/WinDivert.dll")));
+            assert_eq!(file, "WinDivert.dll missing");
+            let url = readiness_label(&readiness(Some("https://example.com/driver")));
+            assert_eq!(url, tr::ready_driver());
+            assert_eq!(readiness_label(&readiness(None)), tr::ready_driver());
+        });
+    }
+}
