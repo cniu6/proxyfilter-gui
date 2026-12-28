@@ -28,7 +28,7 @@
   "port_adapter": "Die Listener-Adresse gehört nicht zum gewählten aktiven Adapter. Aktualisieren und erneut auswählen.",
   "port_stop_first": "Diesen Port stoppen, bevor Listener-Adapter oder erlaubte Clients geändert werden.",
   "tun_stop_first": "TUN stoppen, bevor IPv6, Adaptername oder MTU geändert werden.",
-  "tun_rival": "Ein anderer virtueller Adapter führt den gesamten Datenverkehr, zwei TUNs können nicht gleichzeitig laufen. Den TUN-Modus in dem anderen Programm ausschalten (Clash kann den Proxy-Port behalten) und TUN neu starten, oder in den Modus „WinDivert-Paketerfassung“ wechseln und das andere Programm laufen lassen.",
+  "tun_rival": "Ein anderer virtueller Adapter führt den gesamten Datenverkehr, zwei TUNs können nicht gleichzeitig laufen. Den TUN-Modus in dem anderen Programm ausschalten (Clash kann den Proxy-Port behalten) und TUN neu starten, oder in den Modus „WinDivert-Paketerfassung“ wechseln.",
   "port_startup": "Einige Proxy-Ports konnten nicht starten. Adressbelegung und Adapter prüfen, dann die betroffenen Ports deaktivieren und wieder aktivieren.",
   "listener_port": "Für den lokalen Listener einen Port von 1 bis 65535 verwenden.",
   "listener_address": "Loopback-IP-Adresse und Port eingeben, z. B. 127.0.0.1:17890.",

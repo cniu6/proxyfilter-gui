@@ -28,7 +28,7 @@
   "port_adapter": "監聽位址不屬於所選的線上網卡，請重新整理並選擇。",
   "port_stop_first": "請先停用此連接埠，再變更監聽網卡或允許的來源。",
   "tun_stop_first": "變更 IPv6、網卡名稱或 MTU 前請先停止 TUN。",
-  "tun_rival": "另一張虛擬網卡正在接管全部流量，兩個 TUN 不能同時開啟。請在該程式中關閉 TUN 模式（Clash 保留代理連接埠即可）後再啟動 TUN，或改用「WinDivert 封包攔截」模式，對方不用關。",
+  "tun_rival": "另一張虛擬網卡正在接管全部流量，兩個 TUN 不能同時開啟。請在該程式中關閉 TUN 模式（Clash 保留代理連接埠即可）後再啟動 TUN，或改用「WinDivert 封包攔截」模式。",
   "port_startup": "部分代理連接埠無法啟動。請檢查位址占用和網卡狀態，再停用並重新啟用。",
   "listener_port": "本地監聽連接埠無效",
   "listener_address": "本地監聽地址需要包含回環 IP 和連接埠",

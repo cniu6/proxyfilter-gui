@@ -28,7 +28,7 @@
   "port_adapter": "La dirección de escucha no pertenece al adaptador activo seleccionado. Actualiza y selecciónala de nuevo.",
   "port_stop_first": "Detén este puerto antes de cambiar su adaptador de escucha o los clientes permitidos.",
   "tun_stop_first": "Detén TUN antes de cambiar IPv6, el nombre de la interfaz o el MTU.",
-  "tun_rival": "Otro adaptador virtual está llevando todo el tráfico y no pueden funcionar dos TUN a la vez. Desactiva el modo TUN en ese programa (Clash puede conservar el puerto proxy) e inicia TUN, o cambia al modo «Interceptación de paquetes WinDivert» y deja el otro encendido.",
+  "tun_rival": "Otro adaptador virtual está llevando todo el tráfico y no pueden funcionar dos TUN a la vez. Desactiva el modo TUN en ese programa (Clash puede conservar el puerto proxy) e inicia TUN, o cambia al modo «Interceptación de paquetes WinDivert».",
   "port_startup": "Algunos puertos proxy no se pudieron iniciar. Revisa el uso de direcciones y los adaptadores; luego desactiva y vuelve a activar los puertos afectados.",
   "listener_port": "Usa un puerto de 1 a 65535 para la escucha local.",
   "listener_address": "Introduce una dirección IP loopback y un puerto, como 127.0.0.1:17890.",
