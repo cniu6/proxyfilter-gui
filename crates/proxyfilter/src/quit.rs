@@ -290,12 +290,12 @@ mod tests {
     fn this_process_and_other_files_are_not_closed() {
         let dir = tempfile::tempdir().unwrap();
         let own = std::env::current_exe().unwrap();
-        // The same name in another folder, and this very process.
-        let elsewhere = dir.path().join(own.file_name().unwrap());
-        for program in [elsewhere, own] {
-            let target = Target::new(&program);
-            assert!(target.running().is_empty());
-            assert!(close(&target));
-        }
+        // The same name in another folder: nothing to report or close.
+        let elsewhere = Target::new(&dir.path().join(own.file_name().unwrap()));
+        assert!(elsewhere.running().is_empty());
+        assert!(close(&elsewhere));
+        // Other tests may be running from this file, so only look at it.
+        let copies = Target::new(&own).running();
+        assert!(copies.iter().all(|copy| copy.id != std::process::id()));
     }
 }
