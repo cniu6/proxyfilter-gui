@@ -68,10 +68,10 @@ impl Action {
                 | EngineMode::DirectNic
                 | EngineMode::WfpFirewall
                 | EngineMode::WinDivert
-                | EngineMode::NdisFilter
                 | EngineMode::NftRedirect
                 | EngineMode::EbpfRedirect,
             ) => Some(tr::switch_elevated_warning().into()),
+            Self::Switch(EngineMode::NdisFilter) => Some(tr::switch_ndis_warning().into()),
             Self::Switch(EngineMode::ProcessHook) => {
                 Some(if super::platform::HostOs::current().is_linux() {
                     tr::switch_inject_linux_warning().into()

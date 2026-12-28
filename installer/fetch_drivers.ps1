@@ -3,6 +3,9 @@
   drivers for ProxyFilterGUI:
     - WireGuard Wintun 0.14.1  (wintun.dll)
     - WinDivert 2.2.2-A        (WinDivert.dll + WinDivert64.sys / WinDivert32.sys)
+    - WinpkFilter 3.6.2        (NT KERNEL's installer, saved as WinpkFilter.msi;
+                                not open source, non-commercial use, see
+                                installer\WinpkFilter-NOTICE.txt)
 
   Usage:
     pwsh -File installer\fetch_drivers.ps1
@@ -51,6 +54,14 @@ $DivertFiles  = @{
         Sys    = 'WinDivert32.sys'
         SysSha = '2F43F4251BE4D72DD56C91BF6CCE475D379EB9BA6C4DDA2BE3022EA633D5E807'
     }
+}
+
+# The author's own release assets, which https://www.ntkernel.com links to.
+$NdisBase = 'https://github.com/wiresock/ndisapi/releases/download/v3.6.2/Windows.Packet.Filter.3.6.2.1'
+$NdisMsi  = @{
+    amd64 = @{ Name = 'x64';   Sha = '9C388C0B7F189F7FA98720BAE2CAECF7D64F30910838B80B438ECF8956B8502C' }
+    arm64 = @{ Name = 'ARM64'; Sha = 'B13C6832C9E5C0C14948BBF5C17CCBE65DFF55C0F6069DF01494D97EBD1F3D69' }
+    x86   = @{ Name = 'x86';   Sha = 'FF882C295F9BB0C4465B179E912AD2D2C41EADC053142BD2F125F49A85EE4E1F' }
 }
 
 function Assert-Sha256([string]$Path, [string]$Expected) {
@@ -121,5 +132,23 @@ if ($DivertFiles.ContainsKey($Arch)) {
         @{ Name = $spec.Sys; Entry = "$prefix/$($spec.Sys)"; Hash = $spec.SysSha },
         @{ Name = 'WinDivert-LICENSE.txt'; Entry = 'WinDivert-2.2.2-A/LICENSE'; Hash = '14A0CB5214D536E4FDAE6AA3F5696F981EEDA106CD026E9794BBA489EE79D628' }
     )
+}
+$ndis = $NdisMsi[$Arch]
+$msi = Join-Path $archOut 'WinpkFilter.msi'
+$have = $false
+if (-not $Force) { try { Assert-Sha256 $msi $ndis.Sha; $have = $true } catch { $have = $false } }
+if (-not $have) {
+    $part = "$msi.part"
+    $url = "$NdisBase.$($ndis.Name).msi"
+    try {
+        if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+            curl.exe -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 -o $part -- $url
+            if ($LASTEXITCODE -ne 0) { throw "download failed: $url" }
+        } else {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $part
+        }
+        Assert-Sha256 $part $ndis.Sha
+        Move-Item -LiteralPath $part -Destination $msi -Force
+    } finally { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
 }
 Write-Host "Verified files ready in $archOut"

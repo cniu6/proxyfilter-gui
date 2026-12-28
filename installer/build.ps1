@@ -36,6 +36,7 @@ $resolvedCargoTarget = if ($env:CARGO_TARGET_DIR) {
 }
 Push-Location $root
 $previous = $env:PROXYFILTER_EMBED_DRIVERS
+$previousNdis = $env:PROXYFILTER_EMBED_NDIS
 $previousHook = $env:PROXYFILTER_EMBED_HOOK
 $previousTarget = $env:CARGO_TARGET_DIR
 try {
@@ -73,14 +74,16 @@ try {
     $licenses = @()
     $shipped = @()
     Remove-Item Env:PROXYFILTER_EMBED_DRIVERS -ErrorAction SilentlyContinue
+    Remove-Item Env:PROXYFILTER_EMBED_NDIS -ErrorAction SilentlyContinue
     if (-not $SkipDrivers) {
         & (Join-Path $PSScriptRoot 'fetch_drivers.ps1') -OutDir $drivers -Arch $driverArch
         $licenses = @('Wintun-LICENSE.txt')
         if ($Arch -eq 'x64') {
             $env:PROXYFILTER_EMBED_DRIVERS = $driverDir
+            $env:PROXYFILTER_EMBED_NDIS = Join-Path $driverDir 'WinpkFilter.msi'
             $licenses += 'WinDivert-LICENSE.txt'
         } else {
-            $shipped = @('wintun.dll')
+            $shipped = @('wintun.dll', 'WinpkFilter.msi')
         }
     }
     if (-not $SkipBuild) {
@@ -147,7 +150,7 @@ try {
             }
             return $false
         }
-        foreach ($embedded in 'wintun.dll', 'WinDivert.dll', 'WinDivert64.sys') {
+        foreach ($embedded in 'wintun.dll', 'WinDivert.dll', 'WinDivert64.sys', 'WinpkFilter.msi') {
             $needle = [IO.File]::ReadAllBytes((Join-Path $driverDir $embedded))
             if (-not (Test-Subslice $bytes $needle)) {
                 throw "Prebuilt proxyfilter.exe does not embed $embedded. Rebuild without -SkipBuild (or with PROXYFILTER_EMBED_DRIVERS), or pass -SkipDrivers."
@@ -167,6 +170,9 @@ try {
         Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
         foreach ($license in $licenses) {
             Copy-Item -LiteralPath (Join-Path $driverDir $license) -Destination $stage
+        }
+        if (-not $SkipDrivers) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WinpkFilter-NOTICE.txt') -Destination $stage
         }
         if ($shipped.Count) {
             $dest = New-Item -ItemType Directory -Force -Path (Join-Path $stage "drivers\$driverArch")
@@ -203,6 +209,7 @@ try {
     }
 } finally {
     $env:PROXYFILTER_EMBED_DRIVERS = $previous
+    $env:PROXYFILTER_EMBED_NDIS = $previousNdis
     $env:PROXYFILTER_EMBED_HOOK = $previousHook
     if ($null -eq $previousTarget) {
         Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue

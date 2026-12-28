@@ -13,8 +13,8 @@ use parking_lot::Mutex;
 use proxyfilter_core::EngineMode;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use windows_62::Win32::Foundation::{CloseHandle, HANDLE};
-use windows_62::Win32::System::Threading::{
+use windows_54::Win32::Foundation::{CloseHandle, HANDLE};
+use windows_54::Win32::System::Threading::{
     CreateEventW, ResetEvent, SetEvent, WaitForMultipleObjects,
 };
 
@@ -142,7 +142,7 @@ impl NdisHandle {
     fn deliver(&self, link: &Link, packet: &[u8]) -> Result<()> {
         ensure!(link.adapter != 0, "数据包没有来源网卡");
         // A link names its adapter by the driver's handle value.
-        let adapter = HANDLE(link.adapter as *mut core::ffi::c_void);
+        let adapter = HANDLE(link.adapter as isize);
         let mut buffer = Box::<IntermediateBuffer>::default();
         let length =
             frame::join(link, packet, &mut buffer.buffer.0).context("数据包超过以太网帧")?;

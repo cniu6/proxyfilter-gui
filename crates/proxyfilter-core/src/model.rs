@@ -28,7 +28,7 @@ pub enum EngineMode {
     /// Windows: a DLL loaded into the programs the rules name hooks their TCP
     /// connects, as proxychains and Proxifier do.
     ProcessHook,
-    /// Windows: the separately installed WinpkFilter NDIS driver rewrites
+    /// Windows: NT KERNEL's WinpkFilter NDIS driver rewrites
     /// packets below the IP stack.
     NdisFilter,
     /// Linux nftables TPROXY: TCP and UDP that other devices route through this

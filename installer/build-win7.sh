@@ -85,10 +85,11 @@ cp "$root/LICENSE" "$dir/LICENSE.txt"
 sed 's/\r$//; s/$/\r/' "$here/README-windows7.txt" > "$dir/README-windows7.txt"
 if [ "$skip_drivers" -eq 0 ]; then
     mkdir -p "$dir/drivers/$driver_arch"
-    for file in wintun.dll WinDivert.dll "$sys"; do
+    for file in wintun.dll WinDivert.dll "$sys" WinpkFilter.msi; do
         cp "$drivers/$driver_arch/$file" "$dir/drivers/$driver_arch/$file"
     done
     cp "$drivers/$driver_arch/Wintun-LICENSE.txt" "$drivers/$driver_arch/WinDivert-LICENSE.txt" "$dir/"
+    sed 's/\r$//; s/$/\r/' "$here/WinpkFilter-NOTICE.txt" > "$dir/WinpkFilter-NOTICE.txt"
 fi
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
