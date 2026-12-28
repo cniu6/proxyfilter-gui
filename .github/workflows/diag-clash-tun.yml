@@ -28,23 +28,13 @@ jobs:
           Push-Location $src; go build -tags with_gvisor -o (Join-Path $env:RUNNER_TEMP 'mihomo.exe') .; Pop-Location
           cargo +stable build --locked -p proxyfilter --no-default-features
           installer/fetch_drivers.ps1 -OutDir "$env:LOCALAPPDATA\ProxyFilterGUI\drivers"
-      - name: WinDivert, core with proxy port only
-        if: always()
-        shell: pwsh
-        timeout-minutes: 8
-        run: ./scripts/diag/clash-tun.ps1 -Engine windivert
-      - name: TUN, renamed core with the system resolver
-        if: always()
-        shell: pwsh
-        timeout-minutes: 8
-        run: ./scripts/diag/clash-tun.ps1 -Exe clash-win64.exe -Dns system
       - name: TUN, core also in its own TUN mode
         if: always()
         shell: pwsh
         timeout-minutes: 8
         run: ./scripts/diag/clash-tun.ps1 -CoreTun
-      - name: WinDivert, core also in its own TUN mode
+      - name: TUN first, core TUN mode started after
         if: always()
         shell: pwsh
         timeout-minutes: 8
-        run: ./scripts/diag/clash-tun.ps1 -Engine windivert -CoreTun
+        run: ./scripts/diag/clash-tun.ps1 -CoreTun -CoreSecond

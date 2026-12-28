@@ -1,8 +1,8 @@
 # Temporary: a real Clash core (mihomo) on the same machine as the TUN engine.
 # Removed before the pull request is merged.
-param([string]$Exe = 'verge-mihomo.exe', [string]$Dns = 'udp', [string]$Engine = 'tun', [switch]$CoreTun)
+param([string]$Exe = 'verge-mihomo.exe', [string]$Dns = 'udp', [string]$Engine = 'tun', [switch]$CoreTun, [switch]$CoreSecond)
 $ErrorActionPreference = 'Continue'
-$root = Join-Path $env:RUNNER_TEMP "diag-$Engine-$Dns-$($CoreTun.IsPresent)"
+$root = Join-Path $env:RUNNER_TEMP "diag-$Engine-$Dns-$($CoreTun.IsPresent)-$($CoreSecond.IsPresent)"
 $data = Join-Path $root 'pf'; $clash = Join-Path $root 'clash'
 New-Item -ItemType Directory -Force -Path $root, $clash | Out-Null
 $pf = (Resolve-Path target\debug\proxyfilter.exe).Path
@@ -39,13 +39,36 @@ rules:
   - MATCH,DIRECT
 "@ | Set-Content -Encoding ascii (Join-Path $clash 'config.yaml')
 
-$proc = Start-Process -PassThru -NoNewWindow (Join-Path $root $Exe) -ArgumentList '-d', $clash `
+function Start-Core {
+$script:proc = Start-Process -PassThru -NoNewWindow (Join-Path $root $Exe) -ArgumentList '-d', $clash `
   -RedirectStandardOutput (Join-Path $root 'clash.log') -RedirectStandardError (Join-Path $root 'clash.err')
 Start-Sleep 6
+
+}
+if (-not $CoreSecond) { Start-Core }
 
 function Probe($label, [string[]]$curl) {
   $out = & curl.exe -sS -o NUL -m 12 -w '%{http_code} %{time_total}s %{remote_ip}' @curl 2>&1
   Write-Host "PROBE [$label] rc=$LASTEXITCODE $out"
+}
+function Dump($when) {
+  Write-Host "=== state $when"
+  Get-NetRoute -AddressFamily IPv4 | Where-Object { $_.DestinationPrefix -match '/0$|/1$|^198' } |
+    Format-Table ifIndex, InterfaceAlias, DestinationPrefix, NextHop, RouteMetric -AutoSize | Out-String | Out-Host
+  Get-NetIPAddress -AddressFamily IPv4 | Format-Table InterfaceAlias, InterfaceIndex, IPAddress, AddressState -AutoSize | Out-String | Out-Host
+  foreach ($ip in '1.1.1.1', '198.18.0.5') {
+    Find-NetRoute -RemoteIPAddress $ip -ErrorAction SilentlyContinue | Select-Object -First 2 |
+      Format-List IPAddress, InterfaceAlias, DestinationPrefix, NextHop | Out-String | Out-Host
+  }
+}
+function Records {
+  Write-Host '=== connections'
+  $json = & $pf --data-dir $data connections --limit 300 | Out-String
+  ($json | ConvertFrom-Json).records | Group-Object process_name, protocol, dst_port, rule_name, state, failure |
+    Sort-Object Name | ForEach-Object { '{0,4}  {1}' -f $_.Count, $_.Name } | Out-Host
+  ($json | ConvertFrom-Json).records | Select-Object -First 30 | ForEach-Object { '{0} {1} {2} -> {3}:{4} {5} {6} up={7} down={8}' -f $_.process_name, $_.protocol, $_.src_addr, $_.dst_host, $_.dst_port, $_.rule_name, $_.state, $_.up_bytes, $_.down_bytes } | Out-Host
+  Write-Host '=== proxyfilter logs'
+  & $pf --data-dir $data logs --limit 40 | Out-Host
 }
 function Probes($when) {
   Write-Host "=== $when"
@@ -69,26 +92,19 @@ $id = (Select-String -Path $config -Pattern '^id = "(proxy-[^"]+)"').Matches[0].
 (Get-Content $config -Raw) -replace 'default_action = "Direct"', "default_action = { Proxy = `"$id`" }" | Set-Content -Encoding ascii $config
 & $pf --data-dir $data config validate | Out-Host
 
-$run = Start-Process -PassThru -NoNewWindow $pf -ArgumentList '--data-dir', $data, '--headless', '--run-for', '60' `
+$run = Start-Process -PassThru -NoNewWindow $pf -ArgumentList '--data-dir', $data, '--headless', '--run-for', '170' `
   -RedirectStandardOutput (Join-Path $root 'pf.log') -RedirectStandardError (Join-Path $root 'pf.err')
 Start-Sleep 6
+if ($CoreSecond) { Start-Core }
 & $pf --data-dir $data status | Out-Host
+Dump 'tun-on'
 Probes 'tun-on'
+Records
 Start-Sleep 2
 Probes 'tun-on-again'
+Records
 
-Write-Host '=== connections'
-$json = & $pf --data-dir $data connections --limit 300 | Out-String
-($json | ConvertFrom-Json).records | Group-Object process_name, protocol, dst_port, rule_name, state, failure |
-  Sort-Object Name | ForEach-Object { '{0,4}  {1}' -f $_.Count, $_.Name } | Out-Host
-($json | ConvertFrom-Json).records | Select-Object -First 25 | ForEach-Object { '{0} {1} {2} -> {3}:{4} {5} {6} up={7} down={8}' -f $_.process_name, $_.protocol, $_.src_addr, $_.dst_host, $_.dst_port, $_.rule_name, $_.state, $_.up_bytes, $_.down_bytes } | Out-Host
-Write-Host '=== proxyfilter logs'
-& $pf --data-dir $data logs --limit 60 | Out-Host
-Write-Host '=== routes'
-Get-NetRoute -AddressFamily IPv4 | Where-Object { $_.DestinationPrefix -match '/0$|/1$|^198' } | Format-Table -AutoSize | Out-String | Out-Host
-Get-NetIPAddress -AddressFamily IPv4 | Format-Table InterfaceAlias, InterfaceIndex, IPAddress -AutoSize | Out-String | Out-Host
-
-if (-not $run.HasExited) { $run.WaitForExit(170000) | Out-Null }
+if (-not $run.HasExited) { $run.WaitForExit(180000) | Out-Null }
 Probes 'after-stop'
 Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
 Write-Host '=== clash log (warnings and errors)'
