@@ -224,7 +224,12 @@ fn context(proxy_port: u16) -> Arc<EngineContext> {
         telemetry: Arc::new(TelemetryStore::new()),
         loop_guard: Arc::new(LoopGuard::new()),
         dns_cfg: Arc::new(ArcSwap::from_pointee(DnsAndLeakConfig::default())),
-        protection: Arc::new(ArcSwap::from_pointee(AdvancedProtectionConfig::default())),
+        // By default an IPv6 target is not sent through a proxy reached over
+        // IPv4; the fake proxy here is one, and the IPv6 hook is under test.
+        protection: Arc::new(ArcSwap::from_pointee(AdvancedProtectionConfig {
+            dns_ip_leak_protection: false,
+            ..Default::default()
+        })),
         mixed_listen_addr: "127.0.0.1:0".into(),
         tun_name: "unused".into(),
         tun_mtu: 1500,
