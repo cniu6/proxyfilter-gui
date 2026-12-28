@@ -325,7 +325,7 @@ fn action_line(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>
         ));
     }
     if row.action.kind == rows::ActionKind::DirectNic {
-        if let Some(chip) = super::independent::chip(&row.id, cx) {
+        if let Some(chip) = super::independent::chip(&row.id, &app.independent_statuses, cx) {
             line = line.child(chip);
         }
     }

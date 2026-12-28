@@ -145,8 +145,49 @@ impl TrafficEngine for CannotStart {
     }
 }
 
-/// Switching a mode on and adding the firewall rules each name what failed,
-/// keep the running port, and leave only the Windows code in the live log.
+/// A minimal primary engine used to test companion-start rollback.
+struct AlwaysRunning {
+    mode: EngineMode,
+    running: std::sync::atomic::AtomicBool,
+}
+
+impl TrafficEngine for AlwaysRunning {
+    fn mode(&self) -> EngineMode {
+        self.mode
+    }
+    fn name(&self) -> &'static str {
+        "always running"
+    }
+    fn stage(&self) -> ImplementationStage {
+        ImplementationStage::Real
+    }
+    fn capabilities(&self) -> EngineCapabilities {
+        MixedInboundEngine::new().capabilities()
+    }
+    fn status(&self) -> EngineStatus {
+        if self.running.load(std::sync::atomic::Ordering::Acquire) {
+            EngineStatus::Running
+        } else {
+            EngineStatus::Stopped
+        }
+    }
+    fn start(&self, _: Arc<EngineContext>) -> Result<()> {
+        self.running
+            .store(true, std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
+    fn stop(&self) -> Result<()> {
+        self.running
+            .store(false, std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
+    fn replace_context(&self, _: Arc<EngineContext>) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Switching to a failing mode and adding a failing companion each name what
+/// failed, keep the running engine, and leave only the OS code in the live log.
 #[test]
 fn a_mode_or_added_rules_that_cannot_start_are_named_and_undone() {
     let primary = free_addr();
@@ -156,32 +197,51 @@ fn a_mode_or_added_rules_that_cannot_start_are_named_and_undone() {
         Arc::new(MixedInboundEngine::new())
     });
     registry.register(EngineMode::Tun, || Arc::new(CannotStart(EngineMode::Tun)));
-    registry.register(EngineMode::WfpFirewall, || {
-        Arc::new(CannotStart(EngineMode::WfpFirewall))
-    });
     let core = UnifiedCore::boot_with(dir.path().to_owned(), registry).unwrap();
     let original = fs::read(dir.path().join("config.toml")).unwrap();
 
-    let mut stacked = core.config.read().clone();
-    stacked.set_stacked(EngineMode::WfpFirewall, true);
-    for (switching, code) in [(true, "PF1052"), (false, "PF1053")] {
-        let error = if switching {
-            core.switch_engine(EngineMode::Tun)
-        } else {
-            core.apply_config(stacked.clone()).map(drop)
-        }
-        .unwrap_err();
-        assert_eq!(Problem::from_error(&error).code(), code);
-        assert!(core.diagnostic().unwrap().contains(code));
-        assert_eq!(core.engine_status(), EngineStatus::Running);
-        assert_eq!(core.config.read().active_engine, EngineMode::MixedInbound);
-        assert!(TcpListener::bind(primary).is_err());
-        assert_eq!(fs::read(dir.path().join("config.toml")).unwrap(), original);
-        let logs = core.telemetry.mem_logs();
-        assert!(logs.snapshot("private", None, 10).entries.is_empty());
-        #[cfg(feature = "console")]
-        assert!(!logs.snapshot("0x80320009", None, 10).entries.is_empty());
-    }
+    let error = core.switch_engine(EngineMode::Tun).unwrap_err();
+    assert_eq!(Problem::from_error(&error).code(), "PF1052");
+    assert!(core.diagnostic().unwrap().contains("PF1052"));
+    assert_eq!(core.engine_status(), EngineStatus::Running);
+    assert_eq!(core.config.read().active_engine, EngineMode::MixedInbound);
+    assert!(TcpListener::bind(primary).is_err());
+    assert_eq!(fs::read(dir.path().join("config.toml")).unwrap(), original);
+    let logs = core.telemetry.mem_logs();
+    assert!(logs.snapshot("private", None, 10).entries.is_empty());
+    #[cfg(feature = "console")]
+    assert!(!logs.snapshot("0x80320009", None, 10).entries.is_empty());
+    drop(core);
+
+    let dir2 = tempfile::tempdir().unwrap();
+    let cfg = AppConfig {
+        active_engine: EngineMode::Tun,
+        mixed_listen_addr: free_addr().to_string(),
+        stacked_engines: Vec::new(),
+        ..Default::default()
+    };
+    PersistenceStore::new(dir2.path())
+        .save_config(&cfg)
+        .unwrap();
+    let mut reg2 = EngineRegistry::empty();
+    reg2.register(EngineMode::Tun, || {
+        Arc::new(AlwaysRunning {
+            mode: EngineMode::Tun,
+            running: std::sync::atomic::AtomicBool::new(false),
+        })
+    });
+    reg2.register(EngineMode::MixedInbound, || {
+        Arc::new(CannotStart(EngineMode::MixedInbound))
+    });
+    let core2 = UnifiedCore::boot_with(dir2.path().to_owned(), reg2).unwrap();
+    let mut stacked = core2.config.read().clone();
+    stacked.set_stacked(EngineMode::MixedInbound, true);
+    core2.apply_config(stacked).unwrap();
+    // Companion Mixed port failure is non-fatal: Tun stays running while port failure is reported.
+    assert_eq!(core2.engine_status(), EngineStatus::Running);
+    assert_eq!(core2.config.read().active_engine, EngineMode::Tun);
+    assert!(core2.lifecycle.companions.problem().is_some());
+    assert!(core2.diagnostic().is_some());
 }
 
 /// The exit check goes through the rules like any app and says which one

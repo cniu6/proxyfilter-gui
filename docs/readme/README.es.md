@@ -64,7 +64,7 @@ El navegador por Hong Kong, la música por Tokio, la red de la oficina en direct
 
 ### 1. Compilar
 
-Aún no hay instaladores publicados, así que hay que compilar. Cuando los haya, [Descarga e instalación](../INSTALL.md) indica qué archivo elegir.
+Ya hay una **versión preliminar de prueba** [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1) (no es un lanzamiento formal; versión de archivo `0.01`, sin firmar). [Descarga e instalación](../INSTALL.md) indica qué archivo elegir y cómo verificarlo. También puedes compilar desde el código:
 
 Instala el último Rust stable (`rustup update stable`). Windows necesita las herramientas MSVC y macOS necesita Xcode.
 

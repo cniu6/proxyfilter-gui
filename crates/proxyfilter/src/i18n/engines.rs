@@ -83,7 +83,9 @@ crate::i18n::catalog! {
     reserved_layer;
     layers_title;
     capture_off;
+    #[allow(dead_code)]
     stacked_badge;
+    #[cfg_attr(not(test), allow(dead_code))]
     stacked_hint;
     switch_engine;
     switched_engine;

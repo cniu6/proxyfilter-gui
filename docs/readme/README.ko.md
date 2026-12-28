@@ -64,7 +64,7 @@
 
 ### 1. 빌드
 
-아직 정식 설치 파일을 배포하지 않아 소스에서 빌드해야 합니다. 배포 후 받을 파일은 [다운로드와 설치](../INSTALL.md)를 참고하세요.
+현재 **테스트 사전 릴리스** [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1)(정식 버전 아님, 파일명 버전 `0.01`)를 제공합니다. 받을 파일과 검증 방법은 [다운로드와 설치](../INSTALL.md)를 참고하세요. 소스에서 직접 빌드할 수도 있습니다:
 
 최신 stable Rust가 필요합니다(`rustup update stable`). Windows는 MSVC 빌드 도구, macOS는 Xcode가 필요합니다.
 

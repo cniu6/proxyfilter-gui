@@ -5,14 +5,14 @@ use super::{
     ProxyFilterApp, ToolTab,
 };
 use crate::elevation::{self, ElevationModal, ElevationTarget};
-#[cfg(windows)]
-use crate::elevation::{ElevationPhase, UacLaunchOutcome};
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+use crate::elevation::{ChildState, ElevationPhase, UacLaunchOutcome};
 use crate::i18n::{engines as eng_tr, settings as settings_tr, shell as shell_tr};
 use crate::problem::Problem;
 use crate::service::{BootStart, ServiceState};
 use crate::tray::{TrayEvent, TrayHandle, TrayLabels, TrayStatus};
 use gpui_kit::*;
-use proxyfilter_engine::{probe_host, EngineStatus};
+use proxyfilter_engine::EngineStatus;
 use std::time::Duration;
 
 /// Keep a manual service refresh visible long enough to show the spin even
@@ -101,15 +101,18 @@ impl ProxyFilterApp {
                         if app.active_tab == NavTab::Tools && app.tool_tab == ToolTab::Sockets {
                             app.tick_port_lookup(window, cx);
                         }
-                        if app.active_tab == NavTab::Connections {
+                        if due && app.active_tab == NavTab::Connections {
                             app.retain_connections(cx);
                         }
                     }
-                    if app.pending_crash_scan {
+                    let crash_scan = app.pending_crash_scan;
+                    if crash_scan {
                         app.pending_crash_scan = false;
                         app.refresh_crash_logs(cx);
                     }
-                    cx.notify();
+                    if due || crash_scan {
+                        cx.notify();
+                    }
                 })
                 .is_err()
             {
@@ -546,9 +549,10 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
-    /// Run Windows UAC (`runas`) -> wait for elevated child to verify its OS admin token ->
-    /// close standard-user window cleanly so the verified elevated window auto-activates `target`.
-    #[cfg(windows)]
+    /// Run OS elevation (Windows UAC, Linux `pkexec`, macOS `osascript`) -> wait
+    /// for elevated child to verify its OS admin/root token -> close this window
+    /// cleanly so the verified elevated window auto-activates `target`.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(in crate::ui) fn start_elevation_flow(
         &mut self,
         window: &mut Window,
@@ -654,14 +658,20 @@ impl ProxyFilterApp {
                             return if is_admin {
                                 Ok(())
                             } else {
-                                Err(eng_tr::elevate_err_no_token as fn() -> &'static str)
+                                Err(Some(eng_tr::elevate_err_no_token as fn() -> &'static str))
                             };
                         }
-                        if child.has_exited() {
-                            return Err(eng_tr::elevate_err_exited as fn() -> &'static str);
+                        match child.poll_state() {
+                            ChildState::Running => {}
+                            ChildState::Cancelled => return Err(None),
+                            ChildState::Exited => {
+                                return Err(Some(
+                                    eng_tr::elevate_err_exited as fn() -> &'static str,
+                                ))
+                            }
                         }
                         if web_time::Instant::now() >= deadline {
-                            return Err(eng_tr::elevate_err_timeout as fn() -> &'static str);
+                            return Err(Some(eng_tr::elevate_err_timeout as fn() -> &'static str));
                         }
                         std::thread::sleep(Duration::from_millis(100));
                     }
@@ -688,7 +698,17 @@ impl ProxyFilterApp {
                         cx.quit();
                     });
                 }
-                Err(reason_fn) => {
+                Err(None) => {
+                    let _ = weak.update(cx, |app, cx| {
+                        if let Some(Confirm::Elevate(m)) = &mut app.confirm {
+                            if m.generation == gen {
+                                m.phase = ElevationPhase::Cancelled;
+                            }
+                        }
+                        cx.notify();
+                    });
+                }
+                Err(Some(reason_fn)) => {
                     let _ = weak.update(cx, |app, cx| {
                         if let Some(Confirm::Elevate(m)) = &mut app.confirm {
                             if m.generation == gen {
@@ -703,8 +723,8 @@ impl ProxyFilterApp {
         .detach();
     }
 
-    /// UAC elevation is Windows-only; the dialog is unreachable on other platforms.
-    #[cfg(not(windows))]
+    /// Elevation is only supported on Windows, Linux and macOS desktops.
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     pub(in crate::ui) fn start_elevation_flow(
         &mut self,
         _window: &mut Window,
@@ -731,8 +751,7 @@ impl ProxyFilterApp {
             let result = task.await;
             let _ = weak.update(cx, |app, cx| {
                 app.drivers_downloading = false;
-                app.host_env = probe_host(Some(&app.core.data_dir));
-                app.elevated = app.host_env.is_elevated;
+                app.refresh_host_env();
                 match result {
                     Ok(()) => app.message(eng_tr::drivers_download_ok()),
                     Err(err) => app.error(eng_tr::drivers_download_fail(err.to_string())),
@@ -760,8 +779,7 @@ impl ProxyFilterApp {
             let _ = weak.update(cx, |app, cx| {
                 use proxyfilter_engine::InstallError;
                 app.deps_installing = false;
-                app.host_env = probe_host(Some(&app.core.data_dir));
-                app.elevated = app.host_env.is_elevated;
+                app.refresh_host_env();
                 match result {
                     Ok(()) => app.success(eng_tr::deps_ok()),
                     Err(InstallError::Denied) => app.message(eng_tr::deps_denied()),
@@ -783,8 +801,7 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.host_env = probe_host(Some(&self.core.data_dir));
-        self.elevated = self.host_env.is_elevated;
+        self.refresh_host_env();
         if !self.elevated {
             return;
         }
@@ -808,7 +825,7 @@ impl ProxyFilterApp {
                 cx.spawn_in(window, async move |weak, cx| {
                     let result = task.await;
                     let _ = weak.update(cx, |app, cx| {
-                        app.host_env = probe_host(Some(&app.core.data_dir));
+                        app.refresh_host_env();
                         match result {
                             Ok(()) => app.message(eng_tr::elevate_auto_activated(label)),
                             Err(err) => app.problem(&err),

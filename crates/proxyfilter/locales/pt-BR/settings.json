@@ -33,6 +33,8 @@
   "autostart_encrypted": "A configuração está criptografada, então nenhum serviço pode iniciar sem intervenção; só é possível iniciar após o login.",
   "autostart_takeover": "Ativado. Esta janela continua rodando o proxy; o serviço assume quando você sair do programa.",
   "autostart_remove_hint": "O serviço em segundo plano ainda inicia com o computador. Para removê-lo, execute isto como administrador em um terminal:",
+  "auto_elevate": "Solicitar permissões de administrador automaticamente ao iniciar",
+  "auto_elevate_summary": "Quando ativado, abrir o aplicativo com um modo que exige privilégios elevados exibe o pedido do sistema e inicia automaticamente. Desative para evitar pedidos automáticos.",
   "autostart_failed": "Não foi possível alterar a entrada de inicialização. Verifique se esta conta pode editá-la.",
   "memory": "Liberar memória em segundo plano",
   "memory_summary": "Recupera memória não usada em segundo plano. Na bandeja do Windows e do Linux, a janela e o dispositivo gráfico também são liberados e recriados quando você a abre.",

@@ -33,6 +33,17 @@ pub(crate) mod shared;
 mod stack;
 pub(crate) mod startup_scripts;
 pub(crate) mod strict_mode;
+fn should_defer_for_elevation(
+    host: bool,
+    respect_auto_start: bool,
+    strict_boot: bool,
+    level: proxyfilter_engine::ReadinessLevel,
+) -> bool {
+    host && respect_auto_start
+        && !strict_boot
+        && level == proxyfilter_engine::ReadinessLevel::NeedsElevation
+}
+
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "console")]
@@ -217,7 +228,7 @@ impl UnifiedCore {
         )
     }
 
-    /// Desktop runtime: keeps the listener off on launch unless `auto_start_listener` is enabled.
+    /// Desktop runtime: starts the active engine on launch when `auto_start_listener` is enabled.
     #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) fn boot_desktop(data_dir: PathBuf) -> Result<Arc<Self>> {
         Self::boot_desktop_with_passphrase(data_dir, None)
@@ -426,7 +437,26 @@ impl UnifiedCore {
             start_now
         };
         core.lifecycle.sync_strict();
-        if start_now {
+        let active_mode = core.config.read().active_engine;
+        let defer_elevation = if start_now && host && opts.respect_auto_start && !core.strict_boot()
+        {
+            let env = proxyfilter_engine::probe_host(Some(&core.data_dir));
+            let level = proxyfilter_engine::assess_engine(active_mode, &env).level;
+            should_defer_for_elevation(host, opts.respect_auto_start, false, level)
+        } else {
+            false
+        };
+        if defer_elevation {
+            if let Some(session) = core.lifecycle.session.lock().as_mut() {
+                session.want_running = false;
+            }
+            core.telemetry.mem_logs().push(
+                proxyfilter_core::MemLogLevel::Info,
+                proxyfilter_core::MemLogCategory::Engine,
+                "startup",
+                "Active engine requires administrator privileges; awaiting elevation",
+            );
+        } else if start_now {
             // A recoverable bind error is retained as a localized diagnostic by start_engine.
             let _ = core.start_engine();
         } else {

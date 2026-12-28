@@ -4,7 +4,22 @@
 
 ## 中文
 
-正式版发布在 [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases)。每个版本都有 `SHA256SUMS.txt`，下载后可以核对校验值。目前所有安装包都**没有签名**，第一次打开时系统会拦一下，下面写了每个系统怎么放行。
+版本发布在 [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases)。当前提供**测试预发布版** [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1)（资产文件名仍为 `ProxyFilterGUI-0.01-*`，**不是正式版**，客户端内自动更新只会检查正式版）。每个版本都有 `SHA256SUMS.txt`，下载后请核对校验值。目前所有安装包都**没有签名**，第一次打开时系统会拦一下，下面写了每个系统怎么放行。
+
+### 中国大陆 GitHub 代理镜像下载
+
+直连 GitHub 较慢或失败时，可用内置同一组 HTTPS 镜像下载任意发布文件（下载后请务必对照 GitHub 的 `SHA256SUMS.txt` 校验）：
+
+| 镜像 | `v0.0.1-test1` Windows 四合一安装包示例 |
+| --- | --- |
+| GitHub 直连 | `https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe` |
+| `gh-proxy.com` | `https://gh-proxy.com/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe` |
+| `gh-proxy.org` | `https://gh-proxy.org/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe` |
+| `ghproxy.net` | `https://ghproxy.net/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe` |
+| `ghfast.top` | `https://ghfast.top/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe` |
+| `gitclone.com` | `https://gitclone.com/github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe` |
+
+其他平台把末尾的文件名替换为对应包名即可；`gitclone.com` 后面直接接 `github.com/...`（不加 `https://`）。注意 `windows-x64-setup.exe` 仅含 64 位 Win10/11 图形版，**Windows 7/8/8.1/32 位请务必下载 Releases 里的四合一 `ProxyFilterGUI-0.01-windows-setup.exe`**。
 
 ### 先选对架构
 
@@ -78,7 +93,9 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 
 ## English
 
-Releases are on [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases), each with a `SHA256SUMS.txt` to check your download. The packages are currently **unsigned**, so each system asks once before the first launch; the steps to allow it are below.
+Releases are on [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases). A **test prerelease** [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1) is currently available (asset filenames carry `0.01`; it is **not a formal release**, and the in-app updater ignores prereleases). Every release includes a `SHA256SUMS.txt` to check your download. The packages are currently **unsigned**, so each system asks once before the first launch; the steps to allow it are below.
+
+Windows 7/8/8.1 and 32-bit systems must use the universal `ProxyFilterGUI-0.01-windows-setup.exe` from Releases (not a single-arch `windows-x64-setup.exe` local build).
 
 ### Pick the right architecture
 

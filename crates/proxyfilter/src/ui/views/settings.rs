@@ -311,6 +311,27 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
         frame_row,
     ));
 
+    let auto_elevate = app.core.config.read().auto_elevate;
+    let auto_elevate_row = setting_icon_switch_row(
+        "settings-auto-elevate",
+        AssetIcon::ShieldAlert,
+        tr::auto_elevate(),
+        tr::auto_elevate_summary(),
+        auto_elevate,
+        cx.listener(|app, next: &bool, window, cx| {
+            let enabled = *next;
+            app.change_config(
+                tr::saved(),
+                window,
+                cx,
+                move |cfg| cfg.auto_elevate = enabled,
+                |_, _, _| {},
+            );
+            cx.notify();
+        }),
+        cx,
+    );
+
     let mut start = vec![
         Row::new(
             tr::autostart(),
@@ -320,6 +341,15 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
         .with_keywords("autostart")
         .with_keywords("boot")
         .with_keywords("SCM"),
+        Row::new(
+            tr::auto_elevate(),
+            tr::auto_elevate_summary(),
+            auto_elevate_row,
+        )
+        .with_keywords("admin")
+        .with_keywords("root")
+        .with_keywords("elevate")
+        .with_keywords("uac"),
         Row::new(tr::close_to_tray(), tr::close_to_tray_summary(), tray_row),
     ];
     // Hide background memory trimming only on targets without a heap trim API.

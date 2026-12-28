@@ -30,6 +30,9 @@ impl UnifiedCore {
         let task = self.runtime().spawn(async move {
             let result = lookup_attribution(ip, providers, lang).await;
             if let Some(cache) = weak.upgrade() {
+                if let Ok(ref attribution) = result {
+                    cache.remember_place(ip, lang, attribution);
+                }
                 cache.finish_manual(epoch, ip, result);
             }
         });

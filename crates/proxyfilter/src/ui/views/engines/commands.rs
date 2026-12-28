@@ -200,7 +200,7 @@ fn run(
         }
         if let Some((check_mode, elevate_target)) = maybe_elevate {
             let readiness = proxyfilter_engine::assess_engine(check_mode, &app.host_env);
-            if crate::core::os_is("windows")
+            if !cfg!(target_arch = "wasm32")
                 && readiness.level == proxyfilter_engine::ReadinessLevel::NeedsElevation
             {
                 app.open_elevation_modal(elevate_target, cx);

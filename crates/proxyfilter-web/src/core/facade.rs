@@ -108,6 +108,8 @@ pub struct UnifiedCore {
     journal: Journal,
     /// The revision of the profile held in `config`.
     held: AtomicU64,
+    /// Log buffer version `(total_recorded, auto_clear_count, used_bytes)` mirrored here.
+    held_logs: parking_lot::Mutex<Option<(u64, u64, usize)>>,
     /// Counts looks taken, so that a slow one cannot undo a newer one.
     looks: AtomicU64,
     engines: Vec<EngineDescriptor>,
@@ -125,7 +127,13 @@ impl UnifiedCore {
         let text = first.config.take().ok_or_else(|| anyhow!("profile"))?;
         let config: AppConfig = serde_json::from_str(&text)?;
         let logs = MemoryLogRing::default();
-        logs.mirror(first.logs.clone());
+        let initial_logs = first.logs.clone().unwrap_or_default();
+        let held_logs = (
+            initial_logs.total_recorded,
+            initial_logs.auto_clear_count,
+            initial_logs.used_bytes,
+        );
+        logs.mirror(initial_logs);
         let loop_guard = Arc::new(LoopGuard::default());
         loop_guard.mirror(first.loop_diagnostics);
         *HOST.write() = first.host.clone();
@@ -148,6 +156,7 @@ impl UnifiedCore {
             journal: Journal(seen.clone()),
             seen,
             held,
+            held_logs: parking_lot::Mutex::new(Some(held_logs)),
             looks: AtomicU64::new(0),
             engines,
             me: me.clone(),
@@ -175,15 +184,23 @@ impl UnifiedCore {
         *HOST.write() = next.host.clone();
         *self.rule_engine.hits.write() = (std::mem::take(&mut next.hits), next.default_hits);
         *self.telemetry.seen.write() = next.telemetry.clone();
-        self.telemetry.logs.0.mirror(next.logs.clone());
+        if let Some(logs) = next.logs.take() {
+            let version = (logs.total_recorded, logs.auto_clear_count, logs.used_bytes);
+            self.telemetry.logs.0.mirror(logs);
+            *self.held_logs.lock() = Some(version);
+        }
         self.loop_guard.mirror(next.loop_diagnostics);
         *self.seen.write() = next;
+    }
+
+    fn mirror_params(&self) -> Value {
+        json!([self.held.load(Ordering::Acquire), *self.held_logs.lock()])
     }
 
     /// Look again now, after a change.
     pub(crate) fn refresh(&self) {
         self.looks.fetch_add(1, Ordering::AcqRel);
-        if let Ok(next) = ask("mirror", json!([self.held.load(Ordering::Acquire)])) {
+        if let Ok(next) = ask("mirror", self.mirror_params()) {
             self.publish(next);
         }
     }
@@ -192,18 +209,14 @@ impl UnifiedCore {
     pub(crate) fn poll(self: &Arc<Self>, after: impl FnOnce() + 'static) {
         let asked = self.looks.load(Ordering::Acquire);
         let core = self.clone();
-        remote::then::<Mirror>(
-            "mirror",
-            json!([self.held.load(Ordering::Acquire)]),
-            move |answer| {
-                if let Ok(next) = answer {
-                    if asked == core.looks.load(Ordering::Acquire) {
-                        core.publish(next);
-                    }
+        remote::then::<Mirror>("mirror", self.mirror_params(), move |answer| {
+            if let Ok(next) = answer {
+                if asked == core.looks.load(Ordering::Acquire) {
+                    core.publish(next);
                 }
-                after();
-            },
-        );
+            }
+            after();
+        });
     }
 
     /// Make a change, then look at what it did.

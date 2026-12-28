@@ -2,13 +2,11 @@
 use crate::i18n::directnic as tr;
 use crate::ui::widgets::pill::{tag_pill, TagTone};
 use gpui_kit::*;
-use proxyfilter_engine::independent_nic::{published_statuses, PathState};
+use proxyfilter_engine::independent_nic::{PathState, RuleStatus};
 
 /// `None` for rules the engine has no state for (feature off or engine stopped).
-pub(super) fn chip(rule_id: &str, cx: &App) -> Option<Div> {
-    let status = published_statuses()
-        .into_iter()
-        .find(|s| s.rule_id == rule_id)?;
+pub(super) fn chip(rule_id: &str, statuses: &[RuleStatus], cx: &App) -> Option<Div> {
+    let status = statuses.iter().find(|s| s.rule_id == rule_id)?;
     let (text, tone) = match status.state {
         PathState::Active => (tr::chip_active(), TagTone::Accent),
         PathState::Pending => (tr::chip_pending(), TagTone::Warning),

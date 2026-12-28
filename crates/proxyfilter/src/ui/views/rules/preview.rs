@@ -31,7 +31,7 @@ impl TestFlow {
         Self {
             process: Field::new("", tr::unknown_process_placeholder, window, cx),
             target: Field::new("", tr::target_placeholder, window, cx),
-            port: Field::new("443", tr::port_placeholder, window, cx),
+            port: Field::new_port("443", tr::port_placeholder, window, cx),
             protocol: TransportProtocol::Tcp,
             result: None,
         }

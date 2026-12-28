@@ -25,7 +25,7 @@ impl FakeIpInputs {
                 window,
                 cx,
             ),
-            port: Field::new(
+            port: Field::new_port(
                 cfg.listen_port.to_string(),
                 crate::i18n::fakeip::listen_port_placeholder,
                 window,

@@ -202,25 +202,70 @@ fn dropping_last_owner_unlocks_storage_and_stops_engine() {
 }
 
 #[test]
-fn desktop_boot_leaves_listener_stopped_by_default() {
+fn desktop_boot_starts_listener_by_default_and_respects_disabled_flag() {
     let addr = free_addr();
     let dir = profile(addr);
 
     let core = UnifiedCore::boot_desktop(dir.path().to_owned()).unwrap();
-    assert_eq!(core.engine_status(), EngineStatus::Stopped);
+    assert_eq!(core.engine_status(), EngineStatus::Running);
     assert!(core.diagnostic().is_none());
-    // Startup leaves an in-memory log entry confirming listener stays stopped.
-    let startup_logs = core.telemetry.mem_logs().snapshot("startup", None, 10);
-    assert!(!startup_logs.entries.is_empty());
-    assert_eq!(core.telemetry.snapshot(10).total_up_bytes, 0);
-
-    // Updating rules/config while stopped keeps the listener off until explicit Start.
-    let mut cfg = core.config.read().clone();
-    cfg.mixed_listen_addr = free_addr().to_string();
-    core.apply_config(cfg).unwrap();
-    assert_eq!(core.engine_status(), EngineStatus::Stopped);
-
     core.shutdown().unwrap();
+
+    // Explicit auto_start_listener = false keeps the listener off until Start.
+    let addr2 = free_addr();
+    let dir2 = profile(addr2);
+    let store = PersistenceStore::new(dir2.path());
+    let off = AppConfig {
+        active_engine: EngineMode::MixedInbound,
+        auto_start_listener: false,
+        mixed_listen_addr: addr2.to_string(),
+        ..Default::default()
+    };
+    store.save_config(&off).unwrap();
+
+    let core2 = UnifiedCore::boot_desktop(dir2.path().to_owned()).unwrap();
+    assert_eq!(core2.engine_status(), EngineStatus::Stopped);
+    assert!(core2.diagnostic().is_none());
+    let startup_logs = core2.telemetry.mem_logs().snapshot("startup", None, 10);
+    assert!(!startup_logs.entries.is_empty());
+    assert_eq!(core2.telemetry.snapshot(10).total_up_bytes, 0);
+
+    let mut cfg = core2.config.read().clone();
+    cfg.mixed_listen_addr = free_addr().to_string();
+    core2.apply_config(cfg).unwrap();
+    assert_eq!(core2.engine_status(), EngineStatus::Stopped);
+
+    core2.shutdown().unwrap();
+}
+
+#[test]
+fn desktop_auto_start_defers_only_when_host_needs_elevation_without_strict_mode() {
+    use proxyfilter_engine::ReadinessLevel::*;
+    assert!(super::should_defer_for_elevation(
+        true,
+        true,
+        false,
+        NeedsElevation
+    ));
+    assert!(!super::should_defer_for_elevation(
+        true,
+        true,
+        true,
+        NeedsElevation
+    ));
+    assert!(!super::should_defer_for_elevation(
+        false,
+        true,
+        false,
+        NeedsElevation
+    ));
+    assert!(!super::should_defer_for_elevation(
+        true,
+        false,
+        false,
+        NeedsElevation
+    ));
+    assert!(!super::should_defer_for_elevation(true, true, false, Ready));
 }
 
 #[test]

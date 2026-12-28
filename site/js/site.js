@@ -213,20 +213,56 @@
     $(`[data-accent="${i}"]`).focus();
   });
 
-  /* ───── 构建命令 ───── */
-  const CLONE = 'git clone https://github.com/cniu6/proxyfilter-gui.git\ncd proxyfilter-gui\ncargo build --locked --release -p proxyfilter';
+  /* ───── 下载与构建命令 ───── */
+  const RELEASE_TAG = 'v0.0.1-test1';
+  const ASSET_VER = '0.01';
+  const RELEASE_URL = `https://github.com/cniu6/proxyfilter-gui/releases/tag/${RELEASE_TAG}`;
+  const DL_BASE = `https://github.com/cniu6/proxyfilter-gui/releases/download/${RELEASE_TAG}`;
+  const MIRRORS = [
+    ['github', 'GitHub', (url) => url],
+    ['gh-proxy-com', 'gh-proxy.com', (url) => `https://gh-proxy.com/${url}`],
+    ['gh-proxy-org', 'gh-proxy.org', (url) => `https://gh-proxy.org/${url}`],
+    ['ghproxy-net', 'ghproxy.net', (url) => `https://ghproxy.net/${url}`],
+    ['ghfast-top', 'ghfast.top', (url) => `https://ghfast.top/${url}`],
+    ['gitclone', 'gitclone.com', (url) => `https://gitclone.com/${url.replace(/^https:\/\//, '')}`],
+  ];
+  const DOWNLOADS = {
+    windows: [[`ProxyFilterGUI-${ASSET_VER}-windows-setup.exe`, 'Windows 7–11 (auto)', true]],
+    linux: [
+      [`ProxyFilterGUI-${ASSET_VER}-linux-x64.deb`, 'linux-x64 .deb', true],
+      [`ProxyFilterGUI-${ASSET_VER}-linux-x64.AppImage`, 'linux-x64 .AppImage', false],
+      [`ProxyFilterGUI-${ASSET_VER}-linux-arm64.deb`, 'linux-arm64 .deb', false],
+      [`ProxyFilterGUI-${ASSET_VER}-linux-arm64.AppImage`, 'linux-arm64 .AppImage', false],
+    ],
+    macos: [
+      [`ProxyFilterGUI-${ASSET_VER}-macos-arm64.dmg`, 'Apple Silicon .dmg', true],
+      [`ProxyFilterGUI-${ASSET_VER}-macos-x64.dmg`, 'Intel .dmg', false],
+      [`ProxyFilterGUI-${ASSET_VER}-macos-arm64.pkg`, 'Apple Silicon .pkg', false],
+      [`ProxyFilterGUI-${ASSET_VER}-macos-x64.pkg`, 'Intel .pkg', false],
+    ],
+  };
   let build = 'windows';
+  let mirror = 'github';
   function block(id, text) {
     return `<div class="code"><pre id="${id}">${esc(text)}</pre><button type="button" class="copy-btn" data-copy="${id}">${L('复制', 'Copy')}</button></div>`;
   }
   function renderBuild() {
-    let body = '';
+    const activeMirror = MIRRORS.find((m) => m[0] === mirror) || MIRRORS[0];
+    const dl = (file) => activeMirror[2](`${DL_BASE}/${file}`);
+    const cloneUrl = activeMirror[2]('https://github.com/cniu6/proxyfilter-gui.git');
+    const cloneCmd = `git clone ${cloneUrl}\ncd proxyfilter-gui\ncargo build --locked --release -p proxyfilter`;
+    const buttons = DOWNLOADS[build]
+      .map(([file, label, primary]) => `<a class="btn ${primary ? 'primary ' : ''}small" href="${esc(dl(file))}" target="_blank" rel="noopener">${esc(label)}</a>`)
+      .join('');
+    const mirrorBar = MIRRORS.map(([id, label]) => `<button type="button" data-mirror="${id}" aria-pressed="${id === activeMirror[0]}">${esc(label)}</button>`).join('');
+    const downloadHead = `<p><b>${L('下载测试预发布版 v0.0.1-test1：', 'Download prerelease v0.0.1-test1:')}</b> <a class="more" href="${RELEASE_URL}" target="_blank" rel="noopener">GitHub Releases</a> · <a class="more" href="${DL_BASE}/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a></p><div class="row" style="justify-content:flex-start;margin:10px 0">${buttons}</div><p class="note">${L('镜像：', 'Mirror:')}</p><div class="seg" id="mirror-seg" role="group" aria-label="Mirror" style="margin:6px 0 8px;flex-wrap:wrap">${mirrorBar}</div>${mirror === 'github' ? '' : `<p class="note">${L('使用镜像下载后，请务必对照 GitHub 的 SHA256SUMS.txt 核对校验值。', 'Verify mirror downloads against SHA256SUMS.txt from GitHub.')}</p>`}<p><b>${L('或从源码构建：', 'Or build from source:')}</b></p>`;
+    let body = downloadHead;
     if (build === 'windows') {
-      body = block('cmd-main', `${CLONE}\n.\\target\\release\\proxyfilter.exe`) + `<p>${L('要用 TUN 或 WinDivert，改用打包脚本，它会下载并校验驱动（普通 cargo build 不带驱动）：', 'For TUN or WinDivert use the packaging script; it downloads and verifies the drivers, which a plain cargo build does not include:')}</p>` + block('cmd-extra', 'powershell -File installer/build.ps1 -Arch x64 -PortableOnly');
+      body += block('cmd-main', `${cloneCmd}\n.\\target\\release\\proxyfilter.exe`) + `<p>${L('要用 TUN 或 WinDivert，改用打包脚本，它会下载并校验驱动（普通 cargo build 不带驱动）：', 'For TUN or WinDivert use the packaging script; it downloads and verifies the drivers, which a plain cargo build does not include:')}</p>` + block('cmd-extra', 'powershell -File installer/build.ps1 -Arch x64 -PortableOnly');
     } else if (build === 'linux') {
-      body = `<p>${L('先装开发库（Debian / Ubuntu）：', 'Install the development libraries first (Debian / Ubuntu):')}</p>` + block('cmd-extra', 'sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetype6-dev \\\n  libsqlite3-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \\\n  libxcb1-dev libxcb-render0-dev libxcb-shm0-dev libvulkan-dev libasound2-dev') + block('cmd-main', `${CLONE}\n./target/release/proxyfilter`);
+      body += `<p>${L('先装开发库（Debian / Ubuntu）：', 'Install the development libraries first (Debian / Ubuntu):')}</p>` + block('cmd-extra', 'sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetype6-dev \\\n  libsqlite3-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \\\n  libxcb1-dev libxcb-render0-dev libxcb-shm0-dev libvulkan-dev libasound2-dev') + block('cmd-main', `${cloneCmd}\n./target/release/proxyfilter`);
     } else {
-      body = block('cmd-main', `${CLONE}\n./target/release/proxyfilter`) + `<p class="note">${L('pf 和 Network Extension 仍是实验功能；系统扩展需要你自己的 Apple 开发者签名。', 'pf and Network Extension are still experimental; the system extension needs your own Apple developer signature.')}</p>`;
+      body += block('cmd-main', `${cloneCmd}\n./target/release/proxyfilter`) + `<p class="note">${L('pf 和 Network Extension 仍是实验功能；系统扩展需要你自己的 Apple 开发者签名。', 'pf and Network Extension are still experimental; the system extension needs your own Apple developer signature.')}</p>`;
     }
     $('#build-code').innerHTML = body;
     $$('#build-seg button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.build === build));
@@ -234,6 +270,12 @@
   $('#build-seg').addEventListener('click', (e) => {
     if (!e.target.dataset.build) return;
     build = e.target.dataset.build;
+    renderBuild();
+  });
+  $('#build-code').addEventListener('click', (e) => {
+    const id = e.target.dataset.mirror;
+    if (!id) return;
+    mirror = id;
     renderBuild();
   });
 

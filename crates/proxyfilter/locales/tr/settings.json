@@ -33,6 +33,8 @@
   "autostart_encrypted": "Yapılandırma şifreli olduğu için hizmet gözetimsiz başlayamaz; yalnızca oturum açıldıktan sonra başlar.",
   "autostart_takeover": "Açıldı. Proxy’yi şimdilik bu pencere çalıştırıyor; programdan çıkınca arka plan hizmeti devralır.",
   "autostart_remove_hint": "Arka plan hizmeti bilgisayarla birlikte çalışmaya devam ediyor. Onu da kaldırmak için terminalde yönetici olarak çalıştırın:",
+  "auto_elevate": "Başlangıçta yönetici izinlerini otomatik iste",
+  "auto_elevate_summary": "Açıkken, yönetici izni gerektiren bir modla başlatıldığında sistem onayını otomatik açar ve çalışmayı başlatır. Otomatik istekleri durdurmak için kapatın.",
   "autostart_failed": "Başlangıç girdisi değiştirilemedi. Bu hesabın onu düzenleyebildiğini denetleyin.",
   "memory": "Arka planda belleği serbest bırak",
   "memory_summary": "Arka planda kullanılmayan belleği geri kazanır. Windows ve Linux'ta tepsideyken pencere ve grafik aygıtı da serbest bırakılır, açtığınızda yeniden oluşturulur.",

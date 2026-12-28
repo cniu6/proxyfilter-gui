@@ -36,6 +36,8 @@ crate::i18n::catalog! {
     autostart_encrypted;
     autostart_takeover;
     autostart_remove_hint;
+    auto_elevate;
+    auto_elevate_summary;
     memory;
     memory_summary;
     open_folder;

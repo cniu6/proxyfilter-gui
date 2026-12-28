@@ -264,7 +264,9 @@ fn interactive_action(
         .when_some(via_text(row), |c, via| c.child(dt::muted(via, cx)))
         .when_some(
             (row.action.kind == super::super::super::rows::ActionKind::DirectNic)
-                .then(|| super::super::super::independent::chip(&row.id, cx))
+                .then(|| {
+                    super::super::super::independent::chip(&row.id, &app.independent_statuses, cx)
+                })
                 .flatten(),
             |c, chip| c.child(chip),
         )
@@ -290,12 +292,6 @@ fn action(row: &RuleRow, cx: &App) -> Div {
             c.child(dt::muted(udp, cx))
         })
         .when_some(via_text(row), |c, via| c.child(dt::muted(via, cx)))
-        .when_some(
-            (row.action.kind == super::super::super::rows::ActionKind::DirectNic)
-                .then(|| super::super::super::independent::chip(&row.id, cx))
-                .flatten(),
-            |c, chip| c.child(chip),
-        )
 }
 
 /// Only the edit pen: order is changed by dragging the row, never by arrows.

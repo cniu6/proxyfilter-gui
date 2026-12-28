@@ -26,7 +26,7 @@ pub(crate) enum ElevationTarget {
 }
 
 impl ElevationTarget {
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
     pub(crate) fn as_token(self) -> &'static str {
         match self {
             Self::Engine(EngineMode::Tun) => "engine:tun",
@@ -136,7 +136,7 @@ pub(crate) fn is_valid_nonce(nonce: &str) -> bool {
     (8..=32).contains(&nonce.len()) && nonce.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 pub(crate) fn fresh_nonce() -> String {
     let mut bytes = [0u8; 16];
     #[cfg(windows)]
@@ -255,15 +255,25 @@ pub(crate) fn cleanup_verify_file(data_dir: &Path, nonce: &str) {
     }
 }
 
-/// Outcome of requesting Windows UAC via `ShellExecuteExW("runas")`.
-#[cfg(windows)]
+/// Outcome of requesting OS elevation (Windows UAC, Linux `pkexec`, macOS `osascript`).
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) enum UacLaunchOutcome {
-    /// UAC accepted and elevated child spawned; caller now runs secondary verification.
+    /// Prompt launched and elevated child spawned; caller runs secondary verification.
     Spawned(ElevatedChild),
-    /// User clicked "No" or dismissed the UAC prompt (`ERROR_CANCELLED`).
+    /// User declined or dismissed the OS authorization prompt.
     Cancelled,
     /// OS launch failed before verification could begin.
     Failed(String),
+}
+
+/// Result of inspecting the spawned elevation helper/child while waiting for
+/// the verified token handshake file.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) enum ChildState {
+    Running,
+    #[cfg_attr(windows, allow(dead_code))]
+    Cancelled,
+    Exited,
 }
 
 #[cfg(windows)]
@@ -273,14 +283,18 @@ pub(crate) struct ElevatedChild {
 
 #[cfg(windows)]
 impl ElevatedChild {
-    /// Returns `true` if the elevated child process has already terminated.
-    pub(crate) fn has_exited(&self) -> bool {
+    /// Returns the child's exit state while polling the verification file.
+    pub(crate) fn poll_state(&self) -> ChildState {
         use windows_sys::Win32::System::Threading::WaitForSingleObject;
         if self.handle == 0 {
-            return false;
+            return ChildState::Running;
         }
         // WAIT_OBJECT_0 == 0
-        unsafe { WaitForSingleObject(self.handle as _, 0) == 0 }
+        if unsafe { WaitForSingleObject(self.handle as _, 0) == 0 } {
+            ChildState::Exited
+        } else {
+            ChildState::Running
+        }
     }
 
     /// Wait for the child to end and return its exit status.
@@ -299,6 +313,221 @@ impl ElevatedChild {
         };
         read.then_some(code)
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) struct ElevatedChild {
+    child: parking_lot::Mutex<std::process::Child>,
+    /// On macOS `osascript` returns exit 0 immediately after backgrounding the
+    /// elevated child, so exit 0 must not abort handshake polling.
+    background_launcher: bool,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl ElevatedChild {
+    pub(crate) fn poll_state(&self) -> ChildState {
+        let mut guard = self.child.lock();
+        match guard.try_wait() {
+            Ok(Some(status)) => {
+                let code = status.code();
+                if self.background_launcher && status.success() {
+                    return ChildState::Running;
+                }
+                if code == Some(126) {
+                    return ChildState::Cancelled;
+                }
+                if self.background_launcher {
+                    use std::io::Read as _;
+                    let mut text = String::new();
+                    if let Some(mut err) = guard.stderr.take() {
+                        let _ = err.read_to_string(&mut text);
+                    }
+                    if is_osascript_cancel(&text) {
+                        return ChildState::Cancelled;
+                    }
+                }
+                ChildState::Exited
+            }
+            Ok(None) => ChildState::Running,
+            Err(_) => ChildState::Exited,
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn escape_applescript_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\r' | '\n' => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn is_osascript_cancel(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("-128") || lower.contains("user canceled") || lower.contains("user cancelled")
+}
+
+#[cfg(any(target_os = "linux", test))]
+const LINUX_DISPLAY_ENV_KEYS: [&str; 7] = [
+    "DISPLAY",
+    "XAUTHORITY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "LANG",
+    "LC_ALL",
+];
+
+#[cfg(any(target_os = "linux", test))]
+fn build_pkexec_env_args(pairs: impl IntoIterator<Item = (String, String)>) -> Vec<String> {
+    pairs
+        .into_iter()
+        .filter(|(k, v)| {
+            LINUX_DISPLAY_ENV_KEYS.contains(&k.as_str())
+                && !v.is_empty()
+                && !v.contains('\0')
+                && !v.contains('\n')
+        })
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect()
+}
+
+/// Launch the current executable with Polkit (`pkexec`) preserving only
+/// allowlisted display session variables so the elevated window can attach.
+#[cfg(target_os = "linux")]
+pub(crate) fn launch_elevated_uac(
+    data_dir: &Path,
+    nonce: &str,
+    target: ElevationTarget,
+) -> UacLaunchOutcome {
+    let Ok(exe) = std::env::current_exe() else {
+        return UacLaunchOutcome::Failed("Unable to locate current executable".into());
+    };
+    let Some(pkexec) = proxyfilter_engine::find_in_path("pkexec") else {
+        return UacLaunchOutcome::Failed("pkexec is not installed".into());
+    };
+    let mut cmd = std::process::Command::new(pkexec);
+    cmd.arg("/usr/bin/env");
+    cmd.args(build_pkexec_env_args(
+        LINUX_DISPLAY_ENV_KEYS
+            .into_iter()
+            .filter_map(|key| std::env::var(key).ok().map(|val| (key.to_owned(), val))),
+    ));
+    cmd.arg(&exe)
+        .arg("--data-dir")
+        .arg(data_dir)
+        .arg("--elevated-verify")
+        .arg(nonce)
+        .arg("--auto-activate")
+        .arg(target.as_token())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match cmd.spawn() {
+        Ok(child) => UacLaunchOutcome::Spawned(ElevatedChild {
+            child: parking_lot::Mutex::new(child),
+            background_launcher: false,
+        }),
+        Err(err) => UacLaunchOutcome::Failed(err.to_string()),
+    }
+}
+
+/// Run a boot-service admin command through `pkexec`. Returns `Err(())` when
+/// `pkexec` is unavailable so the caller can show the manual `sudo` command.
+#[cfg(target_os = "linux")]
+pub(crate) fn run_service_command(flag: &str, data_dir: &Path) -> Result<Option<u32>, ()> {
+    let exe = std::env::current_exe().map_err(|_| ())?;
+    let pkexec = proxyfilter_engine::find_in_path("pkexec").ok_or(())?;
+    let status = std::process::Command::new(pkexec)
+        .arg(&exe)
+        .arg(flag)
+        .arg(data_dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|_| ())?;
+    Ok(status.code().map(|c| c as u32))
+}
+
+/// Build the macOS `osascript` command line invoking `shell_cmd` with
+/// Authorization Services.
+#[cfg(any(target_os = "macos", test))]
+fn build_osascript_script(shell_cmd: &str) -> String {
+    format!(
+        "do shell script \"{}\" with administrator privileges",
+        escape_applescript_string(shell_cmd)
+    )
+}
+
+/// Launch the current executable via macOS Authorization Services (`osascript`)
+/// in the background so handshake polling runs without blocking the dialog.
+#[cfg(target_os = "macos")]
+pub(crate) fn launch_elevated_uac(
+    data_dir: &Path,
+    nonce: &str,
+    target: ElevationTarget,
+) -> UacLaunchOutcome {
+    let Ok(exe) = std::env::current_exe() else {
+        return UacLaunchOutcome::Failed("Unable to locate current executable".into());
+    };
+    let q = crate::service::shell_single_quote;
+    let shell_cmd = format!(
+        "{} --data-dir {} --elevated-verify {} --auto-activate {} >/dev/null 2>&1 </dev/null &",
+        q(&exe.to_string_lossy()),
+        q(&data_dir.to_string_lossy()),
+        q(nonce),
+        q(target.as_token()),
+    );
+    match std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", &build_osascript_script(&shell_cmd)])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => UacLaunchOutcome::Spawned(ElevatedChild {
+            child: parking_lot::Mutex::new(child),
+            background_launcher: true,
+        }),
+        Err(err) => UacLaunchOutcome::Failed(err.to_string()),
+    }
+}
+
+/// Run a boot-service admin command via macOS `osascript`. Returns `Err(())`
+/// when `osascript` cannot run so the caller falls back to the manual `sudo` command.
+#[cfg(target_os = "macos")]
+pub(crate) fn run_service_command(flag: &str, data_dir: &Path) -> Result<Option<u32>, ()> {
+    let exe = std::env::current_exe().map_err(|_| ())?;
+    let q = crate::service::shell_single_quote;
+    let shell_cmd = format!(
+        "{} {} {}",
+        q(&exe.to_string_lossy()),
+        q(flag),
+        q(&data_dir.to_string_lossy()),
+    );
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", &build_osascript_script(&shell_cmd)])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .map_err(|_| ())?;
+    if output.status.success() {
+        return Ok(Some(0));
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if is_osascript_cancel(&stderr) {
+        return Ok(Some(126));
+    }
+    Ok(output.status.code().map(|c| c as u32))
 }
 
 #[cfg(windows)]
@@ -563,5 +792,23 @@ mod tests {
 
         cleanup_verify_file(dir.path(), &nonce);
         assert_eq!(read_verified_result(dir.path(), &nonce), None);
+    }
+
+    #[test]
+    fn unix_elevation_escaping_and_env_filtering_stay_safe() {
+        let escaped = escape_applescript_string("a\"b\\c\nd");
+        assert_eq!(escaped, "a\\\"b\\\\c d");
+        assert!(build_osascript_script("'/tmp/a'b'").contains("with administrator privileges"));
+        assert!(is_osascript_cancel(
+            "execution error: User canceled. (-128)"
+        ));
+        assert!(!is_osascript_cancel("permission denied"));
+        let env = build_pkexec_env_args([
+            ("DISPLAY".into(), ":0".into()),
+            ("LD_PRELOAD".into(), "/tmp/evil.so".into()),
+            ("WAYLAND_DISPLAY".into(), "wayland-0\nBAD".into()),
+            ("XDG_RUNTIME_DIR".into(), "".into()),
+        ]);
+        assert_eq!(env, vec!["DISPLAY=:0"]);
     }
 }

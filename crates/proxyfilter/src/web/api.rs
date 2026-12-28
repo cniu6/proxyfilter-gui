@@ -179,7 +179,12 @@ pub(super) fn answer(
     })
 }
 
-fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
+fn mirror(
+    core: &UnifiedCore,
+    known: u64,
+    known_logs: Option<(u64, u64, usize)>,
+    local: bool,
+) -> Result<Mirror> {
     let (revision, config) = core.config_snapshot();
     let ids: Vec<&str> = config.proxies.iter().map(|node| node.id.as_str()).collect();
     let port_stats = config
@@ -199,7 +204,13 @@ fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
         .iter()
         .map(|id| ((*id).to_owned(), core.node_ips(id)))
         .collect::<HashMap<_, _>>();
-    // Every address the page can show beside a node, and where it is.
+    let own_ips = core.own_ips();
+    let ip_lookup = core.ip_lookup();
+    let lookup_ip = match &ip_lookup {
+        crate::core::shared::LookupState::Found(found) => Some(found.ip),
+        _ => None,
+    };
+    // Every address shown beside a node, under the machine's own public IP, or in manual lookup.
     let places = node_server_ips
         .values()
         .flat_map(|(v4, v6)| [v4.map(IpAddr::V4), v6.map(IpAddr::V6)])
@@ -208,9 +219,13 @@ fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
                 .values()
                 .flat_map(|ips| [ips.v4.map(IpAddr::V4), ips.v6.map(IpAddr::V6)]),
         )
+        .chain([own_ips.v4, own_ips.v6, lookup_ip])
         .flatten()
         .map(|ip| (ip, core.ip_place(ip)))
         .collect::<HashMap<_, _>>();
+    let log_version = core.telemetry.mem_logs().version();
+    let logs = (known_logs != Some(log_version))
+        .then(|| core.telemetry.mem_logs().snapshot("", None, LOG_LINES));
     Ok(Mirror {
         host: host(core),
         revision,
@@ -236,7 +251,7 @@ fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
         telemetry: core
             .telemetry
             .snapshot(crate::core::shared::CONNECTIONS_SENT),
-        logs: core.telemetry.mem_logs().snapshot("", None, LOG_LINES),
+        logs,
         hits: core.rule_engine.hit_snapshot(),
         default_hits: core.rule_engine.default_hit_count(),
         loop_diagnostics: core.loop_guard.diagnostics(),
@@ -248,8 +263,8 @@ fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
             .filter_map(|id| Some(((*id).to_owned(), core.node_ip_problem(id)?)))
             .collect(),
         node_ips,
-        own_ips: core.own_ips(),
-        ip_lookup: core.ip_lookup(),
+        own_ips,
+        ip_lookup,
         places,
         exit_check: core.exit_ip(),
         web_settings: core.web_settings().public(local),
@@ -304,9 +319,11 @@ fn run(
         .into()));
     }
     Some(match method {
-        "mirror" => arg::<u64>(params, 0)
-            .and_then(|known| mirror(core, known, local))
-            .and_then(value),
+        "mirror" => (|| {
+            let known = arg::<u64>(params, 0)?;
+            let known_logs = arg::<Option<(u64, u64, usize)>>(params, 1)?;
+            mirror(core, known, known_logs, local).and_then(value)
+        })(),
 
         // The routing profile and the listener.
         "submit" => submit(core, params),
@@ -948,6 +965,34 @@ mod tests {
             assert_eq!(ask(method)["error"]["code"], "PF1113", "{method}");
         }
         assert!(ask("list_profiles")["ok"].is_array());
+
+        let call = |params: serde_json::Value| {
+            super::answer(&core, &page, "mirror", &params, true).unwrap()
+        };
+        let first = call(serde_json::json!([u64::MAX]));
+        let logs = &first["ok"]["logs"];
+        assert!(logs.is_object(), "initial mirror must include logs");
+        let version = serde_json::json!([
+            logs["total_recorded"],
+            logs["auto_clear_count"],
+            logs["used_bytes"]
+        ]);
+        let same = call(serde_json::json!([first["ok"]["revision"], version]));
+        assert!(
+            same["ok"]["logs"].is_null(),
+            "unchanged logs must be omitted"
+        );
+        core.telemetry.mem_logs().push(
+            proxyfilter_core::MemLogLevel::Info,
+            proxyfilter_core::MemLogCategory::Engine,
+            "mirror-test",
+            "new entry",
+        );
+        let changed = call(serde_json::json!([first["ok"]["revision"], version]));
+        assert!(
+            changed["ok"]["logs"].is_object(),
+            "new log must resend snapshot"
+        );
 
         #[cfg(unix)]
         {

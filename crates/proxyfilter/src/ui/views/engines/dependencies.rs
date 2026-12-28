@@ -10,8 +10,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use proxyfilter_engine::{
-    can_run_as_root, install_script, missing_dependencies, terminal_command, Dependency,
-    PackageManager,
+    can_run_as_root, install_script, terminal_command, Dependency, PackageManager,
 };
 
 /// What the dialog was opened for, fixed until it closes.
@@ -59,7 +58,7 @@ pub(in crate::ui) fn dialog_text(request: &InstallRequest) -> String {
 
 /// `None` when nothing is missing.
 pub(super) fn button(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<Button> {
-    let missing = missing_dependencies(&app.host_env);
+    let missing = app.missing_deps.clone();
     if missing.is_empty() {
         return None;
     }

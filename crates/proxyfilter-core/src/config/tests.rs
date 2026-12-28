@@ -306,17 +306,23 @@ fn backup_write_failure_preserves_original_and_does_not_reuse_staging_names() {
 }
 
 #[test]
-fn a_fresh_profile_opens_no_port_and_saved_choices_are_kept() {
+fn a_fresh_profile_starts_tun_and_saved_choices_are_kept() {
     // New installs start with TUN, which listens on nothing,
-    // and nothing starts until the user presses Start.
+    // and launch automatically unless the user turns auto-start off.
     let fresh = AppConfig::default();
     assert_eq!(fresh.active_engine, DEFAULT_ENGINE);
     assert_eq!(DEFAULT_ENGINE, EngineMode::Tun);
-    assert!(!fresh.auto_start_listener);
-    // A profile that does not name a mode gets the same default.
+    assert!(fresh.auto_start_listener);
+    assert!(fresh.auto_elevate);
+    // A profile that does not name a mode or startup flags gets the same defaults.
     let unnamed = decode_json(r#"{"default_action":"Block"}"#).unwrap();
     assert_eq!(unnamed.active_engine, EngineMode::Tun);
-    // A mode the user saved is never replaced by the new default.
+    assert!(unnamed.auto_start_listener);
+    assert!(unnamed.auto_elevate);
+    // Explicit choices saved by the user are never replaced by defaults.
+    let off = decode_toml("auto_start_listener = false\nauto_elevate = false\n").unwrap();
+    assert!(!off.auto_start_listener);
+    assert!(!off.auto_elevate);
     let saved = decode_toml(sample()).unwrap();
     assert_eq!(saved.active_engine, EngineMode::MixedInbound);
 }
