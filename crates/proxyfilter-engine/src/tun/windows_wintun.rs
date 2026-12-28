@@ -396,13 +396,6 @@ impl RouteGuard {
             }
         }
 
-        // Upstream sockets are pinned to the default adapter. If Windows sends
-        // them back into our tunnel anyway, every relayed connection would
-        // circle forever: refuse, and the routes go with `guard`.
-        if adapter_index(&luid).is_some_and(|ours| pin_ignored(physical_v4.if_index, ours)) {
-            return Err(proxyfilter_core::issue::Issue::TunRival.into());
-        }
-
         let outbound_guard = OutboundGuard::WindowsUnicastIf {
             v4: physical_v4.if_index,
             v6: physical_v6_index,
@@ -456,6 +449,19 @@ fn adapter_index(luid: &NET_LUID_LH) -> Option<u32> {
     let rc = unsafe { ConvertInterfaceLuidToIndex(luid, &mut index) };
     (rc == ERROR_SUCCESS && index != 0).then_some(index)
 }
+
+/// Wait for our split routes to take effect, then ask `pin_ignored`.
+fn loops_back_once_up(pinned: u32, ours: u32) -> bool {
+    let started = Instant::now();
+    // Index 0 pins nothing: it asks where unpinned traffic goes.
+    while !pin_ignored(0, ours) && started.elapsed() < ROUTES_UP {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    pin_ignored(pinned, ours)
+}
+
+/// How long a new adapter gets to make its routes count.
+const ROUTES_UP: Duration = Duration::from_secs(3);
 
 /// Whether a socket pinned to adapter `index` would still leave through `ours`.
 /// Windows honors `IP_UNICAST_IF` for a network card, but for some virtual
@@ -635,9 +641,21 @@ impl WintunDevice {
             unsafe { (api.close_adapter)(adapter) };
             anyhow::bail!("启动 Wintun 环形缓冲会话失败");
         }
+        let index = adapter_index(&NET_LUID_LH { Value: luid }).unwrap_or(0);
+        // Upstream sockets are pinned to the default adapter. If Windows sends
+        // them back into our tunnel anyway, every relayed connection would
+        // circle forever. Asked only now: the split routes do not count until
+        // the session has connected the adapter.
+        if let OutboundGuard::WindowsUnicastIf { v4, .. } = guard {
+            if index != 0 && loops_back_once_up(v4, index) {
+                unsafe { (api.end_session)(session) };
+                drop(routes);
+                unsafe { (api.close_adapter)(adapter) };
+                return Err(proxyfilter_core::issue::Issue::TunRival.into());
+            }
+        }
         let read_event = unsafe { (api.get_read_wait_event)(session) };
 
-        let index = adapter_index(&NET_LUID_LH { Value: luid }).unwrap_or(0);
         Ok(Self {
             index,
             looked: Mutex::new(Instant::now()),
@@ -678,7 +696,8 @@ impl TunDevice for WintunDevice {
             return false;
         }
         *looked = Instant::now();
-        rival_tunnel(self.index, v4)
+        // Our pinned adapter may itself be a tunnel that was there first.
+        (!is_network_card(v4) && pin_ignored(v4, self.index)) || rival_tunnel(self.index, v4)
     }
 
     fn name(&self) -> &str {

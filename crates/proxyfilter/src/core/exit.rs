@@ -44,8 +44,9 @@ impl UnifiedCore {
                         )));
                     }
                     // The listener failure is already recorded and localized.
-                    let problem =
-                        (*self.lifecycle.engine_error.read()).unwrap_or(notices::LISTENER_STOPPED);
+                    let problem = (*self.lifecycle.engine_error.read())
+                        .or_else(|| self.engine_fault())
+                        .unwrap_or(notices::LISTENER_STOPPED);
                     Err::<(), anyhow::Error>(anyhow::Error::new(problem))
                 };
                 tokio::select! {

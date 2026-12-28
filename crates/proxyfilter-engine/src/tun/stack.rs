@@ -1780,7 +1780,7 @@ pub fn run_stack_loop(
     ctx_swap: Arc<ArcSwap<EngineContext>>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
     rt: tokio::runtime::Handle,
-) {
+) -> Option<proxyfilter_core::issue::Issue> {
     let mut stack = TunStack::new(&cfg);
     while !*shutdown.borrow_and_update() {
         let ctx = ctx_swap.load_full();
@@ -1791,7 +1791,7 @@ pub fn run_stack_loop(
                 "tun",
                 proxyfilter_core::issue::Issue::TunRival.to_string(),
             );
-            break;
+            return Some(proxyfilter_core::issue::Issue::TunRival);
         }
         let count = stack.step(device.as_ref(), &ctx, &rt);
         if count == 0 {
@@ -1805,6 +1805,7 @@ pub fn run_stack_loop(
             device.wait_readable(Duration::from_millis(wait));
         }
     }
+    None
 }
 
 /// Test-only helpers shared with the IPv6 regression module. They build raw

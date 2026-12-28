@@ -26,9 +26,10 @@ use anyhow::{bail, ensure, Context, Result};
 use arc_swap::ArcSwap;
 use device::{TunConfig, TunDevice};
 use parking_lot::Mutex;
+use proxyfilter_core::issue::Issue;
 use proxyfilter_core::{EngineMode, ImplementationStage, MemLogCategory, MemLogLevel};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -106,6 +107,8 @@ struct RunningTun {
     ctx_swap: Arc<ArcSwap<EngineContext>>,
     shutdown: watch::Sender<bool>,
     thread: JoinHandle<()>,
+    /// Why the stack loop gave up on its own, if it did.
+    fault: Arc<OnceLock<Issue>>,
     adapter_name: String,
     /// Built-in resolver for DNS captured in the tunnel; unpublished on stop.
     _dns: Option<crate::dns::DnsRuntime>,
@@ -265,6 +268,10 @@ impl TrafficEngine for TunEngine {
         }
     }
 
+    fn fault(&self) -> Option<Issue> {
+        self.state.lock().as_ref()?.fault.get().copied()
+    }
+
     fn prepare(&self, ctx: Arc<EngineContext>) -> Result<()> {
         ensure!(self.state.lock().is_none(), "TUN 虚拟网卡已在运行");
         Self::verify_prerequisites(&ctx)
@@ -296,6 +303,8 @@ impl TrafficEngine for TunEngine {
         let (shutdown, rx) = watch::channel(false);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
         let cfg_worker = cfg.clone();
+        let fault = Arc::new(OnceLock::new());
+        let gave_up = Arc::clone(&fault);
         let capture = ctx.loop_guard.capture(cfg.outbound_guard);
 
         let thread = thread::Builder::new()
@@ -322,7 +331,11 @@ impl TrafficEngine for TunEngine {
                 };
                 if ready_tx.send(Ok(())).is_ok() {
                     let handle = runtime.handle().clone();
-                    stack::run_stack_loop(device, cfg_worker, worker_ctx, rx, handle);
+                    if let Some(issue) =
+                        stack::run_stack_loop(device, cfg_worker, worker_ctx, rx, handle)
+                    {
+                        let _ = gave_up.set(issue);
+                    }
                 }
                 runtime.shutdown_timeout(Duration::from_secs(1));
             })?;
@@ -369,6 +382,7 @@ impl TrafficEngine for TunEngine {
             ctx_swap,
             shutdown,
             thread,
+            fault,
             adapter_name,
             _dns: dns,
         });

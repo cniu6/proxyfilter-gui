@@ -72,6 +72,7 @@ impl super::UnifiedCore {
             .clone()
             .into_iter()
             .chain(*self.lifecycle.engine_error.read())
+            .chain(self.engine_fault())
             .chain(self.lifecycle.companions.problem())
             .chain(
                 self.lifecycle
