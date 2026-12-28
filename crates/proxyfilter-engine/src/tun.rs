@@ -26,9 +26,10 @@ use anyhow::{bail, ensure, Context, Result};
 use arc_swap::ArcSwap;
 use device::{TunConfig, TunDevice};
 use parking_lot::Mutex;
+use proxyfilter_core::issue::Issue;
 use proxyfilter_core::{EngineMode, ImplementationStage, MemLogCategory, MemLogLevel};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -106,6 +107,8 @@ struct RunningTun {
     ctx_swap: Arc<ArcSwap<EngineContext>>,
     shutdown: watch::Sender<bool>,
     thread: JoinHandle<()>,
+    /// Why the stack loop gave up on its own, if it did.
+    fault: Arc<OnceLock<Issue>>,
     adapter_name: String,
     /// Built-in resolver for DNS captured in the tunnel; unpublished on stop.
     _dns: Option<crate::dns::DnsRuntime>,
@@ -194,6 +197,16 @@ impl TunEngine {
     }
 }
 
+/// IPv4 addresses of every other adapter.
+fn addresses_in_use(own: &str) -> Vec<std::net::Ipv4Addr> {
+    crate::nic::list_system_interfaces()
+        .into_iter()
+        .filter(|nic| nic.name != own && nic.friendly_name != own)
+        .flat_map(|nic| nic.ipv4)
+        .filter_map(|text| text.split(['/', '%']).next()?.parse().ok())
+        .collect()
+}
+
 /// A node's server address with the DNS the profile chose, so starting the
 /// tunnel does not ask the system resolver behind its back.
 fn lookup_node(node: &proxyfilter_core::ProxyNode, host: &str) -> Option<Vec<SocketAddr>> {
@@ -255,6 +268,10 @@ impl TrafficEngine for TunEngine {
         }
     }
 
+    fn fault(&self) -> Option<Issue> {
+        self.state.lock().as_ref()?.fault.get().copied()
+    }
+
     fn prepare(&self, ctx: Arc<EngineContext>) -> Result<()> {
         ensure!(self.state.lock().is_none(), "TUN 虚拟网卡已在运行");
         Self::verify_prerequisites(&ctx)
@@ -269,6 +286,9 @@ impl TrafficEngine for TunEngine {
         let mut cfg =
             TunConfig::from_engine_params(&ctx.tun_name, ctx.tun_mtu, bypass_ips, ctx.tun_ipv6);
         cfg.buffer = ctx.protection.load().tun_buffer.clone();
+        cfg.ipv4_addr = device::free_tun_ipv4(&addresses_in_use(&cfg.name))
+            .context("备用的 TUN 网卡地址都被其他网卡占用")?;
+        device::set_active_tun_ipv4(cfg.ipv4_addr);
         debug_assert_eq!(
             ipv6_routes_requested(&cfg),
             ctx.tun_ipv6,
@@ -283,6 +303,8 @@ impl TrafficEngine for TunEngine {
         let (shutdown, rx) = watch::channel(false);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
         let cfg_worker = cfg.clone();
+        let fault = Arc::new(OnceLock::new());
+        let gave_up = Arc::clone(&fault);
         let capture = ctx.loop_guard.capture(cfg.outbound_guard);
 
         let thread = thread::Builder::new()
@@ -309,7 +331,11 @@ impl TrafficEngine for TunEngine {
                 };
                 if ready_tx.send(Ok(())).is_ok() {
                     let handle = runtime.handle().clone();
-                    stack::run_stack_loop(device, cfg_worker, worker_ctx, rx, handle);
+                    if let Some(issue) =
+                        stack::run_stack_loop(device, cfg_worker, worker_ctx, rx, handle)
+                    {
+                        let _ = gave_up.set(issue);
+                    }
                 }
                 runtime.shutdown_timeout(Duration::from_secs(1));
             })?;
@@ -356,6 +382,7 @@ impl TrafficEngine for TunEngine {
             ctx_swap,
             shutdown,
             thread,
+            fault,
             adapter_name,
             _dns: dns,
         });

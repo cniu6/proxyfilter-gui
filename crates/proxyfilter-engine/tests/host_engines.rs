@@ -454,6 +454,58 @@ fn tun() {
     check_routing(EngineMode::Tun);
 }
 
+/// Another program's tunnel (Clash and friends) holds 198.18.0.1 on its own
+/// adapter. Ours must still carry every connection beside it.
+#[cfg(windows)]
+#[test]
+#[ignore = "changes this machine's network"]
+fn tun_beside_another_tunnel_on_the_usual_address() {
+    if !enabled() {
+        return;
+    }
+    let _taken = TakenAddress::add();
+    check_routing(EngineMode::Tun);
+}
+
+/// 198.18.0.1 on the loopback adapter until dropped.
+#[cfg(windows)]
+struct TakenAddress;
+
+#[cfg(windows)]
+impl TakenAddress {
+    fn netsh(args: &[&str]) -> bool {
+        Command::new("netsh")
+            .args(["interface", "ipv4"])
+            .args(args)
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    fn add() -> Self {
+        assert!(Self::netsh(&[
+            "add",
+            "address",
+            "name=Loopback Pseudo-Interface 1",
+            "address=198.18.0.1",
+            "mask=255.255.255.252",
+            "store=active",
+        ]));
+        Self
+    }
+}
+
+#[cfg(windows)]
+impl Drop for TakenAddress {
+    fn drop(&mut self) {
+        Self::netsh(&[
+            "delete",
+            "address",
+            "name=Loopback Pseudo-Interface 1",
+            "address=198.18.0.1",
+        ]);
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "changes this machine's packet filter"]

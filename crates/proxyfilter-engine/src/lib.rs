@@ -189,6 +189,10 @@ pub trait TrafficEngine: Send + Sync {
     fn stage(&self) -> ImplementationStage;
     fn capabilities(&self) -> EngineCapabilities;
     fn status(&self) -> EngineStatus;
+    /// Why a degraded engine gave up, when it knows.
+    fn fault(&self) -> Option<proxyfilter_core::issue::Issue> {
+        None
+    }
     /// Where a running engine that opens a listener really bound it.
     fn listen_address(&self) -> Option<std::net::SocketAddr> {
         None

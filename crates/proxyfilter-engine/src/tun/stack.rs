@@ -1334,7 +1334,7 @@ fn decide_tcp(
     let (proc_pid, proc_name, proc_path) = owner_fields(owner);
     let snapshot = ctx.rules.snapshot();
     let dns_svc = crate::dns::current();
-    // A DNS query aimed at the pool's reserved adapter IP (.1 / ::1) is
+    // A DNS query aimed at the pool's reserved gateway address (.1 / ::1) is
     // answered locally instead of failing closed as an unmapped FakeIP.
     let is_dns_gateway =
         dst.port() == 53 && dns_svc.as_ref().is_some_and(|s| s.is_gateway(dst.ip()));
@@ -1780,10 +1780,19 @@ pub fn run_stack_loop(
     ctx_swap: Arc<ArcSwap<EngineContext>>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
     rt: tokio::runtime::Handle,
-) {
+) -> Option<proxyfilter_core::issue::Issue> {
     let mut stack = TunStack::new(&cfg);
     while !*shutdown.borrow_and_update() {
         let ctx = ctx_swap.load_full();
+        if device.displaced() {
+            ctx.telemetry.mem_logs().push(
+                MemLogLevel::Error,
+                MemLogCategory::Error,
+                "tun",
+                proxyfilter_core::issue::Issue::TunRival.to_string(),
+            );
+            return Some(proxyfilter_core::issue::Issue::TunRival);
+        }
         let count = stack.step(device.as_ref(), &ctx, &rt);
         if count == 0 {
             // Answers from the lookup thread or upstream TCP workers arrive outside
@@ -1796,6 +1805,7 @@ pub fn run_stack_loop(
             device.wait_readable(Duration::from_millis(wait));
         }
     }
+    None
 }
 
 /// Test-only helpers shared with the IPv6 regression module. They build raw

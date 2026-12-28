@@ -2,21 +2,24 @@
 //! supporting Windows 7 SP1+, 8.1, 10, and 11 (x64, ARM64, x86) with Secure Boot
 //! and HVCI enabled.
 
-use super::device::{beats_split_routes, OutboundGuard, TunConfig, TunDevice};
+use super::device::{active_tun_ipv4, beats_split_routes, OutboundGuard, TunConfig, TunDevice};
 use crate::embedded_drivers::DriverLibrary;
 use anyhow::{ensure, Context, Result};
+use parking_lot::Mutex;
 use std::ffi::{c_void, OsStr};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStrExt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::{GUID, PCSTR};
 use windows::Win32::Foundation::{
     ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
-    DeleteIpForwardEntry2, DeleteUnicastIpAddressEntry, GetBestRoute2, InitializeIpForwardEntry,
-    InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2, MIB_UNICASTIPADDRESS_ROW,
+    DeleteIpForwardEntry2, DeleteUnicastIpAddressEntry, FreeMibTable, GetBestRoute2, GetIfEntry2,
+    GetIpForwardTable2, GetIpInterfaceEntry, GetUnicastIpAddressEntry, InitializeIpForwardEntry,
+    InitializeIpInterfaceEntry, InitializeUnicastIpAddressEntry, MIB_IF_ROW2, MIB_IPFORWARD_ROW2,
+    MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW, MIB_UNICASTIPADDRESS_ROW,
 };
 use windows::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows::Win32::Networking::WinSock::{
@@ -243,6 +246,16 @@ impl RouteGuard {
             "配置 Wintun 网卡 IPv4 地址失败 (code {})",
             ip_err.0
         );
+        // "Already exists" also means another adapter holds the address. Taking
+        // over the routes then would swallow every connection and answer none.
+        if ip_err == ERROR_OBJECT_ALREADY_EXISTS {
+            let mut held = ip_row;
+            ensure!(
+                unsafe { GetUnicastIpAddressEntry(&mut held) } == ERROR_SUCCESS,
+                "TUN 地址 {} 已被另一张网卡占用，请先停掉占用它的程序",
+                cfg.ipv4_addr
+            );
+        }
 
         let mut guard = Self {
             installed: Vec::new(),
@@ -431,6 +444,94 @@ impl Drop for RouteGuard {
     }
 }
 
+fn adapter_index(luid: &NET_LUID_LH) -> Option<u32> {
+    let mut index = 0u32;
+    let rc = unsafe { ConvertInterfaceLuidToIndex(luid, &mut index) };
+    (rc == ERROR_SUCCESS && index != 0).then_some(index)
+}
+
+/// Wait for our split routes to take effect, then ask `pin_ignored`.
+fn loops_back_once_up(pinned: u32, ours: u32) -> bool {
+    let started = Instant::now();
+    // Index 0 pins nothing: it asks where unpinned traffic goes.
+    while !pin_ignored(0, ours) && started.elapsed() < ROUTES_UP {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    pin_ignored(pinned, ours)
+}
+
+/// How long a new adapter gets to make its routes count.
+const ROUTES_UP: Duration = Duration::from_secs(3);
+
+/// Whether a socket pinned to adapter `index` would still leave through `ours`.
+/// Windows honors `IP_UNICAST_IF` for a network card, but for some virtual
+/// adapters (the tunnel of Clash/mihomo) it takes the best route of all.
+fn pin_ignored(index: u32, ours: u32) -> bool {
+    // A documentation address: only the default and split routes cover it.
+    let dest = sockaddr_v4(Ipv4Addr::new(192, 0, 2, 1));
+    let mut route = MIB_IPFORWARD_ROW2::default();
+    let mut source = SOCKADDR_INET::default();
+    let rc = unsafe { GetBestRoute2(None, index, None, &dest, 0, &mut route, &mut source) };
+    rc == ERROR_SUCCESS && route.InterfaceIndex == ours
+}
+
+/// The cost Windows gives a default route: its own metric plus the adapter's.
+fn route_cost(route: &MIB_IPFORWARD_ROW2) -> Option<u32> {
+    let mut adapter = MIB_IPINTERFACE_ROW::default();
+    unsafe { InitializeIpInterfaceEntry(&mut adapter) };
+    adapter.Family = AF_INET;
+    adapter.InterfaceIndex = route.InterfaceIndex;
+    let rc = unsafe { GetIpInterfaceEntry(&mut adapter) };
+    (rc == ERROR_SUCCESS).then(|| route.Metric.saturating_add(adapter.Metric))
+}
+
+fn is_network_card(index: u32) -> bool {
+    let mut row = MIB_IF_ROW2 {
+        InterfaceIndex: index,
+        ..Default::default()
+    };
+    let rc = unsafe { GetIfEntry2(&mut row) };
+    // Bit 0 is `HardwareInterface`.
+    rc == ERROR_SUCCESS && row.InterfaceAndOperStatusFlags._bitfield & 1 != 0
+}
+
+/// Whether a virtual adapter has appeared with a better default route than the
+/// card we are pinned to, and Windows will not let us pin to it: the tunnel of
+/// another program that was started after ours.
+fn rival_tunnel(ours: u32, pinned: u32) -> bool {
+    let mut table = std::mem::MaybeUninit::<*mut MIB_IPFORWARD_TABLE2>::uninit();
+    if unsafe { GetIpForwardTable2(AF_INET, table.as_mut_ptr()) } != ERROR_SUCCESS {
+        return false;
+    }
+    // SAFETY: a successful call has written the table pointer.
+    let table = unsafe { table.assume_init() };
+    // SAFETY: the call succeeded, so the table holds `NumEntries` rows until freed.
+    let rows = unsafe {
+        std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize)
+    };
+    let defaults = || {
+        rows.iter()
+            .filter(|r| r.DestinationPrefix.PrefixLength == 0)
+    };
+    let pinned_cost = defaults()
+        .filter(|r| r.InterfaceIndex == pinned)
+        .filter_map(route_cost)
+        .min()
+        .unwrap_or(u32::MAX);
+    let rival = defaults().any(|r| {
+        r.InterfaceIndex != ours
+            && r.InterfaceIndex != pinned
+            && !is_network_card(r.InterfaceIndex)
+            && route_cost(r).is_some_and(|cost| cost < pinned_cost)
+            && pin_ignored(r.InterfaceIndex, ours)
+    });
+    unsafe { FreeMibTable(table.cast_const().cast()) };
+    rival
+}
+
+/// How often the running tunnel looks for a rival.
+const RIVAL_CHECK: Duration = Duration::from_secs(2);
+
 /// The route the system would use for `ip` right now, and the source address
 /// it would send from. Read-only.
 fn best_route(ip: IpAddr) -> Option<(MIB_IPFORWARD_ROW2, Option<IpAddr>)> {
@@ -466,11 +567,11 @@ fn bypass_via(ip: IpAddr, adapter_luid: u64, default: PhysicalRoute) -> Option<P
 /// connected network, a static route or a VPN. Such a socket must not be
 /// pinned to the default interface, which may not reach that network at all.
 pub(super) fn routed_around_tunnel(ip: IpAddr) -> bool {
-    let tunnel = TunConfig::default();
+    let tunnel_v6 = TunConfig::default().ipv6_addr;
     best_route(ip).is_some_and(|(route, source)| {
         beats_split_routes(route.DestinationPrefix.PrefixLength)
-            && source != Some(IpAddr::V4(tunnel.ipv4_addr))
-            && source != Some(IpAddr::V6(tunnel.ipv6_addr))
+            && source != Some(IpAddr::V4(active_tun_ipv4()))
+            && source != Some(IpAddr::V6(tunnel_v6))
     })
 }
 
@@ -503,6 +604,9 @@ pub struct WintunDevice {
     read_event: HANDLE,
     guard: OutboundGuard,
     routes: Option<RouteGuard>,
+    /// This adapter's interface index, and when a rival was last looked for.
+    index: u32,
+    looked: Mutex<Instant>,
 }
 
 // SAFETY: Wintun ring session supports concurrent single-reader / single-writer; we coordinate cleanly.
@@ -539,9 +643,24 @@ impl WintunDevice {
             unsafe { (api.close_adapter)(adapter) };
             anyhow::bail!("启动 Wintun 环形缓冲会话失败");
         }
+        let index = adapter_index(&NET_LUID_LH { Value: luid }).unwrap_or(0);
+        // Upstream sockets are pinned to the default adapter. If Windows sends
+        // them back into our tunnel anyway, every relayed connection would
+        // circle forever. Asked only now: the split routes do not count until
+        // the session has connected the adapter.
+        if let OutboundGuard::WindowsUnicastIf { v4, .. } = guard {
+            if index != 0 && loops_back_once_up(v4, index) {
+                unsafe { (api.end_session)(session) };
+                drop(routes);
+                unsafe { (api.close_adapter)(adapter) };
+                return Err(proxyfilter_core::issue::Issue::TunRival.into());
+            }
+        }
         let read_event = unsafe { (api.get_read_wait_event)(session) };
 
         Ok(Self {
+            index,
+            looked: Mutex::new(Instant::now()),
             name: cfg.name.clone(),
             mtu: usize::from(cfg.mtu),
             api,
@@ -570,6 +689,19 @@ impl Drop for WintunDevice {
 }
 
 impl TunDevice for WintunDevice {
+    fn displaced(&self) -> bool {
+        let OutboundGuard::WindowsUnicastIf { v4, .. } = self.guard else {
+            return false;
+        };
+        let mut looked = self.looked.lock();
+        if looked.elapsed() < RIVAL_CHECK {
+            return false;
+        }
+        *looked = Instant::now();
+        // Our pinned adapter may itself be a tunnel that was there first.
+        (!is_network_card(v4) && pin_ignored(v4, self.index)) || rival_tunnel(self.index, v4)
+    }
+
     fn name(&self) -> &str {
         &self.name
     }

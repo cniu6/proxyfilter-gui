@@ -7,7 +7,46 @@ use parking_lot::{Condvar, Mutex};
 #[cfg(test)]
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+
+/// Adapter addresses for the tunnel, the first free one wins. Proxy programs
+/// with a tunnel of their own take 198.18.0.0/15 (Clash/mihomo, Surge) or
+/// 172.18-19.x (sing-box front ends), and Windows gives one address to one
+/// adapter only: sharing it left whichever tunnel came second dead.
+pub(crate) const TUN_IPV4_CANDIDATES: [Ipv4Addr; 4] = [
+    Ipv4Addr::new(172, 31, 255, 253),
+    Ipv4Addr::new(172, 29, 255, 253),
+    Ipv4Addr::new(10, 255, 255, 253),
+    Ipv4Addr::new(192, 168, 255, 253),
+];
+const TUN_IPV4_PREFIX: u8 = 30;
+
+/// The adapter address of the tunnel started last, as bits; 0 before that.
+static ACTIVE_TUN_IPV4: AtomicU32 = AtomicU32::new(0);
+
+/// The address our running tunnel sends from.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub(crate) fn active_tun_ipv4() -> Ipv4Addr {
+    match ACTIVE_TUN_IPV4.load(Ordering::Relaxed) {
+        0 => TUN_IPV4_CANDIDATES[0],
+        bits => Ipv4Addr::from(bits),
+    }
+}
+
+pub(crate) fn set_active_tun_ipv4(address: Ipv4Addr) {
+    ACTIVE_TUN_IPV4.store(address.into(), Ordering::Relaxed);
+}
+
+/// The first candidate whose subnet holds none of the addresses `in_use`.
+pub(crate) fn free_tun_ipv4(in_use: &[Ipv4Addr]) -> Option<Ipv4Addr> {
+    let mask = u32::MAX << (32 - u32::from(TUN_IPV4_PREFIX));
+    TUN_IPV4_CANDIDATES.into_iter().find(|candidate| {
+        in_use
+            .iter()
+            .all(|used| u32::from(*used) & mask != u32::from(*candidate) & mask)
+    })
+}
 
 /// Configuration for bringing up a Layer-3 virtual TUN interface.
 #[derive(Debug, Clone)]
@@ -111,7 +150,7 @@ impl OutboundGuard {
         if matches!(
             self,
             Self::BoundInterface(1..) | Self::MacBoundInterfaces { v4: 1.., .. }
-        ) && leaves_outside_tunnel(ip, TunConfig::default().ipv4_addr)
+        ) && leaves_outside_tunnel(ip, active_tun_ipv4())
         {
             return Ok(());
         }
@@ -265,8 +304,8 @@ impl Default for TunConfig {
         Self {
             name: "ProxyFilterTUN".to_owned(),
             mtu: 1500,
-            ipv4_addr: Ipv4Addr::new(198, 18, 0, 1),
-            ipv4_prefix: 16,
+            ipv4_addr: TUN_IPV4_CANDIDATES[0],
+            ipv4_prefix: TUN_IPV4_PREFIX,
             ipv6_addr: Ipv6Addr::new(0xfd00, 0x0198, 0x0018, 0, 0, 0, 0, 1),
             ipv6_prefix: 64,
             ipv6_enabled: false,
@@ -303,6 +342,11 @@ pub trait TunDevice: Send + Sync {
     fn wait_readable(&self, timeout: Duration);
     /// Inject a raw IP packet back into the host OS network stack.
     fn send(&self, packet: &[u8]) -> Result<()>;
+    /// Another tunnel has since taken the traffic in a way we cannot share; the
+    /// stack then steps aside. Cheap enough to ask on every turn.
+    fn displaced(&self) -> bool {
+        false
+    }
     /// Guard the stack must put on its own outbound sockets for this device.
     fn outbound_guard(&self) -> OutboundGuard {
         OutboundGuard::None
@@ -374,6 +418,22 @@ impl TunDevice for MockTunDevice {
 mod tests {
     use super::{leaves_outside_tunnel, OutboundGuard};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+    #[test]
+    fn the_tunnel_never_takes_an_address_another_tunnel_uses() {
+        let fake = ipnet::Ipv4Net::new(Ipv4Addr::new(198, 18, 0, 0), 15).unwrap();
+        assert!(super::TUN_IPV4_CANDIDATES.iter().all(|c| !fake.contains(c)));
+        let first = super::TUN_IPV4_CANDIDATES[0];
+        let clash = [Ipv4Addr::new(198, 18, 0, 1), Ipv4Addr::new(192, 168, 1, 2)];
+        assert_eq!(super::free_tun_ipv4(&clash), Some(first));
+        // Any address of the same /30 counts, not only the same one.
+        let beside = [Ipv4Addr::new(172, 31, 255, 254)];
+        assert_eq!(
+            super::free_tun_ipv4(&beside),
+            Some(super::TUN_IPV4_CANDIDATES[1])
+        );
+        assert_eq!(super::free_tun_ipv4(&super::TUN_IPV4_CANDIDATES), None);
+    }
 
     #[test]
     fn a_destination_sent_from_another_address_bypasses_the_pin() {

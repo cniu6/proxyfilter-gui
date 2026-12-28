@@ -470,6 +470,12 @@ impl UnifiedCore {
     pub fn engine_status(&self) -> EngineStatus {
         self.lifecycle.active_engine.read().status()
     }
+
+    /// Why the running engine gave up on its own, if it says.
+    fn engine_fault(&self) -> Option<Problem> {
+        let issue = self.lifecycle.active_engine.read().fault()?;
+        Some(Problem::from_error(&issue.into()))
+    }
 }
 
 fn start_sampler(

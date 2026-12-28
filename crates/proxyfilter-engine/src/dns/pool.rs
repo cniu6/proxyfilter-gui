@@ -56,7 +56,7 @@ impl FakePool {
         max_mappings: usize,
         ttl: Duration,
     ) -> anyhow::Result<Self> {
-        // Offset 1 (e.g. 198.18.0.1) stays free: it is the TUN adapter's own address.
+        // Offset 1 (e.g. 198.18.0.1) stays free: DNS sent there is answered locally.
         let v4_hosts = (1u64 << (32 - u32::from(v4.prefix_len()))).saturating_sub(3);
         let v6_hosts = v6.map_or(0, |net| {
             let bits = 128 - u32::from(net.prefix_len());
