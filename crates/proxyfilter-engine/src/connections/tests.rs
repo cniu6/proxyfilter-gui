@@ -442,3 +442,20 @@ fn unsupported_platform_reports_chinese_error() {
     let error = list_system_connections().unwrap_err();
     assert!(format!("{error:#}").contains("本平台尚未实现系统连接枚举"));
 }
+
+#[test]
+fn owned_sockets_name_this_process_for_its_listener_and_udp_socket() {
+    if !cfg!(any(windows, target_os = "linux", target_os = "macos")) {
+        return;
+    }
+    let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let me = std::process::id();
+    let sockets = super::owned_sockets();
+    assert!(sockets
+        .iter()
+        .any(|s| s.listening && s.pid == me && s.local == tcp.local_addr().unwrap()));
+    assert!(sockets
+        .iter()
+        .any(|s| !s.listening && s.pid == me && s.local == udp.local_addr().unwrap()));
+}
