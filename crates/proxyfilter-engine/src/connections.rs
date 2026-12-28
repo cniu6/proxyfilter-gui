@@ -108,40 +108,54 @@ pub(crate) fn listener_matches_endpoint(
     })
 }
 
-/// Owners of TCP listening sockets matching `endpoints`, independent of the
-/// 8192-row display cap. Keeps `auto_exempt_proxy_cores` working on busy hosts
-/// without exempting unrelated processes listening on another interface.
-pub(crate) fn list_tcp_listener_owners(
-    endpoints: &[(Option<std::net::IpAddr>, u16)],
-    own_pid: u32,
-) -> std::collections::HashSet<u32> {
-    if endpoints.is_empty() {
-        return std::collections::HashSet::new();
-    }
+/// One socket of the kernel table, as far as ownership questions need it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OwnedSocket {
+    pub protocol: TransportProtocol,
+    pub local: std::net::SocketAddr,
+    /// Peer of an established TCP connection.
+    pub peer: Option<std::net::SocketAddr>,
+    pub listening: bool,
+    pub pid: u32,
+}
+
+/// TCP listeners, established TCP connections and UDP sockets with their
+/// owners, without the 8192-row display cap. Sockets whose owner this user
+/// cannot see are left out.
+pub(crate) fn owned_sockets() -> Vec<OwnedSocket> {
     #[cfg(windows)]
     {
-        windows_table::tcp_listener_owners(endpoints, own_pid)
+        windows_table::owned_sockets()
     }
     #[cfg(target_os = "linux")]
     {
         use crate::process::linux_procfs;
         let root = std::path::Path::new("/proc");
-        let rows = linux_procfs::tcp_rows(root);
-        let inodes: std::collections::HashSet<u64> = rows
-            .iter()
-            .filter(|r| {
-                r.socket_state() == Some(SocketState::Listen)
-                    && listener_matches_endpoint(r.local, endpoints)
-            })
-            .map(|r| r.inode)
-            .collect();
-        if inodes.is_empty() {
-            return std::collections::HashSet::new();
-        }
+        let mut rows = linux_procfs::tcp_rows(root);
+        rows.extend(linux_procfs::udp_rows(root));
+        rows.retain(|r| {
+            r.protocol == TransportProtocol::Udp
+                || matches!(
+                    r.socket_state(),
+                    Some(SocketState::Listen | SocketState::Established)
+                )
+        });
+        let inodes = rows.iter().map(|r| r.inode).collect();
         let owners = linux_procfs::inode_owners(root, Some(&inodes), None);
-        owners
-            .into_values()
-            .filter(|&pid| pid != 0 && pid != own_pid)
+        rows.into_iter()
+            .filter_map(|r| {
+                let state = r.socket_state();
+                Some(OwnedSocket {
+                    protocol: r.protocol,
+                    local: r.local,
+                    peer: (r.protocol == TransportProtocol::Tcp
+                        && state == Some(SocketState::Established))
+                    .then_some(r.remote),
+                    listening: r.protocol == TransportProtocol::Tcp
+                        && state == Some(SocketState::Listen),
+                    pid: *owners.get(&r.inode)?,
+                })
+            })
             .collect()
     }
     #[cfg(target_os = "macos")]
@@ -149,20 +163,24 @@ pub(crate) fn list_tcp_listener_owners(
         use crate::process::macos_libproc::{self, SockProto};
         macos_libproc::sockets()
             .into_iter()
-            .filter(|(pid, sock)| {
-                *pid != 0
-                    && *pid != own_pid
-                    && sock.proto == SockProto::Tcp
-                    && sock.tcp_state == Some(1)
-                    && listener_matches_endpoint(sock.local, endpoints)
+            .map(|(pid, sock)| {
+                let protocol = match sock.proto {
+                    SockProto::Tcp => TransportProtocol::Tcp,
+                    SockProto::Udp => TransportProtocol::Udp,
+                };
+                OwnedSocket {
+                    protocol,
+                    local: sock.local,
+                    peer: (sock.tcp_state == Some(4)).then_some(sock.remote),
+                    listening: sock.tcp_state == Some(1),
+                    pid,
+                }
             })
-            .map(|(pid, _)| pid)
             .collect()
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
-        let _ = own_pid;
-        std::collections::HashSet::new()
+        Vec::new()
     }
 }
 

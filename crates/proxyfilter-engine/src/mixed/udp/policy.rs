@@ -355,26 +355,6 @@ impl Route {
             &session.process.name
         };
         let blocked = |reason: (RuleSource, &str)| {
-            if matches!(
-                reason.0,
-                RuleSource::UdpListenerLoop | RuleSource::UdpUpstreamLoop
-            ) && session.process.pid != 0
-                && session
-                    .published
-                    .ctx
-                    .loop_guard
-                    .learn_looping_pid(&policy.rules, session.process.pid)
-            {
-                session.published.ctx.telemetry.mem_logs().push(
-                    MemLogLevel::Info,
-                    MemLogCategory::Bypass,
-                    proc_name,
-                    format!(
-                        "Adaptive loop guard: PID {} quarantined to Direct (10m)",
-                        session.process.pid
-                    ),
-                );
-            }
             session.published.ctx.telemetry.mem_logs().push(
                 MemLogLevel::Warn,
                 MemLogCategory::Bypass,

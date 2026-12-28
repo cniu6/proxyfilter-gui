@@ -2,6 +2,7 @@
 //! interception hooks, resolve hostnames or grant process-based routing exceptions.
 
 pub(crate) mod capture;
+mod chain;
 mod cores;
 mod dns_frames;
 mod endpoints;
