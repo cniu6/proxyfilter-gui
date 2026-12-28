@@ -84,12 +84,27 @@ fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
     assert!(build.contains("name: windows-part-${{ matrix.arch }}"));
     assert!(build.contains("name: windows-part-win7-${{ matrix.arch }}"));
     assert!(build.contains(r#"startswith("windows-part-")"#));
-    // Every file of the release is its own download, not wrapped in a zip.
-    // Only the parts of the Windows installer and the web bundle are zipped.
-    assert_eq!(build.matches("          archive: false").count(), 12);
-    assert!(!build.contains("name: proxyfilter-"));
-    // The macOS portable copy is a .zip and must reach the checksums as one.
-    assert_eq!(workflow.matches("skip-decompress: true").count(), 2);
+    // Every file of the release is its own download, not wrapped in a zip, and
+    // the last job uploads them all: after a re-run the run page lists only
+    // that attempt's uploads.
+    let (packaging, last) = build.split_once("  checksums:\n").unwrap();
+    assert!(!packaging.contains("archive: false"));
+    assert_eq!(last.matches("archive: false,").count(), 22);
+    let mut files = vec!["windows-setup.exe".to_owned()];
+    for arch in ["x64", "arm64"] {
+        for end in [".deb", ".rpm", ".AppImage", "-portable.tar.gz", "-portable"] {
+            files.push(format!("linux-{arch}{end}"));
+        }
+        for end in [".pkg", ".dmg", "-portable.zip", "-portable"] {
+            files.push(format!("macos-{arch}{end}"));
+        }
+    }
+    for file in files {
+        let step = format!("path: 'dist/ProxyFilterGUI-*-{file}'");
+        assert!(last.contains(&step), "not listed: {file}");
+    }
+    // The macOS portable copy is a .zip and must reach the Release as one.
+    assert_eq!(workflow.matches("skip-decompress: true").count(), 1);
 }
 
 #[test]
