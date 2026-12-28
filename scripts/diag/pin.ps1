@@ -33,59 +33,89 @@ $meta = (Get-NetAdapter -Name 'Meta').ifIndex
 $eth = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Where-Object { $_.InterfaceAlias -ne 'Meta' } | Select-Object -First 1).ifIndex
 Write-Host "Meta=$meta Ethernet=$eth"
 
-& $pf --data-dir $data engine mode tun | Out-Host
-$run = Start-Process -PassThru -NoNewWindow $pf -ArgumentList '--data-dir', $data, '--headless', '--run-for', '60' `
-  -RedirectStandardOutput (Join-Path $root 'pf.log') -RedirectStandardError (Join-Path $root 'pf.err')
-Start-Sleep 6
-$ours = (Get-NetAdapter -Name 'ProxyFilter-TUN').ifIndex
-Write-Host "ProxyFilter=$ours"
-
 function Query {
-  $name = 'example.org'.Split('.')
   $q = [System.Collections.Generic.List[byte]]::new()
   $q.AddRange([byte[]](0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0))
-  foreach ($label in $name) { $q.Add($label.Length); $q.AddRange([Text.Encoding]::ASCII.GetBytes($label)) }
+  foreach ($label in 'example', 'org') { $q.Add($label.Length); $q.AddRange([Text.Encoding]::ASCII.GetBytes($label)) }
   $q.AddRange([byte[]](0, 0, 1, 0, 1))
   , $q.ToArray()
 }
-$sent = @{}
-function Send($label, $bind, $if, [switch]$NoConnect, [switch]$PinLate) {
+$script:ports = [ordered]@{}
+function Udp($label, $bind, $if, $to = '8.8.8.8', [switch]$NoConnect) {
   $s = [System.Net.Sockets.Socket]::new('InterNetwork', 'Dgram', 'Udp')
-  $s.ReceiveTimeout = 2000
-  $s.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($bind), 0))
-  $pin = { if ($if) { $s.SetSocketOption('IP', [System.Net.Sockets.SocketOptionName]31, [System.Net.IPAddress]::HostToNetworkOrder([int]$if)) } }
-  $to = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse('8.8.8.8'), 53)
+  $s.ReceiveTimeout = 2500
   try {
-    if (-not $PinLate) { & $pin }
-    if (-not $NoConnect) { $s.Connect($to) }
-    if ($PinLate) { & $pin }
-    $local = $s.LocalEndPoint.ToString()
-    if ($NoConnect) { [void]$s.SendTo((Query), $to); $local = $s.LocalEndPoint.ToString() } else { [void]$s.Send((Query)) }
-    $buf = [byte[]]::new(512)
-    try { $n = $s.Receive($buf); $answer = "answer $n bytes" } catch { $answer = 'no answer' }
+    $s.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($bind), 0))
+    if ($if) { $s.SetSocketOption('IP', [System.Net.Sockets.SocketOptionName]31, [System.Net.IPAddress]::HostToNetworkOrder([int]$if)) }
+    $end = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($to), 53)
+    if ($NoConnect) { [void]$s.SendTo((Query), $end) } else { $s.Connect($end); [void]$s.Send((Query)) }
     $port = ([System.Net.IPEndPoint]$s.LocalEndPoint).Port
-    $sent[$label] = $port
-    Write-Host "SEND [$label] local=$local port=$port $answer"
-  } catch { Write-Host "SEND [$label] failed: $($_.Exception.Message)" }
+    $script:ports[$label] = $port
+    try { $n = $s.Receive([byte[]]::new(512)); $answer = "answer $n bytes" } catch { $answer = 'no answer' }
+    Write-Host "SEND $script:phase [udp $label] local=$($s.LocalEndPoint) port=$port $answer"
+  } catch { Write-Host "SEND $script:phase [udp $label] failed: $($_.Exception.Message)" }
   $s.Dispose()
 }
-Send 'unpinned' '0.0.0.0' 0
-Send 'eth connect' '0.0.0.0' $eth
-Send 'meta connect' '0.0.0.0' $meta
-Send 'meta sendto' '0.0.0.0' $meta -NoConnect
-Send 'meta connect then pin' '0.0.0.0' $meta -PinLate
-Send 'meta bound to its address' '198.18.0.1' $meta
-Send 'meta bound, sendto' '198.18.0.1' $meta -NoConnect
-Send 'meta address only' '198.18.0.1' 0
-Start-Sleep 2
-$json = & $pf --data-dir $data connections --limit 500 | Out-String
-$records = ($json | ConvertFrom-Json).records
-foreach ($label in $sent.Keys) {
-  $port = $sent[$label]
-  $seen = @($records | Where-Object { $_.src_addr -like "*:$port" })
-  $inClash = @(Select-String -Path (Join-Path $root 'clash.log') -Pattern ":$port\b").Count
-  Write-Host "PATH [$label] port=$port capturedByProxyFilter=$($seen.Count) $($seen[0].src_addr) linesInClash=$inClash"
+function Tcp($label, $bind, $if, $to = '1.1.1.1') {
+  $s = [System.Net.Sockets.Socket]::new('InterNetwork', 'Stream', 'Tcp')
+  $s.ReceiveTimeout = 3000
+  try {
+    $s.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($bind), 0))
+    if ($if) { $s.SetSocketOption('IP', [System.Net.Sockets.SocketOptionName]31, [System.Net.IPAddress]::HostToNetworkOrder([int]$if)) }
+    if (-not $s.ConnectAsync($to, 80).Wait(4000)) { throw 'connect timed out' }
+    $port = ([System.Net.IPEndPoint]$s.LocalEndPoint).Port
+    $script:ports["tcp $label"] = $port
+    [void]$s.Send([Text.Encoding]::ASCII.GetBytes("HEAD / HTTP/1.1`r`nHost: $to`r`nConnection: close`r`n`r`n"))
+    $n = $s.Receive([byte[]]::new(512))
+    Write-Host "SEND $script:phase [tcp $label] local=$($s.LocalEndPoint) port=$port answer $n bytes"
+  } catch { Write-Host "SEND $script:phase [tcp $label] failed: $($_.Exception.InnerException.Message) $($_.Exception.Message)" }
+  $s.Dispose()
 }
-$records | Group-Object process_name, protocol, dst_ip, dst_port | ForEach-Object { '{0,4}  {1}' -f $_.Count, $_.Name } | Out-Host
-if (-not $run.HasExited) { $run.WaitForExit(70000) | Out-Null }
+function Variants($phase) {
+  $script:phase = $phase
+  $script:ports = [ordered]@{}
+  Udp 'unpinned' '0.0.0.0' 0
+  Udp 'pin eth' '0.0.0.0' $eth
+  Udp 'pin meta' '0.0.0.0' $meta
+  Udp 'pin meta sendto' '0.0.0.0' $meta -NoConnect
+  Udp 'bind meta address' '198.18.0.1' 0
+  Udp 'bind meta address + pin' '198.18.0.1' $meta
+  Tcp 'unpinned' '0.0.0.0' 0
+  Tcp 'pin eth' '0.0.0.0' $eth
+  Tcp 'pin meta' '0.0.0.0' $meta
+  Tcp 'bind meta address' '198.18.0.1' 0
+  Tcp 'bind meta address + pin' '198.18.0.1' $meta
+  $hits = Select-String -Path (Join-Path $root 'clash.log') -Pattern '198\.18\.0\.1:(\d+)' -AllMatches |
+    ForEach-Object { $_.Matches } | ForEach-Object { [int]$_.Groups[1].Value }
+  foreach ($label in $script:ports.Keys) {
+    $port = $script:ports[$label]
+    $line = "PATH $phase [$label] port=$port seenByClash=$($hits -contains $port)"
+    if ($script:pfRunning) {
+      $records = (& $pf --data-dir $data connections --limit 1000 | Out-String | ConvertFrom-Json).records
+      $line += " capturedByProxyFilter=$(@($records | Where-Object { $_.src_addr -like "*:$port" }).Count)"
+    }
+    Write-Host $line
+  }
+}
+
+Variants 'clash-only'
+& $pf --data-dir $data engine mode tun | Out-Host
+$config = Join-Path $data 'config.toml'
+(Get-Content $config -Raw) -replace 'default_action = "Direct"', 'default_action = "Block"' | Set-Content -Encoding ascii $config
+$run = Start-Process -PassThru -NoNewWindow $pf -ArgumentList '--data-dir', $data, '--headless', '--run-for', '120' `
+  -RedirectStandardOutput (Join-Path $root 'pf.log') -RedirectStandardError (Join-Path $root 'pf.err')
+Start-Sleep 6
+$script:pfRunning = $true
+Write-Host "ProxyFilter=$((Get-NetAdapter -Name 'ProxyFilter-TUN').ifIndex)"
+Variants 'both'
+Find-NetRoute -RemoteIPAddress 8.8.8.8 -InterfaceIndex $meta -ErrorAction Continue | Format-List IPAddress, InterfaceAlias, DestinationPrefix, NextHop | Out-String | Out-Host
+Get-NetIPInterface -AddressFamily IPv4 | Format-Table ifIndex, InterfaceAlias, InterfaceMetric, WeakHostSend, WeakHostReceive, Forwarding -AutoSize | Out-String | Out-Host
+
+# Does an explicit route through the other tunnel make the pinned socket use it?
+New-NetRoute -DestinationPrefix '0.0.0.0/1' -InterfaceIndex $meta -NextHop 198.18.0.2 -RouteMetric 500 -PolicyStore ActiveStore | Out-Null
+New-NetRoute -DestinationPrefix '128.0.0.0/1' -InterfaceIndex $meta -NextHop 198.18.0.2 -RouteMetric 500 -PolicyStore ActiveStore | Out-Null
+Start-Sleep 1
+Variants 'both+halves-on-meta'
+
+if (-not $run.HasExited) { $run.WaitForExit(130000) | Out-Null }
 Stop-Process -Id $core.Id -Force -ErrorAction SilentlyContinue
