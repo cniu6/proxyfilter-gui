@@ -203,7 +203,7 @@ jobs:
           - arch: x86
             drivers: x86
     env:
-      PROXYFILTER_WIN7_TOOLCHAIN: nightly-2026-12-26
+      PROXYFILTER_WIN7_TOOLCHAIN: nightly-2026-09-01
       PF_WEB_BUNDLE: ${{ github.workspace }}/web-bundle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
