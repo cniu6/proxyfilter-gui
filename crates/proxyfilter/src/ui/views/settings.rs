@@ -7,15 +7,16 @@ mod cli;
 mod encryption;
 pub(in crate::ui) mod logs;
 pub(in crate::ui) mod migrate;
+mod notices;
 mod rail;
 mod scale;
 mod service;
 mod web;
 
-pub(in crate::ui) use about::AboutNotice;
 pub(in crate::ui) use encryption::{
     close_modal as close_encryption_modal, render_modal as render_encryption_modal, EncryptionModal,
 };
+pub(in crate::ui) use notices::{render_dialog as render_notices_dialog, NoticesDialog};
 pub(in crate::ui) use rail::Screen;
 pub(in crate::ui) use scale::scale_slider;
 pub(in crate::ui) use web::WebForm;

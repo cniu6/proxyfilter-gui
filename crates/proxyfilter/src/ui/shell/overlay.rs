@@ -67,6 +67,8 @@ fn close_top(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<Pro
         views::rules::proc_modal::escape(app);
     } else if app.tun_modal.is_some() {
         app.request_close_tun_modal(cx);
+    } else if app.notices.is_some() {
+        app.notices = None;
     } else if app.encryption_modal.is_some() {
         views::settings::close_encryption_modal(app, window, cx);
     } else if app.batch_io.is_some() {

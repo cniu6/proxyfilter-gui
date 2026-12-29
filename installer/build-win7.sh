@@ -46,6 +46,12 @@ if [ -z "${PF_WEB_BUNDLE:-}" ]; then
 fi
 PF_WEB_BUNDLE=$(cd "$PF_WEB_BUNDLE" && pwd)
 export PF_WEB_BUNDLE
+# The notices page shows Wintun's license from the driver archive.
+unset PROXYFILTER_WINTUN_LICENSE
+if [ "$skip_drivers" -eq 0 ]; then
+    drivers=$(cd "$drivers" && pwd)
+    export PROXYFILTER_WINTUN_LICENSE="$drivers/$driver_arch/Wintun-LICENSE.txt"
+fi
 proxyfilter_versions "$root/Cargo.toml"
 
 env_triple=${triple//-/_}
@@ -81,6 +87,7 @@ mkdir -p "$dir"
 cp "$exe" "$dir/proxyfilter.exe"
 cp "$root/agent-readme.md" "$dir/agent-readme.md"
 cp "$root/LICENSE" "$dir/LICENSE.txt"
+sed 's/\r$//; s/$/\r/' "$root/THIRD-PARTY-NOTICES.txt" > "$dir/THIRD-PARTY-NOTICES.txt"
 # CRLF: Windows 7 Notepad does not break lines on LF alone.
 sed 's/\r$//; s/$/\r/' "$here/README-windows7.txt" > "$dir/README-windows7.txt"
 if [ "$skip_drivers" -eq 0 ]; then

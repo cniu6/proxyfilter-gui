@@ -66,7 +66,7 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist
 
 每个目标生成：
 
-- Linux 便携版 `ProxyFilterGUI-<version>-linux-<x64|arm64>-portable.tar.gz`：包含 `proxyfilter`、`agent-readme.md`、`LICENSE`。解压后的目录名不带 `-portable` 后缀，可以和单文件更新资产存放在同一目录。
+- Linux 便携版 `ProxyFilterGUI-<version>-linux-<x64|arm64>-portable.tar.gz`：包含 `proxyfilter`、`agent-readme.md`、`LICENSE`、`THIRD-PARTY-NOTICES.txt`。解压后的目录名不带 `-portable` 后缀，可以和单文件更新资产存放在同一目录。
 - macOS 便携版 `ProxyFilterGUI-<version>-macos-<x64|arm64>-portable.zip`：内含完整的 `ProxyFilterGUI.app`，解压后放在任意位置双击即可运行。
 - `ProxyFilterGUI-<version>-<linux|macos>-<x64|arm64>-portable`：**无扩展名原始更新资产**，即二进制字节，供便携版应用内更新替换。
 - Linux 安装版 `ProxyFilterGUI-<version>-linux-<x64|arm64>.deb` 和 `.rpm`，两者装同样的文件。
@@ -102,6 +102,7 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist \
 | 命令 | `/usr/bin/proxyfilter`（指向上面的相对链接） | 无 |
 | Agent 指南 | 同目录 `agent-readme.md` | `Contents/Resources/agent-readme.md` |
 | 许可 | 同目录 `LICENSE` | `Contents/Resources/LICENSE` |
+| 第三方许可 | 同目录 `THIRD-PARTY-NOTICES.txt` | `Contents/Resources/THIRD-PARTY-NOTICES.txt` |
 | 应用入口 | `/usr/share/applications/proxyfiltergui.desktop` | `/Applications/ProxyFilterGUI.app` |
 
 包内不含 maintainer、postinstall 或 `chown -R` 脚本，`.rpm` 也没有 `%pre`/`%post`；macOS 直接用 `pkgbuild --root ... --install-location /Applications`，`.dmg` 只含应用和指向 `/Applications` 的快捷方式。安装不启动程序、不创建服务、不登录自启、不改网络设置。系统代理、TUN、Network Extension 等必须由用户在界面明确授权，签名公证与系统扩展限制见 [`macos/NetworkExtension/README.md`](../macos/NetworkExtension/README.md)。

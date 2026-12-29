@@ -70,7 +70,9 @@ here=$(cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd -- "$here/.." && pwd)
 guide="$root/agent-readme.md"
 license="$root/LICENSE"
-[ -f "$guide" ] && [ -f "$license" ] || die "agent-readme.md and LICENSE are required in repo root"
+notices="$root/THIRD-PARTY-NOTICES.txt"
+[ -f "$guide" ] && [ -f "$license" ] && [ -f "$notices" ] \
+  || die "agent-readme.md, LICENSE and THIRD-PARTY-NOTICES.txt are required in repo root"
 
 source "$here/unix/version.sh"
 source "$here/unix/identifiers.sh"
@@ -198,6 +200,7 @@ make_app() { # parent binary
   cp -- "$2" "$appbundle/Contents/MacOS/proxyfilter"
   cp -- "$guide" "$appbundle/Contents/Resources/agent-readme.md"
   cp -- "$license" "$appbundle/Contents/Resources/LICENSE"
+  cp -- "$notices" "$appbundle/Contents/Resources/THIRD-PARTY-NOTICES.txt"
   if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
     source "$here/unix/macos/icon.sh"
     proxyfilter_icon "$root" "$1" "$appbundle"
@@ -253,8 +256,9 @@ for t in $targets; do
     cp -- "$bin" "$stage/proxyfilter"
     cp -- "$guide" "$stage/agent-readme.md"
     cp -- "$license" "$stage/LICENSE"
+    cp -- "$notices" "$stage/THIRD-PARTY-NOTICES.txt"
     chmod 0755 "$stage/proxyfilter"
-    chmod 0644 "$stage/agent-readme.md" "$stage/LICENSE"
+    chmod 0644 "$stage/agent-readme.md" "$stage/LICENSE" "$stage/THIRD-PARTY-NOTICES.txt"
     tar -czf "$out/$base.tar.gz" -C "$work" "${stage##*/}"
   else
     portable="$work/portable-$t"
@@ -284,6 +288,7 @@ for t in $targets; do
     cp -- "$bin" "$pkg/opt/proxyfiltergui/proxyfilter"
     cp -- "$guide" "$pkg/opt/proxyfiltergui/agent-readme.md"
     cp -- "$license" "$pkg/opt/proxyfiltergui/LICENSE"
+    cp -- "$notices" "$pkg/opt/proxyfiltergui/THIRD-PARTY-NOTICES.txt"
     cp -- "$license" "$pkg/usr/share/doc/proxyfiltergui/copyright"
     # A relative link puts the command on PATH without a second copy.
     ln -s ../../opt/proxyfiltergui/proxyfilter "$pkg/usr/bin/proxyfilter"
@@ -319,6 +324,7 @@ for t in $targets; do
       cp -- "$bin" "$appdir/usr/bin/proxyfilter"
       cp -- "$guide" "$appdir/usr/bin/agent-readme.md"
       cp -- "$license" "$appdir/usr/bin/LICENSE"
+      cp -- "$notices" "$appdir/usr/bin/THIRD-PARTY-NOTICES.txt"
       # Inside the image the program is found through AppRun, not /opt.
       sed -e '/^TryExec=/d' -e 's|^Exec=.*|Exec=proxyfilter|' \
         "$here/unix/linux/ProxyFilterGUI.desktop" > "$appdir/proxyfiltergui.desktop"

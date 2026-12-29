@@ -73,6 +73,7 @@ impl ProxyFilterApp {
             && self.batch_io.is_none()
             && self.proc_modal.is_none()
             && self.encryption_modal.is_none()
+            && self.notices.is_none()
             && self.tun_modal.is_none()
             && !self.desk.shortcuts_open
     }
