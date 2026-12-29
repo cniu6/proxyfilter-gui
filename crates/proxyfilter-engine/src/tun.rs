@@ -340,7 +340,11 @@ impl TrafficEngine for TunEngine {
                     let issue = match system_stack::SystemTcpRelay::bind(
                         &cfg_worker,
                         Arc::clone(&worker_ctx.load().loop_guard),
-                    ) {
+                    )
+                    .and_then(|r| {
+                        anyhow::ensure!(std::env::var_os("PF_BENCH_SMOLTCP").is_none(), "bench: smoltcp");
+                        Ok(r)
+                    }) {
                         Ok(relay) => {
                             worker_ctx.load().telemetry.mem_logs().push(
                                 MemLogLevel::Info,
