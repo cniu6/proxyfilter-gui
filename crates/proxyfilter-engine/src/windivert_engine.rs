@@ -746,6 +746,8 @@ mod win_worker {
             let count = addrs.len();
             let mut at = 0usize;
             let mut all_inplace = true;
+            // Packets whose bounds were read; only these go back to the driver.
+            let mut parsed = count;
             for idx in 0..count {
                 let len = if count == 1 {
                     total
@@ -754,7 +756,7 @@ mod win_worker {
                         Some(len) => len,
                         None => {
                             eprintln!("PFSTAT batch stop count={count} at={at} total={total} head={:02x?}", &buf[at..total.min(at + 8)]);
-                            all_inplace = false;
+                            parsed = idx;
                             break;
                         }
                     }
@@ -879,9 +881,9 @@ mod win_worker {
                 }
             }
             if all_inplace {
-                if !handle.send_batch_inplace(&buf[..at], &addrs) {
+                if !handle.send_batch_inplace(&buf[..at], &addrs[..parsed]) {
                     let mut p_at = 0usize;
-                    for addr in &mut addrs {
+                    for addr in &mut addrs[..parsed] {
                         let plen = if count == 1 {
                             total
                         } else {

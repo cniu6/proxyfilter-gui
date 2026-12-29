@@ -19,7 +19,9 @@ pub const WINDIVERT_PARAM_QUEUE_LENGTH: u32 = 0;
 pub const WINDIVERT_PARAM_QUEUE_TIME: u32 = 1;
 pub const WINDIVERT_PARAM_QUEUE_SIZE: u32 = 2;
 
-/// Exact WinDivert 2.2 `WINDIVERT_ADDRESS` structure (64 bytes).
+/// Exact WinDivert 2.2 `WINDIVERT_ADDRESS` structure (80 bytes): the trailing
+/// union is `UINT8 Reserved3[64]`. The driver writes and reads all of it, and
+/// steps through a batch of addresses at this stride.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct WinDivertAddress {
@@ -29,10 +31,10 @@ pub struct WinDivertAddress {
     /// 18: Loopback, 19: Impostor, 20: IPv6, 21: IPChecksum, 22: TCPChecksum, 23: UDPChecksum.
     pub flags: u32,
     pub reserved2: u32,
-    pub data: [u8; 48],
+    pub data: [u8; 64],
 }
 
-const _: () = assert!(std::mem::size_of::<WinDivertAddress>() == 64);
+const _: () = assert!(std::mem::size_of::<WinDivertAddress>() == 80);
 
 impl Default for WinDivertAddress {
     fn default() -> Self {
@@ -40,7 +42,7 @@ impl Default for WinDivertAddress {
             timestamp: 0,
             flags: 0,
             reserved2: 0,
-            data: [0; 48],
+            data: [0; 64],
         }
     }
 }
