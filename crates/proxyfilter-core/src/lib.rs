@@ -12,6 +12,7 @@ pub mod nic_set;
 pub mod password;
 pub mod profiles;
 pub mod protection;
+mod redact;
 pub mod rules;
 pub mod telemetry;
 pub mod tun_tuning;
@@ -58,6 +59,7 @@ pub use protection::{
     is_allowed_dns_qtype_over_proxy, AdvancedProtectionConfig, LoopDetectionConfig, UdpPolicy,
     DEFAULT_FLOW_LIMIT, FLOW_LIMIT_RANGE, TUN_FLOW_CAP,
 };
+pub use redact::redact_secrets;
 pub use rules::{
     evaluation_order, evaluation_order_with_default, insert_rule_with_default, move_entry,
     move_entry_to, move_selection, preview_group_resolution, preview_group_resolution_with_chains,

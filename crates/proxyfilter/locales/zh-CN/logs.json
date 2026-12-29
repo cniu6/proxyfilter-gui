@@ -1,0 +1,15 @@
+{
+  "copy_all": "复制全部",
+  "copy_picked": "复制选中（{n}）",
+  "export": "导出",
+  "clear_pick": "取消选中",
+  "copy_line": "复制这一行",
+  "pick_hint": "单击选中一行，{key} 或 Shift 单击可多选，{key}+C 复制。",
+  "picked_hint": "已选 {n} 行，列表暂停刷新；按 Esc 继续。",
+  "shown_limit": "列表只显示最新 {n} 行；复制全部和导出包含筛选出的所有行。",
+  "copied": "已复制 {n} 行日志",
+  "exported": "已导出 {n} 行日志",
+  "nothing": "没有可复制或导出的日志",
+  "copy_text": "复制内容",
+  "text_copied": "已复制"
+}

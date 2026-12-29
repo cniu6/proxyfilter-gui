@@ -4,7 +4,8 @@
 //! menu keeps all keys, and a text field keeps everything that types or edits.
 use super::{navbar::TABS, NavTab};
 use crate::ui::views::connections::{self, Step};
-use crate::ui::{zoom, ProxyFilterApp};
+use crate::ui::views::settings::logs;
+use crate::ui::{zoom, ProxyFilterApp, SettingsTab};
 use gpui_kit::*;
 
 /// Containers that handle their own keys while focus is inside.
@@ -113,6 +114,9 @@ impl ProxyFilterApp {
         if self.active_tab == NavTab::Connections && self.busy().is_none() {
             return self.connection_key(stroke, typing, window, cx);
         }
+        if self.live_log_open() && !typing && main && !keys.shift && !keys.alt {
+            return logs::shortcut(self, key, cx);
+        }
         false
     }
 
@@ -140,7 +144,13 @@ impl ProxyFilterApp {
         if self.active_tab == NavTab::Connections {
             return connections::clear_picks(self, cx);
         }
-        false
+        self.live_log_open() && logs::escape(self, cx)
+    }
+
+    fn live_log_open(&self) -> bool {
+        self.active_tab == NavTab::Settings
+            && self.settings_tab == SettingsTab::Logs
+            && self.busy().is_none()
     }
 
     fn connection_key(

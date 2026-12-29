@@ -5,7 +5,7 @@
 mod about;
 mod cli;
 mod encryption;
-mod logs;
+pub(in crate::ui) mod logs;
 pub(in crate::ui) mod migrate;
 mod rail;
 mod scale;

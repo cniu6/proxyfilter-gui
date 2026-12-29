@@ -1,0 +1,15 @@
+{
+  "copy_all": "Tümünü kopyala",
+  "copy_picked": "Seçileni kopyala: {n}",
+  "export": "Dışa aktar",
+  "clear_pick": "Seçimi kaldır",
+  "copy_line": "Bu satırı kopyala",
+  "pick_hint": "Satır seçmek için tıklayın. {key}+tık veya Shift+tık çoklu seçer; {key}+C kopyalar.",
+  "picked_hint": "Seçili: {n}. Liste duraklatıldı; Esc ile sürer.",
+  "shown_limit": "Liste en yeni {n} satırı gösterir. Kopyalama ve dışa aktarma eşleşen tüm satırları içerir.",
+  "copied": "Kopyalanan günlük satırı: {n}",
+  "exported": "Dışa aktarılan günlük satırı: {n}",
+  "nothing": "Kopyalanacak veya aktarılacak satır yok",
+  "copy_text": "Metni kopyala",
+  "text_copied": "Kopyalandı"
+}

@@ -1,7 +1,8 @@
 //! Floating top-center auto-dismiss message toasts in ProxyFilterGUI's native
 //! frosted Fluent surface style. Hovers above page content and modals with zero
-//! layout jump and zero idle timers when no messages are visible.
-use crate::i18n::common;
+//! layout jump and zero idle timers when no messages are visible. A message
+//! under the pointer stays; warnings and errors can be copied.
+use crate::i18n::{common, logs as copy_tr};
 use crate::ui::{palette, tokens, ProxyFilterApp};
 use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::component::{
@@ -10,9 +11,13 @@ use gpui_kit::component::{
     theme::ActiveTheme,
     v_flex, Icon, IconName, Sizable, StyledExt,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use proxyfilter_core::redact_secrets;
 use web_time::{Duration, Instant};
 
+/// How long a message under the pointer may stay.
+const HELD_DURATION: Duration = Duration::from_secs(600);
 const INFO_DURATION: Duration = Duration::from_millis(3200);
 const ERROR_DURATION: Duration = Duration::from_millis(5200);
 const EXIT_DURATION: Duration = Duration::from_millis(200);
@@ -92,6 +97,19 @@ pub(in crate::ui) fn push_into(
     }
 }
 
+/// Keep a message while the pointer is on it; its time starts again after.
+fn hold(item: &mut ToastItem, held: bool, now: Instant) {
+    if item.closing_at.is_some() {
+        return;
+    }
+    item.created = now;
+    item.duration = if held {
+        HELD_DURATION
+    } else {
+        item.kind.default_duration()
+    };
+}
+
 /// Advance toast lifecycles: transition expired items into exit animation and
 /// drop items whose exit animation has finished.
 pub(in crate::ui) fn reap(queue: &mut Vec<ToastItem>, now: Instant, animate: bool) -> bool {
@@ -124,6 +142,20 @@ impl ProxyFilterApp {
             text,
             Instant::now(),
         );
+    }
+
+    pub(in crate::ui) fn hold_toast(&mut self, id: u64, held: bool) {
+        if let Some(item) = self.toasts.iter_mut().find(|t| t.id == id) {
+            hold(item, held, Instant::now());
+        }
+    }
+
+    /// Put a message or log text on the clipboard, with passwords masked.
+    pub(in crate::ui) fn copy_redacted(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = redact_secrets(text, &self.core.config.read());
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.message(copy_tr::text_copied());
+        cx.notify();
     }
 
     pub(in crate::ui) fn dismiss_toast(&mut self, id: u64) {
@@ -188,6 +220,8 @@ pub(super) fn layer(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Optio
         let border = accent.opacity(if dark { 0.44 } else { 0.36 });
         let icon_bg = palette::status_tint(accent, dark);
         let sheen = palette::card_top_sheen(cx);
+        let copyable = matches!(item.kind, ToastKind::Error | ToastKind::Warning);
+        let text = item.text.clone();
 
         let pill = h_flex()
             .id(("toast-pill", id))
@@ -216,6 +250,9 @@ pub(super) fn layer(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Optio
             .shadow_lg()
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_hover(cx.listener(move |this, hovered: &bool, _, _| {
+                this.hold_toast(id, *hovered);
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.dismiss_toast(id);
                 cx.notify();
@@ -250,6 +287,21 @@ pub(super) fn layer(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Optio
                     .text_color(theme.foreground)
                     .child(item.text.clone()),
             )
+            .when(copyable, |pill| {
+                pill.child(
+                    Button::new(("toast-copy", id))
+                        .ghost()
+                        .xsmall()
+                        .tab_stop(false)
+                        .icon(IconName::Copy)
+                        .tooltip(copy_tr::copy_text())
+                        .accessibility_label(copy_tr::copy_text())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.copy_redacted(&text, cx);
+                        })),
+                )
+            })
             .child(
                 Button::new(("toast-close", id))
                     .ghost()
@@ -310,8 +362,22 @@ pub(super) fn layer(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Optio
 
 #[cfg(test)]
 mod tests {
-    use super::{push_into, reap, ToastKind, EXIT_DURATION, INFO_DURATION, MAX_VISIBLE_TOASTS};
+    use super::{hold, push_into, reap, ToastKind};
+    use super::{EXIT_DURATION, INFO_DURATION, MAX_VISIBLE_TOASTS};
     use web_time::{Duration, Instant};
+
+    #[test]
+    fn a_message_under_the_pointer_stays() {
+        let mut queue = Vec::new();
+        let t0 = Instant::now();
+        push_into(&mut queue, &mut 0, ToastKind::Info, "Saved", t0);
+        hold(&mut queue[0], true, t0);
+        let left = t0 + INFO_DURATION * 3;
+        assert!(!reap(&mut queue, left, false));
+        hold(&mut queue[0], false, left);
+        assert!(reap(&mut queue, left + INFO_DURATION, false));
+        assert!(queue.is_empty());
+    }
 
     #[test]
     fn toasts_deduplicate_cap_stack_and_expire_cleanly() {

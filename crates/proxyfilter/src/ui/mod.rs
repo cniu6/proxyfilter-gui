@@ -400,6 +400,7 @@ pub struct ProxyFilterApp {
     mem_log_search: Field,
     _mem_log_search_sub: Subscription,
     mem_log_category: Option<MemLogCategory>,
+    log_pick: views::settings::logs::LogPick,
     last_tray_status: Option<crate::tray::TrayStatus>,
     tray: Option<crate::tray::TrayHandle>,
     _appearance_observer: Option<Subscription>,
@@ -607,8 +608,9 @@ impl ProxyFilterApp {
         let mem_log_search = Field::new("", settings_tr::live_logs_search_placeholder, window, cx);
         let mem_log_search_entity = mem_log_search.entity();
         let _mem_log_search_sub =
-            cx.subscribe(&mem_log_search_entity, |_, _, event: &InputEvent, cx| {
+            cx.subscribe(&mem_log_search_entity, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
+                    this.log_pick.clear();
                     cx.notify();
                 }
             });
@@ -788,6 +790,7 @@ impl ProxyFilterApp {
             mem_log_search,
             _mem_log_search_sub,
             mem_log_category: None,
+            log_pick: Default::default(),
             last_tray_status: None,
             tray: None,
             _appearance_observer: None,
@@ -989,6 +992,7 @@ impl ProxyFilterApp {
                 NavTab::Tools => {
                     self.port_lookup.clear_hover();
                 }
+                NavTab::Settings => self.log_pick.clear(),
                 _ => {}
             }
             self.gate.navigate();
