@@ -2,6 +2,21 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 安装终端与发行版支持（2026-12-29）
+
+分支 `feat/install-console`（PR #125）。Ubuntu 24.04，rustc 1.100.1。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`（默认特性与 `--no-default-features`） | 通过 |
+| `cargo test --locked --workspace`（默认特性与 `--no-default-features`） | 1514 / 948 通过，0 失败 |
+| `cargo check --locked --target wasm32-unknown-unknown -p proxyfilter-web`、Windows 交叉 Clippy（`x86_64-pc-windows-gnu`） | 通过，只证明能编译 |
+| `Install check` 工作流，发行版容器实装 | apt（Debian）、dnf（Fedora）、yum（Amazon Linux 2）、pacman（Arch，先 `pacman -Sy`）、zypper（openSUSE Tumbleweed）、apk（Alpine）、xbps（Void，先更新 xbps）都装上 `iproute2` 与 `nftables` |
+| `Install check` 工作流，Windows 驱动下载脚本 | GitHub 的 Windows 机器上 wintun、WinDivert、WinpkFilter（x64）下载并通过 SHA-256 |
+
+- **界面实测（Linux，Xvfb，root）。** apt 实装成功时输出逐行出现；用假的 `apt-get` 模拟锁被占用，框里保留完整报错、可复制和重试。没有 pkexec 的情形用临时开关模拟。
+- **未覆盖。** emerge、eopkg 没有实装；Windows 的确认框和终端框没有实机看过；ARM64 和 x86 的驱动下载没跑；容器里不测 `modprobe tun`。
+
 ## 缺组件时弹窗安装，注入库内置（2026-12-29）
 
 分支 `feat/engine-install-prompts`。Ubuntu 24.04，rustc 1.100.1。
