@@ -63,7 +63,7 @@ fn log(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> AnyElement {
         .icon(AssetIcon::Copy)
         .text_label(copy_tr::copy_all())
         .disabled(lines.is_empty())
-        .on_click(cx.listener(move |this, _, _, cx| this.copy_text(&text, cx)));
+        .on_click(cx.listener(move |this, _, _, cx| this.copy_redacted(&text, cx)));
     card(cx)
         .flex_1()
         .min_h_0()

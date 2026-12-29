@@ -151,7 +151,7 @@ impl ProxyFilterApp {
     }
 
     /// Put a message or log text on the clipboard, with passwords masked.
-    pub(in crate::ui) fn copy_text(&mut self, text: &str, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn copy_redacted(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = redact_secrets(text, &self.core.config.read());
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.message(copy_tr::text_copied());
@@ -298,7 +298,7 @@ pub(super) fn layer(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Optio
                         .accessibility_label(copy_tr::copy_text())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.copy_text(&text, cx);
+                            this.copy_redacted(&text, cx);
                         })),
                 )
             })
