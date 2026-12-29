@@ -516,6 +516,23 @@ try {
       Copy-Item -Force $srcSys $dstSys
     }
   }
+  # NT KERNEL's own WinpkFilter installer, as installer/fetch_drivers.ps1 takes it.
+  # The NDIS mode checks it again and runs it on first start.
+  $ndis = @{
+    amd64 = @('x64',   '9C388C0B7F189F7FA98720BAE2CAECF7D64F30910838B80B438ECF8956B8502C')
+    arm64 = @('ARM64', 'B13C6832C9E5C0C14948BBF5C17CCBE65DFF55C0F6069DF01494D97EBD1F3D69')
+    x86   = @('x86',   'FF882C295F9BB0C4465B179E912AD2D2C41EADC053142BD2F125F49A85EE4E1F')
+  }
+  if ($ndis.ContainsKey($arch)) {
+    $dstMsi = Join-Path $outDir 'WinpkFilter.msi'
+    $need = $true
+    if (Test-Path $dstMsi) { try { Assert-Sha $dstMsi $ndis[$arch][1]; $need = $false } catch {} }
+    if ($need) {
+      $msi = Join-Path $tmp 'WinpkFilter.msi'
+      Fetch @("https://github.com/wiresock/ndisapi/releases/download/v3.6.2/Windows.Packet.Filter.3.6.2.1.$($ndis[$arch][0]).msi") $msi $ndis[$arch][1]
+      Copy-Item -Force $msi $dstMsi
+    }
+  }
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
