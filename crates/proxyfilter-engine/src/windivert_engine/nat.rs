@@ -335,6 +335,8 @@ pub fn relay_peer_matches(peer_ip: IpAddr, orig_src_ip: IpAddr) -> bool {
 /// - `not impostor`: never re-capture our own re-injected NAT packets.
 /// - Excludes DHCP v4/v6 ports (67, 68, 546, 547) to avoid breaking network leases.
 /// - Captures outbound TCP/UDP plus outbound return legs from our own local relay ports.
+/// - Leaves `127.0.0.0/8` and `::1` in the kernel: they are never diverted, and
+///   a local upstream or relay would otherwise cross user space for nothing.
 ///
 /// WinDivert's `tcp.*`/`udp.*` port fields apply to both IPv4 and IPv6 packets,
 /// so the filter needs no family qualifier for the dual-stack relays.
@@ -344,7 +346,7 @@ pub fn build_divert_filter(tcp_relay_port: u16, udp_relay_port: u16) -> String {
          (tcp and (tcp.DstPort != 0 or tcp.SrcPort == {tcp_relay_port})) or \
          (udp and udp.DstPort != 67 and udp.DstPort != 68 and udp.DstPort != 546 and udp.DstPort != 547 \
           and (udp.DstPort != 0 or udp.SrcPort == {udp_relay_port}))\
-        )"
+        ) and (ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255 or ipv6.DstAddr != ::1)"
     )
 }
 
@@ -725,6 +727,11 @@ mod tests {
         assert!(f.contains("udp.DstPort != 547"));
         assert!(f.contains("tcp.SrcPort == 41001"));
         assert!(f.contains("udp.SrcPort == 41002"));
+        // Loopback stays in the kernel. A field test on the other IP version is
+        // false, so each family is let through by its own clause.
+        assert!(f.ends_with(
+            "and (ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255 or ipv6.DstAddr != ::1)"
+        ));
     }
 
     #[test]

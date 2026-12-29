@@ -32,7 +32,7 @@ use windows::Win32::Networking::WinSock::{
 use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
 
-const WINTUN_RING_CAPACITY: u32 = 0x0040_0000; // 4 MiB ring buffer
+const WINTUN_RING_CAPACITY: u32 = 0x0080_0000; // 8 MiB ring buffer
 const WINTUN_ADAPTER_GUID: GUID = GUID::from_u128(0x9f4c_5d61_7e82_4a31_b540_2209_c0a8_1801);
 
 type WintunCreateAdapterFn = unsafe extern "system" fn(

@@ -174,9 +174,11 @@ impl WinDivertHandle {
 
         // Tune capture ring queue to avoid packet drops under burst load.
         unsafe {
-            let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_LENGTH, 4096);
+            // The largest queue the driver allows: a packet dropped here costs
+            // the connection a retransmission timeout.
+            let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_LENGTH, 16_384);
             let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_TIME, 2000);
-            let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_SIZE, 4 * 1024 * 1024);
+            let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_SIZE, 32 * 1024 * 1024);
         }
 
         Ok(Self { api, handle })
