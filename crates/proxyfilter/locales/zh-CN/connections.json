@@ -1,6 +1,8 @@
 {
   "totals": "活跃 {active}   ·   已关闭 {closed}   ·   已阻断 {blocked}   ·   失败 {failed}",
   "snapshot": "当前快照 {shown} / {count} 条",
+  "targets": "{count} 个目标",
+  "mixed_rules": "多条规则",
   "private_direct": "新直连只计入汇总，不记录连接详情和应用用量。",
   "logs": "文本日志",
   "log_limit": "当前筛选前 {count} 条 · 本机时间",

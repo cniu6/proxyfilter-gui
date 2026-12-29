@@ -1,6 +1,8 @@
 {
   "totals": "Etkin {active} · Kapandı {closed} · Engellendi {blocked} · Başarısız {failed}",
   "snapshot": "Gösterilen: {shown} / {count}",
+  "targets": "{count} hedef",
+  "mixed_rules": "Birden çok kural",
   "private_direct": "Yeni doğrudan bağlantılar yalnızca toplamlara eklenir. Ayrıntı veya uygulama kullanımı kaydedilmez.",
   "logs": "Metin günlüğü",
   "log_limit": "İlk {count} eşleşme · yerel saat",

@@ -236,6 +236,8 @@ pub struct ProxyFilterApp {
     sparkline_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Overview rate chart: the sample under the pointer and where it drew.
     rate_hover: Option<usize>,
+    /// The overview's "other apps" is opened.
+    overview_others_open: bool,
     /// Hovered KPI cell and sample of the figure band.
     band_hover: Option<(usize, usize)>,
     band_bounds: [std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>; 4],
@@ -647,6 +649,7 @@ impl ProxyFilterApp {
             sparkline_hover: None,
             sparkline_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             rate_hover: None,
+            overview_others_open: false,
             band_hover: None,
             band_bounds: Default::default(),
             rate_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
@@ -952,6 +955,11 @@ impl ProxyFilterApp {
             self.core.command_state(),
             self.core.config_revision(),
         )
+    }
+
+    fn toggle_other_apps(&mut self, cx: &mut Context<Self>) {
+        self.overview_others_open = !self.overview_others_open;
+        cx.notify();
     }
 
     fn navigate(&mut self, next: NavTab) {

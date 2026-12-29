@@ -43,7 +43,9 @@
 
 [总览](../crates/proxyfilter/src/ui/views/overview.rs)顶部是一整条[概况带](../crates/proxyfilter/src/ui/views/overview/band.rs)：实时下行、实时上行、活跃连接、规则耗时四格相连，曲线贴底，右上角写本段峰值。连接页用同一条，可设为总显示、总收起或窗口矮时收起（默认）。宽窗右侧为 288 逻辑像素累计区，紧凑布局把累计区移到趋势图下方。实时速率、采样趋势、累计字节分别标注，样本少于两次或没有转发时显示具体原因。`<其他>` 汇总项优先识别为合并统计，不反查同名节点。
 
-[可视化分流拓扑](../crates/proxyfilter/src/ui/views/overview/topology.rs)是一张流向图：左列应用（最多 7 个，其余并入“其他应用”）、中列出口（节点、代理组、直连、指定网卡、防护放行、拦截，最多 6 个）、右列互联网。每个节点同高，连线在节点内按字节份额分段，颜色与速率图图例一致（代理用 `chart_1`、直连用 `chart_2`），流量越大的路径越不透明。拦截只到中列为止，显示拦截次数；没有字节的路径也画一条细线。[纯数据模型](../crates/proxyfilter/src/ui/views/overview/topology/graph.rs)与绘制分开，可单独测试。
+[可视化分流拓扑](../crates/proxyfilter/src/ui/views/overview/topology.rs)是一张流向图：左列应用（收起时最多 7 个节点，展开后最多 20 个）、中列出口（节点、代理组、直连、指定网卡、防护放行、拦截，最多 6 个）、右列互联网。每个节点同高，连线在节点内按字节份额分段，颜色与速率图图例一致（代理用 `chart_1`、直连用 `chart_2`），流量越大的路径越不透明。拦截只到中列为止，显示拦截次数；没有字节的路径也画一条细线。[纯数据模型](../crates/proxyfilter/src/ui/views/overview/topology/graph.rs)与绘制分开，可单独测试。
+
+应用累计和拓扑图点名哪些应用由[同一规则](../crates/proxyfilter/src/ui/views/overview/featured.rs)决定：规则送往代理、指定网卡或由用户规则拦截的应用列在前面，直连和小流量的合成一行“其他应用（N 个）”，点这一行或节点展开，两处一起开合。没有任何应用走规则时按流量排，只收起不到首项 1% 的。
 
 ## 分流模式的图标和不可用状态
 
@@ -72,7 +74,7 @@
 
 ## 连接记录的显示约定
 
-- [列表与筛选](../crates/proxyfilter/src/ui/views/connections.rs)只用当前快照。协议和状态在表头里筛选，搜索在标题栏。视图有列表、按程序和文本日志三种（[view.rs](../crates/proxyfilter/src/ui/views/connections/view.rs)、[lines.rs](../crates/proxyfilter/src/ui/views/connections/lines.rs)），按程序时一行给出这个程序的合计，搜索会自动展开。
+- [列表与筛选](../crates/proxyfilter/src/ui/views/connections.rs)只用当前快照。协议和状态在表头里筛选，搜索在标题栏。视图有列表、按程序（默认，全部折叠）和文本日志三种（[view.rs](../crates/proxyfilter/src/ui/views/connections/view.rs)、[lines.rs](../crates/proxyfilter/src/ui/views/connections/lines.rs)），按程序时一行给出这个程序的合计（各连接不同的目标写个数、规则写“多条规则”），搜索会自动展开。不按表头排序时，走代理等规则的程序在前，其次是还有活跃连接的，再按流量。界面偏好里这一项记作 `conn_by_program`。
 - **看和选是两件事**。点一行只是把它设为焦点并在右侧（窄窗在下方）显示详情，列表照常刷新；勾选框、`Ctrl` 点、`Shift` 点、空格和 `Ctrl+A` 才是勾选，勾选后和右键菜单打开时列表冻结。记录离开快照后焦点收起。
 - **行不乱跳**。指针停在列表上时行保持原来的次序，新来的排在最后，数字照常更新；离开、换排序或换筛选后重新排。
 - [速度](../crates/proxyfilter/src/ui/views/connections/speeds.rs)由相邻两次计数算出，计数停住 3.5 秒算空闲。速度列的底色按数量级加深，只是辅助，数字始终在。

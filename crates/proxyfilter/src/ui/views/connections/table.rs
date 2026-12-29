@@ -141,6 +141,7 @@ pub(super) fn header(
     app: &ProxyFilterApp,
     shown: &[Shown],
     natural: &Natural,
+    programs: Option<usize>,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let snap = super::shown_snapshot(app);
@@ -149,7 +150,7 @@ pub(super) fn header(
         .map(|column| {
             let sort = ConnSort::from_key(column.key);
             let figure = match column.key {
-                "app" => Some(snap.active_connections.to_string()),
+                "app" => Some(programs.unwrap_or(snap.active_connections).to_string()),
                 "down_rate" => Some(format_bps(snap.current_down_bps)),
                 "up_rate" => Some(format_bps(snap.current_up_bps)),
                 "down" => Some(format_bytes(snap.total_down_bytes)),
@@ -240,7 +241,7 @@ pub(super) fn body(
         range
             .filter_map(|ix| lines.get(ix))
             .map(|line| match line {
-                Line::Program(program) => program_row(this, program, &shown, cx),
+                Line::Program(program) => program_row(this, program, &shown, &names, cx),
                 Line::Conn { row, child } => record(this, row, *child, &shown, &names, cx),
             })
             .collect()
@@ -360,11 +361,23 @@ fn interactive(
     .into_any_element()
 }
 
+/// How many different addresses and ports the connections go to.
+fn target_count(rows: &[&ConnectionRecord]) -> usize {
+    rows.iter()
+        .map(|row| (row.dst_host.as_str(), row.dst_port))
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+}
+
+/// The fold mark's width, kept empty on lines that have none so icons line up.
+const FOLD_W: f32 = 18.;
+
 /// A program with several connections: totals, and a click away from them.
 fn program_row(
     app: &ProxyFilterApp,
     program: &Program,
     shown: &[Shown],
+    names: &display::ProxyNames,
     cx: &Context<ProxyFilterApp>,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -411,7 +424,7 @@ fn program_row(
                 div()
                     .id("program-fold")
                     .flex_shrink_0()
-                    .size(px(18.))
+                    .size(px(FOLD_W))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -452,32 +465,60 @@ fn program_row(
             })
             .into_any_element(),
         "pid" if one_pid && first.pid != 0 => quiet(first.pid.to_string(), cx),
-        // What all of them share needs no unfolding to see.
-        "target" => {
-            let target = display::endpoint(&first.dst_host, first.dst_port);
+        // What all of them share needs no unfolding to see; where they
+        // differ, say so rather than leave the line blank.
+        "proto" => {
             let shared = program
                 .rows
                 .iter()
-                .all(|row| (&row.dst_host, row.dst_port) == (&first.dst_host, first.dst_port));
-            endpoint_cell(if shared { &target } else { "" })
+                .all(|row| row.protocol == first.protocol);
+            quiet(
+                if shared {
+                    common::transport(first.protocol)
+                } else {
+                    ""
+                },
+                cx,
+            )
+        }
+        "target" => {
+            let targets = target_count(&program.rows);
+            let text = if targets == 1 {
+                display::endpoint(&first.dst_host, first.dst_port)
+            } else {
+                tr::targets(targets)
+            };
+            endpoint_cell(&text)
                 .text_color(theme.muted_foreground)
                 .into_any_element()
         }
         "rule" => {
-            let shared = program.rows.iter().all(|row| {
-                (&row.action_label, &row.rule_name) == (&first.action_label, &first.rule_name)
-            });
+            let same_action = program
+                .rows
+                .iter()
+                .all(|row| row.action_label == first.action_label);
+            let same_rule = same_action
+                && program
+                    .rows
+                    .iter()
+                    .all(|row| row.rule_name == first.rule_name);
+            let action = display::action_named(first, names);
             quiet(
-                if shared {
-                    display::rule(first)
+                if same_rule {
+                    format!("{action} · {}", display::rule(first))
+                } else if same_action {
+                    action
                 } else {
-                    String::new()
+                    tr::mixed_rules().to_owned()
                 },
                 cx,
             )
         }
         "state" if program.active > 0 => {
             state_text(ConnectionState::Active, Some(program.active), cx).into_any_element()
+        }
+        "state" if program.rows.iter().all(|row| row.state == first.state) => {
+            state_text(first.state, Some(count), cx).into_any_element()
         }
         "down_rate" => amount(format_bps(program.speed.down), program.speed.down, cx),
         "up_rate" => amount(format_bps(program.speed.up), program.speed.up, cx),
@@ -557,7 +598,11 @@ fn record(
                     }))
                     .child(tick_box(ticked, cx)),
             )
-            .when(child, |cell| cell.child(div().flex_shrink_0().w(px(20.))))
+            .when(app.conn_view.grouped, |cell| {
+                // Connections under a program step in past its icon.
+                let w = if child { 2. * FOLD_W } else { FOLD_W };
+                cell.child(div().flex_shrink_0().w(px(w)))
+            })
             .child(app_icons::app_icon(
                 &row.process_path,
                 &row.process_name,
