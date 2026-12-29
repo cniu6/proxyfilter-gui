@@ -28,12 +28,6 @@ const ISSUES_URL: &str = "https://github.com/cniu6/proxyfilter-gui/issues";
 const DISCUSSIONS_URL: &str = "https://github.com/cniu6/proxyfilter-gui/discussions";
 const GUIDE_URL: &str = "https://github.com/cniu6/proxyfilter-gui/blob/main/docs/INDEX.md";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::ui) enum AboutNotice {
-    License,
-    ThirdParty,
-}
-
 pub(super) fn trigger_url(app: &mut ProxyFilterApp, url: &str, cx: &mut Context<ProxyFilterApp>) {
     if open_url(url).is_err() {
         app.problem(&Problem::new(tr::about_open_url_failed, "PF5303").into());
@@ -179,35 +173,29 @@ fn build_diagnostics(app: &ProxyFilterApp) -> String {
     })
 }
 
-fn notice_panel(kind: AboutNotice, picked: Option<usize>, cx: &mut Context<ProxyFilterApp>) -> Div {
+fn license_panel(cx: &App) -> Div {
     let theme = cx.theme();
-    let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
-    let panel = v_flex()
+    v_flex()
         .w_full()
         .p_3()
         .rounded(SUBCARD_RADIUS)
         .bg(palette::track(cx))
         .border_1()
-        .border_color(border)
-        .gap_2();
-
-    match kind {
-        AboutNotice::License => panel
-            .child(
-                div()
-                    .text_size(CAPTION)
-                    .font_semibold()
-                    .text_color(fg)
-                    .child(tr::about_license_title()),
-            )
-            .child(
-                div()
-                    .text_size(CAPTION)
-                    .text_color(muted)
-                    .child(prose(tr::about_license_body())),
-            ),
-        AboutNotice::ThirdParty => panel.child(super::notices::render(picked, cx)),
-    }
+        .border_color(theme.border)
+        .gap_2()
+        .child(
+            div()
+                .text_size(CAPTION)
+                .font_semibold()
+                .text_color(theme.foreground)
+                .child(tr::about_license_title()),
+        )
+        .child(
+            div()
+                .text_size(CAPTION)
+                .text_color(theme.muted_foreground)
+                .child(prose(tr::about_license_body())),
+        )
 }
 
 pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
@@ -442,7 +430,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         cx,
     );
 
-    let license_open = app.about_notice == Some(AboutNotice::License);
+    let license_open = app.license_open;
     let license_row = setting_icon_row(
         AssetIcon::ShieldCheck,
         tr::about_license_title(),
@@ -454,34 +442,20 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 tr::about_view_license()
             })
             .on_click(cx.listener(|this, _, _, cx| {
-                this.about_notice = if this.about_notice == Some(AboutNotice::License) {
-                    None
-                } else {
-                    Some(AboutNotice::License)
-                };
+                this.license_open = !this.license_open;
                 cx.notify();
             })),
         cx,
     );
 
-    let third_party_open = app.about_notice == Some(AboutNotice::ThirdParty);
     let third_party_row = setting_icon_row(
         AssetIcon::Layers,
         tr::about_third_party_title(),
         tr::about_third_party_summary(),
-        Button::new("about-toggle-third-party")
-            .text_label(if third_party_open {
-                tr::about_hide_notice()
-            } else {
-                tr::about_view_third_party()
-            })
+        Button::new("about-show-third-party")
+            .text_label(tr::about_view_third_party())
             .on_click(cx.listener(|this, _, _, cx| {
-                this.notice_component = None;
-                this.about_notice = if this.about_notice == Some(AboutNotice::ThirdParty) {
-                    None
-                } else {
-                    Some(AboutNotice::ThirdParty)
-                };
+                this.notices = Some(Default::default());
                 cx.notify();
             })),
         cx,
@@ -514,13 +488,9 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .child(welcome_row)
         .child(horizontal_rule(cx))
         .child(license_row)
-        .children(license_open.then(|| notice_panel(AboutNotice::License, None, cx)))
+        .children(license_open.then(|| license_panel(cx)))
         .child(horizontal_rule(cx))
         .child(third_party_row)
-        .children(
-            third_party_open
-                .then(|| notice_panel(AboutNotice::ThirdParty, app.notice_component, cx)),
-        )
         .child(horizontal_rule(cx))
         .child(folder_row);
 

@@ -1,10 +1,18 @@
-//! The open-source notices page: every component that ships and its license
+//! The open-source notices dialog: every component that ships and its license
 //! text, read from the `THIRD-PARTY-NOTICES.txt` the packages also carry.
-use crate::i18n::settings as tr;
+use crate::i18n::{common, settings as tr};
+use crate::ui::shell::overlay;
+use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, SECTION_TITLE};
 use crate::ui::widgets::control::ControlExt;
-use crate::ui::{components::hint, tokens::BADGE_TEXT, tokens::CAPTION, ProxyFilterApp};
+use crate::ui::widgets::resizable::{self, Spec};
+use crate::ui::{components::hint, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, v_flex, StyledExt};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    theme::ActiveTheme,
+    v_flex, IconName, StyledExt,
+};
 use gpui_kit::*;
 use std::sync::OnceLock;
 
@@ -13,7 +21,23 @@ const NOTICES: &str = include_str!("../../../../../../THIRD-PARTY-NOTICES.txt");
 /// `build.rs`.
 const WINTUN_LICENSE: &str = include_str!(concat!(env!("OUT_DIR"), "/wintun_license.txt"));
 const ROW_HEIGHT: f32 = 30.;
-const VIEW_HEIGHT: f32 = 360.;
+const SPEC: Spec = Spec {
+    key: "third-party",
+    width: 720.,
+    height: Some(560.),
+    share: (0.6, 0.8),
+    most: (1000., 860.),
+    least: (360., 320.),
+};
+
+/// The open dialog.
+#[derive(Default)]
+pub(in crate::ui) struct NoticesDialog {
+    /// The component whose license is showing; the list when none.
+    picked: Option<usize>,
+    /// Where the list was, for coming back to it.
+    scroll: UniformListScrollHandle,
+}
 
 #[derive(Debug)]
 struct Component {
@@ -74,6 +98,21 @@ fn parse(file: &'static str, wintun: &'static str) -> Vec<Component> {
         .collect()
 }
 
+/// Switch between the list and one license. The control that was pressed goes
+/// away, so the focus returns to the dialog and Escape keeps working.
+fn show(
+    app: &mut ProxyFilterApp,
+    picked: Option<usize>,
+    window: &mut Window,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    if let Some(dialog) = &mut app.notices {
+        dialog.picked = picked;
+        app.overlay_focus.focus(window, cx);
+    }
+    cx.notify();
+}
+
 fn row(index: usize, item: &'static Component, cx: &mut Context<ProxyFilterApp>) -> Stateful<Div> {
     let theme = cx.theme();
     let (hover, muted, ring) = (theme.secondary_hover, theme.muted_foreground, theme.primary);
@@ -93,29 +132,28 @@ fn row(index: usize, item: &'static Component, cx: &mut Context<ProxyFilterApp>)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .focus_visible(move |s| s.border_1().border_color(ring))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.notice_component = Some(index);
-            cx.notify();
+        .on_click(cx.listener(move |this, _, window, cx| {
+            show(this, Some(index), window, cx);
         }))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(CAPTION)
+                .text_size(BODY)
                 .child(format!("{} {}", item.name, item.version)),
         )
         .child(
             div()
                 .max_w(relative(0.5))
                 .truncate()
-                .text_size(BADGE_TEXT)
+                .text_size(CAPTION)
                 .text_color(muted)
                 .child(item.license),
         )
 }
 
-fn list(cx: &mut Context<ProxyFilterApp>) -> Div {
+fn list(scroll: &UniformListScrollHandle, cx: &mut Context<ProxyFilterApp>) -> Div {
     let items = catalog();
     let rows = uniform_list(
         "third-party-list",
@@ -126,12 +164,16 @@ fn list(cx: &mut Context<ProxyFilterApp>) -> Div {
                 .collect::<Vec<_>>()
         }),
     )
+    .track_scroll(scroll)
     .size_full();
     v_flex()
-        .w_full()
+        .flex_1()
+        .min_h_0()
         .gap_2()
+        .px_4()
+        .py_3()
         .child(hint(tr::about_third_party_hint(items.len()), cx))
-        .child(div().w_full().h(px(VIEW_HEIGHT)).child(rows))
+        .child(div().flex_1().min_h_0().child(rows))
 }
 
 fn detail(index: usize, item: &'static Component, cx: &mut Context<ProxyFilterApp>) -> Div {
@@ -139,6 +181,7 @@ fn detail(index: usize, item: &'static Component, cx: &mut Context<ProxyFilterAp
     let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
     let header = h_flex()
         .w_full()
+        .flex_shrink_0()
         .flex_wrap()
         .items_center()
         .gap_2()
@@ -146,16 +189,15 @@ fn detail(index: usize, item: &'static Component, cx: &mut Context<ProxyFilterAp
             Button::new("third-party-back")
                 .icon(AssetIcon::ArrowLeft)
                 .text_label(tr::about_third_party_back())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.notice_component = None;
-                    cx.notify();
+                .on_click(cx.listener(|this, _, window, cx| {
+                    show(this, None, window, cx);
                 })),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(CAPTION)
+                .text_size(BODY)
                 .font_semibold()
                 .text_color(fg)
                 .child(format!("{} {} · {}", item.name, item.version, item.license)),
@@ -175,8 +217,11 @@ fn detail(index: usize, item: &'static Component, cx: &mut Context<ProxyFilterAp
         .flat_map(|text| text.split("\n\n"))
         .map(|paragraph| div().w_full().child(paragraph));
     v_flex()
-        .w_full()
+        .flex_1()
+        .min_h_0()
         .gap_2()
+        .px_4()
+        .py_3()
         .child(header)
         .child(hint(item.url, cx))
         .children((!item.note.is_empty()).then(|| hint(item.note, cx)))
@@ -184,26 +229,90 @@ fn detail(index: usize, item: &'static Component, cx: &mut Context<ProxyFilterAp
             v_flex()
                 // A new id for each component, so each opens at its top.
                 .id(("third-party-text", index))
-                .w_full()
-                .max_h(px(VIEW_HEIGHT))
+                .flex_1()
+                .min_h_0()
                 .overflow_y_scroll()
                 .p_2()
                 .gap_2()
                 .rounded(px(6.))
                 .border_1()
                 .border_color(border)
-                .text_size(BADGE_TEXT)
+                .text_size(CAPTION)
                 .text_color(muted)
                 .children(paragraphs),
         )
 }
 
-/// The list, or the license of the component picked from it.
-pub(super) fn render(picked: Option<usize>, cx: &mut Context<ProxyFilterApp>) -> Div {
-    match picked.and_then(|index| Some((index, catalog().get(index)?))) {
+fn close(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
+    app.notices = None;
+    cx.notify();
+}
+
+/// The dialog over the window: the list, or the license picked from it.
+pub(in crate::ui) fn render_dialog(
+    app: &ProxyFilterApp,
+    cx: &mut Context<ProxyFilterApp>,
+) -> Option<Stateful<Div>> {
+    let dialog = app.notices.as_ref()?;
+    let body = match dialog
+        .picked
+        .and_then(|index| Some((index, catalog().get(index)?)))
+    {
         Some((index, item)) => detail(index, item, cx),
-        None => list(cx),
-    }
+        None => list(&dialog.scroll, cx),
+    };
+    let theme = cx.theme();
+    let (popover, border, dark) = (theme.popover, theme.border, theme.is_dark());
+    let header = h_flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_between()
+        .px_4()
+        .py_3()
+        .border_b_1()
+        .border_color(border)
+        .child(
+            div()
+                .text_size(SECTION_TITLE)
+                .font_semibold()
+                .child(tr::about_third_party_title()),
+        )
+        .child(
+            Button::new("third-party-close")
+                .ghost()
+                .icon(IconName::Close)
+                .tooltip(common::close())
+                .accessibility_label(common::close())
+                .on_click(cx.listener(|this, _, _, cx| close(this, cx))),
+        );
+    let card = v_flex()
+        .id("third-party-card")
+        .rounded(CARD_RADIUS)
+        .bg(popover)
+        .border_1()
+        .border_color(border)
+        .shadow_lg()
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, overlay::keep_focus(cx))
+        .child(header)
+        .child(body);
+    let card = resizable::dialog(app, SPEC, card, cx);
+    Some(
+        div()
+            .id("third-party-backdrop")
+            .occlude()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(hsla(0., 0., 0., if dark { 0.55 } else { 0.45 }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| close(this, cx)),
+            )
+            .child(card),
+    )
 }
 
 #[cfg(test)]
