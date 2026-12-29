@@ -2,17 +2,15 @@
 pub mod chain;
 pub mod connections;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod direct_nic;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod dns;
 #[cfg(windows)]
 mod embedded_drivers;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod failure;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod independent_nic;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod ipc;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod kernel_routes;
 #[cfg(target_os = "linux")]
 pub(crate) mod kill_guard;
 #[cfg(not(target_arch = "wasm32"))]
@@ -58,7 +56,7 @@ pub mod windivert_engine;
 #[cfg(target_arch = "wasm32")]
 pub use web::loop_guard::LoopGuard;
 #[cfg(target_arch = "wasm32")]
-pub use web::{answer_with, dns, independent_nic, loop_guard, Ask};
+pub use web::{answer_with, dns, loop_guard, Ask};
 
 use anyhow::Result;
 use arc_swap::ArcSwap;

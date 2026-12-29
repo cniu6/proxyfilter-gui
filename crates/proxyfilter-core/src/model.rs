@@ -6,17 +6,21 @@ pub enum EngineMode {
     /// Windows WFP connect-redirect callout driver (needs a Microsoft-signed driver)
     WfpCalloutRedirect,
     /// Virtual TUN adapter (wintun / utun) + userspace TCP/IP stack (smoltcp)
+    #[cfg_attr(
+        not(any(target_os = "linux", all(windows, not(target_arch = "aarch64")))),
+        serde(alias = "DirectNic")
+    )]
     Tun,
     /// Kernel packet/socket interception without DLL injection (WinDivert / ProxyBridge style)
+    #[cfg_attr(all(windows, not(target_arch = "aarch64")), serde(alias = "DirectNic"))]
     WinDivert,
     /// Native Windows Filtering Platform (user-mode firewall permit/block/NIC pin)
     WfpFirewall,
-    /// Per-socket egress interface binding (zero-port DirectNIC)
-    DirectNic,
     /// Local HTTP CONNECT and SOCKS5 inbound proxy server
     MixedInbound,
     /// Linux nftables: TCP `redirect` and UDP `tproxy` to a loopback relay; per-app decisions
     /// come from the socket owner.
+    #[cfg_attr(target_os = "linux", serde(alias = "DirectNic"))]
     NftRedirect,
     /// Linux eBPF cgroup socket hooks rewrite `connect`/`sendmsg` to a loopback relay
     /// and record the original destination and process id.
@@ -44,7 +48,6 @@ impl EngineMode {
             Self::Tun => "TUN",
             Self::WinDivert => "WinDivert",
             Self::WfpFirewall => "WFP-FW",
-            Self::DirectNic => "DirectNIC",
             Self::MixedInbound => "Mixed",
             Self::NftRedirect => "nftables",
             Self::EbpfRedirect => "eBPF",

@@ -3,7 +3,7 @@ use crate::redirect::{specs, RedirectEngine};
 #[cfg(target_arch = "wasm32")]
 use crate::EngineCapabilities;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{direct_nic, mixed, tun, wfp, windivert_engine, EngineCapabilities, TrafficEngine};
+use crate::{mixed, tun, wfp, windivert_engine, EngineCapabilities, TrafficEngine};
 use proxyfilter_core::{EngineMode, ImplementationStage};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -84,9 +84,6 @@ impl EngineRegistry {
         });
         reg.register(EngineMode::WfpFirewall, || {
             Arc::new(wfp::WfpFirewallEngine::new())
-        });
-        reg.register(EngineMode::DirectNic, || {
-            Arc::new(direct_nic::DirectNicEngine::new())
         });
         reg.register(EngineMode::Gateway, || {
             Arc::new(RedirectEngine::new(&specs::GATEWAY))

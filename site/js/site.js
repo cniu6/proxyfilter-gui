@@ -144,7 +144,6 @@
     ['d', 'Network Extension', 'Network Extension', '自己签名打包系统扩展', 'sign and package it yourself', 'exp'],
     ['w', 'WFP 内核重定向', 'WFP kernel redirect', '微软签名的驱动，项目不附带', 'a Microsoft-signed driver, not shipped', 'exp'],
     ['w', 'Windows 防火墙规则', 'Windows firewall rules', '管理员；只能拦截或放行', 'admin; block or allow only', 'ok'],
-    ['wld', '指定网卡出站', 'Direct NIC', '管理员／root', 'admin / root', 'ok'],
   ];
   let os = 'windows';
   function renderEngines() {

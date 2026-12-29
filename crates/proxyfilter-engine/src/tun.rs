@@ -17,7 +17,7 @@ mod windows_wintun;
 /// Delete the proxy bypass routes a killed Windows TUN run left.
 #[cfg(windows)]
 pub(crate) fn undo_saved_bypass_routes() -> bool {
-    crate::direct_nic::windows_routes::undo_list(windows_wintun::SAVED_BYPASS)
+    crate::kernel_routes::windows::undo_list(windows_wintun::SAVED_BYPASS)
 }
 
 use crate::os_compat::{assess_engine, probe_host, ReadinessLevel};

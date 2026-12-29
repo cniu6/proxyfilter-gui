@@ -355,7 +355,6 @@ impl Lifecycle {
         let new_addr = cfg.mixed_listen_addr.clone();
         let mut committed = self.config.0.write();
         self.probes.retain(&unchanged);
-        proxyfilter_engine::independent_nic::set_enabled(cfg.independent_nic_path);
         proxyfilter_engine::dns::set_global(&cfg.dns_and_leak.server);
         self.rule_engine.0.store(candidate);
         *self.active_engine.write() = next;
@@ -488,16 +487,11 @@ fn start_problem(mode: EngineMode) -> Problem {
 }
 
 fn start(engine: &dyn TrafficEngine, ctx: Arc<EngineContext>) -> Result<()> {
-    let telemetry = Arc::clone(&ctx.telemetry);
-    let delegating = (engine.mode() == EngineMode::DirectNic).then_some(EngineMode::DirectNic);
     engine.start(ctx)?;
     ensure!(
         engine.status() == EngineStatus::Running,
         start_problem(engine.mode())
     );
-    // DirectNIC captures app-scoped flows by borrowing another engine; its
-    // records should name DirectNIC, which is what the user turned on.
-    telemetry.set_delegating_mode(delegating);
     Ok(())
 }
 

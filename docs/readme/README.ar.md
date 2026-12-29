@@ -182,7 +182,6 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 | Network Extension | macOS | عليك توقيع امتداد النظام وتحزيمه |
 | إعادة توجيه WFP في النواة | Windows | مشغّل موقّع من Microsoft، غير مرفق |
 | قواعد الجدار الناري | Windows | مدير. يحظر أو يسمح ولا يمرّر |
-| واجهة الخروج | Windows · Linux · macOS | مدير/root |
 | حقن العمليات | Windows · Linux | دون صلاحيات مرتفعة، TCP فقط. في Windows البرامج المسماة في القواعد، وفي Linux البرامج المشغّلة بالأمر `proxyfilter run` |
 | برنامج تشغيل ترشيح NDIS | Windows | مسؤول؛ برنامج التشغيل WinpkFilter مرفق (للاستخدام غير التجاري فقط) |
 | بوابة الشبكة المحلية | Linux | root و`nft` و`iproute2`. للأجهزة الأخرى التي تتخذ هذا الجهاز بوابةً فقط، ولا تعمل حتى تختارها |

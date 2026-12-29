@@ -82,7 +82,6 @@
 "Development": "Geliştirme",
 "Diagnostic log": "Tanılama günlüğü",
 "Direct (default NIC)": "Doğrudan (varsayılan kart)",
-"Direct NIC": "Kart üzerinden çıkış",
 "Disable": "Devre dışı bırak",
 "Disabled, skipped": "Kapalı, atlandı",
 "Docs": "Belgeler",

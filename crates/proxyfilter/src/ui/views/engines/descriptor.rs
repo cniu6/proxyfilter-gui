@@ -17,7 +17,6 @@ pub(super) fn title(mode: EngineMode) -> &'static str {
         EngineMode::ProcessHook => tr::inject_name(),
         EngineMode::NdisFilter => tr::ndis_name(),
         EngineMode::Gateway => tr::gateway_name(),
-        EngineMode::DirectNic => tr::nic_name(),
     }
 }
 
@@ -48,7 +47,6 @@ pub(super) fn description(desc: &EngineDescriptor) -> String {
         EngineMode::PfRedirect => tr::pf_detail().to_owned(),
         EngineMode::NetworkExtension => tr::ne_detail().to_owned(),
         EngineMode::WfpFirewall => tr::firewall_detail().to_owned(),
-        EngineMode::DirectNic => tr::nic_detail().to_owned(),
     }
 }
 
@@ -74,7 +72,7 @@ mod tests {
     #[test]
     fn engine_list_uses_localized_metadata_not_raw_diagnostics() {
         let engines = EngineRegistry::with_defaults().descriptors();
-        assert_eq!(engines.len(), 13);
+        assert_eq!(engines.len(), 12);
         for mut desc in engines {
             desc.name = "DO_NOT_DISPLAY";
             let render = || format!("{}: {}", title(desc.mode), description(&desc));

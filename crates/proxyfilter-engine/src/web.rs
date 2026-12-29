@@ -134,29 +134,6 @@ pub mod dns {
     }
 }
 
-/// State of the per-application adapter rules.
-pub mod independent_nic {
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-    pub enum PathState {
-        Active,
-        Pending,
-        Unsupported,
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-    pub struct RuleStatus {
-        pub rule_id: String,
-        pub state: PathState,
-        pub detail: String,
-    }
-
-    pub fn published_statuses() -> Vec<RuleStatus> {
-        super::ask("independent_statuses", serde_json::Value::Null).unwrap_or_default()
-    }
-}
-
 /// Loop protection counters, mirrored for the protection page.
 pub mod loop_guard {
     use parking_lot::Mutex;
