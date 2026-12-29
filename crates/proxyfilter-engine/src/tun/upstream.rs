@@ -1,6 +1,6 @@
 //! Outbound TCP and UDP relay workers for the Layer-3 TUN stack.
 
-use super::device::OutboundGuard;
+use super::device::{OutboundGuard, Waker};
 use super::stack::build_udp_packet;
 use crate::mixed::udp::wire;
 use crate::nic::{
@@ -12,8 +12,8 @@ use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::telemetry::FlowGuard;
 use proxyfilter_core::{
-    FlowQuery, NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, TransportProtocol,
-    UpstreamRoute,
+    DnsUpstream, FlowQuery, NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction,
+    TransportProtocol, UpstreamRoute,
 };
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -126,13 +126,15 @@ fn ensure_ipv6_guard(ctx: &EngineContext, dst: SocketAddr, hop: SocketAddr) -> R
 /// Relay one TUN connection. `head` holds bytes already taken from
 /// `to_upstream`. `reset` is set before `from_upstream` closes when the app
 /// should see a reset instead of a normal close: the upstream could not be
-/// reached, or it broke off.
+/// reached, or it broke off. `wake` runs whenever the stack has room to send
+/// more or bytes to deliver.
 pub(super) async fn run_tcp(
     req: UpstreamTarget,
     head: Vec<u8>,
     mut to_upstream: mpsc::Receiver<Vec<u8>>,
     from_upstream: mpsc::Sender<Vec<u8>>,
     reset: &AtomicBool,
+    wake: &Waker,
 ) {
     let mut name = NameProbe::new(&req.flow);
     name.stream(&req.flow, &head);
@@ -166,6 +168,7 @@ pub(super) async fn run_tcp(
                 Some(chunk) => chunk,
                 None => match to_upstream.recv().await {
                     Some(chunk) => {
+                        wake();
                         name.stream(flow, &chunk);
                         chunk
                     }
@@ -243,6 +246,7 @@ pub(super) async fn run_tcp(
             if from_upstream.send(buf[..n].to_vec()).await.is_err() {
                 break;
             }
+            wake();
             flow.add_bytes(0, n as u64);
             if was_full && buf.len() < 65_536 {
                 buf.resize((buf.len() * 2).min(65_536), 0);
@@ -725,13 +729,100 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
     Ok((sock, peer))
 }
 
+/// Whether datagrams can go through `route` as datagrams.
+pub(super) fn carries_udp(route: &UpstreamRoute) -> bool {
+    let node = &route.exit;
+    !route.is_chain()
+        && node.supports_udp
+        && node.protocol.supports_mixed_udp()
+        && node.auth_issue().is_none()
+}
+
+/// DNS questions for a route that carries no UDP go through it over TCP, which
+/// resolvers answer on the same port. Without this no name resolves behind an
+/// HTTP node or a proxy chain.
+async fn run_dns_over_tcp(
+    req: UpstreamTarget,
+    src: SocketAddr,
+    idle: Duration,
+    mut rx: mpsc::Receiver<Vec<u8>>,
+    reply: UdpReply,
+    route: UpstreamRoute,
+) {
+    let dst = canonical(req.dst);
+    let server = DnsUpstream::Plain(dst);
+    let host = req.domain.clone().unwrap_or_else(|| dst.ip().to_string());
+    let mut failed = false;
+    while let Ok(Some(query)) = tokio::time::timeout(idle, rx.recv()).await {
+        let protection = req.ctx.protection.load_full();
+        if let Some(reason) = req
+            .ctx
+            .loop_guard
+            .check_dns_query(&query, true, &protection)
+        {
+            req.ctx.telemetry.mem_logs().push(
+                proxyfilter_core::MemLogLevel::Warn,
+                proxyfilter_core::MemLogCategory::Bypass,
+                "dns-guard",
+                format!("Blocked UDP DNS query -> {dst}: {reason:?}"),
+            );
+            continue;
+        }
+        let ask = async {
+            let (io, _, _) = tunnel_to(&req, &route, host.clone(), dst.port())
+                .await?
+                .into_parts();
+            crate::dns::over_stream(io, &server, &query).await
+        };
+        let answer = match tokio::time::timeout(CONNECT_TIMEOUT, ask).await {
+            Ok(Ok(answer)) => answer,
+            // The client asks again, as after a lost datagram.
+            _ => {
+                failed = true;
+                continue;
+            }
+        };
+        failed = false;
+        req.flow.add_bytes(query.len() as u64, 0);
+        let answer = crate::dns::wire::fit_udp(&query, answer);
+        let len = answer.len() as u64;
+        if !reply.send(req.dst, src, &answer).await {
+            break;
+        }
+        req.flow.add_bytes(0, len);
+    }
+    if failed {
+        req.flow.end_relay(proxyfilter_core::FailureReason::Other);
+    } else {
+        req.flow.close();
+    }
+}
+
 /// Where the replies of one UDP session go.
 pub(crate) enum UdpReply {
     /// Complete IP packets from the destination back to the app, for the TUN device.
-    IpPacket(mpsc::Sender<Vec<u8>>),
+    IpPacket(mpsc::Sender<Vec<u8>>, Waker),
     /// Bare payloads; a redirect engine's return path supplies the addressing.
     #[cfg_attr(windows, allow(dead_code))]
     Payload(mpsc::Sender<Vec<u8>>),
+}
+
+impl UdpReply {
+    /// Hand `payload`, sent by `from`, back to the app at `to`. `false` once
+    /// nobody takes replies anymore.
+    async fn send(&self, from: SocketAddr, to: SocketAddr, payload: &[u8]) -> bool {
+        match self {
+            Self::IpPacket(tx, wake) => {
+                let Some(packet) = build_udp_packet(from, to, payload) else {
+                    return true;
+                };
+                let sent = tx.send(packet).await.is_ok();
+                wake();
+                sent
+            }
+            Self::Payload(tx) => tx.send(payload.to_vec()).await.is_ok(),
+        }
+    }
 }
 
 pub(crate) async fn run_udp(
@@ -741,6 +832,12 @@ pub(crate) async fn run_udp(
     mut rx: mpsc::Receiver<Vec<u8>>,
     reply: UdpReply,
 ) {
+    if req.dst.port() == 53 && matches!(req.action, RuleAction::Proxy(_)) {
+        if let Some(route) = req.node.clone().filter(|route| !carries_udp(route)) {
+            run_dns_over_tcp(req, src, idle, rx, reply, route).await;
+            return;
+        }
+    }
     let start = Instant::now();
     let mut name = NameProbe::new(&req.flow);
     let dst = canonical(req.dst);
@@ -901,16 +998,7 @@ pub(crate) async fn run_udp(
                         _ => &rbuf[..n],
                     };
                     let payload_len = payload.len() as u64;
-                    let delivered = match &reply {
-                        UdpReply::IpPacket(tx) => {
-                            let Some(pkt) = build_udp_packet(req.dst, src, payload) else {
-                                continue;
-                            };
-                            tx.send(pkt).await
-                        }
-                        UdpReply::Payload(tx) => tx.send(payload.to_vec()).await,
-                    };
-                    if delivered.is_err() {
+                    if !reply.send(req.dst, src, payload).await {
                         break;
                     }
                     req.flow.add_bytes(0, payload_len);

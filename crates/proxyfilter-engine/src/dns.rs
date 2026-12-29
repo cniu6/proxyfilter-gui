@@ -14,6 +14,7 @@ pub use node::{resolve_node, resolve_through};
 pub use pool::{FakePool, PoolStats};
 pub(crate) use server::{serve_bridge, serve_datagrams};
 pub use service::{DnsService, DnsStats, FakeLookup};
+pub(crate) use transport::over_stream;
 
 use crate::tun::device::OutboundGuard;
 use anyhow::{Context, Result};

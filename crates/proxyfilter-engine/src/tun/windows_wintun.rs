@@ -2,17 +2,20 @@
 //! supporting Windows 7 SP1+, 8.1, 10, and 11 (x64, ARM64, x86) with Secure Boot
 //! and HVCI enabled.
 
-use super::device::{active_tun_ipv4, beats_split_routes, OutboundGuard, TunConfig, TunDevice};
+use super::device::{
+    active_tun_ipv4, beats_split_routes, OutboundGuard, TunConfig, TunDevice, Waker,
+};
 use crate::embedded_drivers::DriverLibrary;
 use anyhow::{ensure, Context, Result};
 use parking_lot::Mutex;
 use std::ffi::{c_void, OsStr};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStrExt;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use windows::core::{GUID, PCSTR};
+use windows::core::{GUID, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{
-    ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE,
+    CloseHandle, ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
@@ -27,7 +30,7 @@ use windows::Win32::Networking::WinSock::{
     SOCKADDR_IN6_0, SOCKADDR_INET,
 };
 use windows::Win32::System::LibraryLoader::GetProcAddress;
-use windows::Win32::System::Threading::WaitForSingleObject;
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
 
 const WINTUN_RING_CAPACITY: u32 = 0x0040_0000; // 4 MiB ring buffer
 const WINTUN_ADAPTER_GUID: GUID = GUID::from_u128(0x9f4c_5d61_7e82_4a31_b540_2209_c0a8_1801);
@@ -602,11 +605,39 @@ pub struct WintunDevice {
     adapter: *mut c_void,
     session: *mut c_void,
     read_event: HANDLE,
+    /// Set by relay tasks to end a wait for packets early.
+    wake: Arc<WakeEvent>,
     guard: OutboundGuard,
     routes: Option<RouteGuard>,
     /// This adapter's interface index, and when a rival was last looked for.
     index: u32,
     looked: Mutex<Instant>,
+}
+
+/// An auto-reset event: a signal sent while nobody waits ends the next wait.
+struct WakeEvent(HANDLE);
+
+// SAFETY: event handles may be signaled and waited on from any thread.
+unsafe impl Send for WakeEvent {}
+unsafe impl Sync for WakeEvent {}
+
+impl WakeEvent {
+    fn new() -> Result<Self> {
+        let event = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }
+            .context("创建 TUN 唤醒事件失败")?;
+        Ok(Self(event))
+    }
+
+    fn signal(&self) {
+        // Failing only delays the reply until the wait times out.
+        let _ = unsafe { SetEvent(self.0) };
+    }
+}
+
+impl Drop for WakeEvent {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.0) };
+    }
 }
 
 // SAFETY: Wintun ring session supports concurrent single-reader / single-writer; we coordinate cleanly.
@@ -616,6 +647,7 @@ unsafe impl Sync for WintunDevice {}
 impl WintunDevice {
     pub fn open(cfg: &TunConfig) -> Result<Self> {
         let api = WintunApi::load()?;
+        let wake = Arc::new(WakeEvent::new()?);
 
         let wname = wide(&cfg.name);
         let wtype = wide("ProxyFilterGUI");
@@ -667,6 +699,7 @@ impl WintunDevice {
             adapter,
             session,
             read_event,
+            wake,
             guard,
             routes: Some(routes),
         })
@@ -728,8 +761,13 @@ impl TunDevice for WintunDevice {
     fn wait_readable(&self, timeout: Duration) {
         let ms = timeout.as_millis().min(u32::MAX as u128) as u32;
         unsafe {
-            let _ = WaitForSingleObject(self.read_event, ms);
+            let _ = WaitForMultipleObjects(&[self.read_event, self.wake.0], false, ms);
         }
+    }
+
+    fn waker(&self) -> Waker {
+        let wake = Arc::clone(&self.wake);
+        Arc::new(move || wake.signal())
     }
 
     fn send(&self, packet: &[u8]) -> Result<()> {

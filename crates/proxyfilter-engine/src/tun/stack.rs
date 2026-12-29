@@ -6,7 +6,7 @@
 //! pinned NICs, or HTTP/SOCKS5 upstreams, and accounts telemetry live.
 
 use super::buffer::{self, AdaptiveStagingBuffer, ResolvedTunBuffer, TunBufferStats};
-use super::device::{OutboundGuard, TunConfig, TunDevice};
+use super::device::{OutboundGuard, TunConfig, TunDevice, Waker};
 use super::fragments::{self, Reassembler};
 use super::upstream::{self, UpstreamTarget};
 use crate::EngineContext;
@@ -283,6 +283,64 @@ pub fn build_udp_packet(src: SocketAddr, dst: SocketAddr, payload: &[u8]) -> Opt
     }
 }
 
+/// The ICMP "port unreachable" that answers the datagram `payload` sent from
+/// `app` to `dst`.
+pub(crate) fn build_port_unreachable(
+    app: SocketAddr,
+    dst: SocketAddr,
+    payload: &[u8],
+) -> Option<Vec<u8>> {
+    let original = build_udp_packet(app, dst, payload)?;
+    match (app.ip(), dst.ip()) {
+        (IpAddr::V4(app), IpAddr::V4(dst)) => {
+            // The whole reply stays within the 576 bytes every host takes.
+            let quoted = &original[..original.len().min(576 - 28)];
+            let total = 28 + quoted.len();
+            let mut p = vec![0u8; total];
+            p[0] = 0x45;
+            p[2..4].copy_from_slice(&u16::try_from(total).ok()?.to_be_bytes());
+            p[8] = 64;
+            p[9] = 1;
+            p[12..16].copy_from_slice(&dst.octets());
+            p[16..20].copy_from_slice(&app.octets());
+            let checksum = internet_checksum(0, &p[..20]);
+            p[10..12].copy_from_slice(&checksum.to_be_bytes());
+            p[20] = 3;
+            p[21] = 3;
+            p[28..].copy_from_slice(quoted);
+            let checksum = internet_checksum(0, &p[20..]);
+            p[22..24].copy_from_slice(&checksum.to_be_bytes());
+            Some(p)
+        }
+        (IpAddr::V6(app), IpAddr::V6(dst)) => {
+            let quoted = &original[..original.len().min(1280 - 48)];
+            let length = 8 + quoted.len();
+            let mut p = vec![0u8; 40 + length];
+            p[0] = 0x60;
+            p[4..6].copy_from_slice(&u16::try_from(length).ok()?.to_be_bytes());
+            p[6] = 58;
+            p[7] = 64;
+            p[8..24].copy_from_slice(&dst.octets());
+            p[24..40].copy_from_slice(&app.octets());
+            p[40] = 1;
+            p[41] = 4;
+            p[48..].copy_from_slice(quoted);
+            let pseudo = p[8..40]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u32::from(u16::from_be_bytes(*c)))
+                .sum::<u32>()
+                + 58
+                + length as u32;
+            let checksum = internet_checksum(pseudo, &p[40..]);
+            p[42..44].copy_from_slice(&checksum.to_be_bytes());
+            Some(p)
+        }
+        _ => None,
+    }
+}
+
 /// Virtual `smoltcp::phy::Device` buffering packets between `TunDevice` and `smoltcp::iface::Interface`.
 struct QueuePhy {
     mtu: usize,
@@ -391,6 +449,8 @@ pub struct TunStack {
         Arc<AdvancedProtectionConfig>,
         Arc<DnsAndLeakConfig>,
     )>,
+    /// Tells the packet thread that another thread has work for it.
+    wake: Waker,
     udp_reply_tx: mpsc::Sender<Vec<u8>>,
     udp_reply_rx: mpsc::Receiver<Vec<u8>>,
     guard: OutboundGuard,
@@ -452,6 +512,7 @@ impl TunStack {
             tcp_sessions: HashMap::new(),
             udp_sessions: HashMap::new(),
             udp_policy: None,
+            wake: Arc::new(|| {}),
             udp_reply_tx,
             udp_reply_rx,
             guard: cfg.outbound_guard,
@@ -567,8 +628,10 @@ impl TunStack {
 
     fn queue_owner_lookup(&self, proto: TransportProtocol, key: FlowKey) {
         let tx = self.owners_tx.clone();
+        let wake = Arc::clone(&self.wake);
         crate::process::resolver::resolve_with((proto, key.0, key.1), move |owner| {
             let _ = tx.send((proto, key, owner));
+            wake();
         });
     }
 
@@ -784,6 +847,7 @@ impl TunStack {
         );
 
         let ctx = Arc::clone(ctx);
+        let wake = Arc::clone(&self.wake);
         rt.spawn(async move {
             let (route, head) = match route {
                 Some(route) => (Some(route), Vec::new()),
@@ -799,10 +863,12 @@ impl TunStack {
                     flow.close();
                 }
                 Some(TcpRoute::Relay(req)) => {
-                    upstream::run_tcp(*req, head, to_up_rx, from_up_tx, &reset).await;
+                    upstream::run_tcp(*req, head, to_up_rx, from_up_tx, &reset, &wake).await;
                 }
                 None => reset.store(true, Ordering::Release),
             }
+            // The channels are closed now; the close or reset goes out at once.
+            wake();
         });
         true
     }
@@ -1046,6 +1112,7 @@ impl TunStack {
             .get(&key)
             .is_some_and(|at| at.elapsed() < UDP_REFUSED_FOR)
         {
+            self.reject_datagram(key, &payload);
             return;
         }
         let limit = crate::limits::tun_udp_limit(ctx);
@@ -1065,6 +1132,21 @@ impl TunStack {
         }
         let owner = crate::process::lookup_udp_owner(src, dst);
         self.open_udp(key, owner, vec![payload], ctx, rt);
+    }
+
+    /// Remember that a UDP flow is refused and tell the app, so that it falls
+    /// back (a browser from QUIC to TCP) instead of waiting for an answer.
+    fn refuse_udp(&mut self, key: FlowKey, payloads: &[Vec<u8>]) {
+        self.udp_refused.insert(key, Instant::now());
+        if let Some(first) = payloads.first() {
+            self.reject_datagram(key, first);
+        }
+    }
+
+    fn reject_datagram(&mut self, (src, dst): FlowKey, payload: &[u8]) {
+        if let Some(reply) = build_port_unreachable(src, dst, payload) {
+            self.phy.tx_queue.push_back(reply);
+        }
     }
 
     /// Decide a new UDP flow once its app is known. A refusal is remembered
@@ -1175,7 +1257,7 @@ impl TunStack {
         ) || (is_dns_gateway && hijack.is_none())
         {
             flow.block();
-            self.udp_refused.insert(key, Instant::now());
+            self.refuse_udp(key, &payloads);
             return;
         }
         if let Some(service) = hijack {
@@ -1193,26 +1275,29 @@ impl TunStack {
                 },
             );
             let reply_tx = self.udp_reply_tx.clone();
+            let wake = Arc::clone(&self.wake);
             rt.spawn(async move {
-                crate::dns::serve_datagrams(service, rx, idle_timeout, reply_tx, move |reply| {
-                    build_udp_packet(dst, src, reply)
-                })
+                crate::dns::serve_datagrams(
+                    service,
+                    rx,
+                    idle_timeout,
+                    reply_tx,
+                    move |reply| build_udp_packet(dst, src, reply),
+                    move || wake(),
+                )
                 .await;
                 flow.close();
             });
             return;
         }
         if matches!(outcome.action, RuleAction::Proxy(_)) {
-            let ok_udp = node.as_ref().is_some_and(|route| {
-                let n = &route.exit;
-                !route.is_chain()
-                    && n.supports_udp
-                    && n.protocol.supports_mixed_udp()
-                    && n.auth_issue().is_none()
-            });
-            if !ok_udp {
+            // DNS goes over TCP where the route carries no datagrams.
+            let relayed = node
+                .as_ref()
+                .is_some_and(|route| dst.port() == 53 || upstream::carries_udp(route));
+            if !relayed {
                 flow.block();
-                self.udp_refused.insert(key, Instant::now());
+                self.refuse_udp(key, &payloads);
                 ctx.telemetry.mem_logs().push(
                     MemLogLevel::Warn,
                     MemLogCategory::Bypass,
@@ -1226,7 +1311,7 @@ impl TunStack {
             && udp_policy_rejects(&protection, &dns, dst.port(), node.is_some())
         {
             flow.block();
-            self.udp_refused.insert(key, Instant::now());
+            self.refuse_udp(key, &payloads);
             ctx.telemetry.mem_logs().push(
                 MemLogLevel::Warn,
                 MemLogCategory::Bypass,
@@ -1269,13 +1354,14 @@ impl TunStack {
             guard: self.guard,
             flow,
         };
+        let wake = Arc::clone(&self.wake);
         rt.spawn(async move {
             upstream::run_udp(
                 req,
                 src,
                 idle_timeout,
                 rx,
-                upstream::UdpReply::IpPacket(reply_tx),
+                upstream::UdpReply::IpPacket(reply_tx, wake),
             )
             .await;
         });
@@ -1816,6 +1902,7 @@ pub fn run_stack_loop(
     rt: tokio::runtime::Handle,
 ) -> Option<proxyfilter_core::issue::Issue> {
     let mut stack = TunStack::new(&cfg);
+    stack.wake = device.waker();
     while !*shutdown.borrow_and_update() {
         let ctx = ctx_swap.load_full();
         if device.displaced() {
@@ -2074,6 +2161,34 @@ mod tests {
 
     /// `reply` must be the reset a host sends for `syn`: endpoints swapped,
     /// the SYN acknowledged, checksums valid.
+    #[test]
+    fn port_unreachable_quotes_the_refused_datagram_with_valid_checksums() {
+        let app = SocketAddr::from(([198, 18, 0, 2], 40000));
+        let dst = SocketAddr::from(([203, 0, 113, 10], 443));
+        let reply = build_port_unreachable(app, dst, b"hello").unwrap();
+        let ip = Ipv4Packet::new_checked(&reply[..]).unwrap();
+        assert!(ip.verify_checksum());
+        assert_eq!((reply[9], reply[20], reply[21]), (1, 3, 3));
+        assert_eq!(&reply[12..16], [203, 0, 113, 10]);
+        assert_eq!(&reply[16..20], [198, 18, 0, 2]);
+        assert_eq!(internet_checksum(0, &reply[20..]), 0);
+        assert_eq!(reply[28..], build_udp_packet(app, dst, b"hello").unwrap());
+        let long = build_port_unreachable(app, dst, &[0; 4000]).unwrap();
+        assert_eq!(long.len(), 576);
+
+        let app: SocketAddr = "[fdfe::2]:40000".parse().unwrap();
+        let dst: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+        let reply = build_port_unreachable(app, dst, b"hello").unwrap();
+        assert_eq!((reply[6], reply[40], reply[41]), (58, 1, 4));
+        let pseudo: u32 = reply[8..40]
+            .chunks(2)
+            .map(|c| u32::from(u16::from_be_bytes([c[0], c[1]])))
+            .sum::<u32>()
+            + 58
+            + (reply.len() - 40) as u32;
+        assert_eq!(internet_checksum(pseudo, &reply[40..]), 0);
+    }
+
     fn assert_reset(reply: &[u8], syn: &[u8]) {
         let (r, s) = (
             parse_ip_packet(reply).unwrap(),
@@ -2089,6 +2204,10 @@ mod tests {
         let asked = Ipv4Packet::new_checked(syn).unwrap();
         let asked = TcpPacket::new_checked(asked.payload()).unwrap();
         assert_eq!(tcp.ack_number(), asked.seq_number() + 1);
+    }
+
+    fn assert_unreachable(reply: &[u8]) {
+        assert_eq!((reply[9], reply[20], reply[21]), (1, 3, 3), "ICMP");
     }
 
     /// The app's ACK of `syn_ack`, carrying `payload`.
@@ -2349,11 +2468,13 @@ mod tests {
         assert_eq!(snap.total_connections, 2, "one decision per flow");
         assert_eq!(snap.blocked_connections, 2);
         assert_reset(&mock.take_to_host().expect("a refused SYN is reset"), &syn);
+        assert_unreachable(&mock.take_to_host().expect("a refused datagram is answered"));
         assert!(mock.take_to_host().is_none());
 
         // Later datagrams of the refused UDP flow are dropped without a new decision.
         mock.inject_from_host(build_udp_packet(src, dst, b"c").unwrap());
         stack.step(&mock, &ctx, &handle);
+        assert_unreachable(&mock.take_to_host().expect("and so is each one after it"));
         assert!(!stack.has_pending());
         assert_eq!(ctx.telemetry.snapshot(5).total_connections, 2);
     }
@@ -2382,7 +2503,8 @@ mod tests {
         assert_eq!(snap.blocked_connections, 1);
         assert!(stack.udp_sessions.is_empty());
         assert_eq!(stack.udp_refused.len(), 1);
-        assert!(mock.take_to_host().is_none());
+        // The app hears of it at once and falls back to TCP.
+        assert_unreachable(&mock.take_to_host().expect("a refused datagram is answered"));
 
         // Subsequent datagrams on the refused UDP:443 flow are dropped without a new flow record.
         let pkt2 = build_udp_packet(
@@ -2540,7 +2662,11 @@ mod tests {
             stack.step(&mock, &ctx, &handle);
             tokio::task::yield_now().await;
 
-            assert!(mock.take_to_host().is_none(), "case {idx} must not reply");
+            assert_unreachable(&mock.take_to_host().expect("a refusal is answered"));
+            assert!(
+                mock.take_to_host().is_none(),
+                "case {idx} must not reply twice"
+            );
             assert_eq!(
                 ctx.telemetry.snapshot(5).blocked_connections,
                 1,
@@ -3198,7 +3324,8 @@ mod tests {
         };
         let run_task = tokio::spawn(async move {
             let reset = AtomicBool::new(false);
-            upstream::run_tcp(req, Vec::new(), to_up_rx, from_up_tx, &reset).await;
+            let wake: Waker = Arc::new(|| {});
+            upstream::run_tcp(req, Vec::new(), to_up_rx, from_up_tx, &reset, &wake).await;
         });
 
         tokio::time::timeout(Duration::from_secs(2), accepted_rx)

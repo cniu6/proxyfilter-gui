@@ -173,3 +173,64 @@ async fn tcp_and_udp_reach_the_address_the_nodes_dns_gave() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn dns_goes_over_tcp_through_a_node_without_udp() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (addr, seen) = proxy().await;
+        let dst: SocketAddr = "10.53.53.53:53".parse().unwrap();
+        let mut req = target(addr, "tcp-only", dst, false);
+        req.domain = None;
+        req.named = false;
+        let (to_up, rx) = mpsc::channel(4);
+        let (reply, mut replies) = mpsc::channel(4);
+        let src: SocketAddr = "10.0.0.2:40000".parse().unwrap();
+        tokio::spawn(run_udp(
+            req,
+            src,
+            Duration::from_secs(5),
+            rx,
+            UdpReply::Payload(reply),
+        ));
+        let query = dns_wire::build_query(7, "site.example", dns_wire::TYPE_A).unwrap();
+        to_up.send(query).await.unwrap();
+        let answer = dns_wire::parse_response_addrs(&replies.recv().await.unwrap()).unwrap();
+        assert_eq!(answer.addrs, [IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7))]);
+        assert_eq!(*seen.lock().unwrap(), ["10.53.53.53:53"]);
+    })
+    .await
+    .unwrap();
+}
+
+/// The packet thread sleeps on the device; bytes arriving from upstream must
+/// wake it, or each reply waits out the timer.
+#[tokio::test]
+async fn bytes_from_upstream_wake_the_packet_thread() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dst = server.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut peer, _) = server.accept().await.unwrap();
+            peer.write_all(b"hello").await.unwrap();
+        });
+        let mut req = target(dst, "direct", dst, false);
+        req.domain = None;
+        req.named = false;
+        req.action = RuleAction::Direct;
+        req.node = None;
+        let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&wakes);
+        let wake: crate::tun::device::Waker = Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        });
+        let (to_up, rx) = mpsc::channel(4);
+        let (from_up, mut replies) = mpsc::channel(4);
+        drop(to_up);
+        let reset = AtomicBool::new(false);
+        run_tcp(req, Vec::new(), rx, from_up, &reset, &wake).await;
+        assert_eq!(replies.recv().await.unwrap(), b"hello");
+        assert!(wakes.load(Ordering::SeqCst) >= 1);
+    })
+    .await
+    .unwrap();
+}

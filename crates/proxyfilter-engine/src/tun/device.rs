@@ -8,6 +8,7 @@ use parking_lot::{Condvar, Mutex};
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Adapter addresses for the tunnel, the first free one wins. Proxy programs
@@ -332,6 +333,11 @@ impl TunConfig {
     }
 }
 
+/// Cuts a `wait_readable` short. Work for the tunnel also finishes away from
+/// the device (relay tasks, the owner lookup), and the packet thread must not
+/// sleep through it: Windows rounds a short wait up to its 15.6 ms tick.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
 /// Raw IPv4/IPv6 packet transport backed by Wintun, `/dev/net/tun`, `utun`, or `MockTunDevice`.
 pub trait TunDevice: Send + Sync {
     fn name(&self) -> &str;
@@ -340,6 +346,11 @@ pub trait TunDevice: Send + Sync {
     fn try_recv(&self) -> Result<Option<Vec<u8>>>;
     /// Wait up to `timeout` until an inbound packet may be ready.
     fn wait_readable(&self, timeout: Duration);
+    /// Ends the running or the next `wait_readable` early. Devices whose waits
+    /// already keep to the millisecond do nothing.
+    fn waker(&self) -> Waker {
+        Arc::new(|| {})
+    }
     /// Inject a raw IP packet back into the host OS network stack.
     fn send(&self, packet: &[u8]) -> Result<()>;
     /// Another tunnel has since taken the traffic in a way we cannot share; the

@@ -192,12 +192,14 @@ pub(crate) async fn serve_bridge(
 
 /// Serve one captured UDP flow: every datagram is answered locally and the
 /// reply is wrapped by wrap into whatever the caller's return path expects.
+/// `sent` runs after each reply is queued.
 pub(crate) async fn serve_datagrams(
     service: Arc<DnsService>,
     mut from_client: mpsc::Receiver<Vec<u8>>,
     idle: Duration,
     to_client: mpsc::Sender<Vec<u8>>,
     wrap: impl Fn(&[u8]) -> Option<Vec<u8>>,
+    sent: impl Fn(),
 ) {
     while let Ok(Some(data)) = tokio::time::timeout(idle, from_client.recv()).await {
         let Some(reply) = service.handle(&data).await else {
@@ -207,6 +209,7 @@ pub(crate) async fn serve_datagrams(
             if to_client.send(packet).await.is_err() {
                 return;
             }
+            sent();
         }
     }
 }
