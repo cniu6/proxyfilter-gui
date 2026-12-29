@@ -67,16 +67,6 @@ impl WinDivertAddress {
     pub fn mark_checksums_valid(&mut self) {
         self.flags |= (1 << 21) | (1 << 22) | (1 << 23);
     }
-
-    pub fn checksums_valid(&self, proto: u8, is_ipv6: bool) -> bool {
-        let ip_ok = is_ipv6 || (self.flags & (1 << 21)) != 0;
-        let l4_ok = match proto {
-            6 => (self.flags & (1 << 22)) != 0,
-            17 => (self.flags & (1 << 23)) != 0,
-            _ => false,
-        };
-        ip_ok && l4_ok
-    }
 }
 
 type WinDivertOpenFn =
@@ -300,10 +290,6 @@ impl PacketAddr for WinDivertAddress {
     fn mark_checksums_valid(&mut self) {
         WinDivertAddress::mark_checksums_valid(self);
     }
-
-    fn checksums_valid(&self, proto: u8, is_ipv6: bool) -> bool {
-        WinDivertAddress::checksums_valid(self, proto, is_ipv6)
-    }
 }
 
 impl PacketStop for WinDivertHandle {
@@ -328,9 +314,7 @@ impl PacketIo for WinDivertHandle {
 
     /// Take whatever is already queued, up to 255 packets, in one call.
     fn recv_batch(&self, buf: &mut [u8], addrs: &mut Vec<WinDivertAddress>) -> Result<usize> {
-        let max = if std::env::var_os("PF_BENCH_WD_SINGLE").is_some()
-            || std::env::var_os("PF_WD_ALL").is_some()
-        {
+        let max = if std::env::var_os("PF_BENCH_WD_SINGLE").is_some() {
             1
         } else {
             WINDIVERT_BATCH_MAX
@@ -362,13 +346,13 @@ impl PacketIo for WinDivertHandle {
         Ok(recv_len as usize)
     }
 
-    /// Every rewritten packet already updated its checksums in Rust (RFC 1624 or
-    /// fast 64-bit RFC 1071); untouched packets retain their original flags.
+    /// Rewritten packets already carry checksums summed in Rust; untouched ones
+    /// keep their original flags.
     fn flush(&self, out: &mut Outbox<WinDivertAddress>) {
         if out.parts.is_empty() {
             return;
         }
-        if out.parts.iter().any(|part| part.1) || !self.send_batch_inplace(&out.bytes, &out.addrs) {
+        if !self.send_batch_inplace(&out.bytes, &out.addrs) {
             // Fall back to one packet at a time so one rejected packet costs only itself.
             let mut at = 0;
             for (&(len, recalc), addr) in out.parts.iter().zip(&mut out.addrs) {

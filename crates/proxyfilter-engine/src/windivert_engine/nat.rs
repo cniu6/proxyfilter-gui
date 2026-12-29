@@ -381,19 +381,12 @@ pub fn relay_peer_matches(peer_ip: IpAddr, orig_src_ip: IpAddr) -> bool {
 /// WinDivert's `tcp.*`/`udp.*` port fields apply to both IPv4 and IPv6 packets,
 /// so the filter needs no family qualifier for the dual-stack relays.
 pub fn build_divert_filter(tcp_relay_port: u16, udp_relay_port: u16) -> String {
-    let pf_loop = if std::env::var_os("PF_WD_OLDFILTER").is_some()
-        || std::env::var_os("PF_WD_ALL").is_some()
-    {
-        ""
-    } else {
-        " and (ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255 or ipv6.DstAddr != ::1)"
-    };
     format!(
         "not impostor and outbound and (\
          (tcp and (tcp.DstPort != 0 or tcp.SrcPort == {tcp_relay_port})) or \
          (udp and udp.DstPort != 67 and udp.DstPort != 68 and udp.DstPort != 546 and udp.DstPort != 547 \
           and (udp.DstPort != 0 or udp.SrcPort == {udp_relay_port}))\
-        ){pf_loop}"
+        ) and (ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255 or ipv6.DstAddr != ::1)"
     )
 }
 
@@ -554,41 +547,6 @@ pub(crate) fn csum_update_bytes(csum: u16, old: &[u8], new: &[u8]) -> u16 {
     !fold16(sum)
 }
 
-/// Apply an RFC 1624 diff `(ip_old -> ip_new)` and `(port_old -> port_new)` to
-/// an IPv4/IPv6 header and its L4 TCP/UDP checksum in O(1) time.
-#[inline]
-pub(crate) fn patch_csum_addr_port(
-    pkt: &mut [u8],
-    meta: &PacketMeta,
-    ip_old: &[u8],
-    ip_new: &[u8],
-    port_old: u16,
-    port_new: u16,
-) {
-    if !meta.is_ipv6 {
-        let ip_csum = u16::from_be_bytes([pkt[10], pkt[11]]);
-        let next = csum_update_bytes(ip_csum, ip_old, ip_new);
-        pkt[10..12].copy_from_slice(&next.to_be_bytes());
-    }
-    let l4_off = match meta.proto {
-        6 => meta.l4_offset + 16,
-        17 => meta.l4_offset + 6,
-        _ => return,
-    };
-    let old_l4 = u16::from_be_bytes([pkt[l4_off], pkt[l4_off + 1]]);
-    if meta.proto == 17 && !meta.is_ipv6 && old_l4 == 0 {
-        return; // IPv4 UDP checksum disabled.
-    }
-    let mut next = csum_update_bytes(old_l4, ip_old, ip_new);
-    if port_old != port_new {
-        next = csum_update_u16(next, port_old, port_new);
-    }
-    if meta.proto == 17 && next == 0 {
-        next = 0xFFFF;
-    }
-    pkt[l4_off..l4_off + 2].copy_from_slice(&next.to_be_bytes());
-}
-
 /// Unrolled 64-bit RFC 1071 checksum accumulator (4× speedup over 16-bit loop).
 pub(crate) fn rfc1071_checksum(sum: u32, data: &[u8]) -> u16 {
     let mut acc = u64::from(sum);
@@ -659,42 +617,20 @@ pub fn recalc_checksums(pkt: &mut [u8]) -> bool {
 }
 
 /// NAT rewrite Leg 1 (Outbound client packet -> Local relay):
-/// Sets `dst_ip = src_ip` and `dst_port = relay_port`, then updates checksums.
-/// When `checksums_valid` is true, updates checksums in O(1) via RFC 1624.
+/// Sets `dst_ip = src_ip` and `dst_port = relay_port`, then recalculates checksums.
+/// Caller flips `WinDivertAddress` direction to Inbound so Windows delivers it to the local relay.
 pub fn rewrite_outbound_to_relay(pkt: &mut [u8], relay_port: u16) -> Option<PacketMeta> {
-    rewrite_outbound_to_relay_with(pkt, relay_port, false)
-}
-
-/// Variant of [`rewrite_outbound_to_relay`] that uses RFC 1624 incremental
-/// checksums when the incoming packet already carries valid checksums.
-pub fn rewrite_outbound_to_relay_with(
-    pkt: &mut [u8],
-    relay_port: u16,
-    checksums_valid: bool,
-) -> Option<PacketMeta> {
     let meta = inspect_packet(pkt)?;
-    let old_port = meta.dst.port();
     if !meta.is_ipv6 {
-        let old_dst = [pkt[16], pkt[17], pkt[18], pkt[19]];
-        let new_dst = [pkt[12], pkt[13], pkt[14], pkt[15]];
-        pkt[16..20].copy_from_slice(&new_dst);
-        pkt[meta.l4_offset + 2..meta.l4_offset + 4].copy_from_slice(&relay_port.to_be_bytes());
-        if checksums_valid {
-            patch_csum_addr_port(pkt, &meta, &old_dst, &new_dst, old_port, relay_port);
-            return Some(meta);
-        }
+        let mut src_bytes = [0u8; 4];
+        src_bytes.copy_from_slice(&pkt[12..16]);
+        pkt[16..20].copy_from_slice(&src_bytes);
     } else {
-        let mut old_dst = [0u8; 16];
-        let mut new_dst = [0u8; 16];
-        old_dst.copy_from_slice(&pkt[24..40]);
-        new_dst.copy_from_slice(&pkt[8..24]);
-        pkt[24..40].copy_from_slice(&new_dst);
-        pkt[meta.l4_offset + 2..meta.l4_offset + 4].copy_from_slice(&relay_port.to_be_bytes());
-        if checksums_valid {
-            patch_csum_addr_port(pkt, &meta, &old_dst, &new_dst, old_port, relay_port);
-            return Some(meta);
-        }
+        let mut src_bytes = [0u8; 16];
+        src_bytes.copy_from_slice(&pkt[8..24]);
+        pkt[24..40].copy_from_slice(&src_bytes);
     }
+    pkt[meta.l4_offset + 2..meta.l4_offset + 4].copy_from_slice(&relay_port.to_be_bytes());
     recalc_checksums(pkt).then_some(meta)
 }
 
@@ -713,45 +649,19 @@ pub fn swap_addresses(pkt: &mut [u8]) -> bool {
 /// Restores `src_ip = orig_dst.ip()` and `src_port = orig_dst.port()`, then recalculates checksums.
 /// Caller flips `WinDivertAddress` direction to Inbound so the app transparently sees `orig_dst`.
 pub fn rewrite_relay_reply_to_client(pkt: &mut [u8], orig_dst: SocketAddr) -> bool {
-    rewrite_relay_reply_to_client_with(pkt, orig_dst, false)
-}
-
-/// Variant of [`rewrite_relay_reply_to_client`] that uses RFC 1624 incremental
-/// checksums when the incoming packet already carries valid checksums.
-pub fn rewrite_relay_reply_to_client_with(
-    pkt: &mut [u8],
-    orig_dst: SocketAddr,
-    checksums_valid: bool,
-) -> bool {
     let Some(meta) = inspect_packet(pkt) else {
         return false;
     };
-    let old_port = meta.src.port();
-    let new_port = orig_dst.port();
     match (meta.is_ipv6, orig_dst.ip()) {
         (false, IpAddr::V4(v4)) => {
-            let old_src = [pkt[12], pkt[13], pkt[14], pkt[15]];
-            let new_src = v4.octets();
-            pkt[12..16].copy_from_slice(&new_src);
-            pkt[meta.l4_offset..meta.l4_offset + 2].copy_from_slice(&new_port.to_be_bytes());
-            if checksums_valid {
-                patch_csum_addr_port(pkt, &meta, &old_src, &new_src, old_port, new_port);
-                return true;
-            }
+            pkt[12..16].copy_from_slice(&v4.octets());
         }
         (true, IpAddr::V6(v6)) => {
-            let mut old_src = [0u8; 16];
-            old_src.copy_from_slice(&pkt[8..24]);
-            let new_src = v6.octets();
-            pkt[8..24].copy_from_slice(&new_src);
-            pkt[meta.l4_offset..meta.l4_offset + 2].copy_from_slice(&new_port.to_be_bytes());
-            if checksums_valid {
-                patch_csum_addr_port(pkt, &meta, &old_src, &new_src, old_port, new_port);
-                return true;
-            }
+            pkt[8..24].copy_from_slice(&v6.octets());
         }
         _ => return false,
     }
+    pkt[meta.l4_offset..meta.l4_offset + 2].copy_from_slice(&orig_dst.port().to_be_bytes());
     recalc_checksums(pkt)
 }
 
@@ -759,18 +669,8 @@ pub fn rewrite_relay_reply_to_client_with(
 /// sees the connection come from the address the app was calling and answers
 /// there: what a driver below the IP stack needs to see the replies.
 pub fn redirect_to_relay(pkt: &mut [u8], relay_port: u16, reflect: bool) -> Option<PacketMeta> {
-    redirect_to_relay_with(pkt, relay_port, reflect, false)
-}
-
-/// Variant of [`redirect_to_relay`] with optional O(1) RFC 1624 checksum update.
-pub fn redirect_to_relay_with(
-    pkt: &mut [u8],
-    relay_port: u16,
-    reflect: bool,
-    checksums_valid: bool,
-) -> Option<PacketMeta> {
     if !reflect {
-        return rewrite_outbound_to_relay_with(pkt, relay_port, checksums_valid);
+        return rewrite_outbound_to_relay(pkt, relay_port);
     }
     let meta = inspect_packet(pkt)?;
     swap_addresses(pkt);
@@ -780,22 +680,9 @@ pub fn redirect_to_relay_with(
 
 /// Leg 2 for either form of Leg 1.
 pub fn restore_relay_reply(pkt: &mut [u8], orig_dst: SocketAddr, reflect: bool) -> bool {
-    restore_relay_reply_with(pkt, orig_dst, reflect, false)
-}
-
-/// Variant of [`restore_relay_reply`] with optional O(1) RFC 1624 checksum update.
-pub fn restore_relay_reply_with(
-    pkt: &mut [u8],
-    orig_dst: SocketAddr,
-    reflect: bool,
-    checksums_valid: bool,
-) -> bool {
-    if !reflect {
-        return rewrite_relay_reply_to_client_with(pkt, orig_dst, checksums_valid);
-    }
     // A reflected reply is addressed to `orig_dst`; turned round first, it is
     // addressed to this machine like any other.
-    swap_addresses(pkt) && rewrite_relay_reply_to_client(pkt, orig_dst)
+    (!reflect || swap_addresses(pkt)) && rewrite_relay_reply_to_client(pkt, orig_dst)
 }
 
 /// Build a complete IPv4 or IPv6 UDP reply packet (`src -> dst`) with valid
@@ -946,85 +833,6 @@ mod tests {
         assert_eq!(ip_packet_len(&[0x45, 0, 0, 0]), None);
         assert_eq!(ip_packet_len(&[0x10; 20]), None);
         assert_eq!(ip_packet_len(&[]), None);
-    }
-
-    #[test]
-    fn incremental_checksum_matches_full_recalc_across_v4_v6_tcp_udp_and_odd_payloads() {
-        for payload_len in [0usize, 1, 7, 1460] {
-            let payload: Vec<u8> = (0..payload_len).map(|i| (i * 37 + 13) as u8).collect();
-            // IPv4 TCP
-            let mut v4 = vec![0u8; 40 + payload_len];
-            v4[0] = 0x45;
-            let total = v4.len() as u16;
-            v4[2..4].copy_from_slice(&total.to_be_bytes());
-            v4[8] = 64;
-            v4[9] = 6;
-            v4[12..16].copy_from_slice(&[192, 168, 1, 50]);
-            v4[16..20].copy_from_slice(&[198, 51, 100, 7]);
-            v4[20..22].copy_from_slice(&55000u16.to_be_bytes());
-            v4[22..24].copy_from_slice(&443u16.to_be_bytes());
-            v4[32] = 0x50;
-            v4[33] = 0x18;
-            v4[40..].copy_from_slice(&payload);
-            assert!(recalc_checksums(&mut v4));
-
-            let mut inc = v4.clone();
-            let mut full = v4.clone();
-            assert!(rewrite_outbound_to_relay_with(&mut inc, 49100, true).is_some());
-            assert!(rewrite_outbound_to_relay_with(&mut full, 49100, false).is_some());
-            assert_eq!(inc, full, "v4 TCP leg1 len={payload_len}");
-
-            let dst4: SocketAddr = "203.0.113.9:8443".parse().unwrap();
-            let mut inc2 = inc.clone();
-            let mut full2 = inc.clone();
-            assert!(rewrite_relay_reply_to_client_with(&mut inc2, dst4, true));
-            assert!(rewrite_relay_reply_to_client_with(&mut full2, dst4, false));
-            assert_eq!(inc2, full2, "v4 TCP leg2 len={payload_len}");
-
-            // IPv4 UDP
-            let mut u4 = build_udp_reply_packet(
-                "192.168.1.50:53000".parse().unwrap(),
-                "198.51.100.7:443".parse().unwrap(),
-                &payload,
-            )
-            .unwrap();
-            let mut uinc = u4.clone();
-            let mut ufull = u4.clone();
-            assert!(rewrite_outbound_to_relay_with(&mut uinc, 49200, true).is_some());
-            assert!(rewrite_outbound_to_relay_with(&mut ufull, 49200, false).is_some());
-            assert_eq!(uinc, ufull, "v4 UDP leg1 len={payload_len}");
-            // Disabled IPv4 UDP checksum (0x0000) stays disabled.
-            u4[26..28].copy_from_slice(&[0, 0]);
-            assert!(rewrite_outbound_to_relay_with(&mut u4, 49200, true).is_some());
-            assert_eq!(&u4[26..28], &[0, 0]);
-
-            // IPv6 TCP
-            let s6 = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 2);
-            let d6 = Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111);
-            let mut v6 = vec![0u8; 60 + payload_len];
-            v6[0] = 0x60;
-            v6[4..6].copy_from_slice(&((20 + payload_len) as u16).to_be_bytes());
-            v6[6] = 6;
-            v6[7] = 64;
-            v6[8..24].copy_from_slice(&s6.octets());
-            v6[24..40].copy_from_slice(&d6.octets());
-            v6[40..42].copy_from_slice(&60000u16.to_be_bytes());
-            v6[42..44].copy_from_slice(&443u16.to_be_bytes());
-            v6[52] = 0x50;
-            v6[60..].copy_from_slice(&payload);
-            assert!(recalc_checksums(&mut v6));
-            let mut i6 = v6.clone();
-            let mut f6 = v6.clone();
-            assert!(rewrite_outbound_to_relay_with(&mut i6, 49300, true).is_some());
-            assert!(rewrite_outbound_to_relay_with(&mut f6, 49300, false).is_some());
-            assert_eq!(i6, f6, "v6 TCP leg1 len={payload_len}");
-            let dst6: SocketAddr = "[2001:db8:1::9]:9443".parse().unwrap();
-            let mut i6b = i6.clone();
-            let mut f6b = i6.clone();
-            assert!(rewrite_relay_reply_to_client_with(&mut i6b, dst6, true));
-            assert!(rewrite_relay_reply_to_client_with(&mut f6b, dst6, false));
-            assert_eq!(i6b, f6b, "v6 TCP leg2 len={payload_len}");
-        }
     }
 
     #[test]

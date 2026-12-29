@@ -552,8 +552,8 @@ mod win_worker {
     use super::io::{Outbox, PacketAddr, PacketIo};
     use super::nat::{
         action_fails_closed, build_udp_reply_packet, inspect_packet, ip_packet_len,
-        redirect_to_relay, redirect_to_relay_with, relay_peer_matches, restore_relay_reply_with,
-        DivertedFlow, DivertedFlowTable, FlowKey, PortDecisionBitmap, UdpFlowKey,
+        redirect_to_relay, relay_peer_matches, restore_relay_reply, DivertedFlow,
+        DivertedFlowTable, FlowKey, PortDecisionBitmap, UdpFlowKey,
     };
     use super::verdict::{UdpDecision, UdpVerdicts};
     use crate::sniff::{self, Found};
@@ -703,19 +703,6 @@ mod win_worker {
         }
     }
 
-    /// Temporary: switches one change of the new packet path back off.
-    fn pf_off(name: &str) -> bool {
-        std::env::var_os(name).is_some() || std::env::var_os("PF_WD_ALL").is_some()
-    }
-
-    /// Temporary: the first packets of each kind, for diagnosis.
-    fn pf_trace(kind: usize, text: impl FnOnce() -> String) {
-        static SEEN: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
-        if SEEN[kind].fetch_add(1, Ordering::Relaxed) < 8 {
-            eprintln!("PFWD {}", text());
-        }
-    }
-
     fn relay_workers() -> usize {
         std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8))
     }
@@ -758,9 +745,7 @@ mod win_worker {
             let bypass_lan = ctx_swap.load().dns_cfg.load().bypass_lan_multicast;
             let count = addrs.len();
             let mut at = 0usize;
-            let helper = pf_off("PF_WD_HELPER");
-            let full_sum = pf_off("PF_WD_FULLSUM");
-            let mut all_inplace = !helper;
+            let mut all_inplace = true;
             // Packets whose bounds were read; only these go back to the driver.
             let mut parsed = count;
             for idx in 0..count {
@@ -799,35 +784,18 @@ mod win_worker {
                         src_port: meta.dst.port(),
                     };
                     if let Some(orig_dst) = flows.orig_dst_and_touch(&key) {
-                        let csum_ok = !full_sum && addr.checksums_valid(meta.proto, meta.is_ipv6);
-                        if meta.proto == 6 {
-                            pf_trace(0, || {
-                                format!(
-                                    "leg2 flags={:#x} csum_ok={csum_ok} {}->{} len={}",
-                                    meta.tcp_flags,
-                                    meta.src,
-                                    meta.dst,
-                                    pkt.len()
-                                )
-                            });
-                        }
-                        if restore_relay_reply_with(pkt, orig_dst, H::REFLECTS, csum_ok) {
+                        // The driver's checksum flags are no guarantee of
+                        // what the field holds (a loopback reply flagged valid
+                        // carried a partial sum), so sum the whole packet.
+                        if restore_relay_reply(pkt, orig_dst, H::REFLECTS) {
                             addr.set_outbound(false);
                             addr.set_impostor(true);
                             addr.mark_checksums_valid();
                             if !all_inplace {
-                                out.push(pkt, *addr, helper);
+                                out.push(pkt, *addr, false);
                             }
                             continue;
                         }
-                    }
-                    if meta.proto == 6 {
-                        pf_trace(1, || {
-                            format!(
-                                "leg2 NOFLOW flags={:#x} {}->{}",
-                                meta.tcp_flags, meta.src, meta.dst
-                            )
-                        });
                     }
                     if !all_inplace {
                         out.push(pkt, *addr, false);
@@ -865,20 +833,7 @@ mod win_worker {
                             }
                             // Established intercepted TCP flow -> redirect to local TCP relay.
                             flows.touch(&tcp_key::<H>(&meta));
-                            let csum_ok =
-                                !full_sum && addr.checksums_valid(meta.proto, meta.is_ipv6);
-                            pf_trace(2, || {
-                                format!(
-                                    "leg1 flags={:#x} csum_ok={csum_ok} {}->{} len={}",
-                                    meta.tcp_flags,
-                                    meta.src,
-                                    meta.dst,
-                                    pkt.len()
-                                )
-                            });
-                            if redirect_to_relay_with(pkt, tcp_relay_port, H::REFLECTS, csum_ok)
-                                .is_some()
-                            {
+                            if redirect_to_relay(pkt, tcp_relay_port, H::REFLECTS).is_some() {
                                 if is_rst {
                                     bitmap.clear_port(meta.src.port(), meta.is_ipv6);
                                 }
@@ -886,7 +841,7 @@ mod win_worker {
                                 addr.set_impostor(true);
                                 addr.mark_checksums_valid();
                                 if !all_inplace {
-                                    out.push(pkt, *addr, helper);
+                                    out.push(pkt, *addr, false);
                                 }
                                 continue;
                             }
@@ -1295,16 +1250,13 @@ mod win_worker {
         mut udp_rx: mpsc::Receiver<DivertedUdpDatagram<H::Addr>>,
         mut rx: watch::Receiver<bool>,
     ) {
-        let Ok(rt) = (if pf_off("PF_WD_ST") {
-            tokio::runtime::Builder::new_current_thread()
-        } else {
-            tokio::runtime::Builder::new_multi_thread()
-        })
-        .worker_threads(relay_workers())
-        .thread_name("windivert-relay")
-        .enable_all()
-        .max_blocking_threads(16)
-        .build() else {
+        let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(relay_workers())
+            .thread_name("windivert-relay")
+            .enable_all()
+            .max_blocking_threads(16)
+            .build()
+        else {
             return;
         };
         rt.block_on(async move {
@@ -1329,7 +1281,6 @@ mod win_worker {
                         continue;
                     };
                     let key = FlowKey::from_peer(6, peer);
-                    pf_trace(3, || format!("accept {peer}"));
                     // Validate peer identity before mutating `active`/`closed_at` so a
                     // mismatched local connect cannot close another client's active flow.
                     let Some((flow_id, flow_meta)) = flows.mark_active_if(&key, |flow| {

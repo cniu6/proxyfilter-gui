@@ -11,10 +11,6 @@ pub(crate) trait PacketAddr: Copy + Default + Send + Sync + 'static {
     /// Mark a packet of our own making, so it is not captured again.
     fn set_impostor(&mut self, impostor: bool);
     fn mark_checksums_valid(&mut self);
-    /// Whether the driver guarantees valid L3/L4 checksums for incremental RFC 1624 patching.
-    fn checksums_valid(&self, _proto: u8, _is_ipv6: bool) -> bool {
-        false
-    }
 }
 
 /// Stops a capture and wakes its blocked `recv`.
