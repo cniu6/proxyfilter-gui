@@ -2,6 +2,19 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 缺组件时弹窗安装，注入库内置（2026-12-29）
+
+分支 `feat/engine-install-prompts`。Ubuntu 24.04，rustc 1.100.1。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`（默认特性与 `--no-default-features`） | 通过 |
+| `cargo test --locked --workspace`（默认特性与 `--no-default-features`）、`preload_hook` | 通过，0 失败 |
+| `cargo check --locked --target wasm32-unknown-unknown -p proxyfilter-web`、Windows 交叉 Clippy（`x86_64-pc-windows-gnu`） | 通过，只证明能编译 |
+
+- **界面实测（Linux，Xvfb，root）。** 缺 `iproute2` 时 TUN、nftables、网关三种模式有“安装”按钮；点开确认框、按“安装”后 apt 装上，六种模式全部变为就绪。普通 `cargo build` 下进程注入直接可用。
+- **未覆盖。** Windows 实机：驱动下载脚本没有运行过，只用三个架构的 WinpkFilter 安装包地址核对过 SHA-256；Windows 弹窗是临时改代码模拟看的。没有 pkexec 授权框的实测。
+
 ## 引擎页重排与模式图标（2026-12-28）
 
 分支 `feat/engine-page-cleanup`。Ubuntu 24.04，rustc 1.100.1。

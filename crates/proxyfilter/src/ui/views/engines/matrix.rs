@@ -35,10 +35,19 @@ fn standing(desc: &EngineDescriptor) -> String {
     parts.join(" · ")
 }
 
-fn entry(app: &ProxyFilterApp, view: View, desc: &EngineDescriptor, cx: &App) -> Div {
+fn entry(
+    app: &ProxyFilterApp,
+    view: View,
+    desc: &EngineDescriptor,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
     let theme = cx.theme();
     let on = desc.mode == view.mode;
     let blocked = availability::blocker(desc, &app.host_env);
+    let fix = availability::fix(desc, &app.host_env).map(|fix| {
+        let id = ("guide-fix", desc.mode as usize);
+        availability::install_button(id, fix, app, cx)
+    });
     let dim = blocked.is_some();
     let faded = if dim { availability::FADED } else { 1. };
     let head = h_flex()
@@ -98,12 +107,13 @@ fn entry(app: &ProxyFilterApp, view: View, desc: &EngineDescriptor, cx: &App) ->
                             .with_size(px(13.))
                             .text_color(theme.warning),
                     )
-                    .child(div().flex_1().min_w_0().child(prose(reason))),
+                    .child(div().flex_1().min_w_0().child(prose(reason)))
+                    .children(fix),
             )
         })
 }
 
-pub(super) fn render(app: &ProxyFilterApp, view: View, cx: &App) -> Div {
+pub(super) fn render(app: &ProxyFilterApp, view: View, cx: &Context<ProxyFilterApp>) -> Div {
     let theme = cx.theme();
     let os = platform::HostOs::current();
     let columns = if app.compact { 1 } else { 2 };

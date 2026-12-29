@@ -1,13 +1,21 @@
-//! Why a mode cannot be turned on here, and how such a mode looks: its whole
-//! block is shaded and its text faded, with the reason left readable.
+//! Why a mode cannot be turned on here, what can be installed to change that,
+//! and how such a mode looks: its whole block is shaded and its text faded,
+//! with the reason and the install button left at full strength.
+use super::InstallRequest;
 use crate::i18n::engines as tr;
 use crate::ui::mode_icons::mode_icon;
-use crate::ui::palette;
+use crate::ui::widgets::control::ControlExt;
+use crate::ui::{palette, Confirm, ProxyFilterApp};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    Disableable,
+};
 use gpui_kit::component::{theme::ActiveTheme, Sizable};
 use gpui_kit::*;
 use proxyfilter_core::EngineMode;
 use proxyfilter_engine::{
-    assess_engine, EngineDescriptor, EngineReadiness, HostEnvironment, ReadinessLevel,
+    assess_engine, missing_dependencies, EngineDescriptor, EngineReadiness, HostEnvironment,
+    ReadinessLevel,
 };
 
 /// How much of a blocked mode's text and controls shows through.
@@ -47,15 +55,106 @@ pub(crate) fn blocker(desc: &EngineDescriptor, env: &HostEnvironment) -> Option<
     if !desc.stage.runnable() {
         return Some(tr::reserved_layer().to_owned());
     }
-    let mut readiness = assess_engine(desc.mode, env);
+    let readiness = obstacle(desc.mode, env)?;
+    let label = readiness_label(&readiness);
+    Some(if needs_signed_build(desc.mode, &readiness.level) {
+        tr::needs_signed_build(label)
+    } else {
+        label
+    })
+}
+
+/// The finding that keeps a built mode from starting, if one does.
+fn obstacle(mode: EngineMode, env: &HostEnvironment) -> Option<EngineReadiness> {
+    let mut readiness = assess_engine(mode, env);
     // Some checks stop at "needs administrator" before they look for the
     // driver, so look again as an administrator would.
     if readiness.level == ReadinessLevel::NeedsElevation {
         let mut admin = env.clone();
         admin.is_elevated = true;
-        readiness = assess_engine(desc.mode, &admin);
+        readiness = assess_engine(mode, &admin);
     }
-    cannot_start(&readiness.level, env.arch).then(|| readiness_label(&readiness))
+    cannot_start(&readiness.level, env.arch).then_some(readiness)
+}
+
+/// Parts that only exist once their maker has had them signed by Microsoft or
+/// Apple, so nothing here can fetch or install them.
+fn needs_signed_build(mode: EngineMode, level: &ReadinessLevel) -> bool {
+    matches!(
+        (mode, level),
+        (
+            EngineMode::WfpCalloutRedirect,
+            ReadinessLevel::MissingDriver
+        ) | (
+            EngineMode::NetworkExtension,
+            ReadinessLevel::MissingComponent
+        )
+    )
+}
+
+/// What the app can install to get a blocked mode going.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fix {
+    /// Linux tools from the system's package manager.
+    Packages,
+    /// The signed Windows drivers, downloaded from their makers.
+    Drivers,
+}
+
+pub(super) fn fix(desc: &EngineDescriptor, env: &HostEnvironment) -> Option<Fix> {
+    if !desc.stage.runnable() {
+        return None;
+    }
+    let readiness = obstacle(desc.mode, env)?;
+    let fix = fix_for(
+        desc.mode,
+        env.os_family,
+        &readiness.level,
+        readiness.search_hint.as_deref(),
+    )?;
+    (fix == Fix::Drivers || !missing_dependencies(env).is_empty()).then_some(fix)
+}
+
+fn fix_for(mode: EngineMode, os: &str, level: &ReadinessLevel, hint: Option<&str>) -> Option<Fix> {
+    match (os, level) {
+        ("linux", ReadinessLevel::MissingComponent) => {
+            matches!(hint?, "iproute2" | "nft" | "/dev/net/tun").then_some(Fix::Packages)
+        }
+        ("windows", ReadinessLevel::MissingDriver) => {
+            let downloadable = mode == EngineMode::NdisFilter
+                || matches!(driver_file(hint?), Some("wintun.dll" | "WinDivert.dll"));
+            downloadable.then_some(Fix::Drivers)
+        }
+        _ => None,
+    }
+}
+
+/// The button that opens the install dialog for `fix`.
+pub(super) fn install_button(
+    id: impl Into<ElementId>,
+    fix: Fix,
+    app: &ProxyFilterApp,
+    cx: &Context<ProxyFilterApp>,
+) -> Button {
+    let busy = match fix {
+        Fix::Packages => app.deps_installing,
+        Fix::Drivers => app.drivers_downloading,
+    };
+    Button::new(id)
+        .dense()
+        .primary()
+        .text_label(tr::install_btn())
+        .disabled(busy)
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.confirm = Some(match fix {
+                Fix::Packages => Confirm::InstallDependencies(InstallRequest::new(
+                    missing_dependencies(&app.host_env),
+                    app.host_env.is_elevated,
+                )),
+                Fix::Drivers => Confirm::InstallDrivers,
+            });
+            cx.notify();
+        }))
 }
 
 /// A policy block is final on ARM64, where no driver or hook exists; elsewhere
@@ -107,7 +206,7 @@ pub(super) fn icon_tile(mode: EngineMode, on: bool, blocked: bool, cx: &App) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{cannot_start, readiness_label};
+    use super::{cannot_start, fix_for, readiness_label, Fix};
     use crate::i18n::{engines as tr, with_locale, Locale};
     use proxyfilter_core::EngineMode;
     use proxyfilter_engine::{EngineReadiness, ReadinessLevel};
@@ -122,6 +221,28 @@ mod tests {
             assert!(!cannot_start(&level, "x86_64"));
         }
         assert!(cannot_start(&BlockedByPolicy, "aarch64"));
+    }
+
+    #[test]
+    fn only_what_can_be_fetched_offers_an_install() {
+        use ReadinessLevel::{MissingComponent, MissingDriver};
+        let tun = EngineMode::Tun;
+        for hint in ["iproute2", "nft", "/dev/net/tun"] {
+            let fix = fix_for(tun, "linux", &MissingComponent, Some(hint));
+            assert_eq!(fix, Some(Fix::Packages));
+        }
+        for hint in ["cgroup v2", "/sbin/pfctl"] {
+            assert_eq!(fix_for(tun, "linux", &MissingComponent, Some(hint)), None);
+        }
+        let divert = Some("drivers/amd64/WinDivert.dll");
+        let fix = fix_for(EngineMode::WinDivert, "windows", &MissingDriver, divert);
+        assert_eq!(fix, Some(Fix::Drivers));
+        let page = Some("https://example.com/driver");
+        let fix = fix_for(EngineMode::NdisFilter, "windows", &MissingDriver, page);
+        assert_eq!(fix, Some(Fix::Drivers));
+        let redirect = Some("drivers/amd64/proxyfilter_redirect.sys");
+        let callout = EngineMode::WfpCalloutRedirect;
+        assert_eq!(fix_for(callout, "windows", &MissingDriver, redirect), None);
     }
 
     #[test]
