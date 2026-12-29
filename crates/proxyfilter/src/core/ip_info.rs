@@ -16,8 +16,6 @@ pub(crate) use model::{
     short_name, Attribution, Carrier, CountryCode, Lookup, LookupState, NodeIps, OwnIps, Place,
 };
 // Internal types shared between submodules through `use super::*`.
-#[cfg(test)]
-use book::print;
 use book::{path_print, Book};
 use model::{
     path, route_to, Cached, CachedExit, Endpoint, Job, ManualState, NodeSlot, Path, ProviderState,

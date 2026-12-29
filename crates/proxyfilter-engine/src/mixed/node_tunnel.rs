@@ -1,10 +1,11 @@
-//! Open one diagnostic tunnel, through a node or a whole chain, using the same family-specific binding and
-//! handshakes as the Mixed relay. No listener, global proxy change or fallback.
+//! Open one diagnostic tunnel, through a node or a whole chain, using the same
+//! family-specific binding and handshakes as the Mixed relay. No listener,
+//! global proxy change or fallback.
 use super::Endpoint;
 use crate::nic::{connect_tcp_interface, NicFamilyMismatch, NicMissingOrOffline, MEMBER_TIMEOUT};
 use crate::{chain, upstream::UpstreamStream, LoopGuard};
 use anyhow::{ensure, Result};
-use proxyfilter_core::{NicMissingPolicy, ProxyNode, UpstreamRoute};
+use proxyfilter_core::{NicMissingPolicy, UpstreamRoute};
 use std::net::SocketAddr;
 use tokio::net::TcpSocket;
 
@@ -76,7 +77,7 @@ pub async fn route_tunnel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proxyfilter_core::ProxyProtocol;
+    use proxyfilter_core::{ProxyNode, ProxyProtocol};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
