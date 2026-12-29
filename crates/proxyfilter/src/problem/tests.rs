@@ -80,3 +80,12 @@ fn input_and_import_diagnostics_have_stable_codes_in_both_languages() {
     assert!(zh_text.contains("未支持字段"));
     assert!(en_text.contains("unsupported fields"));
 }
+
+#[test]
+fn bare_win32_error_code_is_preserved_in_display() {
+    let p = Problem::new(tr::unclassified, "PF1037").with_os_error(1060);
+    assert_eq!(p.code(), "PF1037");
+    assert!(p.display_in(Locale::Zh).ends_with(" (Win32 1060)"));
+    assert!(p.display_in(Locale::En).ends_with(" (Win32 1060)"));
+    assert!(!p.text().contains("1060"));
+}

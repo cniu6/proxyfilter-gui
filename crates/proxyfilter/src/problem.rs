@@ -43,6 +43,7 @@ pub(crate) struct Problem {
     label: fn() -> &'static str,
     code: &'static str,
     position: Option<Position>,
+    os_error: Option<u32>,
 }
 
 impl Problem {
@@ -51,7 +52,14 @@ impl Problem {
             label,
             code,
             position: None,
+            os_error: None,
         }
+    }
+
+    /// Attach a bare numeric Win32 error code (never raw error text or paths).
+    pub(crate) fn with_os_error(mut self, code: u32) -> Self {
+        self.os_error = Some(code);
+        self
     }
 
     /// Preserve deliberate context, such as a failed rollback rather than the
@@ -137,13 +145,17 @@ impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let reason = self.text();
         match self.position {
-            Some(Position::Node(n)) => f.write_str(&tr::node(n, reason)),
-            Some(Position::Group(n)) => f.write_str(&tr::group(n, reason)),
-            Some(Position::Rule(n)) => f.write_str(&tr::rule(n, reason)),
-            Some(Position::Default) => f.write_str(&tr::default_action(reason)),
-            Some(Position::Chain(n)) => f.write_str(&tr::chain(n, reason)),
-            None => f.write_str(reason),
+            Some(Position::Node(n)) => f.write_str(&tr::node(n, reason))?,
+            Some(Position::Group(n)) => f.write_str(&tr::group(n, reason))?,
+            Some(Position::Rule(n)) => f.write_str(&tr::rule(n, reason))?,
+            Some(Position::Default) => f.write_str(&tr::default_action(reason))?,
+            Some(Position::Chain(n)) => f.write_str(&tr::chain(n, reason))?,
+            None => f.write_str(reason)?,
         }
+        if let Some(code) = self.os_error {
+            write!(f, " (Win32 {code})")?;
+        }
+        Ok(())
     }
 }
 

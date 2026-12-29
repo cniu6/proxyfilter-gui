@@ -3,7 +3,7 @@
 
 use super::io::{PacketAddr, PacketIo, PacketStop};
 use crate::embedded_drivers::DriverLibrary;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use proxyfilter_core::EngineMode;
 use std::ffi::{c_char, c_void, CString};
 use windows::core::PCSTR;
@@ -166,7 +166,10 @@ impl WinDivertHandle {
             if let Some(refused) = crate::driver_policy::DriverRefused::from_code(err) {
                 return Err(anyhow::Error::new(refused).context(describe_open_error(err)));
             }
-            bail!("{}", describe_open_error(err));
+            return Err(
+                anyhow::Error::new(crate::driver_policy::DriverOpenError::new(err))
+                    .context(describe_open_error(err)),
+            );
         }
 
         // Tune capture ring queue to avoid packet drops under burst load.

@@ -33,6 +33,27 @@ impl std::fmt::Display for DriverRefused {
 
 impl std::error::Error for DriverRefused {}
 
+/// Typed Win32 error returned when opening a kernel driver fails for a reason
+/// other than explicit signature/policy refusal (`577` / `1275`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DriverOpenError {
+    pub code: u32,
+}
+
+impl DriverOpenError {
+    pub fn new(code: u32) -> Self {
+        Self { code }
+    }
+}
+
+impl std::fmt::Display for DriverOpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Win32 error {}", self.code)
+    }
+}
+
+impl std::error::Error for DriverOpenError {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MemoryIntegrity {
     #[default]

@@ -376,14 +376,6 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
                     search_hint: Some(format!("drivers/{arch_dir}/WinDivert.dll")),
                 };
             }
-            if env.hvci_enabled == Some(true) && env.windows_build.is_some_and(|b| b >= 26100) {
-                return EngineReadiness {
-                    mode,
-                    level: ReadinessLevel::BlockedByPolicy,
-                    reason: "Windows 11 24H2+ Memory Integrity (HVCI) may block WinDivert driver loading; Wintun TUN (L5) is recommended".to_owned(),
-                    search_hint: None,
-                };
-            }
             EngineReadiness {
                 mode,
                 level: ReadinessLevel::Ready,
@@ -802,6 +794,27 @@ mod tests {
             assess_engine(EngineMode::MixedInbound, &win11_x64_std).level,
             ReadinessLevel::Ready
         );
+
+        let win11_x64_hvci = HostEnvironment {
+            os_family: "windows",
+            arch: "x86_64",
+            os_version: "Windows 11 26H2 (Build 26300)".into(),
+            windows_build: Some(26300),
+            is_elevated: true,
+            secure_boot: Some(true),
+            hvci_enabled: Some(true),
+            test_signing: Some(false),
+            wintun_dll: None,
+            windivert_dll: Some(PathBuf::from("drivers/amd64/WinDivert.dll")),
+            windivert_sys: Some(PathBuf::from("drivers/amd64/WinDivert64.sys")),
+            linux_tun_device: false,
+            linux_btf: false,
+            embedded_drivers: false,
+        };
+        assert_eq!(
+            assess_engine(EngineMode::WinDivert, &win11_x64_hvci).level,
+            ReadinessLevel::Ready
+        );
     }
 
     /// In an embed-enabled Windows x64 build, readiness is based on compiled-in
@@ -831,7 +844,7 @@ mod tests {
                 assess_engine(EngineMode::Tun, &env).level,
                 ReadinessLevel::Ready
             );
-            // HVCI is disabled in this fixture so WinDivert is not policy-blocked.
+            // HVCI alone is not proof that Windows will refuse this driver.
             assert_eq!(
                 assess_engine(EngineMode::WinDivert, &env).level,
                 ReadinessLevel::Ready
