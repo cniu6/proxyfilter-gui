@@ -13,7 +13,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_TIMEOUT};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, HANDLE, HWND, WAIT_TIMEOUT,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -115,6 +117,12 @@ impl Target {
             may_end = false;
             // SAFETY: as above.
             handle = unsafe { OpenProcess(LOOK, 0, id) };
+            // A process that ended after it was listed no longer opens. It is
+            // not another account's copy, so it must not count as one.
+            // SAFETY: reads the calling thread's last error.
+            if handle.is_null() && unsafe { GetLastError() } == ERROR_INVALID_PARAMETER {
+                return None;
+            }
         }
         let mut copy = Copy {
             id,
