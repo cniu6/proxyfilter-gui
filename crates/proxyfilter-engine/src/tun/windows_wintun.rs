@@ -829,6 +829,11 @@ impl TunDevice for WintunDevice {
         Arc::new(move || wake.signal())
     }
 
+    fn waker(&self) -> Waker {
+        let wake = Arc::clone(&self.wake);
+        Arc::new(move || wake.signal())
+    }
+
     fn send(&self, packet: &[u8]) -> Result<()> {
         let len = u32::try_from(packet.len()).context("TUN 数据包过大")?;
         let dst = unsafe { (self.api.allocate_send_packet)(self.session, len) };
