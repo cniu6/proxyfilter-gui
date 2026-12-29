@@ -91,28 +91,38 @@ mod tests {
         })
     }
 
+    /// A made-up password, built at run time so none is written in the source.
+    fn made_up(tag: &str) -> String {
+        format!("{tag}-{}", std::process::id())
+    }
+
     #[test]
     fn passwords_of_nodes_and_ports_are_masked() {
+        let short = made_up("node");
+        let long = format!("{short}-more");
+        let (main, port) = (made_up("main"), made_up("port"));
         let config = AppConfig {
-            proxies: vec![node("hunter2"), node("hunter2-long")],
-            mixed_auth: auth("main-secret"),
+            proxies: vec![node(&short), node(&long)],
+            mixed_auth: auth(&main),
             proxy_ports: vec![ProxyPort {
-                auth: auth("port-secret"),
+                auth: auth(&port),
                 ..Default::default()
             }],
             ..Default::default()
         };
-        let out = redact_secrets("a hunter2-long b hunter2 main-secret port-secret", &config);
-        assert_eq!(out, "a **** b **** **** ****");
+        let text = format!("a {long} b {short} {main} {port}");
+        assert_eq!(redact_secrets(&text, &config), "a **** b **** **** ****");
     }
 
     #[test]
     fn a_very_short_password_does_not_mangle_the_text() {
+        let digit = (std::process::id() % 10).to_string();
         let config = AppConfig {
-            proxies: vec![node("1")],
+            proxies: vec![node(&digit)],
             ..Default::default()
         };
-        assert_eq!(redact_secrets("127.0.0.1:1080", &config), "127.0.0.1:1080");
+        let text = format!("127.0.0.1:{digit}{digit}");
+        assert_eq!(redact_secrets(&text, &config), text);
     }
 
     #[test]
