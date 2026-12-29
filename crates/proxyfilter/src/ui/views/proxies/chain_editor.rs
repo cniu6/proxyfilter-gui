@@ -1,10 +1,10 @@
 //! Editor for a `ProxyChain`: name, notes and the ordered hops from entry to
 //! exit. Hops are picked from nodes and groups; chains and groups that hold a
 //! chain are not offered, because a chain may not nest another chain.
+//! The hops are drawn as the path traffic takes, from this machine to the site.
 use crate::i18n::{chains as tr, common};
-use crate::ui::tokens::{BODY, CAPTION};
-use crate::ui::widgets::prose::prose;
-use crate::ui::widgets::{control::ControlExt, reorder};
+use crate::ui::tokens::SUBCARD_RADIUS;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     chain_draft::ChainDraft,
     components::{card, hint, section_header},
@@ -13,7 +13,6 @@ use crate::ui::{
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    checkbox::Checkbox,
     h_flex,
     theme::ActiveTheme,
     v_flex, Disableable, IconName, StyledExt,
@@ -22,6 +21,9 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{ProxyChain, ProxyGroup, ProxyNode, MAX_CHAIN_HOPS};
 use std::collections::HashSet;
+
+#[path = "chain_editor/path.rs"]
+mod path;
 
 /// Why a hop would keep the chain from connecting, in words for the editor.
 fn hop_warning(
@@ -71,141 +73,6 @@ pub(super) fn render(
             cfg.proxy_chains.clone(),
         )
     };
-    let label = |id: &str| {
-        nodes
-            .iter()
-            .find(|n| n.id == id)
-            .map(|n| n.name.clone())
-            .or_else(|| groups.iter().find(|g| g.id == id).map(|g| g.name.clone()))
-            .unwrap_or_else(|| id.to_owned())
-    };
-
-    let total = draft.hops.len();
-    let mut hop_list = v_flex().gap_1p5();
-    if total == 0 {
-        hop_list = hop_list.child(hint(tr::hops_empty(), cx));
-    }
-    for (idx, hop) in draft.hops.iter().enumerate() {
-        let role = if idx == 0 {
-            Some(tr::entry())
-        } else if idx + 1 == total {
-            Some(tr::exit())
-        } else {
-            None
-        };
-        let warning = hop_warning(hop, &nodes, &groups, &chains);
-        let hop_id = hop.clone();
-        let hop_label = label(hop);
-        let row = h_flex()
-            .id(("chain-hop", idx))
-            .cursor_grab()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .px_2p5()
-            .py_1p5()
-            .rounded(px(6.))
-            .bg(cx.theme().background)
-            .border_1()
-            .border_color(if warning.is_some() {
-                cx.theme().warning
-            } else {
-                cx.theme().border
-            })
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_1()
-                    .min_w_0()
-                    .child(reorder::grip(cx))
-                    .child(
-                        div()
-                            .text_size(CAPTION)
-                            .font_medium()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("#{}", idx + 1)),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_size(BODY)
-                            .truncate()
-                            .child(hop_label.clone()),
-                    )
-                    .when_some(role, |c, role| {
-                        c.child(
-                            div()
-                                .text_size(CAPTION)
-                                .text_color(cx.theme().primary)
-                                .child(role),
-                        )
-                    }),
-            )
-            .child(reorder::shield(
-                Button::new(("chain-rm", idx))
-                    .dense()
-                    .ghost()
-                    .icon(IconName::Close)
-                    .tooltip(common::remove())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(c) = &mut this.chain {
-                            c.toggle(&hop_id);
-                        }
-                        cx.notify();
-                    })),
-            ));
-        let row = reorder::attach(
-            row,
-            reorder::DragItem {
-                scope: "chain-hops",
-                from: idx,
-                label: hop_label.into(),
-                width: px(320.),
-            },
-            cx,
-            |this: &mut ProxyFilterApp, from, to, cx| {
-                if let Some(c) = &mut this.chain {
-                    c.move_hop(from, to);
-                }
-                cx.notify();
-            },
-        );
-        hop_list = hop_list.child(row);
-        if let Some(text) = warning {
-            hop_list = hop_list.child(
-                div()
-                    .text_size(CAPTION)
-                    .text_color(cx.theme().warning)
-                    .child(prose(text)),
-            );
-        }
-    }
-
-    let full = total >= MAX_CHAIN_HOPS;
-    let pickable = nodes.iter().map(|n| (n.id.clone(), n.name.clone())).chain(
-        groups
-            .iter()
-            .filter(|g| !holds_chain(&g.id, &groups, &chains, &mut HashSet::new()))
-            .map(|g| (g.id.clone(), g.name.clone())),
-    );
-    let mut available = h_flex().gap_2().flex_wrap();
-    for (i, (id, name)) in pickable.enumerate() {
-        let checked = draft.hops.contains(&id);
-        available = available.child(
-            Checkbox::new(("chain-pick", i))
-                .checked(checked)
-                .disabled(full && !checked)
-                .label(name)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(c) = &mut this.chain {
-                        c.toggle(&id);
-                    }
-                    cx.notify();
-                })),
-        );
-    }
-
     let close_btn = Button::new("close-chain-editor")
         .ghost()
         .icon(IconName::Close)
@@ -214,6 +81,11 @@ pub(super) fn render(
         .on_click(cx.listener(|this, _, _, cx| {
             this.request_close_chain_editor(cx);
         }));
+    let cfg = Lists {
+        nodes: &nodes,
+        groups: &groups,
+        chains: &chains,
+    };
     card(cx)
         .child(section_header(
             tr::editor_title(),
@@ -229,20 +101,12 @@ pub(super) fn render(
                 .child(draft.notes.render(tr::notes(), cx).min_w(px(160.))),
         )
         .child(
-            v_flex()
-                .gap_2()
-                .p_2p5()
-                .rounded(px(8.))
-                .bg(cx.theme().secondary)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(hint(tr::hops(), cx).font_medium())
-                .when(total > 1, |c| {
-                    c.child(reorder::reorder_hint(common::drag_reorder(), cx))
-                })
-                .child(hop_list)
-                .child(hint(tr::available(), cx))
-                .child(available),
+            h_flex()
+                .flex_wrap()
+                .items_start()
+                .gap_3()
+                .child(path::render(app, draft, &cfg, cx))
+                .child(palette(draft, &cfg, cx)),
         )
         .child(div().border_t_1().border_color(cx.theme().border))
         .child(
@@ -269,6 +133,64 @@ pub(super) fn render(
                         })),
                 ),
         )
+}
+
+/// The nodes, groups and chains the editor reads.
+struct Lists<'a> {
+    nodes: &'a [ProxyNode],
+    groups: &'a [ProxyGroup],
+    chains: &'a [ProxyChain],
+}
+
+/// A titled box inside the editor.
+fn panel(title: &'static str, cx: &App) -> Div {
+    v_flex()
+        .min_w_0()
+        .gap_2()
+        .p_2p5()
+        .rounded(SUBCARD_RADIUS)
+        .bg(cx.theme().secondary)
+        .border_1()
+        .border_color(cx.theme().border)
+        .child(hint(title, cx).font_medium())
+}
+
+/// What can still be added as a hop, one button each.
+fn palette(draft: &ChainDraft, cfg: &Lists<'_>, cx: &Context<ProxyFilterApp>) -> Div {
+    let full = draft.hops.len() >= MAX_CHAIN_HOPS;
+    let pickable = cfg
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), n.name.clone(), AssetIcon::Plus))
+        .chain(
+            cfg.groups
+                .iter()
+                .filter(|g| !holds_chain(&g.id, cfg.groups, cfg.chains, &mut HashSet::new()))
+                .map(|g| (g.id.clone(), g.name.clone(), AssetIcon::Layers)),
+        )
+        .filter(|(id, ..)| !draft.hops.contains(id));
+    let buttons: Vec<_> = pickable
+        .enumerate()
+        .map(|(i, (id, name, icon))| {
+            Button::new(("chain-pick", i))
+                .icon(icon)
+                .text_label(name)
+                .disabled(full)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(c) = &mut this.chain {
+                        c.toggle(&id);
+                    }
+                    cx.notify();
+                }))
+        })
+        .collect();
+    let empty = buttons.is_empty();
+    panel(tr::available(), cx)
+        .flex_1()
+        .min_w(px(220.))
+        .when(empty, |p| p.child(hint(tr::all_added(), cx)))
+        .when(full, |p| p.child(hint(tr::length_error(), cx)))
+        .child(h_flex().flex_wrap().gap_2().children(buttons))
 }
 
 #[cfg(test)]

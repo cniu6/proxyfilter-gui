@@ -1,6 +1,8 @@
 {
   "totals": "Activas {active} · Cerradas {closed} · Bloqueadas {blocked} · Fallidas {failed}",
   "snapshot": "Mostrando {shown} de {count}",
+  "targets": "{count} destinos",
+  "mixed_rules": "Varias reglas",
   "private_direct": "Las conexiones directas nuevas solo cuentan en los totales. No se registran detalles ni consumo por app.",
   "logs": "Registro de texto",
   "log_limit": "Primeras {count} coincidencias · hora local",

@@ -1,6 +1,8 @@
 {
   "totals": "활성 {active} · 종료 {closed} · 차단 {blocked} · 실패 {failed}",
   "snapshot": "{count}개 중 {shown}개 표시",
+  "targets": "대상 {count}개",
+  "mixed_rules": "여러 규칙",
   "private_direct": "새 직접 연결은 합계에만 반영됩니다. 상세 정보나 앱 사용량은 기록하지 않습니다.",
   "logs": "텍스트 로그",
   "log_limit": "일치 항목 중 처음 {count}개 · 현지 시간",

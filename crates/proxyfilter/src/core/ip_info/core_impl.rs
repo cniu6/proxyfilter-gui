@@ -84,10 +84,13 @@ impl UnifiedCore {
         let cfg = self.config.read();
         let mut inner = cache.inner.lock();
         let requested: std::collections::HashSet<_> = ids.iter().map(String::as_str).collect();
+        // No ids means every node and chain.
         let targets: Vec<_> = cfg
             .proxies
             .iter()
-            .filter(|n| requested.is_empty() || requested.contains(n.id.as_str()))
+            .map(|n| n.id.as_str())
+            .chain(cfg.proxy_chains.iter().map(|c| c.id.as_str()))
+            .filter(|id| requested.is_empty() || requested.contains(id))
             .collect();
         ensure!(
             requested.is_empty() || targets.len() == requested.len(),
@@ -95,7 +98,7 @@ impl UnifiedCore {
         );
         let new = targets
             .iter()
-            .filter(|n| !inner.nodes.contains_key(&n.id))
+            .filter(|id| !inner.nodes.contains_key(**id))
             .count();
         let evict = (inner.nodes.len() + new).saturating_sub(MAX_CACHED_NODES);
         if evict > 0 {
@@ -120,24 +123,35 @@ impl UnifiedCore {
             }
         }
         let mut queued = 0;
-        for node in targets {
-            if inner
-                .nodes
-                .get(&node.id)
-                .is_some_and(|s| s.running.is_some() || s.cached.is_none())
-            {
+        for id in targets {
+            let Some(route) = route_to(&cfg, id) else {
                 continue;
+            };
+            let path = path(route.as_ref());
+            if let Some(slot) = inner.nodes.get_mut(id) {
+                let waiting = slot.running.is_some() || slot.cached.is_none();
+                if waiting && slot.path == path {
+                    continue;
+                }
+                // The chain goes another way now: the old question is moot.
+                if let Some(handle) = slot.running.take() {
+                    handle.abort();
+                }
+                inner.pending.retain(|job| job.id != id);
             }
             inner.nodes.insert(
-                node.id.clone(),
+                id.to_owned(),
                 NodeSlot {
-                    endpoint: Endpoint::from_node(node),
+                    path,
                     epoch: cache.next_generation(),
                     running: None,
                     cached: None,
                 },
             );
-            inner.pending.push_back(node.clone());
+            inner.pending.push_back(Job {
+                id: id.to_owned(),
+                route,
+            });
             queued += 1;
         }
         drop(inner);
@@ -174,10 +188,22 @@ impl UnifiedCore {
         Ok(())
     }
 
+    /// The exit of a node or chain.
     pub(crate) fn node_ips(&self, id: &str) -> NodeIps {
-        self.lifecycle.ip_info.node_state(id)
+        // Views hold the profile's read lock while they build rows.
+        let current = {
+            let cfg = self.config.read_recursive();
+            cfg.proxy_chains
+                .iter()
+                .any(|c| c.id == id)
+                .then(|| path(route_to(&cfg, id).flatten().as_ref()))
+        };
+        self.lifecycle.ip_info.node_state(id, current.as_deref())
     }
     pub(crate) fn node_ip_problem(&self, id: &str) -> Option<Problem> {
+        if !self.node_ips(id).failed {
+            return None;
+        }
         let inner = self.lifecycle.ip_info.inner.lock();
         match &inner.nodes.get(id)?.cached.as_ref()?.exit {
             CachedExit::Failed(problem) => Some(*problem),

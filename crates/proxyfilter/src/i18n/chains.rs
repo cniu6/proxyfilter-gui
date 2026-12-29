@@ -13,6 +13,9 @@ crate::i18n::catalog! {
     available;
     entry;
     exit;
+    target_site;
+    exit_after_save;
+    all_added;
     save;
     saved;
     deleted;

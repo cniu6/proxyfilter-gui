@@ -1,6 +1,8 @@
 {
   "totals": "アクティブ {active} · クローズ済み {closed} · ブロック済み {blocked} · 失敗 {failed}",
   "snapshot": "{count} 件中 {shown} 件を表示",
+  "targets": "宛先 {count} 件",
+  "mixed_rules": "複数のルール",
   "private_direct": "新しい直接接続は合計数のみに集計され、接続の詳細やアプリごとの使用量は記録されません。",
   "logs": "テキストログ",
   "log_limit": "一致する先頭 {count} 件 · ローカル時刻",

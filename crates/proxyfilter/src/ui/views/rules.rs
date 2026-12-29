@@ -61,6 +61,11 @@ pub(in crate::ui::views) fn visible_rule_rows(
 }
 
 impl ProxyFilterApp {
+    /// Open the editor of the built-in Default rule.
+    pub(in crate::ui) fn edit_default_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        actions::open_default_editor(self, window, cx);
+    }
+
     pub(in crate::ui) fn open_rule_editor(&mut self) {
         self.rule_screen.clear_pickers();
         self.rule_screen.alternate = ScrollHandle::new();

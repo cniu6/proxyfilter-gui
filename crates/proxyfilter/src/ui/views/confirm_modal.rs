@@ -9,6 +9,7 @@ use crate::ui::controls::perform_delete;
 use crate::ui::shell::overlay;
 use crate::ui::views::engines::console::{self, InstallConsole, Outcome};
 use crate::ui::views::engines::{Fix, InstallRequest};
+use crate::ui::views::proxies::{batch::delete_blockers, confirm::reference_list};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::prose::prose;
 use crate::ui::widgets::resizable::{self, Spec};
@@ -47,7 +48,42 @@ const CONFIRM: Spec = Spec::small("confirm", 440.);
 const ELEVATE: Spec = Spec::small("elevate", 480.);
 const INSTALL: Spec = Spec::small("install-console", 620.);
 
+/// A node, group or chain that something still points at is not offered for
+/// deletion: the dialog names who uses it, so it can be changed there first.
+fn in_use_modal(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<Stateful<Div>> {
+    let id = match &app.confirm {
+        Some(Confirm::DeleteNode(id) | Confirm::DeleteGroup(id) | Confirm::DeleteChain(id)) => id,
+        _ => return None,
+    };
+    let blockers = delete_blockers(&app.core.config.read(), std::slice::from_ref(id));
+    if blockers.is_empty() {
+        return None;
+    }
+    Some(sized_modal(
+        app,
+        "confirm-delete-in-use-modal",
+        Tone::Warning,
+        nodes_tr::blocked_delete_title(),
+        nodes_tr::blocked_delete_hint(),
+        Some(reference_list(&blockers, cx).into_any_element()),
+        CONFIRM,
+        h_flex().justify_end().child(
+            Button::new("confirm-delete-in-use-close")
+                .text_label(common::close())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm = None;
+                    cx.notify();
+                })),
+        ),
+        dismiss_backdrop(cx),
+        cx,
+    ))
+}
+
 pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<Stateful<Div>> {
+    if let Some(modal) = in_use_modal(app, cx) {
+        return Some(modal);
+    }
     match &app.confirm {
         Some(Confirm::DiscardRule) => Some(modal_frame(
             app,

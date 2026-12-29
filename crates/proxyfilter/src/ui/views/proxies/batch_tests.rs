@@ -170,10 +170,10 @@ fn references_block_deletion_instead_of_being_silently_broken() {
         delete_blockers(&cfg, &ids),
         vec![
             DeleteBlocker::DefaultAction,
-            DeleteBlocker::Rule("Rule tcp".into()),
-            DeleteBlocker::Rule("Rule udp".into()),
-            DeleteBlocker::Group("Group grp-a".into()),
-            DeleteBlocker::Group("Group grp-b".into()),
+            DeleteBlocker::Rule("tcp".into(), "Rule tcp".into()),
+            DeleteBlocker::Rule("udp".into(), "Rule udp".into()),
+            DeleteBlocker::Group("grp-a".into(), "Group grp-a".into()),
+            DeleteBlocker::Group("grp-b".into(), "Group grp-b".into()),
         ]
     );
 
@@ -183,7 +183,7 @@ fn references_block_deletion_instead_of_being_silently_broken() {
     cfg.proxy_groups[1] = group("grp-b", &["grp-a"]);
     assert_eq!(
         delete_blockers(&cfg, &ids),
-        vec![DeleteBlocker::Group("Group grp-b".into())]
+        vec![DeleteBlocker::Group("grp-b".into(), "Group grp-b".into())]
     );
 }
 
@@ -207,7 +207,7 @@ fn a_fixed_port_reference_blocks_deleting_its_node() {
     });
     assert_eq!(
         delete_blockers(&cfg, &["node-c".to_owned()]),
-        vec![DeleteBlocker::Port("LAN proxy".into())]
+        vec![DeleteBlocker::Port("fixed".into(), "LAN proxy".into())]
     );
     // A node that no rule, group or port references remains safe to delete.
     cfg.proxies.push(node("spare"));
@@ -327,13 +327,16 @@ fn nested_group_lookup_expands_nodes_once_and_rejects_reverse_edges() {
     let ids = strings(&["grp-a"]);
     cfg.proxy_groups[0].members.push("grp-b".into());
     assert_eq!(apply_add_to_group(&mut cfg, &ids, "grp-b"), 0);
-    assert_eq!(super::expand_nodes(&cfg, &ids), ["node-a", "node-b"]);
     assert_eq!(
-        super::expand_nodes(&cfg, &strings(&["grp-a", "node-b"])),
+        super::expand_probe_targets(&cfg, &ids),
         ["node-a", "node-b"]
     );
-    assert!(super::expand_nodes(&cfg, &[]).is_empty());
-    assert!(super::expand_nodes(&cfg, &strings(&["unknown"])).is_empty());
+    assert_eq!(
+        super::expand_probe_targets(&cfg, &strings(&["grp-a", "node-b"])),
+        ["node-a", "node-b"]
+    );
+    assert!(super::expand_probe_targets(&cfg, &[]).is_empty());
+    assert!(super::expand_probe_targets(&cfg, &strings(&["unknown"])).is_empty());
 }
 
 #[test]
@@ -361,7 +364,7 @@ fn a_chain_hop_blocks_deleting_its_node_unless_the_chain_goes_too() {
     cfg.proxy_chains = vec![chain("ch", &["node-c", "grp-b"])];
     assert_eq!(
         delete_blockers(&cfg, &strings(&["node-c"])),
-        [DeleteBlocker::Chain("Chain ch".into())]
+        [DeleteBlocker::Chain("ch".into(), "Chain ch".into())]
     );
     assert!(delete_blockers(&cfg, &strings(&["node-c", "ch"])).is_empty());
 }

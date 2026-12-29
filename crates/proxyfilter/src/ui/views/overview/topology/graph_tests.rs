@@ -8,6 +8,7 @@ fn flow(app: &str, route: &str, kind: Kind, bytes: u64) -> FlowIn {
         route_key: route.into(),
         route_label: route.into(),
         route: kind,
+        ruled: false,
         bytes,
         rate: bytes as f64 / 2.0,
         conns: 1,
@@ -15,17 +16,45 @@ fn flow(app: &str, route: &str, kind: Kind, bytes: u64) -> FlowIn {
     }
 }
 
+fn graph_of(flows: &[FlowIn], open: bool) -> Graph {
+    let other = |_| "other-apps".to_owned();
+    build(flows, open, other, "other-routes", "internet")
+}
+
 fn graph(flows: &[FlowIn]) -> Graph {
-    build(flows, "other-apps", "other-routes", "internet")
+    graph_of(flows, false)
+}
+
+fn ruled(mut flow: FlowIn) -> FlowIn {
+    flow.ruled = true;
+    flow
+}
+
+#[test]
+fn only_routed_applications_are_named_until_the_rest_is_opened() {
+    let flows = [
+        ruled(flow("browser", "node", Kind::Proxy, 500)),
+        flow("download", "direct", Kind::Direct, 900),
+        flow("updater", "direct", Kind::Direct, 5),
+        ruled(flow("curl", "node", Kind::Proxy, 1)),
+    ];
+    let labels = |g: &Graph| -> Vec<String> { g.apps.iter().map(|n| n.label.clone()).collect() };
+    let folded = graph(&flows);
+    assert_eq!(labels(&folded), ["browser", "curl", "other-apps"]);
+    assert_eq!(folded.apps[2].members, ["download", "updater"]);
+    assert_eq!((folded.app_count, folded.apps[2].bytes), (4, 905));
+    let open = graph_of(&flows, true);
+    assert_eq!(labels(&open), ["browser", "curl", "download", "updater"]);
+    assert!(open.apps.iter().all(|n| !n.other));
 }
 
 #[test]
 fn flows_fold_into_columns_with_matching_totals() {
     let g = graph(&[
-        flow("chrome", "proxy-a", Kind::Proxy, 300),
+        ruled(flow("chrome", "proxy-a", Kind::Proxy, 300)),
         flow("chrome", "direct", Kind::Direct, 100),
-        flow("steam", "direct", Kind::Direct, 600),
-        flow("ads", "block", Kind::Block, 0),
+        ruled(flow("steam", "direct", Kind::Direct, 600)),
+        ruled(flow("ads", "block", Kind::Block, 0)),
     ]);
     assert_eq!(
         g.apps.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(),

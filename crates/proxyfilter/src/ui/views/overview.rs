@@ -1,6 +1,7 @@
 //! Session rates in one band, the rate chart, and cumulative route breakdowns.
 use crate::ui::widgets::prose::prose;
 pub(in crate::ui) mod band;
+mod featured;
 pub(in crate::ui) mod topology;
 mod usage;
 

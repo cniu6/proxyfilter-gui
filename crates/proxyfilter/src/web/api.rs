@@ -219,7 +219,13 @@ fn mirror(
         .iter()
         .map(|id| ((*id).to_owned(), core.node_server_ips(id)))
         .collect::<HashMap<_, _>>();
-    let node_ips = ids
+    // Chains have an exit of their own.
+    let exit_ids: Vec<&str> = ids
+        .iter()
+        .copied()
+        .chain(config.proxy_chains.iter().map(|chain| chain.id.as_str()))
+        .collect();
+    let node_ips = exit_ids
         .iter()
         .map(|id| ((*id).to_owned(), core.node_ips(id)))
         .collect::<HashMap<_, _>>();
@@ -277,7 +283,7 @@ fn mirror(
         probe_running: core.any_probe_running(),
         probe_status,
         node_server_ips,
-        node_ip_problems: ids
+        node_ip_problems: exit_ids
             .iter()
             .filter_map(|id| Some(((*id).to_owned(), core.node_ip_problem(id)?)))
             .collect(),

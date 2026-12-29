@@ -36,7 +36,8 @@ pub(super) fn row(chain: &ProxyChain, ctx: &Context<'_>) -> ProxyRow {
         .collect::<Vec<_>>()
         .join(" → ");
     // This machine only ever connects to the first hop, so that is the server
-    // address to show. Exit addresses are queried per node, never per chain.
+    // address to show. The exit is asked about through the whole chain.
+    let (v4, v6, ip_running, ip_failed) = (ctx.ips)(&chain.id);
     let (server_v4, server_v6) = chain
         .hops
         .first()
@@ -63,10 +64,10 @@ pub(super) fn row(chain: &ProxyChain, ctx: &Context<'_>) -> ProxyRow {
         bytes: ctx.usage.get(&chain.id).copied().unwrap_or(0),
         probe_ids: vec![chain.id.clone()],
         nic: None,
-        v4: None,
-        v6: None,
-        ip_running: false,
-        ip_failed: false,
+        v4,
+        v6,
+        ip_running,
+        ip_failed,
         server_v4,
         server_v6,
         places: Vec::new(),
