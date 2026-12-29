@@ -59,7 +59,10 @@ impl DivertedFlow {
             &outcome.action,
             ctx.protection.load().handle_direct_connections,
         );
-        if matches!(outcome.action, RuleAction::Proxy(_)) && !node.as_ref().is_some_and(carries_udp)
+        // A DNS question behind a node without UDP is asked over TCP by `run_udp`.
+        if matches!(outcome.action, RuleAction::Proxy(_))
+            && self.orig_dst.port() != 53
+            && !node.as_ref().is_some_and(carries_udp)
         {
             flow.block();
             ctx.telemetry.mem_logs().push(

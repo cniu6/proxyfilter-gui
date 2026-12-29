@@ -1293,7 +1293,7 @@ pub(super) fn start_udp_flow(
     .then(|| crate::sniff::quic_host(&payloads).host())
     .flatten();
     let shown_host = domain.as_deref().or(announced.as_deref());
-    let (mut outcome, by_name) = crate::sniff::evaluate_named(
+    let (outcome, by_name) = crate::sniff::evaluate_named(
         ctx,
         &snapshot,
         (proc_pid, &proc_name, &proc_path),
@@ -1301,19 +1301,6 @@ pub(super) fn start_udp_flow(
         eval_dst,
         TransportProtocol::Udp,
     );
-    // The rules refuse UDP to a proxy that carries none, but a DNS question
-    // can still go through that proxy over TCP.
-    if outcome.action == RuleAction::Block && !is_dns_gateway {
-        let query = proxyfilter_core::FlowQuery {
-            process_name: &proc_name,
-            process_path: &proc_path,
-            dst_domain: shown_host,
-            dst_ip: (!eval_dst.ip().is_unspecified()).then(|| eval_dst.ip().to_canonical()),
-            dst_port: dst.port(),
-            protocol: TransportProtocol::Udp,
-        };
-        outcome = snapshot.dns_over_tcp(&query).unwrap_or(outcome);
-    }
     let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
     let node = match &outcome.action {
         RuleAction::Proxy(id) => snapshot.lookup_route(id),
