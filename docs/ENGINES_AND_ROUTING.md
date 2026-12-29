@@ -77,7 +77,7 @@
 
 **NDIS 过滤驱动**（[ndis_engine](../crates/proxyfilter-engine/src/ndis_engine/mod.rs)）经 [WinpkFilter](https://www.ntkernel.com/windows-packet-filter/) 驱动在 IP 协议栈下面截取本机发出的以太网帧，复用 WinDivert 引擎的改包和路由判定。驱动截不到本机发给自己的包，所以转给本机中转的 TCP 会交换源和目的地址，让中转的回包从网卡发出；发出方向的校验和本来由网卡补，截下后由引擎自己算。
 
-- Windows 安装包和便携包自带驱动：NT KERNEL 官方的 3.6.2 签名安装包，原样附带（下载地址和 SHA-256 固定在 [fetch_drivers.ps1](../installer/fetch_drivers.ps1)）。驱动不是开源软件，不适用本项目的 MIT 许可证，仅限非商业使用，见 [WinpkFilter-NOTICE.txt](../installer/WinpkFilter-NOTICE.txt)。
+- Windows 安装包和便携包自带驱动：NT KERNEL 官方的 3.6.2 签名安装包，原样附带（校验值固定在 [fetch_drivers.ps1](../installer/fetch_drivers.ps1)，校验过的副本内置在 [installer/drivers](../installer/drivers) 仓库里，打包不联网）。驱动不是开源软件，不适用本项目的 MIT 许可证，仅限非商业使用，见 [WinpkFilter-NOTICE.txt](../installer/WinpkFilter-NOTICE.txt)。
 - 电脑上没有该驱动时，切到本模式会先弹确认框，安装过程单独显示（`msiexec` 超过 3 分钟结束并报错），装好后自动切换。从开机自启或命令行启动时仍直接静默安装，安装包会把作者的代码签名证书加入“受信任的发布者”。已经装过的直接使用，不升级也不卸载。
 - 卸载本软件时只移除本软件装的那份；便携版在“应用和功能”里卸载 Windows Packet Filter。
 - Win7 需要系统支持 SHA-2 驱动签名（KB4474419、KB3033929）。

@@ -2,3 +2,7 @@
 * text=auto eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
+# Vendored driver payloads are binary; never let Git rewrite them.
+installer/drivers/**/*.dll binary
+installer/drivers/**/*.sys binary
+installer/drivers/**/*.msi binary
