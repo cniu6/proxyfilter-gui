@@ -130,6 +130,7 @@ fn target(proxy: SocketAddr, id: &str, dst: SocketAddr, udp: bool) -> UpstreamTa
         dst,
         domain: Some("site.example".into()),
         named: true,
+        pid: 0,
         process_name: String::new(),
         process_path: String::new(),
         action,

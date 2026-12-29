@@ -20,7 +20,12 @@ struct Tracker {
 }
 
 /// The entity lives for a whole edit, not one telemetry repaint.
-pub(super) struct Field(Entity<InputState>, OnceCell<Tracker>, fn() -> &'static str);
+pub(super) struct Field(
+    Entity<InputState>,
+    OnceCell<Tracker>,
+    fn() -> &'static str,
+    #[allow(dead_code)] Option<Subscription>,
+);
 
 impl Field {
     pub(super) fn new(
@@ -37,7 +42,43 @@ impl Field {
             }),
             OnceCell::new(),
             placeholder,
+            None,
         )
+    }
+
+    /// Digit-only TCP/UDP port input (`0..=9`, at most 5 characters).
+    pub(super) fn new_port(
+        value: impl Into<SharedString>,
+        placeholder: fn() -> &'static str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let initial: SharedString = value.into();
+        let cleaned = sanitize_port_text(&initial);
+        let entity = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(cleaned)
+                .placeholder(placeholder())
+        });
+        let window_handle = window.window_handle();
+        let sub = cx.subscribe(&entity, move |state, event: &InputEvent, cx| {
+            if !matches!(event, InputEvent::Change) {
+                return;
+            }
+            let _ = window_handle.update(cx, |_, window, cx| {
+                state.update(cx, |input, cx| {
+                    if input.marked_text_range(window, cx).is_some() {
+                        return;
+                    }
+                    let raw = input.value();
+                    let cleaned = sanitize_port_text(&raw);
+                    if cleaned != raw.as_ref() {
+                        input.set_value(cleaned, window, cx);
+                    }
+                });
+            });
+        });
+        Self(entity, OnceCell::new(), placeholder, Some(sub))
     }
 
     pub(super) fn new_secret(
@@ -56,6 +97,7 @@ impl Field {
             }),
             OnceCell::new(),
             placeholder,
+            None,
         )
     }
 
@@ -205,6 +247,10 @@ pub(super) fn choice(
         })
 }
 
+fn sanitize_port_text(raw: &str) -> String {
+    raw.chars().filter(|c| c.is_ascii_digit()).take(5).collect()
+}
+
 pub(super) fn port(value: &str) -> anyhow::Result<u16> {
     value
         .parse::<u16>()
@@ -233,5 +279,13 @@ mod tests {
             assert_eq!(super::Problem::from_error(&error).code(), "PF8002");
         }
         assert_eq!(port("65535").unwrap(), 65535);
+    }
+
+    #[test]
+    fn sanitize_port_keeps_at_most_five_ascii_digits() {
+        assert_eq!(super::sanitize_port_text("wedwdc实打实打算"), "");
+        assert_eq!(super::sanitize_port_text("1080中文abc"), "1080");
+        assert_eq!(super::sanitize_port_text("123456"), "12345");
+        assert_eq!(super::sanitize_port_text(" ４４３ 443"), "443");
     }
 }

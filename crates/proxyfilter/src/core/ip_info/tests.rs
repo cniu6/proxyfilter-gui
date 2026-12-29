@@ -208,7 +208,10 @@ fn geo_payloads_from_both_fixed_providers_normalize() {
 #[test]
 fn queued_node_lookups_are_bounded_deduplicated_and_cancelled_on_shutdown() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = AppConfig::default();
+    let cfg = AppConfig {
+        auto_start_listener: false,
+        ..Default::default()
+    };
     proxyfilter_core::PersistenceStore::new(dir.path())
         .save_config(&cfg)
         .unwrap();

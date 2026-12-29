@@ -60,6 +60,27 @@ impl IpCache {
         }
     }
 
+    /// Store a completed manual lookup in the language-keyed cache so switching
+    /// back and forth avoids duplicate requests.
+    pub(super) fn remember_place(
+        self: &Arc<Self>,
+        ip: IpAddr,
+        lang: &'static str,
+        attribution: &Attribution,
+    ) {
+        let key = key(lang, ip);
+        {
+            let mut shelf = self.book.shelf.lock();
+            shelf.failed.remove(&key);
+            shelf
+                .pages
+                .places
+                .insert(key, KeptPlace::new(attribution, now()));
+            trim(&mut shelf.pages.places, MAX_PLACES, |p| p.at);
+        }
+        self.save_soon();
+    }
+
     pub(super) fn found(
         self: &Arc<Self>,
         ip: IpAddr,

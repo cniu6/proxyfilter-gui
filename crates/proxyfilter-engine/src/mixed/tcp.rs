@@ -95,7 +95,7 @@ impl Session {
         };
         let bypass = self
             .loop_guard
-            .auto_bypass(
+            .auto_bypass_kind(
                 &self.dns,
                 &self.rules,
                 process.pid,
@@ -107,6 +107,12 @@ impl Session {
                 self.port
                     .as_ref()
                     .is_none_or(|p| p.config.follow_rules && p.config.outbound_nic_id.is_none())
+            })
+            .and_then(|kind| {
+                let preview =
+                    super::port::evaluate(self.port.as_deref(), &self.rules, &query, false);
+                crate::LoopGuard::bypass_applies(kind, &self.rules, &preview)
+                    .then_some(kind.reason())
             });
         let outcome = if let Some(reason) = bypass {
             let (rule_name, tag) = reason.labels();

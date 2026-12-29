@@ -201,6 +201,7 @@ mod tests {
             windivert_sys: None,
             linux_tun_device: false,
             linux_btf: false,
+            embedded_drivers: false,
         }
     }
 

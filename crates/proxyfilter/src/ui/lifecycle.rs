@@ -5,14 +5,14 @@ use super::{
     ProxyFilterApp, ToolTab,
 };
 use crate::elevation::{self, ElevationModal, ElevationTarget};
-#[cfg(windows)]
-use crate::elevation::{ElevationPhase, UacLaunchOutcome};
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+use crate::elevation::{ChildState, ElevationPhase, UacLaunchOutcome};
 use crate::i18n::{engines as eng_tr, settings as settings_tr, shell as shell_tr};
 use crate::problem::Problem;
 use crate::service::{BootStart, ServiceState};
 use crate::tray::{TrayEvent, TrayHandle, TrayLabels, TrayStatus};
 use gpui_kit::*;
-use proxyfilter_engine::{probe_host, EngineStatus};
+use proxyfilter_engine::EngineStatus;
 use std::time::Duration;
 
 /// Keep a manual service refresh visible long enough to show the spin even
@@ -101,15 +101,18 @@ impl ProxyFilterApp {
                         if app.active_tab == NavTab::Tools && app.tool_tab == ToolTab::Sockets {
                             app.tick_port_lookup(window, cx);
                         }
-                        if app.active_tab == NavTab::Connections {
+                        if due && app.active_tab == NavTab::Connections {
                             app.retain_connections(cx);
                         }
                     }
-                    if app.pending_crash_scan {
+                    let crash_scan = app.pending_crash_scan;
+                    if crash_scan {
                         app.pending_crash_scan = false;
                         app.refresh_crash_logs(cx);
                     }
-                    cx.notify();
+                    if due || crash_scan {
+                        cx.notify();
+                    }
                 })
                 .is_err()
             {
@@ -546,9 +549,10 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
-    /// Run Windows UAC (`runas`) -> wait for elevated child to verify its OS admin token ->
-    /// close standard-user window cleanly so the verified elevated window auto-activates `target`.
-    #[cfg(windows)]
+    /// Run OS elevation (Windows UAC, Linux `pkexec`, macOS `osascript`) -> wait
+    /// for elevated child to verify its OS admin/root token -> close this window
+    /// cleanly so the verified elevated window auto-activates `target`.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(in crate::ui) fn start_elevation_flow(
         &mut self,
         window: &mut Window,
@@ -646,7 +650,14 @@ impl ProxyFilterApp {
             let verify_result = cx
                 .background_executor()
                 .spawn(async move {
-                    let deadline = web_time::Instant::now() + Duration::from_secs(12);
+                    // Windows blocks in ShellExecuteExW until UAC completes; pkexec and
+                    // osascript return before the user finishes typing their password.
+                    let wait_limit = if cfg!(windows) {
+                        Duration::from_secs(12)
+                    } else {
+                        Duration::from_secs(60)
+                    };
+                    let deadline = web_time::Instant::now() + wait_limit;
                     loop {
                         if let Some(is_admin) =
                             elevation::read_verified_result(&poll_dir, &poll_nonce)
@@ -654,14 +665,20 @@ impl ProxyFilterApp {
                             return if is_admin {
                                 Ok(())
                             } else {
-                                Err(eng_tr::elevate_err_no_token as fn() -> &'static str)
+                                Err(Some(eng_tr::elevate_err_no_token as fn() -> &'static str))
                             };
                         }
-                        if child.has_exited() {
-                            return Err(eng_tr::elevate_err_exited as fn() -> &'static str);
+                        match child.poll_state() {
+                            ChildState::Running => {}
+                            ChildState::Cancelled => return Err(None),
+                            ChildState::Exited => {
+                                return Err(Some(
+                                    eng_tr::elevate_err_exited as fn() -> &'static str,
+                                ))
+                            }
                         }
                         if web_time::Instant::now() >= deadline {
-                            return Err(eng_tr::elevate_err_timeout as fn() -> &'static str);
+                            return Err(Some(eng_tr::elevate_err_timeout as fn() -> &'static str));
                         }
                         std::thread::sleep(Duration::from_millis(100));
                     }
@@ -688,7 +705,17 @@ impl ProxyFilterApp {
                         cx.quit();
                     });
                 }
-                Err(reason_fn) => {
+                Err(None) => {
+                    let _ = weak.update(cx, |app, cx| {
+                        if let Some(Confirm::Elevate(m)) = &mut app.confirm {
+                            if m.generation == gen {
+                                m.phase = ElevationPhase::Cancelled;
+                            }
+                        }
+                        cx.notify();
+                    });
+                }
+                Err(Some(reason_fn)) => {
                     let _ = weak.update(cx, |app, cx| {
                         if let Some(Confirm::Elevate(m)) = &mut app.confirm {
                             if m.generation == gen {
@@ -703,8 +730,110 @@ impl ProxyFilterApp {
         .detach();
     }
 
-    /// UAC elevation is Windows-only; the dialog is unreachable on other platforms.
-    #[cfg(not(windows))]
+    /// Trigger OS elevation on the local host behind the Web console (including Windows 7 web-shell).
+    #[cfg(target_arch = "wasm32")]
+    pub(in crate::ui) fn start_elevation_flow(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::elevation::ElevationPhase;
+        let Some(Confirm::Elevate(modal)) = &mut self.confirm else {
+            return;
+        };
+        if modal.is_busy() {
+            return;
+        }
+        let target = modal.target;
+        self.elevation_epoch = self.elevation_epoch.wrapping_add(1);
+        let gen = self.elevation_epoch;
+        modal.generation = gen;
+        modal.phase = ElevationPhase::WaitingUac;
+        let start_task = self.core.start_elevation(target.as_token());
+        let core = std::sync::Arc::clone(&self.core);
+        cx.notify();
+
+        cx.spawn_in(window, async move |weak, cx| {
+            let server_gen = match start_task.await {
+                Ok(Ok(id)) => id,
+                Ok(Err(err)) => {
+                    let _ = weak.update(cx, |app, cx| {
+                        if let Some(Confirm::Elevate(m)) = &mut app.confirm {
+                            if m.generation == gen {
+                                m.phase = ElevationPhase::Failed(err.to_string());
+                            }
+                        }
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let snap = match core.poll_elevation().await {
+                    Ok(Ok(v)) => v,
+                    _ => {
+                        // Once verified, the old host exits to hand off the lock.
+                        return;
+                    }
+                };
+                if snap.get("generation").and_then(|v| v.as_u64()) != Some(server_gen) {
+                    continue;
+                }
+                let phase = snap.get("phase").and_then(|v| v.as_str()).unwrap_or("");
+                let reason = snap
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned);
+                let mut done = false;
+                let _ = weak.update(cx, |app, cx| {
+                    if let Some(Confirm::Elevate(m)) = &mut app.confirm {
+                        if m.generation != gen {
+                            done = true;
+                            return;
+                        }
+                        match phase {
+                            "waiting_uac" => m.phase = ElevationPhase::WaitingUac,
+                            "verifying" => m.phase = ElevationPhase::Verifying,
+                            "verified" => {
+                                m.phase = ElevationPhase::Verified;
+                                done = true;
+                            }
+                            "cancelled" => {
+                                m.phase = ElevationPhase::Cancelled;
+                                done = true;
+                            }
+                            "failed" => {
+                                m.phase =
+                                    ElevationPhase::Failed(reason.unwrap_or_else(|| {
+                                        eng_tr::elevate_err_exited().to_owned()
+                                    }));
+                                done = true;
+                            }
+                            _ => {}
+                        }
+                    } else {
+                        done = true;
+                    }
+                    cx.notify();
+                });
+                if done {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Elevation is only supported on Windows, Linux and macOS desktops and the local Web console.
+    #[cfg(not(any(
+        windows,
+        target_os = "linux",
+        target_os = "macos",
+        target_arch = "wasm32"
+    )))]
     pub(in crate::ui) fn start_elevation_flow(
         &mut self,
         _window: &mut Window,
@@ -731,8 +860,7 @@ impl ProxyFilterApp {
             let result = task.await;
             let _ = weak.update(cx, |app, cx| {
                 app.drivers_downloading = false;
-                app.host_env = probe_host(Some(&app.core.data_dir));
-                app.elevated = app.host_env.is_elevated;
+                app.refresh_host_env();
                 match result {
                     Ok(()) => app.message(eng_tr::drivers_download_ok()),
                     Err(err) => app.error(eng_tr::drivers_download_fail(err.to_string())),
@@ -760,8 +888,7 @@ impl ProxyFilterApp {
             let _ = weak.update(cx, |app, cx| {
                 use proxyfilter_engine::InstallError;
                 app.deps_installing = false;
-                app.host_env = probe_host(Some(&app.core.data_dir));
-                app.elevated = app.host_env.is_elevated;
+                app.refresh_host_env();
                 match result {
                     Ok(()) => app.success(eng_tr::deps_ok()),
                     Err(InstallError::Denied) => app.message(eng_tr::deps_denied()),
@@ -783,8 +910,7 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.host_env = probe_host(Some(&self.core.data_dir));
-        self.elevated = self.host_env.is_elevated;
+        self.refresh_host_env();
         if !self.elevated {
             return;
         }
@@ -808,7 +934,7 @@ impl ProxyFilterApp {
                 cx.spawn_in(window, async move |weak, cx| {
                     let result = task.await;
                     let _ = weak.update(cx, |app, cx| {
-                        app.host_env = probe_host(Some(&app.core.data_dir));
+                        app.refresh_host_env();
                         match result {
                             Ok(()) => app.message(eng_tr::elevate_auto_activated(label)),
                             Err(err) => app.problem(&err),

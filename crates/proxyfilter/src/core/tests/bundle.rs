@@ -11,6 +11,7 @@ fn booted(cfg: AppConfig) -> (TempDir, Arc<UnifiedCore>) {
 fn with_node(id: &str) -> AppConfig {
     AppConfig {
         active_engine: EngineMode::MixedInbound,
+        auto_start_listener: false,
         mixed_listen_addr: free_addr().to_string(),
         proxies: vec![ProxyNode {
             id: id.to_owned(),

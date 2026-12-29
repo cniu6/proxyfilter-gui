@@ -32,6 +32,7 @@ pub(crate) struct UpstreamTarget {
     /// `domain` was read from the app's first bytes and a proxy should connect
     /// to it, although `dst` is a real address.
     pub named: bool,
+    pub pid: u32,
     pub process_name: String,
     pub process_path: String,
     pub action: RuleAction,
@@ -362,6 +363,9 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                     "TUN 上游代理地址回环"
                 );
             }
+            if serves_the_node(req, &hops).await {
+                return dial_around(req, dst).await;
+            }
             let nic = req.nic.as_deref().or(entry.bind_nic_id.as_deref());
             let mut last_err = None;
             let mut connected = None;
@@ -422,6 +426,46 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
         }
         _ => bail!("不支持的 TUN 路由动作"),
     }
+}
+
+/// Whether the program behind this flow serves the local node it would be sent
+/// to. Also looks at who serves it, before the node is asked to connect.
+async fn serves_the_node(req: &UpstreamTarget, hops: &[SocketAddr]) -> bool {
+    let snapshot = req.ctx.rules.snapshot();
+    let dns = req.ctx.dns_cfg.load_full();
+    let mut serves = false;
+    for &hop in hops {
+        let caller = (req.pid, req.process_path.as_str());
+        serves |= req
+            .ctx
+            .loop_guard
+            .before_local_dial(&snapshot, hop, caller)
+            .await;
+    }
+    serves && dns.auto_exempt_proxy_cores
+}
+
+/// Connect a core's own flow straight to where it was going. Reached only when
+/// the core was not yet known as its flow was decided.
+async fn dial_around(req: &UpstreamTarget, dst: SocketAddr) -> Result<UpstreamStream> {
+    let target = match req.domain.as_deref() {
+        Some(domain) => *crate::dns::resolve_direct(strip_brackets(domain), dst.port())
+            .await?
+            .first()
+            .context("无法解析目标域名")?,
+        None => dst,
+    };
+    req.ctx.telemetry.mem_logs().push(
+        proxyfilter_core::MemLogLevel::Info,
+        proxyfilter_core::MemLogCategory::Bypass,
+        &req.process_name,
+        format!(
+            "{} serves the local node; connected directly",
+            req.process_name
+        ),
+    );
+    let stream = dial_raw(&req.ctx, target, None, req.nic_missing_policy, req.guard).await?;
+    Ok(UpstreamStream::new(stream)?)
 }
 
 /// A tunnel to `host:port` through `route`, on a connection of its own.
@@ -579,6 +623,11 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
                 "TUN 上游代理地址回环"
             );
             let hops = resolve_proxy_hops(proxy).await?;
+            // Datagrams are retried by the app; the next session goes direct.
+            ensure!(
+                !serves_the_node(req, &hops).await,
+                "程序自身就是本地代理节点，不再送回节点"
+            );
             // FakeIPv6 placeholders resolve remotely on the proxy without leaking local IPv6.
             let is_fake_domain =
                 req.domain.is_some() && crate::dns::current().is_some_and(|s| s.owns(dst.ip()));

@@ -182,8 +182,11 @@ pub(crate) fn policy_wants_host(
             protocol,
         })
         && guard
-            .auto_bypass(dns, snapshot, pid, name, path, dst.port())
-            .is_none()
+            .auto_bypass_kind(dns, snapshot, pid, name, path, dst.port())
+            .is_none_or(|kind| {
+                kind == crate::loop_guard::AutoBypassKind::StaticNameList
+                    && snapshot.has_process_rule_for(name, path)
+            })
 }
 
 /// Evaluate a flow with the host name it announced, counting one hit. The

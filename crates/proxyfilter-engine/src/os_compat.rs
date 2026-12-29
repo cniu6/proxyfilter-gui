@@ -32,6 +32,10 @@ pub struct HostEnvironment {
     pub windivert_sys: Option<PathBuf>,
     pub linux_tun_device: bool,
     pub linux_btf: bool,
+    /// Set by the host when drivers are embedded in its binary so remote/wasm
+    /// views (such as the Web console) reflect real host readiness.
+    #[serde(default)]
+    pub embedded_drivers: bool,
 }
 
 impl HostEnvironment {
@@ -52,6 +56,7 @@ impl HostEnvironment {
             windivert_sys: None,
             linux_tun_device: false,
             linux_btf: false,
+            embedded_drivers: false,
         }
     }
 
@@ -60,7 +65,7 @@ impl HostEnvironment {
     /// This is a readiness-only check: an embedded payload is described by the
     /// compiled-in manifest and is not materialized on disk here.
     pub fn has_wintun(&self) -> bool {
-        self.wintun_dll.is_some() || cfg!(proxyfilter_embedded_drivers)
+        self.wintun_dll.is_some() || self.embedded_drivers || cfg!(proxyfilter_embedded_drivers)
     }
 
     /// Whether a same-source WinDivert DLL/kernel-driver pair is available.
@@ -73,7 +78,7 @@ impl HostEnvironment {
             (Some(dll), Some(sys)) => dll.parent() == sys.parent(),
             _ => false,
         };
-        disk_pair || cfg!(proxyfilter_embedded_drivers)
+        disk_pair || self.embedded_drivers || cfg!(proxyfilter_embedded_drivers)
     }
 }
 
@@ -203,6 +208,7 @@ pub fn probe_host(extra_data_dir: Option<&Path>) -> HostEnvironment {
             windivert_sys: None,
             linux_tun_device: false,
             linux_btf: false,
+            embedded_drivers: false,
         }
     }
 }
@@ -593,6 +599,7 @@ mod windows_probe {
             windivert_sys: locate_runtime_binary(windivert_sys_name(), extra_data_dir),
             linux_tun_device: false,
             linux_btf: false,
+            embedded_drivers: cfg!(proxyfilter_embedded_drivers),
         }
     }
 }
@@ -632,6 +639,7 @@ mod linux_probe {
             windivert_sys: None,
             linux_tun_device: Path::new("/dev/net/tun").exists(),
             linux_btf: Path::new("/sys/kernel/btf/vmlinux").exists(),
+            embedded_drivers: false,
         }
     }
 }
@@ -665,6 +673,7 @@ mod macos_probe {
             windivert_sys: None,
             linux_tun_device: false,
             linux_btf: false,
+            embedded_drivers: false,
         }
     }
 }
@@ -689,6 +698,7 @@ mod tests {
             windivert_sys: Some(PathBuf::from("app/drivers/WinDivert64.sys")),
             linux_tun_device: false,
             linux_btf: false,
+            embedded_drivers: false,
         };
         assert!(env.has_wintun());
         assert!(env.has_windivert());
@@ -714,6 +724,10 @@ mod tests {
         assert!(!env.has_wintun());
         #[cfg(proxyfilter_embedded_drivers)]
         assert!(env.has_wintun(), "embedded wintun remains available");
+
+        env.embedded_drivers = true;
+        assert!(env.has_wintun());
+        assert!(env.has_windivert());
     }
 
     #[test]
@@ -753,6 +767,7 @@ mod tests {
             windivert_sys: None,
             linux_tun_device: false,
             linux_btf: false,
+            embedded_drivers: false,
         };
         assert_eq!(
             assess_engine(EngineMode::WfpFirewall, &win11_arm).level,
@@ -806,6 +821,7 @@ mod tests {
             windivert_sys: None,
             linux_tun_device: false,
             linux_btf: false,
+            embedded_drivers: false,
         };
         #[cfg(proxyfilter_embedded_drivers)]
         {

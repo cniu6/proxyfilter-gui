@@ -200,6 +200,7 @@ impl Relay {
                 dst: flow.dst,
                 domain,
                 named,
+                pid,
                 process_name,
                 process_path: path,
                 action: outcome.action,

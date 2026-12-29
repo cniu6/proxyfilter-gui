@@ -278,26 +278,6 @@ impl Route {
     ) -> Option<Self> {
         let target = &packet.target;
         let ip = target.ip();
-        let auto_bypass = session
-            .published
-            .ctx
-            .loop_guard
-            .auto_bypass(
-                &policy.dns,
-                &policy.rules,
-                session.process.pid,
-                &session.process.name,
-                &session.process.path,
-                target.port,
-            )
-            .filter(|_| {
-                session
-                    .published
-                    .ctx
-                    .port
-                    .as_ref()
-                    .is_none_or(|p| p.config.follow_rules && p.config.outbound_nic_id.is_none())
-            });
         let decide = |domain: Option<&str>, count: bool| {
             super::super::port::evaluate(
                 session.published.ctx.port.as_deref(),
@@ -313,6 +293,32 @@ impl Route {
                 count,
             )
         };
+        let domain = ip.is_none().then_some(&*target.host).or(announced);
+        let auto_bypass = session
+            .published
+            .ctx
+            .loop_guard
+            .auto_bypass_kind(
+                &policy.dns,
+                &policy.rules,
+                session.process.pid,
+                &session.process.name,
+                &session.process.path,
+                target.port,
+            )
+            .filter(|_| {
+                session
+                    .published
+                    .ctx
+                    .port
+                    .as_ref()
+                    .is_none_or(|p| p.config.follow_rules && p.config.outbound_nic_id.is_none())
+            })
+            .and_then(|kind| {
+                let preview = decide(domain, false);
+                crate::LoopGuard::bypass_applies(kind, &policy.rules, &preview)
+                    .then_some(kind.reason())
+            });
         let outcome = if let Some(reason) = auto_bypass {
             let (rule_name, tag) = reason.labels();
             session.published.ctx.telemetry.mem_logs().push(
@@ -338,7 +344,7 @@ impl Route {
                 eval_ns: 0,
             }
         } else {
-            decide(ip.is_none().then_some(&*target.host).or(announced), true)
+            decide(domain, true)
         };
         let by_name = matches!(outcome.action, RuleAction::Proxy(_))
             && announced.is_some()

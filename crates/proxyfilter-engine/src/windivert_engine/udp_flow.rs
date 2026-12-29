@@ -79,6 +79,7 @@ impl DivertedFlow {
             dst: self.orig_dst,
             domain: self.host.filter(|_| self.named),
             named: self.named,
+            pid: self.pid,
             process_name: self.process_name,
             process_path: self.process_path,
             action: outcome.action,

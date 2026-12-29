@@ -286,6 +286,7 @@ impl CountryCode {
     }
 
     /// Unicode regional-indicator pair for an ISO alpha-2 code.
+    #[cfg(test)]
     pub(crate) fn flag(self) -> String {
         self.0
             .iter()
@@ -801,7 +802,8 @@ pub(crate) struct Mirror {
     pub diagnostic: Option<String>,
     pub journal_available: bool,
     pub telemetry: proxyfilter_core::TelemetrySnapshot,
-    pub logs: proxyfilter_core::MemoryLogSnapshot,
+    /// Omitted when the page already holds the same log buffer version.
+    pub logs: Option<proxyfilter_core::MemoryLogSnapshot>,
     pub hits: HashMap<String, u64>,
     pub default_hits: u64,
     pub loop_diagnostics: proxyfilter_engine::loop_guard::LoopDiagnostics,

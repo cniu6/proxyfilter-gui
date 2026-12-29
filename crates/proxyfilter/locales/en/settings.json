@@ -33,6 +33,8 @@
   "autostart_encrypted": "The configuration is encrypted, so no service can start unattended; it can only start after sign-in.",
   "autostart_takeover": "Turned on. This window keeps running the proxy; the background service takes over when you quit the program.",
   "autostart_remove_hint": "The background service still runs at startup. To remove it too, run this in a terminal as administrator:",
+  "auto_elevate": "Request administrator rights automatically on launch",
+  "auto_elevate_summary": "When enabled, launching with a mode that needs administrator or root rights triggers the system prompt and starts automatically. Turn off to stop automatic prompts.",
   "autostart_failed": "Could not change the startup entry. Check that this account may edit it.",
   "memory": "Release memory in the background",
   "memory_summary": "Reclaim unused memory in the background. In the tray on Windows and Linux, the window and graphics device are released too and rebuilt when you open it.",

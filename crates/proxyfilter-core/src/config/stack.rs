@@ -47,21 +47,17 @@ impl EngineMode {
     ///
     /// Two engines that both capture (TUN, WinDivert, the redirect engines)
     /// would handle every connection twice, so only one of them runs. The
-    /// Mixed port only serves clients that connect to it, and the Windows
-    /// firewall rules only block, so those two can run next to another.
+    /// Mixed port only serves clients that connect to it, so it can run next
+    /// to another.
     pub fn can_stack(self, extra: Self) -> bool {
         match extra {
             Self::MixedInbound => self != Self::MixedInbound,
-            Self::WfpFirewall => matches!(
-                self,
-                Self::Tun | Self::WinDivert | Self::NdisFilter | Self::MixedInbound
-            ),
             _ => false,
         }
     }
 
     /// The modes that can ever be stacked on another one.
-    pub const STACKABLE: [Self; 2] = [Self::MixedInbound, Self::WfpFirewall];
+    pub const STACKABLE: [Self; 1] = [Self::MixedInbound];
 }
 
 pub(super) fn default_stack() -> Vec<EngineMode> {
@@ -149,7 +145,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_port_and_the_firewall_stack() {
+    fn only_the_port_stacks() {
         use EngineMode::*;
         for primary in [
             Tun,
@@ -160,8 +156,8 @@ mod tests {
         ] {
             assert!(primary.can_stack(MixedInbound), "{primary:?}");
             assert!(!primary.can_stack(Tun) && !primary.can_stack(WinDivert));
+            assert!(!primary.can_stack(WfpFirewall));
         }
-        assert!(Tun.can_stack(WfpFirewall) && WinDivert.can_stack(WfpFirewall));
         assert!(!WfpCalloutRedirect.can_stack(WfpFirewall));
         assert!(!WfpFirewall.can_stack(WfpFirewall));
         assert!(!MixedInbound.can_stack(MixedInbound));
@@ -171,13 +167,11 @@ mod tests {
     fn companions_skip_what_does_not_fit_and_a_port_that_is_already_served() {
         let mut cfg = AppConfig::default();
         assert_eq!(cfg.companions(), [EngineMode::MixedInbound]);
+        // Legacy stacked WfpFirewall entries deserialize cleanly and are skipped.
         cfg.set_stacked(EngineMode::WfpFirewall, true);
-        assert_eq!(
-            cfg.companions(),
-            [EngineMode::MixedInbound, EngineMode::WfpFirewall]
-        );
+        assert_eq!(cfg.companions(), [EngineMode::MixedInbound]);
         cfg.active_engine = EngineMode::MixedInbound;
-        assert_eq!(cfg.companions(), [EngineMode::WfpFirewall]);
+        assert!(cfg.companions().is_empty());
         cfg.active_engine = EngineMode::Tun;
         cfg.proxy_ports.push(crate::ProxyPort {
             id: "a".into(),
@@ -186,7 +180,7 @@ mod tests {
             listen_addr: cfg.mixed_listen_addr.clone(),
             ..Default::default()
         });
-        assert_eq!(cfg.companions(), [EngineMode::WfpFirewall]);
+        assert!(cfg.companions().is_empty());
     }
 
     #[test]

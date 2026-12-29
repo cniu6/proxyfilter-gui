@@ -64,7 +64,7 @@ Tarayıcı Hong Kong'dan, müzik Tokyo'dan, ofis ağı doğrudan, reklam alan ad
 
 ### 1. Derleyin
 
-Henüz yayımlanmış bir kurulum paketi yok, kaynaktan derleyin. Yayımlandığında hangi dosyayı alacağınızı [İndirme ve kurulum](../INSTALL.md) anlatır.
+Bir **test ön sürümü** [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1) (resmî sürüm değil; dosya sürümü `0.01`, imzasız) mevcuttur. Hangi dosyayı alacağınızı ve doğrulamayı [İndirme ve kurulum](../INSTALL.md) anlatır. Kaynaktan da derleyebilirsiniz:
 
 En güncel stable Rust'ı kurun (`rustup update stable`). Windows'ta MSVC derleme araçları, macOS'ta Xcode gerekir.
 

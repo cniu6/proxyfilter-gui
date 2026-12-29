@@ -33,6 +33,8 @@
   "autostart_encrypted": "La configuration est chiffrée : aucun service ne peut démarrer sans intervention. Le démarrage n’a lieu qu’après la connexion.",
   "autostart_takeover": "Activé. Cette fenêtre continue d’exécuter le proxy ; le service prendra le relais quand vous quitterez le programme.",
   "autostart_remove_hint": "Le service en arrière-plan démarre toujours avec l’ordinateur. Pour le supprimer, exécutez ceci en administrateur dans un terminal :",
+  "auto_elevate": "Demander automatiquement les droits administrateur au lancement",
+  "auto_elevate_summary": "Une fois activé, ouvrir l’application avec un mode exigeant des privilèges élevés déclenche l’invite système et démarre automatiquement. Désactivez pour ne plus afficher l’invite automatique.",
   "autostart_failed": "Impossible de modifier l’entrée de démarrage. Vérifiez que ce compte peut la modifier.",
   "memory": "Libérer la mémoire en arrière-plan",
   "memory_summary": "Récupère la mémoire inutilisée en arrière-plan. Dans la zone de notification sous Windows et Linux, la fenêtre et le périphérique graphique sont aussi libérés, puis recréés à l’ouverture.",

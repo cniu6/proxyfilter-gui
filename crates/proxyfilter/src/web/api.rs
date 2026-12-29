@@ -94,6 +94,24 @@ const SHARED_FOLDER_METHODS: &[&str] = &[
     "scripts_results",
 ];
 
+/// Live state for a local browser-initiated OS elevation handshake.
+#[derive(Clone, Debug, serde::Serialize)]
+struct ElevationJobState {
+    generation: u64,
+    phase: &'static str,
+    reason: Option<String>,
+}
+
+impl Default for ElevationJobState {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            phase: "idle",
+            reason: None,
+        }
+    }
+}
+
 /// State the page needs that no window holds.
 #[derive(Default)]
 pub(super) struct PageState {
@@ -102,6 +120,7 @@ pub(super) struct PageState {
     wifi: Mutex<Option<crate::core::wifi::WifiController>>,
     codes: Mutex<std::collections::BTreeSet<&'static str>>,
     update: Mutex<Update>,
+    elevation: Arc<Mutex<ElevationJobState>>,
 }
 
 /// An update the page asked for, downloaded and installed here.
@@ -179,7 +198,12 @@ pub(super) fn answer(
     })
 }
 
-fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
+fn mirror(
+    core: &UnifiedCore,
+    known: u64,
+    known_logs: Option<(u64, u64, usize)>,
+    local: bool,
+) -> Result<Mirror> {
     let (revision, config) = core.config_snapshot();
     let ids: Vec<&str> = config.proxies.iter().map(|node| node.id.as_str()).collect();
     let port_stats = config
@@ -199,7 +223,13 @@ fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
         .iter()
         .map(|id| ((*id).to_owned(), core.node_ips(id)))
         .collect::<HashMap<_, _>>();
-    // Every address the page can show beside a node, and where it is.
+    let own_ips = core.own_ips();
+    let ip_lookup = core.ip_lookup();
+    let lookup_ip = match &ip_lookup {
+        crate::core::shared::LookupState::Found(found) => Some(found.ip),
+        _ => None,
+    };
+    // Every address shown beside a node, under the machine's own public IP, or in manual lookup.
     let places = node_server_ips
         .values()
         .flat_map(|(v4, v6)| [v4.map(IpAddr::V4), v6.map(IpAddr::V6)])
@@ -208,9 +238,13 @@ fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
                 .values()
                 .flat_map(|ips| [ips.v4.map(IpAddr::V4), ips.v6.map(IpAddr::V6)]),
         )
+        .chain([own_ips.v4, own_ips.v6, lookup_ip])
         .flatten()
         .map(|ip| (ip, core.ip_place(ip)))
         .collect::<HashMap<_, _>>();
+    let log_version = core.telemetry.mem_logs().version();
+    let logs = (known_logs != Some(log_version))
+        .then(|| core.telemetry.mem_logs().snapshot("", None, LOG_LINES));
     Ok(Mirror {
         host: host(core),
         revision,
@@ -236,7 +270,7 @@ fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
         telemetry: core
             .telemetry
             .snapshot(crate::core::shared::CONNECTIONS_SENT),
-        logs: core.telemetry.mem_logs().snapshot("", None, LOG_LINES),
+        logs,
         hits: core.rule_engine.hit_snapshot(),
         default_hits: core.rule_engine.default_hit_count(),
         loop_diagnostics: core.loop_guard.diagnostics(),
@@ -248,8 +282,8 @@ fn mirror(core: &UnifiedCore, known: u64, local: bool) -> Result<Mirror> {
             .filter_map(|id| Some(((*id).to_owned(), core.node_ip_problem(id)?)))
             .collect(),
         node_ips,
-        own_ips: core.own_ips(),
-        ip_lookup: core.ip_lookup(),
+        own_ips,
+        ip_lookup,
         places,
         exit_check: core.exit_ip(),
         web_settings: core.web_settings().public(local),
@@ -304,9 +338,11 @@ fn run(
         .into()));
     }
     Some(match method {
-        "mirror" => arg::<u64>(params, 0)
-            .and_then(|known| mirror(core, known, local))
-            .and_then(value),
+        "mirror" => (|| {
+            let known = arg::<u64>(params, 0)?;
+            let known_logs = arg::<Option<(u64, u64, usize)>>(params, 1)?;
+            mirror(core, known, known_logs, local).and_then(value)
+        })(),
 
         // The routing profile and the listener.
         "submit" => submit(core, params),
@@ -533,6 +569,7 @@ fn run(
                 .or_else(|| update(core, page, method, params, local))
                 .or_else(|| scripts(core, method, params, local))
                 .or_else(|| web_card(core, method, params, local))
+                .or_else(|| elevation_rpc(core, page, method, params, local))
         }
     })
 }
@@ -860,6 +897,146 @@ fn scripts(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opt
     })
 }
 
+fn elevation_rpc(
+    core: &std::sync::Arc<UnifiedCore>,
+    page: &PageState,
+    method: &str,
+    params: &Value,
+    local: bool,
+) -> Option<Result<Value>> {
+    Some(match method {
+        "poll_elevation" => require_local(local).and_then(|()| {
+            let snap = page.elevation.lock().clone();
+            value(snap)
+        }),
+        "start_elevation" => require_local(local).and_then(|()| {
+            let token: String = arg(params, 0)?;
+            let target = crate::elevation::ElevationTarget::from_token(&token)
+                .ok_or_else(|| anyhow!("invalid elevation target"))?;
+            ensure!(
+                !proxyfilter_engine::is_process_elevated(),
+                "already elevated"
+            );
+            let gen = {
+                let mut state = page.elevation.lock();
+                if matches!(state.phase, "waiting_uac" | "verifying" | "verified") {
+                    return value(state.generation);
+                }
+                state.generation = state.generation.wrapping_add(1);
+                state.phase = "waiting_uac";
+                state.reason = None;
+                state.generation
+            };
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            {
+                let data_dir = core.data_dir.clone();
+                let shared = Arc::clone(&page.elevation);
+                let core_weak = Arc::downgrade(core);
+                std::thread::Builder::new()
+                    .name("proxyfilter-web-elevate".into())
+                    .spawn(move || {
+                        use crate::elevation::{self, ChildState, UacLaunchOutcome};
+                        use std::time::{Duration, Instant};
+                        let set_phase = |phase: &'static str, reason: Option<String>| {
+                            let mut st = shared.lock();
+                            if st.generation == gen {
+                                st.phase = phase;
+                                st.reason = reason;
+                            }
+                        };
+                        let nonce = elevation::fresh_nonce();
+                        if let Err(err) = elevation::init_verify_file(&data_dir, &nonce) {
+                            set_phase("failed", Some(err.to_string()));
+                            return;
+                        }
+                        let outcome = elevation::launch_elevated_uac(&data_dir, &nonce, target);
+                        let child = match outcome {
+                            UacLaunchOutcome::Spawned(child) => child,
+                            UacLaunchOutcome::Cancelled => {
+                                elevation::cleanup_verify_file(&data_dir, &nonce);
+                                set_phase("cancelled", None);
+                                return;
+                            }
+                            UacLaunchOutcome::Failed(reason) => {
+                                elevation::cleanup_verify_file(&data_dir, &nonce);
+                                set_phase("failed", Some(reason));
+                                return;
+                            }
+                        };
+                        set_phase("verifying", None);
+                        let wait_limit = if cfg!(windows) {
+                            Duration::from_secs(12)
+                        } else {
+                            Duration::from_secs(60)
+                        };
+                        let deadline = Instant::now() + wait_limit;
+                        let verified = loop {
+                            if let Some(is_admin) =
+                                elevation::read_verified_result(&data_dir, &nonce)
+                            {
+                                break if is_admin {
+                                    Ok(())
+                                } else {
+                                    Err(Some(
+                                        crate::i18n::engines::elevate_err_no_token().to_owned(),
+                                    ))
+                                };
+                            }
+                            match child.poll_state() {
+                                ChildState::Running => {}
+                                ChildState::Cancelled => break Err(None),
+                                ChildState::Exited => {
+                                    break Err(Some(
+                                        crate::i18n::engines::elevate_err_exited().to_owned(),
+                                    ))
+                                }
+                            }
+                            if Instant::now() >= deadline {
+                                break Err(Some(
+                                    crate::i18n::engines::elevate_err_timeout().to_owned(),
+                                ));
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        };
+                        match verified {
+                            Ok(()) => {
+                                set_phase("verified", None);
+                                std::thread::sleep(Duration::from_millis(600));
+                                #[cfg(feature = "desktop")]
+                                if crate::tray::request_exit() {
+                                    return;
+                                }
+                                if let Some(core) = core_weak.upgrade() {
+                                    core.request_exit();
+                                }
+                            }
+                            Err(None) => {
+                                elevation::cleanup_verify_file(&data_dir, &nonce);
+                                set_phase("cancelled", None);
+                            }
+                            Err(Some(reason)) => {
+                                elevation::cleanup_verify_file(&data_dir, &nonce);
+                                set_phase("failed", Some(reason));
+                            }
+                        }
+                    })
+                    .ok();
+            }
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+            {
+                let _ = (core, target);
+                let mut state = page.elevation.lock();
+                if state.generation == gen {
+                    state.phase = "failed";
+                    state.reason = Some("Elevation is not supported on this platform".into());
+                }
+            }
+            value(gen)
+        }),
+        _ => return None,
+    })
+}
+
 fn web_card(
     core: &std::sync::Arc<UnifiedCore>,
     method: &str,
@@ -947,6 +1124,34 @@ mod tests {
             assert_eq!(ask(method)["error"]["code"], "PF1113", "{method}");
         }
         assert!(ask("list_profiles")["ok"].is_array());
+
+        let call = |params: serde_json::Value| {
+            super::answer(&core, &page, "mirror", &params, true).unwrap()
+        };
+        let first = call(serde_json::json!([u64::MAX]));
+        let logs = &first["ok"]["logs"];
+        assert!(logs.is_object(), "initial mirror must include logs");
+        let version = serde_json::json!([
+            logs["total_recorded"],
+            logs["auto_clear_count"],
+            logs["used_bytes"]
+        ]);
+        let same = call(serde_json::json!([first["ok"]["revision"], version]));
+        assert!(
+            same["ok"]["logs"].is_null(),
+            "unchanged logs must be omitted"
+        );
+        core.telemetry.mem_logs().push(
+            proxyfilter_core::MemLogLevel::Info,
+            proxyfilter_core::MemLogCategory::Engine,
+            "mirror-test",
+            "new entry",
+        );
+        let changed = call(serde_json::json!([first["ok"]["revision"], version]));
+        assert!(
+            changed["ok"]["logs"].is_object(),
+            "new log must resend snapshot"
+        );
 
         #[cfg(unix)]
         {

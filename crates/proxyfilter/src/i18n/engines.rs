@@ -81,7 +81,9 @@ crate::i18n::catalog! {
     reserved_layer;
     layers_title;
     capture_off;
+    #[allow(dead_code)]
     stacked_badge;
+    #[cfg_attr(not(test), allow(dead_code))]
     stacked_hint;
     switch_engine;
     switched_engine;
@@ -176,8 +178,6 @@ crate::i18n::catalog! {
     tun_invalid_name;
     tun_invalid_mtu;
     tun_invalid_ipv6_mtu;
-    #[cfg(windows)]
     elevate_err_exited;
-    #[cfg(windows)]
     elevate_err_timeout;
 }

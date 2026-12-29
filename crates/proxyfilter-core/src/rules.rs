@@ -251,6 +251,46 @@ impl CompiledRuleSnapshot {
         })
     }
 
+    /// Whether the user rule identified by `rule_id` explicitly targets at
+    /// least one process pattern (ignoring empty entries and bare `"*"`).
+    pub fn rule_targets_process(&self, rule_id: &str) -> bool {
+        self.rules.iter().any(|rule| {
+            rule.id == rule_id
+                && rule.processes.iter().any(|spec| {
+                    let trimmed = spec.trim();
+                    !trimmed.is_empty() && trimmed != "*"
+                })
+        })
+    }
+
+    /// Whether any enabled user rule explicitly targeting a process (not bare
+    /// `"*"`) matches `(process_name, process_path)`.
+    pub fn has_process_rule_for(&self, process_name: &str, process_path: &str) -> bool {
+        let query = FlowQuery {
+            process_name,
+            process_path,
+            dst_domain: None,
+            dst_ip: None,
+            dst_port: 0,
+            protocol: TransportProtocol::Any,
+        };
+        let norm = filters::Normalized::new(&query);
+        self.rules.iter().any(|rule| {
+            if !rule.enabled {
+                return false;
+            }
+            let explicit: Vec<String> = rule
+                .processes
+                .iter()
+                .map(|p| p.trim())
+                .filter(|p| !p.is_empty() && *p != "*")
+                .map(filters::normalized_path)
+                .collect();
+            !explicit.is_empty()
+                && filters::process_match(explicit.iter().map(String::as_str), &norm)
+        })
+    }
+
     /// Evaluate a real flow and count one hit for the winning rule.
     pub fn evaluate(&self, query: &FlowQuery<'_>) -> MatchOutcome {
         self.decide(query, true)

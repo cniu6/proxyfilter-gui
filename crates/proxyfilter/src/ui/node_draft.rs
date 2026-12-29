@@ -59,7 +59,7 @@ impl NodeDraft {
                 window,
                 cx,
             ),
-            port: Field::new(
+            port: Field::new_port(
                 node.map(|n| n.port.to_string()).unwrap_or_default(),
                 || "1–65535",
                 window,
@@ -89,7 +89,7 @@ impl NodeDraft {
                 .and_then(|n| n.cipher)
                 .unwrap_or(ShadowsocksCipher::Aes256Gcm),
             tls_skip_verify: node.is_some_and(|n| n.tls_skip_verify),
-            udp: node.is_some_and(|n| n.supports_udp),
+            udp: node.map_or_else(|| protocol.supports_mixed_udp(), |n| n.supports_udp),
             interface: node.and_then(|n| n.bind_nic_id.clone()),
             original: source,
         }
@@ -106,9 +106,14 @@ impl NodeDraft {
         if !protocol.uses_tls() {
             self.tls_skip_verify = false;
         }
-        if !protocol.supports_mixed_udp() {
-            self.udp = false;
-        }
+        self.udp = if protocol.supports_mixed_udp() {
+            match &self.original {
+                Some(n) if n.protocol == protocol => n.supports_udp,
+                _ => true,
+            }
+        } else {
+            false
+        };
         self.username.set_placeholder(
             if protocol == ProxyProtocol::Socks4a {
                 auth_tr::userid_placeholder
@@ -176,7 +181,7 @@ impl NodeDraft {
                     || eff_pass.is_some()
                     || eff_skip
                     || self.protocol != ProxyProtocol::Socks5
-                    || self.udp
+                    || !self.udp
                     || self.interface.is_some()
                     || !self.dns.text(cx).is_empty()
             }

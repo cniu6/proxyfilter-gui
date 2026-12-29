@@ -20,6 +20,7 @@ fn port(id: &str, addr: SocketAddr) -> ProxyPort {
 fn isolated(ports: Vec<ProxyPort>) -> (TempDir, Arc<UnifiedCore>) {
     let dir = tempfile::tempdir().unwrap();
     let cfg = AppConfig {
+        auto_start_listener: false,
         proxy_ports: ports,
         ..Default::default()
     };

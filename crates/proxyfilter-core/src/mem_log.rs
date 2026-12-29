@@ -194,6 +194,17 @@ impl MemoryLogRing {
         self.inner.lock().used_bytes
     }
 
+    /// Cheap change fingerprint `(total_recorded, auto_clear_count, used_bytes)`
+    /// so mirrors skip resending unchanged log buffers.
+    pub fn version(&self) -> (u64, u64, usize) {
+        let inner = self.inner.lock();
+        (
+            inner.total_recorded,
+            inner.auto_clear_count,
+            inner.used_bytes,
+        )
+    }
+
     /// Returns newest-first matching log entries without blocking callers on disk I/O.
     pub fn snapshot(
         &self,
