@@ -318,7 +318,6 @@ fn parse_engine_mode(raw: &str) -> Result<EngineMode> {
         | "wfpcalloutredirect"
         | "wfp-callout-redirect"
         | "wfp_callout_redirect" => EngineMode::WfpCalloutRedirect,
-        "directnic" | "direct-nic" | "direct_nic" => EngineMode::DirectNic,
         "inject" | "hook" | "processhook" | "process-hook" | "process_hook" => {
             EngineMode::ProcessHook
         }

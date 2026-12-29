@@ -168,7 +168,6 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 | Network Extension | macOS | Расширение нужно подписать и собрать самому |
 | Перенаправление WFP в ядре | Windows | Драйвер с подписью Microsoft, не входит |
 | Правила брандмауэра | Windows | Админ. Только блокирует или разрешает |
-| Исходящий интерфейс | Windows · Linux · macOS | Админ/root |
 | Внедрение в процессы | Windows · Linux | Без повышения прав, только TCP. Windows: программы из правил. Linux: программы, запущенные через `proxyfilter run` |
 | Фильтрующий драйвер NDIS | Windows | Админ; драйвер WinpkFilter в комплекте (только некоммерческое использование) |
 | Шлюз локальной сети | Linux | root, `nft` и `iproute2`. Только другие устройства, для которых эта машина — шлюз; выключен, пока не выбран |

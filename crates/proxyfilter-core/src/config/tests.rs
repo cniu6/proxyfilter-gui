@@ -492,3 +492,19 @@ fn nic_bindings_and_node_dns_reject_malformed_sets_fake_ip_and_dns_loops() {
         assert!(dns_cfg.validate().is_err(), "node.dns {bad_dns:?}");
     }
 }
+
+#[test]
+fn a_file_saved_with_the_retired_nic_mode_moves_to_another_engine() {
+    let expected = if cfg!(target_os = "linux") {
+        EngineMode::NftRedirect
+    } else if cfg!(all(windows, not(target_arch = "aarch64"))) {
+        EngineMode::WinDivert
+    } else {
+        EngineMode::Tun
+    };
+    let raw = "schema_version = 6\nactive_engine = 'DirectNic'\nindependent_nic_path = true\n";
+    let cfg = crate::config::native::decode_toml(raw).unwrap();
+    assert_eq!(cfg.active_engine, expected);
+    let saved = toml::to_string(&cfg).unwrap();
+    assert!(!saved.contains("DirectNic") && !saved.contains("independent_nic_path"));
+}

@@ -208,7 +208,7 @@ jobs:
           installer/fetch_drivers.ps1 -OutDir "$env:LOCALAPPDATA\ProxyFilterGUI\drivers"
           cargo +stable test --locked -p proxyfilter-engine --test host_engines -- --ignored --test-threads=1 --nocapture
       # Strict mode cuts the machine off for seconds; then the headless app is
-      # force-killed and must leave no route behind.
+      # force-killed and must free its port.
       - name: Strict mode and forced exit (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 10

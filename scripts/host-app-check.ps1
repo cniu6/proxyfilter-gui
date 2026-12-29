@@ -1,6 +1,6 @@
 # The headless app on a throwaway Windows CI machine: the main port beside an
-# engine, its password, and what is left after the process is force-killed.
-# It adds a route to a documentation network, so do not run it on a real PC.
+# engine, its password, and that the port is free after a forced kill.
+# It loads the WinDivert driver, so do not run it on a real PC.
 param([string]$Exe = 'target\debug\proxyfilter.exe')
 $ErrorActionPreference = 'Stop'
 if (-not $env:PROXYFILTER_HOST_ENGINES) { Write-Host 'skipped: CI only'; exit 0 }
@@ -11,7 +11,7 @@ function Curl-Code {
     $code = & curl.exe -s -o NUL -w '%{http_code}' --max-time 10 @CurlArgs
     return "$code"
 }
-function Lab-Route { Get-NetRoute -DestinationPrefix '203.0.113.0/24' -ErrorAction SilentlyContinue }
+function Listening { Get-NetTCPConnection -State Listen -LocalPort 8765 -ErrorAction SilentlyContinue }
 
 $default = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1
 $guid = (Get-NetAdapter -InterfaceIndex $default.ifIndex).InterfaceGuid
@@ -20,7 +20,7 @@ $dir = Join-Path $tempBase 'pf-app-check'
 New-Item -ItemType Directory -Force $dir | Out-Null
 @"
 schema_version = 6
-active_engine = "DirectNic"
+active_engine = "WinDivert"
 mixed_listen_addr = "127.0.0.1:8765"
 default_action = "Direct"
 proxies = []
@@ -46,11 +46,11 @@ $app = Start-Process -FilePath $Exe -ArgumentList '--headless', '--data-dir', "`
     -RedirectStandardOutput "$dir\out.txt" -RedirectStandardError "$dir\err.txt" -WindowStyle Hidden
 try {
     foreach ($i in 1..100) {
-        if ((Lab-Route) -and (Get-NetTCPConnection -State Listen -LocalPort 8765 -ErrorAction SilentlyContinue)) { break }
+        if (Listening) { break }
         if ($app.HasExited) { Get-Content "$dir\err.txt"; Fail 'the app exited' }
         Start-Sleep -Milliseconds 200
     }
-    if (-not (Lab-Route)) { Get-Content "$dir\err.txt"; Fail 'no temporary route' }
+    if (-not (Listening)) { Get-Content "$dir\err.txt"; Fail 'the port did not open' }
     $url = 'http://1.1.1.1/'
     $code = Curl-Code '-x', 'http://127.0.0.1:8765', $url
     if ($code -ne '407') { Fail "without password: $code" }
@@ -64,15 +64,14 @@ try {
     # What Task Manager's "End task" does: no chance to clean up.
     Stop-Process -Id $app.Id -Force
     foreach ($i in 1..50) {
-        if (-not (Lab-Route)) { break }
+        if (-not (Listening)) { break }
         Start-Sleep -Milliseconds 200
     }
-    if (Lab-Route) { Fail 'the temporary route stayed after the process was killed' }
+    if (Listening) { Fail 'the port stayed open after the process was killed' }
     Write-Host 'host app check passed'
 }
 finally {
     if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }
-    Lab-Route | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
 }
 
 # The refused SOCKS4a request leaves curl's failing exit code behind, which the

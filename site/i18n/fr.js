@@ -82,7 +82,6 @@
 "Development": "Développement",
 "Diagnostic log": "Journal de diagnostic",
 "Direct (default NIC)": "Direct (carte par défaut)",
-"Direct NIC": "Sortie par carte",
 "Disable": "Désactiver",
 "Disabled, skipped": "Désactivée, ignorée",
 "Docs": "Documentation",

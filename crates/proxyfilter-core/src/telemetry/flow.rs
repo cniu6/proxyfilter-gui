@@ -242,7 +242,6 @@ impl TelemetryStore {
         record.up_bytes = 0;
         record.down_bytes = 0;
         record.state = ConnectionState::Active;
-        record.engine_used = self.record_mode(record.engine_used);
         let proto = record.protocol;
         let mut state = self.state.lock();
         state.counts.open(eval_ns, proto);

@@ -65,7 +65,6 @@ impl Action {
             Self::Rebind(edit) => Some(tr::rebind_warning(edit.raw.trim())),
             Self::Switch(
                 EngineMode::Tun
-                | EngineMode::DirectNic
                 | EngineMode::WfpFirewall
                 | EngineMode::WinDivert
                 | EngineMode::NftRedirect
@@ -174,7 +173,6 @@ mod tests {
     #[test]
     fn every_system_engine_switch_has_a_review_and_a_warning() {
         for mode in [
-            EngineMode::DirectNic,
             EngineMode::Tun,
             EngineMode::NftRedirect,
             EngineMode::EbpfRedirect,

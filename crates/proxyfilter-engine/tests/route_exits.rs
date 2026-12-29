@@ -571,9 +571,3 @@ fn exits_nft() {
 fn exits_ebpf() {
     run(EngineMode::EbpfRedirect);
 }
-
-#[test]
-#[ignore = "creates a TUN device; run through scripts/netns/route-exits.sh"]
-fn exits_direct_nic() {
-    run(EngineMode::DirectNic);
-}

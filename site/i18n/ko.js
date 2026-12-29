@@ -82,7 +82,6 @@
 "Development": "개발",
 "Diagnostic log": "진단 로그",
 "Direct (default NIC)": "직접 (기본 NIC)",
-"Direct NIC": "지정 NIC 송신",
 "Disable": "끄기",
 "Disabled, skipped": "꺼짐, 건너뜀",
 "Docs": "문서",

@@ -54,11 +54,7 @@ impl EngineMode {
             Self::MixedInbound => self != Self::MixedInbound,
             Self::WfpFirewall => matches!(
                 self,
-                Self::Tun
-                    | Self::WinDivert
-                    | Self::NdisFilter
-                    | Self::DirectNic
-                    | Self::MixedInbound
+                Self::Tun | Self::WinDivert | Self::NdisFilter | Self::MixedInbound
             ),
             _ => false,
         }

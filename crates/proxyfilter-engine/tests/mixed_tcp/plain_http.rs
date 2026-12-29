@@ -1,5 +1,4 @@
 use super::*;
-use proxyfilter_engine::direct_nic::DirectNicEngine;
 
 #[tokio::test]
 async fn plain_http_get_and_post_forward_end_to_end_and_account_bytes() {
@@ -82,15 +81,4 @@ async fn plain_http_blocked_rule_returns_403_without_dialing() {
     })
     .await
     .unwrap();
-}
-
-#[tokio::test]
-async fn direct_nic_engine_runs_zero_port_without_opening_loopback_listener() {
-    let engine = DirectNicEngine::new();
-    assert_eq!(engine.mode(), proxyfilter_core::EngineMode::DirectNic);
-    assert_eq!(engine.stage(), proxyfilter_core::ImplementationStage::Real);
-    assert_eq!(engine.status(), EngineStatus::Stopped);
-    let caps = engine.capabilities();
-    assert!(caps.tcp && caps.udp);
-    assert!(!caps.requires_driver);
 }

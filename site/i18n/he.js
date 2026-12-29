@@ -82,7 +82,6 @@
 "Development": "פיתוח",
 "Diagnostic log": "יומן אבחון",
 "Direct (default NIC)": "ישיר (כרטיס ברירת מחדל)",
-"Direct NIC": "יציאה דרך כרטיס",
 "Disable": "השבתה",
 "Disabled, skipped": "מושבת, מדולג",
 "Docs": "מסמכים",

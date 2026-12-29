@@ -79,10 +79,11 @@ pub struct AppConfig {
     /// Explicit permission for the TUN engine to take over IPv6 routes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tun_ipv6: bool,
-    /// Opt-in: per-application `DirectNic` rules also install OS policy so the
-    /// app's own packets leave on the NIC without a relay. Machine-local.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub independent_nic_path: bool,
+    /// Retired with the NIC-pinning mode. Read so older files still load,
+    /// never written back.
+    #[doc(hidden)]
+    #[serde(default, rename = "independent_nic_path", skip_serializing)]
+    pub retired_independent_nic_path: bool,
     pub tun_name: String,
     pub tun_mtu: u16,
     pub dns_and_leak: DnsAndLeakConfig,
@@ -128,7 +129,7 @@ impl Default for AppConfig {
             tun_name: "ProxyFilter-TUN".to_string(),
             tun_mtu: 1500,
             tun_ipv6: false,
-            independent_nic_path: false,
+            retired_independent_nic_path: false,
             proxy_ports: Vec::new(),
             dns_and_leak: DnsAndLeakConfig::default(),
             advanced_protection: AdvancedProtectionConfig::default(),
