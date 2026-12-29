@@ -64,7 +64,7 @@
 
 ### 1. 建置程式
 
-目前提供**測試預發布版** [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1)（非正式版，資產版本號 `0.01`，未簽名），中國大陸可使用 `gh-proxy.com`、`gh-proxy.org`、`ghproxy.net`、`ghfast.top`、`gitclone.com` 等 GitHub 代理鏡像加速下載，並務必核對 `SHA256SUMS.txt`。檔案選擇與驗證方式見 [下載與安裝](../INSTALL.md)。也可以從原始碼建置：
+目前提供**測試預發布版** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3)（非正式版，資產版本號 `0.01`，未簽名），中國大陸可使用 `gh-proxy.com`、`gh-proxy.org`、`ghproxy.net`、`ghfast.top`、`gitclone.com` 等 GitHub 代理鏡像加速下載，並務必核對 `SHA256SUMS.txt`。檔案選擇與驗證方式見 [下載與安裝](../INSTALL.md)。也可以從原始碼建置：
 
 先安裝最新的 stable Rust（`rustup update stable`）。Windows 需要 MSVC 建置工具，macOS 需要 Xcode。
 

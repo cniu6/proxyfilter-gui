@@ -144,6 +144,32 @@ fn exact_package_and_architecture_are_required() {
             .ends_with(suffix));
         }
     }
+    // The Windows 7 build keeps to its own portable file, 32-bit included.
+    for (arch, name) in [("x86_64", "x64"), ("x86", "x86")] {
+        let portable = Target {
+            os: "windows7",
+            arch,
+            ..WIN
+        };
+        assert_eq!(
+            Target {
+                kind: Kind::Portable,
+                ..portable
+            }
+            .filename("2.0.0")
+            .unwrap(),
+            format!("ProxyFilterGUI-2.0.0-windows7-{name}-web-portable.exe")
+        );
+        assert_eq!(
+            Target {
+                kind: Kind::Installer,
+                ..portable
+            }
+            .filename("2.0.0")
+            .unwrap(),
+            "ProxyFilterGUI-2.0.0-windows-setup.exe"
+        );
+    }
     let rpm = Target {
         os: "linux",
         arch: "x86_64",

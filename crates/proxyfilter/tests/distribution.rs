@@ -91,10 +91,10 @@ fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
     }
     // Packaging never talks to Releases; only the tag-only draft job does.
     assert!(!build.contains("gh release"));
-    // Windows offers one download: the installer. Its parts are neither
-    // published nor left on the run page.
+    // Windows offers the installer and, unchanged, the four portable copies it
+    // is made of, each as a ZIP and as a single file. The artifacts that carry
+    // them between jobs are not left on the run page.
     assert!(!build.contains("name: proxyfilter-windows-${{"));
-    assert!(!build.contains("windows-$arch-portable"));
     assert!(build.contains("name: windows-part-${{ matrix.arch }}"));
     assert!(build.contains("name: windows-part-win7-${{ matrix.arch }}"));
     assert!(build.contains(r#"startswith("windows-part-")"#));
@@ -103,8 +103,16 @@ fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
     // that attempt's uploads.
     let (packaging, last) = build.split_once("  checksums:\n").unwrap();
     assert!(!packaging.contains("archive: false"));
-    assert_eq!(last.matches("archive: false,").count(), 22);
+    assert_eq!(last.matches("archive: false,").count(), 30);
     let mut files = vec!["windows-setup.exe".to_owned()];
+    for end in ["zip", "exe"] {
+        for arch in ["x64", "arm64"] {
+            files.push(format!("windows-{arch}-portable.{end}"));
+        }
+        for arch in ["x64", "x86"] {
+            files.push(format!("windows7-{arch}-web-portable.{end}"));
+        }
+    }
     for arch in ["x64", "arm64"] {
         for end in [".deb", ".rpm", ".AppImage", "-portable.tar.gz", "-portable"] {
             files.push(format!("linux-{arch}{end}"));

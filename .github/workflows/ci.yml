@@ -225,16 +225,18 @@ jobs:
         run: bash installer/build-win7.sh --arch ${{ matrix.arch }} --drivers dist/drivers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # Input for the Windows installer, removed once it is built. Only
-          # names starting with proxyfilter- are published.
+          # Input for the Windows installer job, removed once it has copied
+          # the portable files out.
           name: windows-part-win7-${{ matrix.arch }}
           path: |
             dist/ProxyFilterGUI-*-windows7-${{ matrix.arch }}-web-portable.zip
+            dist/ProxyFilterGUI-*-windows7-${{ matrix.arch }}-web-portable.exe
             LICENSE
           if-no-files-found: error
           overwrite: true
 
-  # One installer for every Windows computer, made from the four packages above.
+  # One installer for every Windows computer, made from the four packages above,
+  # which are also published as they are: a ZIP and a single file for each.
   release-windows-setup:
     name: Package the Windows installer
     needs: [release, release-windows7]
@@ -254,11 +256,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nsis unzip
           bash installer/build-setup.sh --packages payloads --out dist
+      - name: Keep the portable copies as downloads of their own
+        run: find payloads -type f -name 'ProxyFilterGUI-*-portable.*' -exec cp -t dist {} +
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # Listed on the run page by the last job, then removed.
           name: part-windows-setup
-          path: dist/ProxyFilterGUI-*-windows-setup.exe
+          path: dist/ProxyFilterGUI-*
           if-no-files-found: error
           overwrite: true
 
@@ -370,13 +374,21 @@ jobs:
         run: |
           mkdir dist
           find artifacts -type f -name 'ProxyFilterGUI-*' -exec mv -t dist {} +
-      - name: Require exactly the expected 19 packages
+      - name: Require exactly the expected 27 packages
         working-directory: dist
         run: |
           source ../src/installer/unix/version.sh
           proxyfilter_versions ../src/Cargo.toml
           v=$PF_DISPLAY_VERSION
           expected=("ProxyFilterGUI-$v-windows-setup.exe")
+          for end in zip exe; do
+            for arch in x64 arm64; do
+              expected+=("ProxyFilterGUI-$v-windows-$arch-portable.$end")
+            done
+            for arch in x64 x86; do
+              expected+=("ProxyFilterGUI-$v-windows7-$arch-web-portable.$end")
+            done
+          done
           for arch in x64 arm64; do
             expected+=("ProxyFilterGUI-$v-linux-$arch.deb" "ProxyFilterGUI-$v-linux-$arch.rpm"
               "ProxyFilterGUI-$v-linux-$arch.AppImage" "ProxyFilterGUI-$v-linux-$arch-portable.tar.gz"
@@ -412,6 +424,22 @@ jobs:
       # LICENSE goes along for the bare binaries.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows-setup.exe' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows-x64-portable.zip' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows-x64-portable.exe' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows-arm64-portable.zip' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows-arm64-portable.exe' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows7-x64-web-portable.zip' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows7-x64-web-portable.exe' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows7-x86-web-portable.zip' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows7-x86-web-portable.exe' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-linux-x64.deb' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -490,7 +518,7 @@ jobs:
           find artifacts -type f \( -name 'ProxyFilterGUI-*' -o -name SHA256SUMS.txt -o -name agent-readme.md \) \
             -exec mv -t dist {} +
           cd dist
-          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 19 ]
+          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 27 ]
           sha256sum -c --strict SHA256SUMS.txt
       - id: tag
         name: Check the tag matches the workspace version
@@ -518,11 +546,11 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --verify-tag \
               --title "ProxyFilterGUI ${TAG#v} (Test)" \
-              --notes "Prerelease test build (not a formal release). Unsigned build. 测试预发布版本（非正式版），未签名构建。See SHA256SUMS.txt." \
+              --notes "Prerelease test build (not a formal release). Unsigned build. 测试预发布版本（非正式版），未签名构建。Windows builds use the third-party WinpkFilter driver: non-commercial use only. Windows 版使用第三方 WinpkFilter 驱动，仅限非商业使用。See SHA256SUMS.txt." \
               dist/ProxyFilterGUI-* dist/SHA256SUMS.txt dist/agent-readme.md
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
               --title "ProxyFilterGUI ${TAG#v}" \
-              --notes "Unsigned build. 未签名构建。See SHA256SUMS.txt." \
+              --notes "Unsigned build. 未签名构建。Windows builds use the third-party WinpkFilter driver: non-commercial use only. Windows 版使用第三方 WinpkFilter 驱动，仅限非商业使用。See SHA256SUMS.txt." \
               dist/ProxyFilterGUI-* dist/SHA256SUMS.txt dist/agent-readme.md
           fi

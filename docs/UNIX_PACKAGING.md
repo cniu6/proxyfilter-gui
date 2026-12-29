@@ -117,12 +117,12 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist \
 
 | 目标 | 运行环境 | 安装版 | 便携版 |
 | --- | --- | --- | --- |
-| Windows（x64、ARM64、Windows 7） | `windows-latest`、`windows-11-arm`、`ubuntu-24.04` | `-windows-setup.exe`（所有 Windows 共用一个） | 不单独发布 |
+| Windows（x64、ARM64、Windows 7） | `windows-latest`、`windows-11-arm`、`ubuntu-24.04` | `-windows-setup.exe`（所有 Windows 共用一个） | `.zip`、单文件 `.exe`（x64、ARM64、Windows 7 x64/x86） |
 | Linux x64 | `ubuntu-22.04` | `.deb`、`.rpm` | `.AppImage`、`.tar.gz`、原始文件 |
 | Linux ARM64 | `ubuntu-22.04-arm` | `.deb`、`.rpm` | `.AppImage`、`.tar.gz`、原始文件 |
 | macOS Intel | `macos-15-intel` | `.pkg`、`.dmg` | `.zip`、原始文件 |
 | macOS Apple Silicon | `macos-15` | `.pkg`、`.dmg` | `.zip`、原始文件 |
 
-Linux 两个目标另有 `.AppImage`；Windows 只发布一个安装包（含 [Windows 7 网页界面版](INSTALL.md#系统要求与旧电脑)，由 `installer/build-setup.sh` 把几个中间包合成，中间包在运行结束时删除），所以共 19 个文件。汇总步骤会核对文件清单，多一个或少一个都失败。
+Linux 两个目标另有 `.AppImage`；Windows 有一个通用安装包（含 [Windows 7 网页界面版](INSTALL.md#系统要求与旧电脑)，由 `installer/build-setup.sh` 把四个便携包合成），四个便携包的 ZIP 和单文件 `.exe` 也原样发布，所以共 27 个文件。汇总步骤会核对文件清单，多一个或少一个都失败。
 
-推送 `v*` 版本标签（例如 `v0.01`，必须等于 `Cargo.toml` 的产品版本）也会触发同样的检查和打包，之后 `draft-release` 任务把 19 个文件、`SHA256SUMS.txt` 和 `agent-readme.md` 上传到同名的**草稿** Release。草稿不公开，应用内更新也看不到，维护者核对后在 GitHub 上手动点发布。写权限只给这一个任务。工作流不签名、不公证。Linux 选 Ubuntu 22.04 构建，使包只要求 glibc 2.35。
+推送 `v*` 版本标签（例如 `v0.01`，必须等于 `Cargo.toml` 的产品版本）也会触发同样的检查和打包，之后 `draft-release` 任务把 27 个文件、`SHA256SUMS.txt` 和 `agent-readme.md` 上传到同名的**草稿** Release。草稿不公开，应用内更新也看不到，维护者核对后在 GitHub 上手动点发布。写权限只给这一个任务。工作流不签名、不公证。Linux 选 Ubuntu 22.04 构建，使包只要求 glibc 2.35。

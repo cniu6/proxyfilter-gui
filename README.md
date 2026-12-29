@@ -64,25 +64,26 @@
 
 ### 1. 下载测试版（预发布，非正式版）
 
-当前提供测试预发布版 [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1)（资产版本号 `0.01`，**未签名**，不是正式版，客户端内自动更新不会推送预发布版）。该下载哪个文件、各系统怎么放行，见 [下载与安装](docs/INSTALL.md)。
+当前提供测试预发布版 [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3)（资产版本号 `0.01`，**未签名**，不是正式版，客户端内自动更新不会推送预发布版）。该下载哪个文件、各系统怎么放行，见 [下载与安装](docs/INSTALL.md)。
 
 | 平台 | 推荐文件 |
 | :--- | :--- |
-| Windows（Win7–11 自动识别） | [`ProxyFilterGUI-0.01-windows-setup.exe`](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe) |
+| Windows（Win7–11 自动识别） | [`ProxyFilterGUI-0.01-windows-setup.exe`](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe) |
+| Windows 免安装 | `-windows-x64-portable.zip` / `.exe`（单文件），ARM64 和 Windows 7 版见 [下载与安装](docs/INSTALL.md) |
 | macOS（Apple Silicon / Intel） | `ProxyFilterGUI-0.01-macos-arm64.dmg` / `ProxyFilterGUI-0.01-macos-x64.dmg` |
 | Linux（x64 / arm64） | `.deb` / `.rpm` / `.AppImage` / `-portable.tar.gz` |
-| 校验文件 | [`SHA256SUMS.txt`](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/SHA256SUMS.txt) |
+| 校验文件 | [`SHA256SUMS.txt`](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/SHA256SUMS.txt) |
 
 <details>
 <summary><b>中国大陆 GitHub 代理加速下载</b></summary>
 
 如果直连 GitHub 较慢或无法访问，可通过软件内置的同一组 HTTPS 镜像下载（下载后请务必对照 GitHub 的 `SHA256SUMS.txt` 核对校验值）：
 
-- `https://gh-proxy.com/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe`
-- `https://gh-proxy.org/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe`
-- `https://ghproxy.net/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe`
-- `https://ghfast.top/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe`
-- `https://gitclone.com/github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://gh-proxy.com/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://gh-proxy.org/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://ghproxy.net/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://ghfast.top/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://gitclone.com/github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe`
 
 其他平台安装包把末尾文件名替换成对应文件即可；`gitclone.com` 前缀不带 `https://`。
 

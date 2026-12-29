@@ -2,6 +2,13 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## Windows 便携版进发布文件（2026-12-29）
+
+分支 `feat/windows-portable-downloads`。发布文件从 19 个增到 27 个：x64、ARM64、Windows 7 x64/x86 的便携 `.zip` 和单文件 `.exe`。便携副本应用内更新改回下载单文件版，Windows 7 版只下载自己的 `windows7-*-web-portable.exe`。
+
+- **检查方式。** 本机只跑了 `cargo fmt --all -- --check` 和网页测试；编译、单元测试以 PR 上的检查为准，打包与文件清单以本分支手动 `build` 运行为准。
+- **未覆盖。** 单文件版没有在真实的 Windows 上运行过；便携副本的应用内更新只有单元测试。
+
 ## 安装终端与发行版支持（2026-12-29）
 
 分支 `feat/install-console`（PR #125）。Ubuntu 24.04，rustc 1.100.1。
