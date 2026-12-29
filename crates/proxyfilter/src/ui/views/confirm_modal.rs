@@ -59,8 +59,10 @@ fn in_use_modal(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<St
     if blockers.is_empty() {
         return None;
     }
-    let mut lines: Vec<String> = blockers.iter().map(|blocker| blocker.text()).collect();
-    lines.push(nodes_tr::blocked_delete_hint().to_owned());
+    // The hint says "the references below", so it goes first.
+    let lines: Vec<String> = std::iter::once(nodes_tr::blocked_delete_hint().to_owned())
+        .chain(blockers.iter().map(|blocker| blocker.text()))
+        .collect();
     Some(modal_frame(
         app,
         "confirm-delete-in-use-modal",
