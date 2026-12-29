@@ -194,7 +194,7 @@ macOS 图来自 GitHub 的 macOS 机器，拍摄于 2026-12-24。更多 Linux �
 | WFP 内核重定向 | Windows | 需要微软签名的驱动，项目不附带 |
 | 指定网卡出站 | Windows · Linux · macOS | 管理员／root |
 | 进程注入 | Windows · Linux | 无需提权，仅 TCP。Windows 管规则里点名的程序；Linux 管用 `proxyfilter run` 启动的程序 |
-| NDIS 过滤驱动 | Windows | 管理员，自行安装 WinpkFilter 驱动（非商业免费） |
+| NDIS 过滤驱动 | Windows | 管理员，软件自带 WinpkFilter 驱动（仅限非商业使用） |
 | 局域网网关 | Linux | root，`nft` 和 `iproute2`。只处理把本机当网关的其他设备，选中才启用 |
 
 各模式的边界见 [引擎与分流](docs/ENGINES_AND_ROUTING.md)。
@@ -252,4 +252,4 @@ crates/proxyfilter          桌面界面、命令行、服务
 
 透明引擎主要参考 [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge)，界面样式参考 [Argus](https://github.com/Ray-lea/Argus)。
 
-[MIT](LICENSE) 许可证。
+[MIT](LICENSE) 许可证。Windows 包里附带的 WinpkFilter 驱动是 NT KERNEL 的软件，不在 MIT 范围内，仅限非商业使用（[说明](installer/WinpkFilter-NOTICE.txt)）。

@@ -94,6 +94,7 @@ crate::i18n::catalog! {
     switch_inject_warning;
     switch_inject_linux_warning;
     switch_gateway_warning;
+    switch_ndis_warning;
     host_compat_title;
     host_compat_refresh;
     host_elevated_yes;

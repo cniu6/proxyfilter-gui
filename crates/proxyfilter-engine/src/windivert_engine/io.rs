@@ -23,6 +23,11 @@ pub(crate) trait PacketIo: PacketStop + 'static {
     /// The engine this capture belongs to, for records and logs.
     const MODE: EngineMode;
     const NAME: &'static str;
+    /// Whether the relay has to see a diverted TCP connection come from the
+    /// address the app was calling. A driver below the IP stack never sees what
+    /// this machine sends to its own address, so the relay's replies must be
+    /// addressed to the outside to be captured.
+    const REFLECTS: bool;
     /// Block for the next IP packet.
     fn recv(&self, buf: &mut [u8], addr: &mut Self::Addr) -> Result<usize>;
     /// Send an IP packet; `recalc` when its checksums must be computed again.

@@ -1,0 +1,27 @@
+Third-party component: Windows Packet Filter (WinpkFilter)
+第三方组件：Windows Packet Filter（WinpkFilter）
+
+Copyright (c) NT KERNEL (Vadim Smirnov).
+https://www.ntkernel.com/windows-packet-filter/
+
+This driver is NOT open source and is NOT covered by this program's MIT
+licence. It remains the property of its author. It is included here unmodified,
+as the author's official signed installer, for NON-COMMERCIAL use only.
+Commercial use needs a licence from NT KERNEL:
+https://www.ntkernel.com/windows-packet-filter/licensing/
+
+此驱动不是开源软件，不适用本软件的 MIT 许可证，版权归原作者所有。这里按原样
+附带作者的官方签名安装包，仅限非商业用途。商业使用须向 NT KERNEL 购买授权。
+
+What happens on the first use of the NDIS mode / 第一次使用 NDIS 模式时：
+  - The installer runs, if the computer has no WinpkFilter yet. An existing
+    install is used as it is.
+    电脑上没有 WinpkFilter 时运行该安装包；已经装过的直接使用，不覆盖。
+  - The installer adds the author's code-signing certificate to the computer's
+    Trusted Publishers.
+    安装包会把作者的代码签名证书加入“受信任的发布者”。
+  - Uninstalling ProxyFilterGUI removes the driver only if ProxyFilterGUI
+    installed it. For the portable version, remove "Windows Packet Filter"
+    under Apps & features.
+    只有本软件装的驱动才会随本软件卸载。便携版请在“应用和功能”里卸载
+    Windows Packet Filter。

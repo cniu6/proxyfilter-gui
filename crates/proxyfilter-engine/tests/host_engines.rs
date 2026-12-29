@@ -520,6 +520,21 @@ fn windivert() {
     check_routing(EngineMode::WinDivert);
 }
 
+/// On a machine without the driver, the engine runs the installer the packages
+/// carry, routes through it, and removing it takes out what it installed.
+#[cfg(windows)]
+#[test]
+#[ignore = "installs the WinpkFilter driver"]
+fn ndis() {
+    if !enabled() {
+        return;
+    }
+    check_routing(EngineMode::NdisFilter);
+    assert!(proxyfilter_engine::remove_bundled_driver().unwrap());
+    // Nothing of ours is left to remove.
+    assert!(!proxyfilter_engine::remove_bundled_driver().unwrap());
+}
+
 /// The firewall mode only permits and blocks; rules naming nothing but a
 /// program must work, for a program already running or started later.
 #[cfg(windows)]

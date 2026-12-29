@@ -170,7 +170,7 @@ macOS の画像は GitHub の macOS マシンで 2026-12-24 に撮影。その�
 | Windows ファイアウォール規則 | Windows | 管理者。遮断と許可のみで転送は不可 |
 | NIC 指定送信 | Windows · Linux · macOS | 管理者／root |
 | プロセス注入 | Windows · Linux | 昇格不要、TCP のみ。Windows はルールで指定したプログラム、Linux は `proxyfilter run` で起動したプログラム |
-| NDIS フィルタードライバー | Windows | 管理者。WinpkFilter を各自でインストール（非商用は無料） |
+| NDIS フィルタードライバー | Windows | 管理者。WinpkFilter ドライバーは同梱（非商用利用のみ） |
 | LAN ゲートウェイ | Linux | root、`nft` と `iproute2`。このマシンをゲートウェイにする他の機器のみ。選ぶまで無効 |
 
 各モードの制約は [エンジンと振り分け](../ENGINES_AND_ROUTING.md) を参照。

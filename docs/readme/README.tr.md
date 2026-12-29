@@ -170,7 +170,7 @@ Bir ana motor seçilir; yerel proxy portu ve Windows güvenlik duvarı kurallar�
 | Güvenlik duvarı kuralları | Windows | Yönetici. Engeller veya izin verir, iletmez |
 | Çıkış arayüzü | Windows · Linux · macOS | Yönetici/root |
 | İşlem enjeksiyonu | Windows · Linux | Yetki yükseltmesi gerekmez, yalnızca TCP. Windows: kurallarda adı geçen programlar. Linux: `proxyfilter run` ile başlatılan programlar |
-| NDIS filtre sürücüsü | Windows | Yönetici ve kendi kurduğunuz WinpkFilter (ticari olmayan kullanım ücretsiz) |
+| NDIS filtre sürücüsü | Windows | Yönetici; WinpkFilter sürücüsü pakete dahil (yalnızca ticari olmayan kullanım) |
 | Yerel ağ geçidi | Linux | root, `nft` ve `iproute2`. Yalnızca bu bilgisayarı ağ geçidi olarak kullanan diğer cihazlar; seçilene kadar kapalı |
 
 Modların sınırları: [Motorlar ve yönlendirme](../ENGINES_AND_ROUTING.md).

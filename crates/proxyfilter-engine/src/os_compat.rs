@@ -421,16 +421,18 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
                     "WinpkFilter is Windows-only",
                     None,
                 )
-            } else if cfg!(target_vendor = "win7") {
-                (
-                    ReadinessLevel::UnsupportedOs,
-                    "The Windows 7 package does not include the NDIS filter mode",
-                    None,
-                )
             } else if !env.is_elevated {
                 (
                     ReadinessLevel::NeedsElevation,
                     "Requires Administrator privileges to filter packets",
+                    None,
+                )
+            } else if !crate::ndis_engine::driver_installed()
+                && crate::ndis_engine::installer_bundled()
+            {
+                (
+                    ReadinessLevel::Ready,
+                    "NT KERNEL's WinpkFilter driver is installed on first start",
                     None,
                 )
             } else if !crate::ndis_engine::driver_installed() {
