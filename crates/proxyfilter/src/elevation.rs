@@ -629,9 +629,25 @@ fn run_as_administrator(params: &str) -> UacLaunchOutcome {
     }
 }
 
+/// Hand `pipe` to `sink` as it fills and return everything it carried.
+#[cfg(windows)]
+fn forward(pipe: Option<impl std::io::Read>, sink: &(dyn Fn(&[u8]) + Sync)) -> Vec<u8> {
+    let mut all = Vec::new();
+    let Some(mut pipe) = pipe else { return all };
+    let mut buffer = [0; 4096];
+    while let Ok(read @ 1..) = pipe.read(&mut buffer) {
+        sink(&buffer[..read]);
+        all.extend_from_slice(&buffer[..read]);
+    }
+    all
+}
+
 /// Download and SHA-256-verify official WHQL-signed Wintun 0.14.1 and WinDivert 2.2.2-A
 /// directly into `<data_dir>/drivers/<arch>/` (no administrator privilege required).
-pub(crate) fn download_verified_drivers(data_dir: &Path) -> Result<()> {
+pub(crate) fn download_verified_drivers(
+    data_dir: &Path,
+    sink: &(dyn Fn(&[u8]) + Sync),
+) -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -642,7 +658,7 @@ pub(crate) fn download_verified_drivers(data_dir: &Path) -> Result<()> {
         std::fs::create_dir_all(&target_dir).context("failed to create drivers directory")?;
 
         let script = build_driver_download_script();
-        let output = std::process::Command::new("powershell.exe")
+        let mut child = std::process::Command::new("powershell.exe")
             .args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -654,16 +670,27 @@ pub(crate) fn download_verified_drivers(data_dir: &Path) -> Result<()> {
             .env("PF_DRIVER_OUT_DIR", &target_dir)
             .env("PF_DRIVER_ARCH", arch)
             .creation_flags(CREATE_NO_WINDOW)
-            .output()
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .context("unable to invoke PowerShell for driver download")?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        // Both pipes are read at once so neither can fill up and stall the script.
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let (stdout, stderr) = std::thread::scope(|scope| {
+            let errors = scope.spawn(|| forward(stderr, sink));
+            let printed = forward(stdout, sink);
+            (printed, errors.join().unwrap_or_default())
+        });
+        let status = child.wait().context("driver helper did not finish")?;
+        if !status.success() {
+            let stderr = String::from_utf8_lossy(&stderr).trim().to_owned();
+            let stdout = String::from_utf8_lossy(&stdout).trim().to_owned();
             let detail = if !stderr.is_empty() { stderr } else { stdout };
             bail!(
                 "{}",
                 if detail.is_empty() {
-                    format!("driver helper exited with {}", output.status)
+                    format!("driver helper exited with {status}")
                 } else {
                     detail.lines().next().unwrap_or(&detail).to_owned()
                 }
@@ -673,7 +700,7 @@ pub(crate) fn download_verified_drivers(data_dir: &Path) -> Result<()> {
     }
     #[cfg(not(windows))]
     {
-        let _ = data_dir;
+        let _ = (data_dir, sink);
         bail!("Windows driver download is only applicable on Windows")
     }
 }
@@ -682,6 +709,7 @@ pub(crate) fn download_verified_drivers(data_dir: &Path) -> Result<()> {
 fn build_driver_download_script() -> &'static str {
     r#"$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 $arch = $env:PF_DRIVER_ARCH
 $outDir = $env:PF_DRIVER_OUT_DIR
 if ([string]::IsNullOrWhiteSpace($outDir) -or [string]::IsNullOrWhiteSpace($arch)) { throw 'Missing driver env vars' }
@@ -697,6 +725,7 @@ function Fetch([string[]]$urls, [string]$dst, [string]$sha) {
   $last = $null
   foreach ($u in $urls) {
     try {
+      Write-Output "GET $u"
       $curl = (Get-Command curl.exe -ErrorAction SilentlyContinue).Source
       if ($curl) {
         & $curl -fsSL --connect-timeout 15 --max-time 60 $u -o $dst
@@ -705,9 +734,11 @@ function Fetch([string[]]$urls, [string]$dst, [string]$sha) {
         Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $dst
       }
       Assert-Sha $dst $sha
+      Write-Output "SHA-256 OK $(Split-Path -Leaf $dst)"
       return
     } catch {
       $last = $_
+      Write-Output "FAILED $_"
       Remove-Item -Force $dst -ErrorAction SilentlyContinue
     }
   }
@@ -776,6 +807,7 @@ try {
       Copy-Item -Force $msi $dstMsi
     }
   }
+  Write-Output "Drivers ready in $outDir"
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }

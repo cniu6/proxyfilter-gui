@@ -1,7 +1,7 @@
 //! Time and output limits for the Unix platform tools. No shell or inherited terminal.
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
 /// Use the same executable resolution as the host compatibility check, even
@@ -37,13 +37,15 @@ fn nonblocking(fd: &impl AsRawFd) -> io::Result<()> {
     Ok(())
 }
 
-fn drain(pipe: &mut Option<impl Read>, buf: &mut Vec<u8>, limit: usize) -> io::Result<bool> {
+fn drain(
+    pipe: &mut Option<impl Read>,
+    take: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<bool> {
     let Some(reader) = pipe else { return Ok(false) };
     let mut bytes = [0; 8192];
     match reader.read(&mut bytes) {
         Ok(0) => *pipe = None,
-        Ok(n) if n <= limit - buf.len() => buf.extend_from_slice(&bytes[..n]),
-        Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+        Ok(n) => take(&bytes[..n])?,
         Err(err)
             if matches!(
                 err.kind(),
@@ -61,10 +63,55 @@ fn drain(pipe: &mut Option<impl Read>, buf: &mut Vec<u8>, limit: usize) -> io::R
 /// descendant holding a pipe open cannot strand a thread in `wait_with_output`.
 pub(crate) fn output(
     command: &mut Command,
-    mut input: &[u8],
+    input: &[u8],
     deadline: Instant,
     limit: usize,
 ) -> io::Result<Output> {
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let keep = |buf: &mut Vec<u8>, bytes: &[u8]| {
+        if bytes.len() > limit - buf.len() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        buf.extend_from_slice(bytes);
+        Ok(())
+    };
+    let status = drive(
+        command,
+        input,
+        deadline,
+        &mut |bytes| keep(&mut stdout, bytes),
+        &mut |bytes| keep(&mut stderr, bytes),
+    )?;
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+/// Like [`output`], handing both pipes to `sink` as they fill instead of
+/// keeping them.
+#[cfg(target_os = "linux")]
+pub(crate) fn stream(
+    command: &mut Command,
+    deadline: Instant,
+    sink: &mut dyn FnMut(&[u8]),
+) -> io::Result<ExitStatus> {
+    let sink = std::cell::RefCell::new(sink);
+    let forward = |bytes: &[u8]| {
+        (sink.borrow_mut())(bytes);
+        Ok(())
+    };
+    drive(command, &[], deadline, &mut { forward }, &mut { forward })
+}
+
+fn drive(
+    command: &mut Command,
+    mut input: &[u8],
+    deadline: Instant,
+    on_stdout: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+    on_stderr: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<ExitStatus> {
     if Instant::now() >= deadline {
         return Err(io::ErrorKind::TimedOut.into());
     }
@@ -81,13 +128,12 @@ pub(crate) fn output(
         nonblocking(out.as_ref().ok_or(io::ErrorKind::BrokenPipe)?)?;
         nonblocking(err.as_ref().ok_or(io::ErrorKind::BrokenPipe)?)?;
         let mut stdin = (!input.is_empty()).then_some(writer);
-        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         loop {
             if Instant::now() >= deadline {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            let mut progress = drain(&mut out, &mut stdout, limit)?;
-            progress |= drain(&mut err, &mut stderr, limit)?;
+            let mut progress = drain(&mut out, on_stdout)?;
+            progress |= drain(&mut err, on_stderr)?;
             if let Some(pipe) = stdin.as_mut() {
                 let mut broken = false;
                 match pipe.write(input) {
@@ -115,11 +161,7 @@ pub(crate) fn output(
             }
             if out.is_none() && err.is_none() {
                 if let Some(status) = child.try_wait()? {
-                    return Ok(Output {
-                        status,
-                        stdout,
-                        stderr,
-                    });
+                    return Ok(status);
                 }
             }
             if !progress {

@@ -141,6 +141,10 @@
   "drivers_title": "Install missing drivers",
   "drivers_confirm": "The official signed drivers are downloaded and checked by SHA-256: wintun (TUN), WinDivert, and the WinpkFilter installer (NDIS; installed when that mode first starts, non-commercial use only). Continue?",
   "install_btn": "Install",
+  "console_progress": "View progress",
+  "console_copy": "Copy all",
+  "console_copied": "Copied",
+  "console_retry": "Try again",
   "needs_signed_build": "{reason} · needs a signed build, cannot be installed here",
   "drivers_download_ok": "Official signed drivers downloaded and checked. The page has been refreshed.",
   "drivers_download_fail": "Driver download failed: {reason}",
@@ -163,9 +167,9 @@
   "deps_button": "Install missing tools",
   "deps_installing": "Installing, please wait...",
   "deps_title": "Install missing tools",
-  "deps_run_root": "ProxyFilter already runs as root and will run:\n{command}",
-  "deps_run_prompt": "Your system will ask you to authorize, then run:\n{command}",
-  "deps_run_manual": "This system has no graphical authorization tool. Copy this command and run it in a terminal:\n{command}",
+  "deps_confirm": "Will install with the system's package manager: {names}",
+  "deps_confirm_auth": "Will install with the system's package manager: {names}. The system will ask you to authorize first.",
+  "deps_manual": "This system has no graphical authorization tool. Copy the line below and run it in a terminal (needs {names}).",
   "deps_no_manager": "The package manager was not recognized. Install these yourself: {names}. Then check again.",
   "deps_authorize": "Authorize and install",
   "deps_install": "Install",
@@ -173,5 +177,5 @@
   "deps_copied": "Command copied",
   "deps_ok": "Installed. The checks have been run again",
   "deps_denied": "Authorization was not given, so nothing was installed",
-  "deps_failed": "Installation failed (exit code {code}). Copy the command and run it in a terminal to see why"
+  "deps_failed": "Installation failed (exit code {code})"
 }

@@ -6,10 +6,7 @@ use crate::i18n::engines as tr;
 use crate::ui::mode_icons::mode_icon;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{palette, Confirm, ProxyFilterApp};
-use gpui_kit::component::{
-    button::{Button, ButtonVariants},
-    Disableable,
-};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{theme::ActiveTheme, Sizable};
 use gpui_kit::*;
 use proxyfilter_core::EngineMode;
@@ -94,7 +91,7 @@ fn needs_signed_build(mode: EngineMode, level: &ReadinessLevel) -> bool {
 
 /// What the app can install to get a blocked mode going.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Fix {
+pub(in crate::ui) enum Fix {
     /// Linux tools from the system's package manager.
     Packages,
     /// The signed Windows drivers, downloaded from their makers.
@@ -143,10 +140,14 @@ pub(super) fn install_button(
     Button::new(id)
         .dense()
         .primary()
-        .text_label(tr::install_btn())
-        .disabled(busy)
+        .text_label(if busy {
+            tr::console_progress()
+        } else {
+            tr::install_btn()
+        })
         .on_click(cx.listener(move |app, _, _, cx| {
             app.confirm = Some(match fix {
+                _ if busy => Confirm::InstallConsole,
                 Fix::Packages => Confirm::InstallDependencies(InstallRequest::new(
                     missing_dependencies(&app.host_env),
                     app.host_env.is_elevated,

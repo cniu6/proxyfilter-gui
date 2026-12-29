@@ -141,6 +141,10 @@
   "drivers_title": "安装缺少的驱动",
   "drivers_confirm": "将从官方地址下载签名驱动并校验 SHA-256：wintun（TUN）、WinDivert，以及 WinpkFilter 安装包（NDIS 模式第一次启动时安装，仅限非商业用途）。继续吗？",
   "install_btn": "安装",
+  "console_progress": "查看进度",
+  "console_copy": "复制全部",
+  "console_copied": "已复制",
+  "console_retry": "重试",
   "needs_signed_build": "{reason} · 需要签名版本，软件里装不了",
   "drivers_download_ok": "官方签名驱动已下载并校验，环境已刷新。",
   "drivers_download_fail": "获取驱动失败：{reason}",
@@ -163,9 +167,9 @@
   "deps_button": "安装缺少的依赖",
   "deps_installing": "正在安装依赖，请稍候…",
   "deps_title": "安装缺少的依赖",
-  "deps_run_root": "本软件已经是 root 权限，确认后直接运行：\n{command}",
-  "deps_run_prompt": "确认后系统会弹出授权框，通过后运行：\n{command}",
-  "deps_run_manual": "这台系统没有图形授权工具。请复制下面的命令到终端里运行：\n{command}",
+  "deps_confirm": "将用系统的包管理器安装：{names}",
+  "deps_confirm_auth": "将用系统的包管理器安装：{names}。点下面的按钮后，系统会先弹出授权框。",
+  "deps_manual": "这台系统没有图形授权工具。要装 {names}，请复制下面这行到终端里运行。",
   "deps_no_manager": "没认出这台系统的包管理器。请手动安装：{names}，然后点“重新检测”。",
   "deps_authorize": "授权并安装",
   "deps_install": "安装",
@@ -173,5 +177,5 @@
   "deps_copied": "命令已复制",
   "deps_ok": "依赖已装好，检测结果已更新",
   "deps_denied": "没有通过系统授权，什么都没有安装",
-  "deps_failed": "安装失败（退出码 {code}）。请复制命令到终端里运行，查看具体原因"
+  "deps_failed": "安装失败（退出码 {code}）"
 }

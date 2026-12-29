@@ -4,10 +4,7 @@ use crate::i18n::engines as tr;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{
-    button::{Button, ButtonVariants},
-    Disableable,
-};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::*;
 use proxyfilter_engine::{
     can_run_as_root, install_script, terminal_command, Dependency, PackageManager,
@@ -23,7 +20,7 @@ pub(in crate::ui) struct InstallRequest {
 }
 
 impl InstallRequest {
-    pub(super) fn new(missing: Vec<Dependency>, elevated: bool) -> Self {
+    pub(in crate::ui) fn new(missing: Vec<Dependency>, elevated: bool) -> Self {
         Self {
             script: install_script(&missing, PackageManager::detect()),
             can_run: can_run_as_root(elevated),
@@ -44,15 +41,17 @@ impl InstallRequest {
     }
 }
 
+/// What is about to happen, in words; the commands show up in the terminal.
 pub(in crate::ui) fn dialog_text(request: &InstallRequest) -> String {
-    let Some(script) = &request.script else {
-        let names: Vec<_> = request.missing.iter().map(|d| d.name()).collect();
-        return tr::deps_no_manager(names.join(", "));
-    };
+    let names: Vec<_> = request.missing.iter().map(|d| d.name()).collect();
+    let names = names.join(", ");
+    if request.script.is_none() {
+        return tr::deps_no_manager(names);
+    }
     match (request.can_run, request.elevated) {
-        (true, true) => tr::deps_run_root(script),
-        (true, false) => tr::deps_run_prompt(script),
-        (false, _) => tr::deps_run_manual(request.command().unwrap_or_default()),
+        (true, true) => tr::deps_confirm(names),
+        (true, false) => tr::deps_confirm_auth(names),
+        (false, _) => tr::deps_manual(names),
     }
 }
 
@@ -68,14 +67,19 @@ pub(super) fn button(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             .primary()
             .icon(AssetIcon::Download)
             .text_label(if busy {
-                tr::deps_installing()
+                tr::console_progress()
             } else {
                 tr::deps_button()
             })
-            .disabled(busy)
             .on_click(cx.listener(move |app, _, _, cx| {
-                let request = InstallRequest::new(missing.clone(), app.host_env.is_elevated);
-                app.confirm = Some(Confirm::InstallDependencies(request));
+                app.confirm = Some(if busy {
+                    Confirm::InstallConsole
+                } else {
+                    Confirm::InstallDependencies(InstallRequest::new(
+                        missing.clone(),
+                        app.host_env.is_elevated,
+                    ))
+                });
                 cx.notify();
             })),
     )

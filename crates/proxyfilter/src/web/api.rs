@@ -490,6 +490,8 @@ fn run(
         "install_script" => (|| {
             let missing: Vec<Dependency> = arg(params, 0)?;
             let manager: Option<PackageManager> = arg(params, 1)?;
+            // The page cannot look for a package manager; this computer can.
+            let manager = manager.or_else(PackageManager::detect);
             value(proxyfilter_engine::install_script(&missing, manager))
         })(),
         "terminal_command" => (|| {
@@ -503,7 +505,7 @@ fn run(
         }
         // The command is built here from what is missing, never taken from
         // the page.
-        "run_install" => require_local(local).and_then(|()| {
+        "start_install" => require_local(local).and_then(|()| {
             let env = proxyfilter_engine::probe_host(Some(&core.data_dir));
             let script: String = arg(params, 0)?;
             let elevated: bool = arg(params, 1)?;
@@ -513,8 +515,11 @@ fn run(
                 manager,
             );
             ensure!(expected.as_deref() == Some(script.as_str()), "script");
-            value(proxyfilter_engine::run_install(&script, elevated))
+            value(proxyfilter_engine::start_install(&script, elevated))
         }),
+        "install_progress" => {
+            require_local(local).and_then(|()| value(proxyfilter_engine::install_progress()))
+        }
         "dns_stats" => value(proxyfilter_engine::dns::current().map(|dns| {
             let s = dns.stats();
             json!({
@@ -1106,7 +1111,8 @@ mod tests {
         for method in [
             "scripts_save",
             "scripts_run",
-            "run_install",
+            "start_install",
+            "install_progress",
             "download_release",
             "install_release",
             "set_boot_start",

@@ -3,7 +3,7 @@
 
 use crate::connections::ConnectionTable;
 use crate::os_compat::{
-    Dependency, EngineReadiness, HostEnvironment, InstallError, PackageManager,
+    Dependency, EngineReadiness, HostEnvironment, InstallError, InstallProgress, PackageManager,
 };
 use crate::process::{ProcessNode, RunningProcessInfo};
 use crate::EngineDescriptor;
@@ -64,9 +64,16 @@ pub fn assess_engine(mode: EngineMode, _: &HostEnvironment) -> EngineReadiness {
     ask("assess_engine", json!(mode)).unwrap_or_else(|_| EngineReadiness::unknown())
 }
 
-pub fn run_install(script: &str, elevated: bool) -> Result<(), InstallError> {
-    ask::<Result<(), InstallError>>("run_install", json!([script, elevated]))
-        .unwrap_or(Err(InstallError::Failed(None)))
+pub fn start_install(script: &str, elevated: bool) -> bool {
+    ask("start_install", json!([script, elevated])).unwrap_or_default()
+}
+
+/// A lost connection ends the wait instead of polling for ever.
+pub fn install_progress() -> InstallProgress {
+    ask("install_progress", Value::Null).unwrap_or_else(|err| InstallProgress {
+        output: err.to_string(),
+        result: Some(Err(InstallError::Failed(None))),
+    })
 }
 
 pub fn install_script(missing: &[Dependency], manager: Option<PackageManager>) -> Option<String> {

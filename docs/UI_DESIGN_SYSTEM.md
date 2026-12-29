@@ -49,7 +49,7 @@
 
 - 每种模式只有一个图标（[`mode_icons`](../crates/proxyfilter/src/ui/mode_icons.rs)，SVG 在 `resources/icons/modes/`），凡是点名某个模式供挑选的地方（快速切换菜单、引擎页两处、状态栏）都用它。新增模式要一起画图标。
 - 现在开不了的模式（缺驱动、缺组件、系统不支持、尚未实装）不隐藏：整块底色压暗、文字和图标淡出，原因保持清晰可读（[`availability`](../crates/proxyfilter/src/ui/views/engines/availability.rs)）。只缺管理员权限不算开不了。
-- 缺的东西能在软件里装上时（Linux 的 iproute2、nftables、tun 模块，Windows 的 wintun、WinDivert、WinpkFilter 安装包），那一行和说明块里给一个“安装”按钮，点了先弹确认框。需要厂商签名的部件（WFP 回调驱动、macOS 网络扩展）只写明装不了，不放按钮。
+- 缺的东西能在软件里装上时（Linux 的 iproute2、nftables、tun 模块，Windows 的 wintun、WinDivert、WinpkFilter 安装包），那一行和说明块里给一个“安装”按钮，点了先弹确认框。确认框只说装什么，不写命令；安装过程在同一处的深色终端框里实时显示，可“复制全部”，失败可重试。关掉框不中断安装，按钮改为“查看进度”。需要厂商签名的部件（WFP 回调驱动、macOS 网络扩展）只写明装不了，不放按钮。
 - 引擎页不用标签堆状态，写成一行文字。
 
 ## 有顺序的列表一律拖动排序
