@@ -129,14 +129,14 @@ fn places_and_addresses_survive_a_restart_until_the_endpoint_changes() {
     ));
 
     let next = restarted(dir.path(), SessionKeyHandle::new(), "proxy.example");
-    assert_eq!(next.node_state("n").v4, Some(V4));
-    assert!(!next.node_state("n").running);
+    assert_eq!(next.node_state("n", None).v4, Some(V4));
+    assert!(!next.node_state("n", None).running);
     assert_eq!(next.server_ips("n", (None, None)), (Some(V4), None));
     assert_eq!(city(next.place(V4.into(), "zh-CN")), "丽水");
     assert_eq!(queued(&next), 0);
 
     let moved = restarted(dir.path(), SessionKeyHandle::new(), "other.example");
-    assert_eq!(moved.node_state("n"), NodeIps::default());
+    assert_eq!(moved.node_state("n", None), NodeIps::default());
     assert_eq!(moved.server_ips("n", (None, None)), (None, None));
 }
 
@@ -155,7 +155,7 @@ fn an_encrypted_profile_keeps_the_book_encrypted() {
     let raw = std::fs::read(dir.path().join(FILE)).unwrap();
     assert!(is_encrypted_bytes(&raw));
     let next = restarted(dir.path(), session, "proxy.example");
-    assert_eq!(next.node_state("n").v4, Some(V4));
+    assert_eq!(next.node_state("n", None).v4, Some(V4));
     let locked = restarted(dir.path(), SessionKeyHandle::new(), "proxy.example");
-    assert_eq!(locked.node_state("n"), NodeIps::default());
+    assert_eq!(locked.node_state("n", None), NodeIps::default());
 }

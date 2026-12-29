@@ -549,7 +549,7 @@ impl ProxyFilterApp {
     }
 
     fn refresh_exits_for(&mut self, ids: &[String], cx: &mut Context<Self>) {
-        let node_ids = batch::expand_nodes(&self.core.config.read(), ids);
+        let node_ids = batch::expand_probe_targets(&self.core.config.read(), ids);
         if node_ids.is_empty() {
             self.message(tr::ip_refresh_failed());
         } else {

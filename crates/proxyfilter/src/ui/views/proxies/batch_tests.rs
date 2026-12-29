@@ -327,13 +327,16 @@ fn nested_group_lookup_expands_nodes_once_and_rejects_reverse_edges() {
     let ids = strings(&["grp-a"]);
     cfg.proxy_groups[0].members.push("grp-b".into());
     assert_eq!(apply_add_to_group(&mut cfg, &ids, "grp-b"), 0);
-    assert_eq!(super::expand_nodes(&cfg, &ids), ["node-a", "node-b"]);
     assert_eq!(
-        super::expand_nodes(&cfg, &strings(&["grp-a", "node-b"])),
+        super::expand_probe_targets(&cfg, &ids),
         ["node-a", "node-b"]
     );
-    assert!(super::expand_nodes(&cfg, &[]).is_empty());
-    assert!(super::expand_nodes(&cfg, &strings(&["unknown"])).is_empty());
+    assert_eq!(
+        super::expand_probe_targets(&cfg, &strings(&["grp-a", "node-b"])),
+        ["node-a", "node-b"]
+    );
+    assert!(super::expand_probe_targets(&cfg, &[]).is_empty());
+    assert!(super::expand_probe_targets(&cfg, &strings(&["unknown"])).is_empty());
 }
 
 #[test]

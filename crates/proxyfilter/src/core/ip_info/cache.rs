@@ -2,6 +2,14 @@
 //! per-node operations cannot invalidate each other's outstanding results.
 use super::*;
 
+/// Every id an exit can be asked about.
+fn ids(cfg: &AppConfig) -> impl Iterator<Item = &str> {
+    cfg.proxies
+        .iter()
+        .map(|n| n.id.as_str())
+        .chain(cfg.proxy_chains.iter().map(|c| c.id.as_str()))
+}
+
 impl IpCache {
     pub(crate) fn new(log: Arc<MemoryLogRing>) -> Self {
         Self {
@@ -34,15 +42,11 @@ impl IpCache {
     /// Invalidate both observed and queued entries before replacing an endpoint.
     pub(crate) fn retain(self: &Arc<Self>, cfg: &AppConfig) {
         let mut inner = self.inner.lock();
-        let valid: HashMap<_, _> = cfg
-            .proxies
-            .iter()
-            .map(|node| (node.id.as_str(), node))
+        let valid: HashMap<_, _> = ids(cfg)
+            .filter_map(|id| Some((id, path(route_to(cfg, id)?.as_ref()))))
             .collect();
         inner.nodes.retain(|id, slot| {
-            let keep = valid
-                .get(id.as_str())
-                .is_some_and(|node| slot.endpoint == Endpoint::from_node(node));
+            let keep = valid.get(id.as_str()) == Some(&slot.path);
             if !keep {
                 if let Some(handle) = slot.running.take() {
                     handle.abort();
@@ -50,31 +54,38 @@ impl IpCache {
             }
             keep
         });
-        inner.pending.retain(|node| {
-            valid
-                .get(node.id.as_str())
-                .is_some_and(|n| Endpoint::from_node(n) == Endpoint::from_node(node))
-        });
+        inner
+            .pending
+            .retain(|job| valid.get(job.id.as_str()) == Some(&path(job.route.as_ref())));
         self.restore(&mut inner, cfg);
         drop(inner);
         self.pump();
     }
 
-    /// Note each node's fingerprint, and give a node that has no result yet
-    /// the exit kept for the same endpoint.
+    /// Note each node's fingerprint, and give a node or chain that has no
+    /// result yet the exit kept for the same endpoints.
     fn restore(&self, inner: &mut model::Inner, cfg: &AppConfig) {
         inner.prints.clear();
-        for node in &cfg.proxies {
-            let endpoint = Endpoint::from_node(node);
-            let fingerprint = print(&endpoint);
+        for id in ids(cfg) {
+            let Some(route) = route_to(cfg, id) else {
+                continue;
+            };
+            let path = path(route.as_ref());
+            if path.is_empty() {
+                continue;
+            }
+            let fingerprint = path_print(&path);
             let kept = self.kept_exit(&fingerprint);
-            inner.prints.insert(node.id.clone(), fingerprint);
+            // Server addresses are kept per node only.
+            if path.len() == 1 {
+                inner.prints.insert(id.to_owned(), fingerprint);
+            }
             let Some(kept) = kept else { continue };
-            if inner.nodes.len() >= MAX_CACHED_NODES || inner.nodes.contains_key(&node.id) {
+            if inner.nodes.len() >= MAX_CACHED_NODES || inner.nodes.contains_key(id) {
                 continue;
             }
             let slot = NodeSlot {
-                endpoint,
+                path,
                 epoch: self.next_generation(),
                 running: None,
                 cached: Some(Cached {
@@ -86,7 +97,7 @@ impl IpCache {
                     observed_at: Instant::now(),
                 }),
             };
-            inner.nodes.insert(node.id.clone(), slot);
+            inner.nodes.insert(id.to_owned(), slot);
         }
     }
 
@@ -108,11 +119,16 @@ impl IpCache {
         }
     }
 
-    pub(super) fn node_state(&self, id: &str) -> NodeIps {
+    /// `current` is the path a chain has now: an answer for another one (a
+    /// group hop that switched member) is not shown.
+    pub(super) fn node_state(&self, id: &str, current: Option<&[Endpoint]>) -> NodeIps {
         let inner = self.inner.lock();
         let Some(slot) = inner.nodes.get(id) else {
             return NodeIps::default();
         };
+        if current.is_some_and(|path| slot.path != path) {
+            return NodeIps::default();
+        }
         let running = slot.running.is_some() || slot.cached.is_none();
         match slot.cached.as_ref().map(|result| &result.exit) {
             Some(CachedExit::Ok(ips)) => NodeIps { running, ..*ips },
@@ -173,7 +189,7 @@ impl IpCache {
     pub(super) fn finish_node(
         self: &Arc<Self>,
         id: String,
-        endpoint: Endpoint,
+        path: Path,
         epoch: u64,
         result: Result<NodeIps, Problem>,
     ) {
@@ -181,7 +197,7 @@ impl IpCache {
         let Some(slot) = inner.nodes.get_mut(&id) else {
             return;
         };
-        if slot.epoch != epoch || slot.endpoint != endpoint {
+        if slot.epoch != epoch || slot.path != path {
             return;
         }
         slot.running = None;
@@ -202,7 +218,9 @@ impl IpCache {
             let addresses = [ips.v4.map(IpAddr::V4), ips.v6.map(IpAddr::V6)];
             self.forget(addresses.into_iter().flatten());
         }
-        self.keep_exit(print(&endpoint), found);
+        if !path.is_empty() {
+            self.keep_exit(path_print(&path), found);
+        }
         self.pump();
     }
 
@@ -215,22 +233,21 @@ impl IpCache {
         let mut inner = self.inner.lock();
         let running = inner.nodes.values().filter(|s| s.running.is_some()).count();
         for _ in running..MAX_CONCURRENT_NODE_LOOKUPS {
-            let Some(node) = inner.pending.pop_front() else {
+            let Some(Job { id, route }) = inner.pending.pop_front() else {
                 break;
             };
-            let id = node.id.clone();
             let Some(slot) = inner.nodes.get_mut(&id) else {
                 continue;
             };
-            let endpoint = slot.endpoint.clone();
+            let path = slot.path.clone();
             let epoch = slot.epoch;
             let weak = Arc::downgrade(self);
             let providers = self.providers.clone();
             let guard = guard.clone();
             let task = runtime.spawn(async move {
-                let result = exit_through_node(&node, &providers, &guard).await;
+                let result = exit_through(route.as_ref(), &providers, &guard).await;
                 if let Some(cache) = weak.upgrade() {
-                    cache.finish_node(id, endpoint, epoch, result);
+                    cache.finish_node(id, path, epoch, result);
                 }
             });
             slot.running = Some(task.abort_handle());

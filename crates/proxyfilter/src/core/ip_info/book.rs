@@ -115,6 +115,18 @@ pub(super) fn key(lang: &str, ip: IpAddr) -> String {
     format!("{lang} {ip}")
 }
 
+/// The kept name of a whole path. One node keeps the name it has always had;
+/// a chain's covers every hop in order.
+pub(super) fn path_print(path: &[Endpoint]) -> String {
+    match path {
+        [one] => print(one),
+        hops => {
+            let all: Vec<_> = hops.iter().map(print).collect();
+            format!("chain:{}", all.join("+"))
+        }
+    }
+}
+
 /// Every field that changes what a node reaches, as one opaque name. The
 /// credentials count, because many providers pick the exit by user name.
 pub(super) fn print(endpoint: &Endpoint) -> String {

@@ -81,7 +81,7 @@ fn retaining_a_config_drops_removed_and_changed_results() {
             inner.nodes.insert(
                 n.id.clone(),
                 NodeSlot {
-                    endpoint: Endpoint::from_node(n),
+                    path: vec![Endpoint::from_node(n)],
                     epoch: 1,
                     running: None,
                     cached: Some(Cached {
@@ -102,23 +102,72 @@ fn retaining_a_config_drops_removed_and_changed_results() {
         ..Default::default()
     };
     cache.retain(&cfg);
-    assert_eq!(cache.node_state("a"), NodeIps::default());
-    assert_eq!(cache.node_state("b").v4, None);
+    assert_eq!(cache.node_state("a", None), NodeIps::default());
+    assert_eq!(cache.node_state("b", None).v4, None);
     assert!(!cache.inner.lock().nodes.contains_key("b"));
+}
+
+#[test]
+fn a_chain_answer_is_shown_only_for_the_path_it_took() {
+    let cache = Arc::new(IpCache::default());
+    let mut cfg = AppConfig {
+        proxies: vec![
+            node("a", "127.0.0.1", 1080, None),
+            node("b", "127.0.0.1", 1081, None),
+        ],
+        proxy_chains: vec![proxyfilter_core::ProxyChain {
+            id: "c".into(),
+            name: "c".into(),
+            hops: vec!["a".into(), "b".into()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let through = |cfg: &AppConfig| path(route_to(cfg, "c").unwrap().as_ref());
+    let taken = through(&cfg);
+    assert_eq!(taken.len(), 2);
+    let epoch = cache.next_generation();
+    cache.inner.lock().nodes.insert(
+        "c".into(),
+        NodeSlot {
+            path: taken.clone(),
+            epoch,
+            running: None,
+            cached: None,
+        },
+    );
+    let exit = Some("1.1.1.1".parse().unwrap());
+    let found = NodeIps {
+        v4: exit,
+        ..Default::default()
+    };
+    cache.finish_node("c".into(), taken.clone(), epoch, Ok(found));
+    assert_eq!(cache.node_state("c", Some(&taken)).v4, exit);
+    // Reordered hops are another route: the address does not carry over.
+    cfg.proxy_chains[0].hops.reverse();
+    let reversed = through(&cfg);
+    assert_ne!(taken, reversed);
+    assert_eq!(cache.node_state("c", Some(&reversed)).v4, None);
+    cache.retain(&cfg);
+    assert!(!cache.inner.lock().nodes.contains_key("c"));
+    // A kept answer comes back for the same hops in the same order.
+    cfg.proxy_chains[0].hops.reverse();
+    cache.retain(&cfg);
+    assert_eq!(cache.node_state("c", Some(&taken)).v4, exit);
 }
 
 #[test]
 fn finishing_a_stale_generation_never_publishes_its_address() {
     let cache = Arc::new(IpCache::default());
     let n = node("n", "127.0.0.1", 1080, None);
-    let endpoint = Endpoint::from_node(&n);
+    let route = vec![Endpoint::from_node(&n)];
     let epoch = cache.next_generation();
     {
         let mut inner = cache.inner.lock();
         inner.nodes.insert(
             n.id.clone(),
             NodeSlot {
-                endpoint: endpoint.clone(),
+                path: route.clone(),
                 epoch,
                 running: None,
                 cached: None,
@@ -133,7 +182,7 @@ fn finishing_a_stale_generation_never_publishes_its_address() {
     }
     cache.finish_node(
         n.id.clone(),
-        endpoint,
+        route,
         epoch,
         Ok(NodeIps {
             v4: Some("203.0.113.8".parse().unwrap()),
@@ -142,21 +191,21 @@ fn finishing_a_stale_generation_never_publishes_its_address() {
             failed: false,
         }),
     );
-    assert_eq!(cache.node_state("n").v4, None);
+    assert_eq!(cache.node_state("n", None).v4, None);
 }
 
 #[test]
 fn failed_exit_never_keeps_an_old_or_local_address() {
     let cache = Arc::new(IpCache::default());
     let n = node("n", "127.0.0.1", 1080, None);
-    let endpoint = Endpoint::from_node(&n);
+    let route = vec![Endpoint::from_node(&n)];
     let epoch = cache.next_generation();
     {
         let mut inner = cache.inner.lock();
         inner.nodes.insert(
             n.id.clone(),
             NodeSlot {
-                endpoint: endpoint.clone(),
+                path: route.clone(),
                 epoch,
                 running: None,
                 cached: Some(Cached {
@@ -173,11 +222,11 @@ fn failed_exit_never_keeps_an_old_or_local_address() {
     }
     cache.finish_node(
         n.id.clone(),
-        endpoint,
+        route,
         epoch,
         Err(Problem::new(tr::err_node_tunnel, "PF7008")),
     );
-    let state = cache.node_state("n");
+    let state = cache.node_state("n", None);
     assert_eq!(state.v4, None);
     assert_eq!(state.v6, None);
     assert!(state.failed);

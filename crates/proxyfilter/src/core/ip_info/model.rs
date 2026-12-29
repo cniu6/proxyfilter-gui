@@ -26,6 +26,39 @@ impl std::fmt::Debug for Endpoint {
     }
 }
 
+/// What one lookup goes through: a node, or every hop of a chain, entry
+/// first. Empty while a chain has a hop that can't be used.
+pub(super) type Path = Vec<Endpoint>;
+
+pub(super) fn path(route: Option<&UpstreamRoute>) -> Path {
+    route.map_or_else(Path::new, |route| {
+        route
+            .via
+            .iter()
+            .chain(std::iter::once(&route.exit))
+            .map(Endpoint::from_node)
+            .collect()
+    })
+}
+
+/// The route to a node or chain id as `cfg` has it now. `None` when the id is
+/// neither; `Some(None)` for a chain that can't be dialed.
+pub(super) fn route_to(cfg: &AppConfig, id: &str) -> Option<Option<UpstreamRoute>> {
+    if let Some(node) = cfg.proxies.iter().find(|n| n.id == id) {
+        return Some(Some(UpstreamRoute::direct(node.clone())));
+    }
+    cfg.proxy_chains
+        .iter()
+        .any(|c| c.id == id)
+        .then(|| preview_chain_route(id, &cfg.proxies, &cfg.proxy_groups, &cfg.proxy_chains))
+}
+
+/// One queued lookup.
+pub(super) struct Job {
+    pub(super) id: String,
+    pub(super) route: Option<UpstreamRoute>,
+}
+
 impl Endpoint {
     pub(super) fn from_node(node: &ProxyNode) -> Self {
         Self {
@@ -61,8 +94,9 @@ pub(super) struct Cached {
     pub(super) observed_at: Instant,
 }
 
+/// The lookup state of one node or chain.
 pub(super) struct NodeSlot {
-    pub(super) endpoint: Endpoint,
+    pub(super) path: Path,
     pub(super) epoch: u64,
     pub(super) running: Option<AbortHandle>,
     pub(super) cached: Option<Cached>,
@@ -76,7 +110,7 @@ pub(super) struct Inner {
     pub(super) own_running: Option<AbortHandle>,
     pub(super) own: OwnIps,
     pub(super) nodes: HashMap<String, NodeSlot>,
-    pub(super) pending: VecDeque<ProxyNode>,
+    pub(super) pending: VecDeque<Job>,
     /// Endpoint fingerprint of every configured node, so that addresses can be
     /// found in the kept book without reading the profile.
     pub(super) prints: HashMap<String, String>,

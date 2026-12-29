@@ -3,7 +3,7 @@ use super::*;
 use http_body_util::{BodyExt, Empty};
 use hyper::{body::Bytes, client::conn::http1, Request};
 use hyper_util::rt::TokioIo;
-use proxyfilter_engine::{mixed::node_tunnel, LoopGuard};
+use proxyfilter_engine::{mixed::route_tunnel, LoopGuard};
 use tokio_rustls::{
     rustls::{pki_types::ServerName, ClientConfig, RootCertStore},
     TlsConnector,
@@ -28,11 +28,11 @@ fn tls() -> TlsConnector {
 }
 
 async fn through(
-    node: &ProxyNode,
+    route: &UpstreamRoute,
     host: &'static str,
     guard: &LoopGuard,
 ) -> Result<IpAddr, Problem> {
-    let upstream = node_tunnel(node, host, guard)
+    let upstream = route_tunnel(route, host, guard)
         .await
         .map_err(|_| Problem::new(tr::err_node_tunnel, "PF7008"))?;
     let error = || Problem::new(tr::err_provider_response, "PF7004");
@@ -75,7 +75,7 @@ async fn through(
 }
 
 async fn family(
-    node: &ProxyNode,
+    route: &UpstreamRoute,
     v4: bool,
     providers: &ProviderState,
     guard: &LoopGuard,
@@ -88,7 +88,9 @@ async fn family(
         let Some(host) = url.strip_prefix("https://") else {
             continue;
         };
-        match timeout(REQUEST_TIMEOUT, through(node, host, guard)).await {
+        // Every hop adds its own handshake.
+        let limit = REQUEST_TIMEOUT * (route.via.len() as u32 + 1);
+        match timeout(limit, through(route, host, guard)).await {
             Ok(Ok(ip)) if ip.is_ipv4() == v4 => return Ok(ip),
             Ok(Err(err)) => {
                 if err.code() == "PF7002" {
@@ -129,17 +131,23 @@ pub(super) fn combine(
     })
 }
 
-pub(super) async fn exit_through_node(
-    node: &ProxyNode,
+/// The address the outside world sees at the end of `route`: one node, or a
+/// whole chain. `None` is a chain with a hop that can't be used right now.
+pub(super) async fn exit_through(
+    route: Option<&UpstreamRoute>,
     providers: &ProviderState,
     guard: &LoopGuard,
 ) -> Result<NodeIps, Problem> {
-    if !node.protocol.supports_mixed_tcp() || node.auth_issue().is_some() {
+    let Some(route) = route else {
+        return Err(Problem::new(crate::i18n::runtime::chain_unusable, "PF1210"));
+    };
+    let mut hops = route.via.iter().chain(std::iter::once(&route.exit));
+    if hops.any(|node| !node.protocol.supports_mixed_tcp() || node.auth_issue().is_some()) {
         return Err(Problem::new(tr::err_node_unsupported_plain, "PF7005"));
     }
     let (v4, v6) = tokio::join!(
-        family(node, true, providers, guard),
-        family(node, false, providers, guard)
+        family(route, true, providers, guard),
+        family(route, false, providers, guard)
     );
     combine(v4, v6)
 }
