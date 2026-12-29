@@ -837,7 +837,7 @@ fn driver_policy_modal(
     let switch = crate::ui::views::engines::quick_action(app, cx);
     let mut actions = h_flex().justify_end().gap_2().flex_wrap().child(
         Button::new("driver-policy-close")
-            .text_label(common::close())
+            .text_label(common::cancel())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.confirm = None;
                 cx.notify();

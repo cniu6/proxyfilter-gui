@@ -1,13 +1,16 @@
 name: Install check
 
 # 实装“缺组件安装”：把软件生成的安装命令放进各发行版容器里跑一遍，
-# 并在 Windows 机器上跑一遍驱动下载脚本。只在相关代码改动时或手动触发。
+# 在 Windows 机器上跑一遍驱动下载脚本，并实测内存完整性开关的注册表读写
+# （只改用完即弃的 CI 机器，不重启）。只在相关代码改动时或手动触发。
 'on':
   pull_request:
     branches: [main]
     paths:
       - crates/proxyfilter-engine/src/os_compat/deps.rs
       - crates/proxyfilter/src/elevation.rs
+      - crates/proxyfilter-engine/src/driver_policy.rs
+      - crates/proxyfilter-engine/src/driver_policy/**
       - .github/workflows/install-check.yml
   workflow_dispatch:
 
@@ -89,3 +92,22 @@ jobs:
           foreach ($name in 'wintun.dll', 'WinDivert.dll', 'WinDivert64.sys', 'WinpkFilter.msi') {
             if (-not (Test-Path (Join-Path $env:PF_DRIVER_OUT_DIR $name))) { throw "missing $name" }
           }
+
+  windows-policy:
+    name: Windows driver policy
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust-cached
+        with:
+          cache-key: headless
+          save-cache: 'false'
+      - name: Read what blocks drivers, then turn memory integrity off and back on
+        env:
+          PF_DISPOSABLE_MACHINE: '1'
+        run: >-
+          cargo +stable test --locked -p proxyfilter-engine --lib
+          memory_integrity_turns_off_and_back_on -- --ignored --nocapture
