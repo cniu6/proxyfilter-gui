@@ -11,7 +11,7 @@
   "entry": "Entrada",
   "exit": "Saída",
   "target_site": "Site de destino",
-  "exit_after_save": "Salve a cadeia para consultar o IP de saída.",
+  "exit_after_save": "Salve a cadeia para testá-la e consultar o IP de saída.",
   "all_added": "Todos os nós e grupos já estão na cadeia.",
   "save": "Salvar cadeia",
   "saved": "Cadeia de proxies salva.",

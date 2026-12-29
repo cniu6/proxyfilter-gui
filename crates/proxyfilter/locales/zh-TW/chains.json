@@ -11,7 +11,7 @@
   "entry": "入口",
   "exit": "出口",
   "target_site": "目標網站",
-  "exit_after_save": "儲存後可查詢這條鏈的出口 IP。",
+  "exit_after_save": "儲存後可測試整條鏈路並查詢出口 IP。",
   "all_added": "節點和代理群組都已加入。",
   "save": "儲存代理鏈",
   "saved": "代理鏈已儲存",

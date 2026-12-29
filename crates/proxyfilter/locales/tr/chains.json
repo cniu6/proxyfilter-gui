@@ -11,7 +11,7 @@
   "entry": "Giriş",
   "exit": "Çıkış",
   "target_site": "Hedef site",
-  "exit_after_save": "Çıkış IP’sini denetlemek için zinciri kaydedin.",
+  "exit_after_save": "Zinciri test etmek ve çıkış IP’sini denetlemek için kaydedin.",
   "all_added": "Tüm düğümler ve gruplar zincirde.",
   "save": "Zinciri kaydet",
   "saved": "Proxy zinciri kaydedildi.",

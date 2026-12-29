@@ -11,7 +11,7 @@
   "entry": "Entry",
   "exit": "Exit",
   "target_site": "Destination site",
-  "exit_after_save": "Save the chain to check its exit IP.",
+  "exit_after_save": "Save the chain to test it and check its exit IP.",
   "all_added": "Every node and group is already in the chain.",
   "save": "Save chain",
   "saved": "Proxy chain saved.",

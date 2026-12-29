@@ -824,7 +824,7 @@ fn hash(id: &str, kind: Kind, member_of: Option<&str>) -> usize {
     h.finish() as usize
 }
 
-fn open_editor(
+pub(super) fn open_editor(
     this: &mut ProxyFilterApp,
     kind: Kind,
     id: &str,

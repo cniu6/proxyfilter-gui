@@ -11,7 +11,7 @@
   "entry": "入口",
   "exit": "出口",
   "target_site": "目标网站",
-  "exit_after_save": "保存后可查询这条链的出口 IP。",
+  "exit_after_save": "保存后可测试整条链路并查询出口 IP。",
   "all_added": "节点和代理组都已加入。",
   "save": "保存代理链",
   "saved": "代理链已保存",

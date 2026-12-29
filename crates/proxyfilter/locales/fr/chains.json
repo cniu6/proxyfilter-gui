@@ -11,7 +11,7 @@
   "entry": "Entrée",
   "exit": "Sortie",
   "target_site": "Site de destination",
-  "exit_after_save": "Enregistrez la chaîne pour vérifier son IP de sortie.",
+  "exit_after_save": "Enregistrez la chaîne pour la tester et vérifier son IP de sortie.",
   "all_added": "Tous les nœuds et groupes sont déjà dans la chaîne.",
   "save": "Enregistrer",
   "saved": "Chaîne de proxys enregistrée.",

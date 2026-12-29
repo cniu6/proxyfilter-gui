@@ -16,6 +16,30 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+/// Who still uses the entries: pressing a line opens that rule, group, chain
+/// or port, so the reference can be changed there.
+pub(in crate::ui) fn reference_list(
+    blockers: &[batch::DeleteBlocker],
+    cx: &Context<ProxyFilterApp>,
+) -> impl IntoElement {
+    v_flex()
+        .id("proxy-references")
+        .max_h(px(200.))
+        .overflow_y_scroll()
+        .gap_1p5()
+        .children(blockers.iter().enumerate().map(|(ix, blocker)| {
+            let to = blocker.clone();
+            Button::new(("proxy-reference", ix))
+                .w_full()
+                .flex_shrink_0()
+                .icon(AssetIcon::ArrowRight)
+                .text_label(blocker.text())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_reference(&to, window, cx);
+                }))
+        }))
+}
+
 pub(super) fn banner(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Option<Div> {
     let ids = app.node_batch.pending_delete()?.to_vec();
     let revision = app.node_batch.pending_delete_revision()?;
@@ -58,14 +82,6 @@ pub(super) fn banner(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 .child(name.clone()),
         );
     }
-    for blocker in &blockers {
-        details = details.child(
-            div()
-                .text_size(crate::ui::tokens::CAPTION)
-                .text_color(cx.theme().danger)
-                .child(prose(blocker.text())),
-        );
-    }
     Some(
         div()
             .p_3()
@@ -90,6 +106,9 @@ pub(super) fn banner(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                         panel.child(div().text_size(crate::ui::tokens::BODY).child(prose(body)))
                     })
                     .child(details)
+                    .when(!blockers.is_empty(), |panel| {
+                        panel.child(reference_list(&blockers, cx))
+                    })
                     .child(
                         h_flex()
                             .justify_end()

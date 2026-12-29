@@ -3,7 +3,7 @@
 //! editors replace the table while open.
 pub(super) mod batch;
 mod chain_editor;
-mod confirm;
+pub(super) mod confirm;
 mod editor;
 mod egress;
 pub(in crate::ui) mod group_editor;
@@ -15,13 +15,13 @@ mod table;
 pub(in crate::ui) use batch::BatchState;
 
 use crate::i18n::nodes as tr;
-use crate::ui::views::batch_io;
+use crate::ui::views::{batch_io, ports};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::motion::enter;
 use crate::ui::{
     chain_draft::ChainDraft,
     node_draft::{GroupDraft, NodeDraft},
-    ProxyFilterApp, ProxyKindFilter,
+    NavTab, ProxyFilterApp, ProxyKindFilter,
 };
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -556,6 +556,58 @@ impl ProxyFilterApp {
             match self.core.refresh_node_ips(&node_ids) {
                 Ok(count) => self.message(tr::ip_refresh_started(count)),
                 Err(err) => self.problem(&err),
+            }
+        }
+        cx.notify();
+    }
+
+    /// Go to what still uses an entry, from the notice that refused to delete it.
+    pub(in crate::ui) fn open_reference(
+        &mut self,
+        to: &batch::DeleteBlocker,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use batch::DeleteBlocker;
+        self.confirm = None;
+        self.node_batch.cancel_delete();
+        match to {
+            DeleteBlocker::Rule(id, _) => {
+                let rule = self
+                    .core
+                    .config
+                    .read()
+                    .rules
+                    .iter()
+                    .find(|r| &r.id == id)
+                    .cloned();
+                if let Some(rule) = rule {
+                    self.edit_rule(rule, window, cx);
+                }
+            }
+            DeleteBlocker::DefaultAction => {
+                self.navigate(NavTab::Rules);
+                self.edit_default_rule(window, cx);
+            }
+            DeleteBlocker::Group(id, _) => {
+                self.navigate(NavTab::Proxies);
+                table::open_editor(self, rows::Kind::Group, id, window, cx);
+            }
+            DeleteBlocker::Chain(id, _) => {
+                self.navigate(NavTab::Proxies);
+                table::open_editor(self, rows::Kind::Chain, id, window, cx);
+            }
+            DeleteBlocker::Port(id, _) => {
+                self.navigate(NavTab::Ports);
+                let (revision, cfg) = self.core.config_snapshot();
+                let port = cfg.proxy_ports.iter().find(|p| &p.id == id);
+                // An unsaved port form is left as it is.
+                if let (Some(port), None) = (port, &self.ports.draft) {
+                    let draft = ports::Draft::new(Some(port), revision, window, cx);
+                    self.page_scrolls.reset(NavTab::Ports);
+                    self.ports.draft = Some(draft);
+                    self.ports.error = None;
+                }
             }
         }
         cx.notify();

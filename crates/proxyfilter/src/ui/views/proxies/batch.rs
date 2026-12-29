@@ -10,21 +10,20 @@
 use proxyfilter_core::{AppConfig, RuleAction};
 use std::collections::{BTreeSet, HashSet};
 
-/// A reference that makes a batch delete unsafe. The names carried here are
-/// user-supplied display data; the UI renders them with localized templates.
+/// A reference that makes a delete unsafe: the id to jump to, and the name.
+/// Names are user-supplied display data, rendered with localized templates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::ui) enum DeleteBlocker {
     /// A saved rule's TCP action or UDP action points at the id.
-    Rule(String),
+    Rule(String, String),
     /// The built-in Default action points at the id.
     DefaultAction,
     /// Another proxy group lists the id as a member or active member.
-    Group(String),
-    /// A fixed proxy port maps to the id. The id is shown, not a port name:
-    /// user labels are never used to decide which entry is blocked.
-    Port(String),
+    Group(String, String),
+    /// A fixed proxy port maps to the id.
+    Port(String, String),
     /// A proxy chain that is not being deleted uses the id as one of its hops.
-    Chain(String),
+    Chain(String, String),
 }
 
 impl DeleteBlocker {
@@ -32,11 +31,11 @@ impl DeleteBlocker {
     pub(in crate::ui) fn text(&self) -> String {
         use crate::i18n::nodes as tr;
         match self {
-            Self::Rule(name) => tr::blocked_rule(name.clone()),
+            Self::Rule(_, name) => tr::blocked_rule(name.clone()),
             Self::DefaultAction => tr::blocked_default().to_owned(),
-            Self::Group(name) => tr::blocked_group(name.clone()),
-            Self::Port(name) => tr::blocked_port(name.clone()),
-            Self::Chain(name) => tr::blocked_chain(name.clone()),
+            Self::Group(_, name) => tr::blocked_group(name.clone()),
+            Self::Port(_, name) => tr::blocked_port(name.clone()),
+            Self::Chain(_, name) => tr::blocked_chain(name.clone()),
         }
     }
 }
@@ -261,7 +260,7 @@ pub(in crate::ui) fn delete_blockers(cfg: &AppConfig, ids: &[String]) -> Vec<Del
             action_ids(action, &mut used);
         }
         if used.iter().any(|id| targets.contains(id)) {
-            blockers.push(DeleteBlocker::Rule(rule.name.clone()));
+            blockers.push(DeleteBlocker::Rule(rule.id.clone(), rule.name.clone()));
         }
     }
     for group in &cfg.proxy_groups {
@@ -272,14 +271,14 @@ pub(in crate::ui) fn delete_blockers(cfg: &AppConfig, ids: &[String]) -> Vec<Del
                 .chain(group.selected_member.iter())
                 .any(|id| targets.contains(id.as_str()))
         {
-            blockers.push(DeleteBlocker::Group(group.name.clone()));
+            blockers.push(DeleteBlocker::Group(group.id.clone(), group.name.clone()));
         }
     }
     for chain in &cfg.proxy_chains {
         if !targets.contains(chain.id.as_str())
             && chain.hops.iter().any(|id| targets.contains(id.as_str()))
         {
-            blockers.push(DeleteBlocker::Chain(chain.name.clone()));
+            blockers.push(DeleteBlocker::Chain(chain.id.clone(), chain.name.clone()));
         }
     }
     // Disabled entries still need a valid binding when they are re-enabled.
@@ -289,7 +288,7 @@ pub(in crate::ui) fn delete_blockers(cfg: &AppConfig, ids: &[String]) -> Vec<Del
             .as_deref()
             .is_some_and(|id| targets.contains(id))
         {
-            blockers.push(DeleteBlocker::Port(port.name.clone()));
+            blockers.push(DeleteBlocker::Port(port.id.clone(), port.name.clone()));
         }
     }
     blockers

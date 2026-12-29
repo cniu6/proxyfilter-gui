@@ -11,7 +11,7 @@
   "entry": "Eingang",
   "exit": "Ausgang",
   "target_site": "Zielseite",
-  "exit_after_save": "Nach dem Speichern lässt sich die Ausgangs-IP der Kette prüfen.",
+  "exit_after_save": "Nach dem Speichern lässt sich die Kette testen und ihre Ausgangs-IP prüfen.",
   "all_added": "Alle Knoten und Gruppen sind bereits in der Kette.",
   "save": "Kette speichern",
   "saved": "Proxy-Kette gespeichert.",
