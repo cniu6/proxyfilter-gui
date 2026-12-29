@@ -368,13 +368,35 @@ fn exit_text(ips: NodeIps) -> String {
 
 fn nodes(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     let cfg = app.core.config.read();
-    let busy = cfg.proxies.iter().any(|n| app.core.node_ips(&n.id).running);
+    // Every node, then every chain: its id, name, kind and the node this
+    // machine connects to.
+    let entries: Vec<_> = cfg
+        .proxies
+        .iter()
+        .map(|n| {
+            (
+                n.id.clone(),
+                n.name.clone(),
+                n.protocol.label().to_owned(),
+                Some(n.id.clone()),
+            )
+        })
+        .chain(cfg.proxy_chains.iter().map(|c| {
+            (
+                c.id.clone(),
+                c.name.clone(),
+                crate::i18n::chains::type_label(c.hops.len()),
+                c.hops.first().cloned(),
+            )
+        }))
+        .collect();
+    let busy = entries.iter().any(|(id, ..)| app.core.node_ips(id).running);
     let refresh = refresh_button(
         "ip-info-refresh-all-spin",
         Button::new("ip-info-refresh-all")
             .text_label(tr::refresh_exits())
             .icon(AssetIcon::RefreshCw)
-            .disabled(busy || cfg.proxies.is_empty()),
+            .disabled(busy || entries.is_empty()),
         cx.listener(|this, _, _, cx| {
             match this.core.refresh_node_ips(&[]) {
                 Ok(count) => this.message(tr::batch_queued(count)),
@@ -392,7 +414,7 @@ fn nodes(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         Some(refresh),
         cx,
     ));
-    if cfg.proxies.is_empty() {
+    if entries.is_empty() {
         return body.child(hint(tr::no_nodes(), cx));
     }
     let mut list = v_flex()
@@ -400,10 +422,11 @@ fn nodes(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         .max_h(px(340.))
         .overflow_y_scroll()
         .gap_1();
-    for node in &cfg.proxies {
-        let id = node.id.clone();
+    for (id, name, kind, entry) in entries {
         let ips = app.core.node_ips(&id);
-        let (v4, v6) = app.core.node_server_ips(&id);
+        let (v4, v6) = entry
+            .map(|entry| app.core.node_server_ips(&entry))
+            .unwrap_or_default();
         let mut server = [v4.map(|a| a.to_string()), v6.map(|a| a.to_string())]
             .into_iter()
             .flatten()
@@ -426,12 +449,7 @@ fn nodes(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
             .flatten()
             .map(|ip| (ip, app.core.ip_place(ip)))
             .collect();
-        let label = format!(
-            "{} · {} · {}",
-            node.name,
-            node.protocol.label(),
-            tr::server_ip(server)
-        );
+        let label = format!("{} · {} · {}", name, kind, tr::server_ip(server));
         list = list.child(
             h_flex()
                 .id(SharedString::from(format!("ip-row-{id}")))
@@ -461,7 +479,7 @@ fn nodes(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
                         .icon(AssetIcon::RefreshCw)
                         .text_label(tr::refresh_one())
                         .disabled(ips.running)
-                        .accessibility_label(format!("{} · {}", tr::refresh_one(), node.name)),
+                        .accessibility_label(format!("{} · {}", tr::refresh_one(), name)),
                     cx.listener(move |this, _, _, cx| {
                         if let Err(err) = this.core.refresh_node_ips(std::slice::from_ref(&id)) {
                             this.problem(&err);

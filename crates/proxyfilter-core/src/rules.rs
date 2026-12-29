@@ -1,6 +1,7 @@
 //! Pure, ordered rule evaluation. Selectors in a field are alternatives. Different
 //! fields are conjunctive, so unavailable metadata cannot satisfy a required field.
 mod chains;
+pub use chains::preview_chain_route;
 #[cfg(test)]
 mod chains_tests;
 #[cfg(test)]

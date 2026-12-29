@@ -264,7 +264,9 @@ pub struct UiPrefs {
     pub details: bool,
     /// Dragged width of the details panel; `None` keeps the default.
     pub details_width: Option<u16>,
-    /// Connections folded by program instead of one flat list.
+    /// Connections folded by program instead of one flat list. Stored as
+    /// `conn_by_program`: files written before folding became the default
+    /// say `conn_grouped=0` without anyone having chosen it.
     pub conn_grouped: bool,
     /// Live tables keep their row order while the pointer is on them.
     pub hold_order: bool,
@@ -294,7 +296,7 @@ impl Default for UiPrefs {
             refresh_secs: 1,
             details: true,
             details_width: None,
-            conn_grouped: false,
+            conn_grouped: true,
             hold_order: true,
             tables: TablePrefs::default(),
             dialogs: DialogSizes::default(),
@@ -354,7 +356,7 @@ impl UiPrefs {
                 "details_width" => {
                     prefs.details_width = inner.parse().ok().filter(|w| DETAILS_W.contains(w));
                 }
-                "conn_grouped" => prefs.conn_grouped = parse_flag(inner, false),
+                "conn_by_program" => prefs.conn_grouped = parse_flag(inner, true),
                 "hold_order" => prefs.hold_order = parse_flag(inner, true),
                 _ => match key.strip_prefix("dlg.") {
                     Some(name) => read_dialog(&mut prefs.dialogs, name, inner),
@@ -408,7 +410,7 @@ impl UiPrefs {
             line("refresh_secs", &self.refresh_secs.to_string()),
             line("details", flag_key(self.details)),
             line("details_width", &details_width),
-            line("conn_grouped", flag_key(self.conn_grouped)),
+            line("conn_by_program", flag_key(self.conn_grouped)),
             line("hold_order", flag_key(self.hold_order)),
             self.tables.write(line),
             dialogs,
@@ -457,7 +459,7 @@ mod tests {
             refresh_secs: 5,
             details: false,
             details_width: Some(420),
-            conn_grouped: true,
+            conn_grouped: false,
             hold_order: false,
             tables: {
                 let mut tables = TablePrefs::default();

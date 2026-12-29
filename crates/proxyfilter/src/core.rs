@@ -123,6 +123,12 @@ impl ConfigView {
     pub fn read(&self) -> RwLockReadGuard<'_, AppConfig> {
         self.0.read()
     }
+
+    /// For a lookup made while the caller may already hold a read guard.
+    #[cfg(feature = "console")]
+    fn read_recursive(&self) -> RwLockReadGuard<'_, AppConfig> {
+        self.0.read_recursive()
+    }
 }
 
 /// Serializes configuration, probe publication and shutdown. The file lock also prevents

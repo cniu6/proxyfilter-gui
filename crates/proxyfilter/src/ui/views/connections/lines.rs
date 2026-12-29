@@ -4,7 +4,7 @@ use super::view::{Focus, View};
 use super::{display, visible, ConnSort};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::App;
-use proxyfilter_core::{ConnectionRecord, ConnectionState};
+use proxyfilter_core::{ConnectionRecord, ConnectionState, RuleAction, RuleSource};
 use std::collections::HashMap;
 
 /// One program and its listed connections, in list order.
@@ -16,6 +16,23 @@ pub(super) struct Program<'a> {
     pub down: u64,
     pub up: u64,
     pub active: usize,
+    /// Some connection here is sent somewhere by a rule of the user's.
+    pub routed: bool,
+}
+
+/// Whether a rule sent this connection anywhere other than straight out: to
+/// a proxy or an adapter, or a rule the user wrote blocked it.
+pub(super) fn by_rule(row: &ConnectionRecord) -> bool {
+    let label = row.action_label.as_str();
+    match row.rule_source {
+        RuleSource::User => !label.is_empty() && label != RuleAction::Direct.summary(),
+        RuleSource::Default => {
+            !label.is_empty()
+                && label != RuleAction::Direct.summary()
+                && label != RuleAction::Block.summary()
+        }
+        _ => false,
+    }
 }
 
 impl<'a> Program<'a> {
@@ -71,6 +88,7 @@ pub(super) fn programs<'a>(
                 down: 0,
                 up: 0,
                 active: 0,
+                routed: false,
             });
             out.len() - 1
         });
@@ -79,10 +97,25 @@ pub(super) fn programs<'a>(
         program.down = program.down.saturating_add(row.down_bytes);
         program.up = program.up.saturating_add(row.up_bytes);
         program.active += usize::from(row.state == ConnectionState::Active);
+        program.routed |= by_rule(row);
         program.rows.push(row);
     }
-    // Amounts compare as the program's total; anything else keeps the place
-    // of the program's first connection. A held order overrides both.
+    // Unsorted, programs a rule routes come first, then those still talking,
+    // then by traffic. Amounts compare as the program's total; anything else
+    // keeps the place of the program's first connection. A held order
+    // overrides all of these.
+    if sort == ConnSort::Default && !view.order_held() {
+        out.sort_by_key(|p| {
+            (
+                !p.routed,
+                p.active == 0,
+                std::cmp::Reverse(p.down.saturating_add(p.up)),
+            )
+        });
+        if !desc {
+            out.reverse();
+        }
+    }
     let total: Option<fn(&Program) -> u64> = match sort {
         _ if view.order_held() => None,
         ConnSort::DownBytes => Some(|p| p.down),
@@ -190,6 +223,39 @@ mod tests {
         .map(|program| program.key)
         .collect();
         assert_eq!(keys, ["/opt/web", "/opt/chat"]);
+    }
+
+    #[test]
+    fn unsorted_programs_put_ruled_then_live_then_busy_ones_first() {
+        let view = View::new(&UiPrefs::default());
+        let straight = |id, path, down, state| {
+            let mut row = row(id, path, down);
+            row.action_label = RuleAction::Direct.summary();
+            row.state = state;
+            row
+        };
+        let mut ruled = row(4, "/opt/browser", 1);
+        ruled.action_label = RuleAction::Proxy("node".into()).summary();
+        let records = [
+            straight(1, "/opt/idle", 900, ConnectionState::Closed),
+            straight(2, "/opt/small", 10, ConnectionState::Active),
+            straight(3, "/opt/big", 500, ConnectionState::Active),
+            ruled,
+        ];
+        let keys: Vec<String> = programs(
+            records.iter().collect(),
+            ConnSort::Default,
+            true,
+            &view,
+            false,
+        )
+        .into_iter()
+        .map(|program| program.key)
+        .collect();
+        assert_eq!(
+            keys,
+            ["/opt/browser", "/opt/big", "/opt/small", "/opt/idle"]
+        );
     }
 
     #[test]

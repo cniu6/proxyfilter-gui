@@ -128,7 +128,13 @@ fn list(
             t.flex_none().h(tokens::SCROLLED_TABLE_H)
         });
     // Always there, so a filter that leaves nothing can be taken back.
-    let header = table::header(app, &shown, &natural, cx);
+    let programs = app.conn_view.grouped.then(|| {
+        lines
+            .iter()
+            .filter(|line| !matches!(line, Line::Conn { child: true, .. }))
+            .count()
+    });
+    let header = table::header(app, &shown, &natural, programs, cx);
     let needed = columns::span(&shown) + columns::FRAME;
     // While the pointer is on the table rows keep their places; see `view`.
     let weak = cx.weak_entity();
