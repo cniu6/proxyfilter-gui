@@ -59,7 +59,8 @@ for t in $targets; do
     assert_file "$out/$base.tar.gz"
     listing=$(tar -tzf "$out/$base.tar.gz" | grep -v '/$' | LC_ALL=C sort)
     folder=${base%-portable}
-    expected=$(printf '%s\n' "$folder/LICENSE" "$folder/agent-readme.md" "$folder/proxyfilter" | LC_ALL=C sort)
+    expected=$(printf '%s\n' "$folder/LICENSE" "$folder/THIRD-PARTY-NOTICES.txt" \
+      "$folder/agent-readme.md" "$folder/proxyfilter" | LC_ALL=C sort)
     [ "$listing" = "$expected" ] || fail "$base archive contents: $listing"
     tar -xzf "$out/$base.tar.gz" -C "$extract"
     dir="$extract/$folder"
@@ -79,6 +80,7 @@ for t in $targets; do
   cmp -s "$dir/proxyfilter" "$bin/$t/proxyfilter" || fail "$base binary differs"
   cmp -s "$docs_dir/agent-readme.md" "$repo/agent-readme.md" || fail "$base guide differs"
   cmp -s "$docs_dir/LICENSE" "$repo/LICENSE" || fail "$base license differs"
+  cmp -s "$docs_dir/THIRD-PARTY-NOTICES.txt" "$repo/THIRD-PARTY-NOTICES.txt" || fail "$base notices differ"
   ok "$t portable build and raw asset"
 done
 
@@ -120,6 +122,7 @@ dpkg-deb -c "$deb" > "$tmp/deb-list"
 grep -q './opt/proxyfiltergui/proxyfilter$' "$tmp/deb-list" || fail "missing installed binary"
 grep -q './opt/proxyfiltergui/agent-readme.md$' "$tmp/deb-list" || fail "missing agent guide"
 grep -q './opt/proxyfiltergui/LICENSE$' "$tmp/deb-list" || fail "missing license"
+grep -q './opt/proxyfiltergui/THIRD-PARTY-NOTICES.txt$' "$tmp/deb-list" || fail "missing notices"
 grep -q './usr/bin/proxyfilter -> ../../opt/proxyfiltergui/proxyfilter$' "$tmp/deb-list" || fail "missing command link"
 grep -q './usr/share/applications/proxyfiltergui.desktop$' "$tmp/deb-list" || fail "missing desktop entry"
 for size in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
@@ -134,6 +137,7 @@ assert_file "$rpmfile"
 [ "$(rpm -qp --qf '%{ARCH}' "$rpmfile" 2>/dev/null)" = x86_64 ] || fail "wrong .rpm architecture"
 rpm -qlp "$rpmfile" 2>/dev/null > "$tmp/rpm-list"
 for f in /opt/proxyfiltergui/proxyfilter /opt/proxyfiltergui/agent-readme.md /opt/proxyfiltergui/LICENSE /usr/bin/proxyfilter \
+         /opt/proxyfiltergui/THIRD-PARTY-NOTICES.txt \
          /usr/share/applications/proxyfiltergui.desktop; do
   grep -qx "$f" "$tmp/rpm-list" || fail "rpm misses $f"
 done
@@ -153,7 +157,8 @@ if [ -n "${PF_APPIMAGETOOL:-}" ] && [ -n "${PF_APPIMAGE_RUNTIME:-}" ]; then
   [ -x "$image" ] || fail "missing executable AppImage"
   (cd -- "$tmp" && "$image" --appimage-extract >/dev/null) || fail "AppImage does not extract"
   for f in AppRun proxyfiltergui.desktop proxyfiltergui.png usr/bin/proxyfilter \
-           usr/bin/agent-readme.md usr/bin/LICENSE; do
+           usr/bin/agent-readme.md usr/bin/LICENSE \
+           usr/bin/THIRD-PARTY-NOTICES.txt; do
     [ -e "$tmp/squashfs-root/$f" ] || fail "AppImage misses $f"
   done
   cmp -s "$tmp/squashfs-root/usr/bin/proxyfilter" "$bin/linux-x64/proxyfilter" || fail "AppImage binary differs"

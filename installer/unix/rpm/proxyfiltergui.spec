@@ -30,6 +30,7 @@ cp -a "%{pf_root}/opt" "%{pf_root}/usr" "%{buildroot}/"
 /opt/proxyfiltergui/proxyfilter
 /opt/proxyfiltergui/agent-readme.md
 %license /opt/proxyfiltergui/LICENSE
+%license /opt/proxyfiltergui/THIRD-PARTY-NOTICES.txt
 /usr/bin/proxyfilter
 /usr/share/applications/proxyfiltergui.desktop
 /usr/share/icons/hicolor/*/apps/proxyfiltergui.png

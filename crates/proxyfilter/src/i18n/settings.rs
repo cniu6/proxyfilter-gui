@@ -142,6 +142,9 @@ crate::i18n::catalog! {
     about_third_party_title;
     about_third_party_summary;
     about_view_third_party;
+    about_third_party_hint(count);
+    about_third_party_back;
+    about_third_party_source;
     about_data_logs_title;
     about_data_logs_summary;
     about_open_url_failed;

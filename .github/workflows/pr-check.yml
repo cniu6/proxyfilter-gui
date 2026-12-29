@@ -147,6 +147,11 @@ jobs:
         run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
       - if: steps.changes.outputs.rust == 'true'
         run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
+      - if: steps.changes.outputs.rust == 'true'
+        name: Check the third-party notices match the locked dependencies
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: python3 -I scripts/gen-third-party-notices.py --check
       - if: steps.changes.outputs.meta == 'true'
         env:
           RUSTUP_TOOLCHAIN: stable
