@@ -6,20 +6,35 @@
 //!   4-byte AF header framing + `ifconfig`/`route` setup and clean teardown;
 //!   upstream sockets are pinned to the physical interface with `IP_BOUND_IF`.
 
-use super::device::{OutboundGuard, TunConfig, TunDevice};
+use super::device::{OutboundGuard, TunConfig, TunDevice, Waker};
 use anyhow::{bail, ensure, Context, Result};
+use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
 #[cfg(target_os = "linux")]
 mod linux_name;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_policy;
 use std::time::Duration;
 
+/// The two ends of the channel that wakes the packet thread.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn wake_pair() -> Result<(UnixStream, Arc<UnixStream>)> {
+    let (rx, tx) = UnixStream::pair().context("创建 TUN 唤醒通道失败")?;
+    rx.set_nonblocking(true)?;
+    tx.set_nonblocking(true)?;
+    Ok((rx, Arc::new(tx)))
+}
+
 /// Cross-Unix TUN device (Linux `/dev/net/tun` or macOS `utun`).
 pub struct UnixTunDevice {
     name: String,
     mtu: usize,
     fd: OwnedFd,
+    /// Relay tasks write to `wake_tx` to end a wait on `fd` early.
+    wake_rx: UnixStream,
+    wake_tx: Arc<UnixStream>,
     #[cfg(target_os = "macos")]
     has_af_header: bool,
     #[cfg(target_os = "macos")]
@@ -98,7 +113,10 @@ impl UnixTunDevice {
 
         let cidr = format!("{}/{}", cfg.ipv4_addr, cfg.ipv4_prefix);
         let mtu_str = cfg.mtu.to_string();
+        let (wake_rx, wake_tx) = wake_pair()?;
         let mut dev = Self {
+            wake_rx,
+            wake_tx,
             name: actual_name.clone(),
             mtu: usize::from(cfg.mtu),
             fd: owned,
@@ -274,7 +292,10 @@ impl UnixTunDevice {
                 "up",
             ],
         )?;
+        let (wake_rx, wake_tx) = wake_pair()?;
         let mut dev = Self {
+            wake_rx,
+            wake_tx,
             name: actual_name.clone(),
             mtu: usize::from(cfg.mtu),
             fd: owned,
@@ -585,15 +606,27 @@ impl TunDevice for UnixTunDevice {
     }
 
     fn wait_readable(&self, timeout: Duration) {
-        let mut pfd = libc::pollfd {
-            fd: self.fd.as_raw_fd(),
+        let mut fds = [self.fd.as_raw_fd(), self.wake_rx.as_raw_fd()].map(|fd| libc::pollfd {
+            fd,
             events: libc::POLLIN,
             revents: 0,
-        };
+        });
         let ms = timeout.as_millis().min(i32::MAX as u128) as i32;
         unsafe {
-            let _ = libc::poll(&mut pfd, 1, ms);
+            let _ = libc::poll(fds.as_mut_ptr(), 2, ms);
         }
+        if fds[1].revents != 0 {
+            let mut drain = [0u8; 64];
+            while matches!((&self.wake_rx).read(&mut drain), Ok(n) if n == drain.len()) {}
+        }
+    }
+
+    fn waker(&self) -> Waker {
+        let wake = Arc::clone(&self.wake_tx);
+        // A full pipe already holds a wake-up.
+        Arc::new(move || {
+            let _ = (&*wake).write(&[1]);
+        })
     }
 
     fn send(&self, packet: &[u8]) -> Result<()> {
