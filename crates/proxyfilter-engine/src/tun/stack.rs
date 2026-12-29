@@ -1293,7 +1293,7 @@ pub(super) fn start_udp_flow(
     .then(|| crate::sniff::quic_host(&payloads).host())
     .flatten();
     let shown_host = domain.as_deref().or(announced.as_deref());
-    let (outcome, by_name) = crate::sniff::evaluate_named(
+    let (mut outcome, by_name) = crate::sniff::evaluate_named(
         ctx,
         &snapshot,
         (proc_pid, &proc_name, &proc_path),
@@ -1301,6 +1301,19 @@ pub(super) fn start_udp_flow(
         eval_dst,
         TransportProtocol::Udp,
     );
+    // The rules refuse UDP to a proxy that carries none, but a DNS question
+    // can still go through that proxy over TCP.
+    if outcome.action == RuleAction::Block && !is_dns_gateway {
+        let query = proxyfilter_core::FlowQuery {
+            process_name: &proc_name,
+            process_path: &proc_path,
+            dst_domain: shown_host,
+            dst_ip: (!eval_dst.ip().is_unspecified()).then(|| eval_dst.ip().to_canonical()),
+            dst_port: dst.port(),
+            protocol: TransportProtocol::Udp,
+        };
+        outcome = snapshot.dns_over_tcp(&query).unwrap_or(outcome);
+    }
     let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
     let node = match &outcome.action {
         RuleAction::Proxy(id) => snapshot.lookup_route(id),
@@ -2784,6 +2797,38 @@ mod tests {
                 .is_err(),
             "fail-closed UDP proxy cases must never send directly"
         );
+    }
+
+    #[tokio::test]
+    async fn udp_dns_behind_a_node_without_udp_asks_over_tcp_instead_of_refusing() {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ctx = make_ctx_with(
+            vec![proxy_node(
+                "noudp",
+                ProxyProtocol::Socks5,
+                upstream.local_addr().unwrap(),
+                false,
+            )],
+            RuleAction::Proxy("noudp".into()),
+            DnsAndLeakConfig::default(),
+            AdvancedProtectionConfig::default(),
+        );
+        let mock = MockTunDevice::new(1500);
+        let mut stack = TunStack::new(&TunConfig::default());
+        let src = SocketAddr::from(([198, 18, 0, 2], 42100));
+        let dns = SocketAddr::from(([198, 51, 103, 53], 53));
+        let query =
+            crate::dns::wire::build_query(7, "site.example", crate::dns::wire::TYPE_A).unwrap();
+        mock.inject_from_host(build_udp_packet(src, dns, &query).unwrap());
+        for _ in 0..50 {
+            stack.step(&mock, &ctx, &tokio::runtime::Handle::current());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(mock.take_to_host().is_none(), "refused instead of relayed");
+        tokio::time::timeout(Duration::from_secs(3), upstream.accept())
+            .await
+            .expect("the question goes to the node over TCP")
+            .unwrap();
     }
 
     #[tokio::test]

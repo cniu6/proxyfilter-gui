@@ -847,3 +847,30 @@ fn uncount_on_disabled_default_passthrough_preserves_prior_default_hits() {
     snap.uncount(&passthrough);
     assert_eq!(snap.default_hit_count(), 1);
 }
+
+#[test]
+fn dns_to_a_node_without_udp_falls_back_to_tcp_only_when_the_rules_proxy_it() {
+    let mut tcp_only = node("a", None);
+    tcp_only.supports_udp = false;
+    let mut r = rule("proxied");
+    r.action = RuleAction::Proxy("a".into());
+    let ask = FlowQuery {
+        dst_port: 53,
+        protocol: TransportProtocol::Udp,
+        ..query()
+    };
+    let engine = RuleEngine::new(vec![r.clone()], vec![tcp_only.clone()], RuleAction::Direct);
+    let snap = engine.snapshot();
+    assert_eq!(snap.preview(&ask).action, RuleAction::Block);
+    assert_eq!(snap.dns_over_tcp(&ask).unwrap().action, r.action);
+    assert_eq!(engine.hit_snapshot()["proxied"], 0);
+    let other_port = FlowQuery {
+        dst_port: 443,
+        ..ask
+    };
+    assert!(snap.dns_over_tcp(&other_port).is_none());
+    // A rule that blocks UDP by itself is not overridden.
+    r.udp_action = Some(RuleAction::Block);
+    let engine = RuleEngine::new(vec![r], vec![tcp_only], RuleAction::Direct);
+    assert!(engine.snapshot().dns_over_tcp(&ask).is_none());
+}
