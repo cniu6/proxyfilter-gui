@@ -108,6 +108,15 @@ pub(super) fn check_failed(log: &MemoryLogRing, problem: Problem) {
 /// says why without repeating any rule, address or program from the settings.
 #[cfg(feature = "console")]
 pub(super) fn os_code(error: &anyhow::Error) -> Option<String> {
+    if let Some(refused) = error.downcast_ref::<proxyfilter_engine::driver_policy::DriverRefused>()
+    {
+        return Some(format!("Win32 {}", refused.code));
+    }
+    if let Some(open_err) =
+        error.downcast_ref::<proxyfilter_engine::driver_policy::DriverOpenError>()
+    {
+        return Some(format!("Win32 {}", open_err.code));
+    }
     let text = format!("{error:#}");
     let code = text.split_once("code 0x")?.1.get(..8)?;
     code.bytes()

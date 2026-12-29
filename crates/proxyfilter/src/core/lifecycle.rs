@@ -4,7 +4,7 @@ use super::{notices, CommandState, Lifecycle, Session, UnifiedCore};
 use crate::problem::Problem;
 use anyhow::{ensure, Context, Result};
 use proxyfilter_core::{issue::Issue, AppConfig, EngineMode};
-use proxyfilter_engine::driver_policy::DriverRefused;
+use proxyfilter_engine::driver_policy::{DriverOpenError, DriverRefused};
 use proxyfilter_engine::{EngineContext, EngineStatus, TrafficEngine};
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
@@ -472,11 +472,15 @@ fn check_engine(engine: &dyn TrafficEngine, cfg: &AppConfig) -> Result<()> {
 /// person has to do about it.
 fn say_why(error: anyhow::Error, problem: Problem) -> anyhow::Error {
     if let Some(refused) = error.downcast_ref::<DriverRefused>() {
-        let problem = match refused.code {
+        let code = refused.code;
+        let problem = match code {
             577 => notices::DRIVER_UNSIGNED,
             _ => notices::DRIVER_BLOCKED,
         };
-        error.context(problem)
+        error.context(problem.with_os_error(code))
+    } else if let Some(open_err) = error.downcast_ref::<DriverOpenError>() {
+        let code = open_err.code;
+        error.context(problem.with_os_error(code))
     } else if error.downcast_ref::<Issue>() == Some(&Issue::TunRival) {
         error
     } else {
