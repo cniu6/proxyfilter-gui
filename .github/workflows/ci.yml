@@ -492,22 +492,37 @@ jobs:
           cd dist
           [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 19 ]
           sha256sum -c --strict SHA256SUMS.txt
-      - name: Check the tag matches the workspace version
+      - id: tag
+        name: Check the tag matches the workspace version
         env:
           TAG: ${{ github.ref_name }}
         run: |
           source installer/unix/version.sh
           proxyfilter_versions Cargo.toml
-          if [ "$TAG" != "v$PF_DISPLAY_VERSION" ]; then
-            echo "Tag $TAG does not match the workspace version v$PF_DISPLAY_VERSION" >&2
+          disp=${PF_DISPLAY_VERSION//./\\.}
+          num=${PF_NUMERIC_VERSION//./\\.}
+          if [ "$TAG" = "v$PF_DISPLAY_VERSION" ]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$TAG" =~ ^v(${disp}|${num})-[0-9A-Za-z.-]+$ ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Tag $TAG does not match v$PF_DISPLAY_VERSION or prerelease v$PF_NUMERIC_VERSION-*" >&2
             exit 1
           fi
-      - name: Upload every package to a draft Release
+      - name: Upload every package to a draft Release or prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
         run: |
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "ProxyFilterGUI ${TAG#v}" \
-            --notes "Unsigned build. 未签名构建。See SHA256SUMS.txt." \
-            dist/ProxyFilterGUI-* dist/SHA256SUMS.txt dist/agent-readme.md
+          if [ "$PRERELEASE" = "true" ]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --verify-tag \
+              --title "ProxyFilterGUI ${TAG#v} (Test)" \
+              --notes "Prerelease test build (not a formal release). Unsigned build. 测试预发布版本（非正式版），未签名构建。See SHA256SUMS.txt." \
+              dist/ProxyFilterGUI-* dist/SHA256SUMS.txt dist/agent-readme.md
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "ProxyFilterGUI ${TAG#v}" \
+              --notes "Unsigned build. 未签名构建。See SHA256SUMS.txt." \
+              dist/ProxyFilterGUI-* dist/SHA256SUMS.txt dist/agent-readme.md
+          fi

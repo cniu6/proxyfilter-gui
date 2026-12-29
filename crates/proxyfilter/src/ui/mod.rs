@@ -257,6 +257,9 @@ pub struct ProxyFilterApp {
     web_form: views::settings::WebForm,
     descriptors: Vec<EngineDescriptor>,
     host_env: HostEnvironment,
+    engine_readiness: HashMap<EngineMode, proxyfilter_engine::EngineReadiness>,
+    missing_deps: Vec<proxyfilter_engine::Dependency>,
+    dns_stats: Option<proxyfilter_engine::dns::DnsStats>,
     proto_filter: ProtoFilter,
     tool_tab: ToolTab,
     quick_tools: views::tools::State,
@@ -424,6 +427,30 @@ impl MainWindowState {
 }
 
 impl Global for MainWindowState {}
+
+/// Effective web/background polling interval in seconds, matching the user's
+/// refresh setting. Returns `None` while paused, busy, hidden, or unmounted.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn poll_interval(cx: &App) -> Option<u8> {
+    let entity = cx.try_global::<MainWindowState>()?.entity.as_ref()?;
+    let app = entity.read(cx);
+    if app.hidden_in_tray || app.minimized || app.desk.paused || app.busy().is_some() {
+        return None;
+    }
+    Some(app.desk.refresh_secs.max(1))
+}
+
+fn probe_readiness(
+    descriptors: &[EngineDescriptor],
+    active: EngineMode,
+    env: &HostEnvironment,
+) -> HashMap<EngineMode, proxyfilter_engine::EngineReadiness> {
+    descriptors
+        .iter()
+        .filter(|desc| views::engines::offered_here(desc.mode) || desc.mode == active)
+        .map(|desc| (desc.mode, proxyfilter_engine::assess_engine(desc.mode, env)))
+        .collect()
+}
 
 /// Reopen the tray-hidden window around the preserved application entity.
 /// This keeps unsaved drafts and scroll state.
@@ -596,12 +623,19 @@ impl ProxyFilterApp {
         let _scale_slider_sub = cx.subscribe_in(&scale_slider, window, Self::on_scale_slider);
         let (conn_sort, conn_sort_desc) = views::connections::ConnSort::saved(&ui_prefs.tables);
         let profile_order = views::profiles::model::load_order(&core.data_dir);
+        let descriptors = core.engine_descriptors();
+        let active_engine = core.config.read().active_engine;
         let host_env = probe_host(Some(&core.data_dir));
+        let engine_readiness = probe_readiness(&descriptors, active_engine, &host_env);
+        let missing_deps = proxyfilter_engine::missing_dependencies(&host_env);
         let startup_scripts = views::startup_scripts::State::new();
         let mut app = Self {
             snapshot: core.telemetry.snapshot(CONNECTIONS_READ),
-            descriptors: core.engine_descriptors(),
+            descriptors,
             host_env,
+            engine_readiness,
+            missing_deps,
+            dns_stats: None,
             core,
             gate: Gate::default(),
             active_tab: NavTab::Overview,
@@ -756,6 +790,30 @@ impl ProxyFilterApp {
         app.warm_running_app_icons(cx);
         if let Some(target) = auto_activate {
             app.run_post_elevation_target(target, window, cx);
+        } else {
+            #[cfg(all(
+                any(windows, target_os = "linux", target_os = "macos"),
+                feature = "desktop"
+            ))]
+            {
+                let (auto_start, auto_elevate, active_mode) = {
+                    let cfg = app.core.config.read();
+                    (cfg.auto_start_listener, cfg.auto_elevate, cfg.active_engine)
+                };
+                if auto_start
+                    && auto_elevate
+                    && !app.elevated
+                    && app.core.engine_status() == proxyfilter_engine::EngineStatus::Stopped
+                    && app.engine_readiness(active_mode).level
+                        == proxyfilter_engine::ReadinessLevel::NeedsElevation
+                {
+                    app.open_elevation_modal(
+                        crate::elevation::ElevationTarget::StartActiveEngine,
+                        cx,
+                    );
+                    app.start_elevation_flow(window, cx);
+                }
+            }
         }
         app
     }
@@ -949,6 +1007,9 @@ impl ProxyFilterApp {
                 self.refresh_service_state();
                 crate::i18n::reload_external(Some(&self.core.data_dir));
                 self.pending_crash_scan = true;
+            }
+            if next == NavTab::Protection {
+                self.refresh_dns_stats();
             }
             self.profile_form = None;
             if !self.profile_modal.as_ref().is_some_and(|m| m.busy) {
@@ -1471,6 +1532,36 @@ impl ProxyFilterApp {
         self.conn_view
             .speeds
             .sample(web_time::Instant::now(), &self.snapshot.recent_connections);
+        if self.active_tab == NavTab::Protection {
+            self.refresh_dns_stats();
+        }
+    }
+
+    pub(in crate::ui) fn refresh_host_env(&mut self) {
+        let active = self.core.config.read().active_engine;
+        self.host_env = probe_host(Some(&self.core.data_dir));
+        self.elevated = self.host_env.is_elevated;
+        self.engine_readiness = probe_readiness(&self.descriptors, active, &self.host_env);
+        self.missing_deps = proxyfilter_engine::missing_dependencies(&self.host_env);
+    }
+
+    pub(in crate::ui) fn engine_readiness(
+        &self,
+        mode: EngineMode,
+    ) -> proxyfilter_engine::EngineReadiness {
+        self.engine_readiness
+            .get(&mode)
+            .cloned()
+            .unwrap_or_else(|| proxyfilter_engine::EngineReadiness {
+                mode,
+                level: proxyfilter_engine::ReadinessLevel::UnsupportedOs,
+                reason: String::new(),
+                search_hint: None,
+            })
+    }
+
+    fn refresh_dns_stats(&mut self) {
+        self.dns_stats = proxyfilter_engine::dns::current().map(|dns| dns.stats());
     }
 
     pub(in crate::ui) fn conn_hover_frozen(&self) -> bool {

@@ -2,6 +2,7 @@
 //! interception hooks, resolve hostnames or grant process-based routing exceptions.
 
 pub(crate) mod capture;
+mod chain;
 mod cores;
 mod dns_frames;
 mod endpoints;
@@ -22,6 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use window::Window;
 
+pub(crate) use cores::AutoBypassKind;
 pub(crate) use dns_frames::DnsFrames;
 
 /// Directional tuple for sockets opened by the engine. Register concrete

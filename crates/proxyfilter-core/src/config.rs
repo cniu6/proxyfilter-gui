@@ -60,10 +60,15 @@ pub struct AppConfig {
     #[serde(default = "unversioned_schema")]
     pub schema_version: u32,
     pub active_engine: EngineMode,
-    /// Auto-start the local proxy listener when opening the desktop UI.
-    /// Defaults to `false` so desktop startup never opens ports unexpectedly.
-    #[serde(default)]
+    /// Auto-start the active engine and local listener when opening the desktop UI.
+    /// Defaults to `true`; saving `false` keeps it off across restarts.
+    #[serde(default = "default_true")]
     pub auto_start_listener: bool,
+    /// Automatically trigger the OS elevation prompt when launching with a mode
+    /// that requires administrator/root rights. Defaults to `true`; saving `false`
+    /// disables automatic prompts while keeping manual elevation available.
+    #[serde(default = "default_true")]
+    pub auto_elevate: bool,
     pub mixed_listen_addr: String,
     /// Password of the main Mixed port. None leaves it open to this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,7 +126,8 @@ impl Default for AppConfig {
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
             active_engine: DEFAULT_ENGINE,
-            auto_start_listener: false,
+            auto_start_listener: true,
+            auto_elevate: true,
             mixed_listen_addr: format!("127.0.0.1:{DEFAULT_PORT}"),
             mixed_auth: None,
             mixed_protocol: PortProtocol::Mixed,

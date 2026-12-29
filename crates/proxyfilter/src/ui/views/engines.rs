@@ -38,9 +38,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{EngineMode, ImplementationStage};
-use proxyfilter_engine::{
-    assess_engine, probe_host, EngineDescriptor, EngineStatus, ReadinessLevel,
-};
+use proxyfilter_engine::{EngineDescriptor, EngineStatus, ReadinessLevel};
 pub(in crate::ui) use state::Review;
 pub(in crate::ui) use tun_modal::TunModalState;
 
@@ -96,7 +94,7 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
     let missing_drivers = crate::core::os_is("windows")
         && (!env.has_wintun() || (env.arch != "aarch64" && !env.has_windivert()));
     let mut actions = h_flex().items_center().gap_1p5().flex_wrap();
-    if crate::core::os_is("windows") && !env.is_elevated {
+    if !env.is_elevated {
         actions = actions.child(
             Button::new("request-elevation-btn")
                 .primary()
@@ -133,8 +131,7 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
             .icon(AssetIcon::RefreshCw)
             .text_label(tr::host_compat_refresh()),
         cx.listener(|this, _, _, cx| {
-            this.host_env = probe_host(Some(&this.core.data_dir));
-            this.elevated = this.host_env.is_elevated;
+            this.refresh_host_env();
             cx.notify();
         }),
         AssetIcon::RefreshCw,
@@ -339,8 +336,6 @@ fn ipv6_control(app: &ProxyFilterApp, view: View, cx: &Context<ProxyFilterApp>) 
 enum LayerSwitch {
     /// A mode that runs on its own. Turning it off leaves only the local port.
     Exclusive { mode: EngineMode, on: bool },
-    /// Runs beside the selected engine instead of replacing it.
-    Stacked { mode: EngineMode, on: bool },
     /// Not implemented yet: off, and cannot be turned on.
     Reserved,
 }
@@ -349,17 +344,10 @@ fn layer_switch(
     mode: EngineMode,
     stage: ImplementationStage,
     view: View,
-    stack: &[EngineMode],
+    _stack: &[EngineMode],
 ) -> LayerSwitch {
     if !stage.runnable() {
         return LayerSwitch::Reserved;
-    }
-    // The Mixed port has no row here; chosen on its own it replaces the engine.
-    if mode == EngineMode::WfpFirewall && view.mode != mode && view.mode.can_stack(mode) {
-        return LayerSwitch::Stacked {
-            mode,
-            on: stack.contains(&mode),
-        };
     }
     LayerSwitch::Exclusive {
         mode,
@@ -384,12 +372,11 @@ fn listed(app: &ProxyFilterApp, view: View) -> Vec<&EngineDescriptor> {
 }
 
 /// What is true of a mode right now, as one line of words: whether it runs,
-/// whether it is stacked or recommended, and why it can or cannot start.
+/// whether it is recommended, and why it can or cannot start.
 fn row_state(
     app: &ProxyFilterApp,
     view: View,
     desc: &EngineDescriptor,
-    switch: LayerSwitch,
     blocked: Option<String>,
     cx: &App,
 ) -> Div {
@@ -430,16 +417,13 @@ fn row_state(
                 .child(word(label.into(), theme.foreground)),
         );
     }
-    if matches!(switch, LayerSwitch::Stacked { on: true, .. }) {
-        line = line.child(word(tr::stacked_badge().into(), theme.success));
-    }
     if platform::recommended(desc.mode) && blocked.is_none() {
         line = line.child(word(tr::recommended_badge().into(), theme.success));
     }
     let (label, color) = match blocked {
         Some(reason) => (reason, theme.warning),
         None => {
-            let readiness = assess_engine(desc.mode, &app.host_env);
+            let readiness = app.engine_readiness(desc.mode);
             // Needing administrator is ordinary; the app asks when switched on.
             let color = match readiness.level {
                 ReadinessLevel::Ready | ReadinessLevel::NeedsElevation => theme.muted_foreground,
@@ -467,10 +451,7 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
     let stack = app.core.config.read().stacked_engines.clone();
     let rows = listed(app, view).into_iter().enumerate().map(|(i, desc)| {
         let switch = layer_switch(desc.mode, desc.stage, view, &stack);
-        let on = matches!(
-            switch,
-            LayerSwitch::Exclusive { on: true, .. } | LayerSwitch::Stacked { on: true, .. }
-        );
+        let on = matches!(switch, LayerSwitch::Exclusive { on: true, .. });
         let blocked = availability::blocker(desc, &app.host_env);
         let fix = availability::fix(desc, &app.host_env)
             .map(|fix| availability::install_button(("layer-fix", i), fix, app, cx));
@@ -484,13 +465,6 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                 LayerSwitch::Exclusive { mode, .. } => {
                     s.on_change(toggle(view, Action::Switch(mode), Action::Mixed, cx))
                 }
-                LayerSwitch::Stacked { mode, .. } => s.tooltip(tr::stacked_hint()).on_change(
-                    cx.listener(move |app, on: &bool, window, cx| {
-                        if app.allows(view.frame) {
-                            app.set_stacked(mode, *on, window, cx);
-                        }
-                    }),
-                ),
                 LayerSwitch::Reserved => s.disabled(true).tooltip(tr::reserved_layer()),
             })
             // Switching one off stays possible whatever it is missing.
@@ -528,7 +502,7 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                             .opacity(if dim { FADED } else { 1. })
                             .child(title),
                     )
-                    .child(row_state(app, view, desc, switch, blocked, cx)),
+                    .child(row_state(app, view, desc, blocked, cx)),
             )
             .children(fix)
             .child(
@@ -689,16 +663,16 @@ mod tests {
     }
 
     #[test]
-    fn a_mode_that_stacks_is_switched_beside_the_selected_one() {
+    fn firewall_no_longer_stacks_beside_capture_engines() {
         let (tun, wfp) = (EngineMode::Tun, EngineMode::WfpFirewall);
         assert_eq!(
             layer_switch(wfp, Real, view(tun), &[wfp]),
-            LayerSwitch::Stacked {
+            LayerSwitch::Exclusive {
                 mode: wfp,
-                on: true
+                on: false
             }
         );
-        // Alone, it is a mode of its own.
+        // Alone (e.g. legacy config), it remains a standalone switch.
         assert_eq!(
             layer_switch(wfp, Real, view(wfp), &[wfp]),
             LayerSwitch::Exclusive {

@@ -45,16 +45,15 @@ impl HostOs {
 /// lists its own per-app redirects.
 pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
     match mode {
-        EngineMode::MixedInbound => false,
+        EngineMode::MixedInbound | EngineMode::WfpFirewall => false,
         EngineMode::Tun => os != HostOs::Other,
         EngineMode::NftRedirect | EngineMode::EbpfRedirect | EngineMode::Gateway => {
             os == HostOs::Linux
         }
         EngineMode::PfRedirect | EngineMode::NetworkExtension => os == HostOs::MacOs,
-        EngineMode::WinDivert
-        | EngineMode::WfpFirewall
-        | EngineMode::WfpCalloutRedirect
-        | EngineMode::NdisFilter => os == HostOs::Windows,
+        EngineMode::WinDivert | EngineMode::WfpCalloutRedirect | EngineMode::NdisFilter => {
+            os == HostOs::Windows
+        }
         EngineMode::ProcessHook => matches!(os, HostOs::Windows | HostOs::Linux),
     }
 }
@@ -156,14 +155,7 @@ mod tests {
         use EngineMode::*;
         assert_eq!(
             listed(HostOs::Windows),
-            [
-                ProcessHook,
-                WfpFirewall,
-                Tun,
-                WfpCalloutRedirect,
-                WinDivert,
-                NdisFilter
-            ]
+            [ProcessHook, Tun, WfpCalloutRedirect, WinDivert, NdisFilter]
         );
         assert_eq!(
             listed(HostOs::Linux),

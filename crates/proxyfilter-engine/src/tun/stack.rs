@@ -1259,6 +1259,7 @@ impl TunStack {
             dst,
             domain,
             named,
+            pid: proc_pid,
             process_name: proc_name,
             process_path: proc_path,
             action: outcome.action,
@@ -1449,6 +1450,7 @@ fn decide_tcp(
         dst,
         domain,
         named,
+        pid: proc_pid,
         process_name: proc_name,
         process_path: proc_path,
         action: outcome.action,
@@ -1639,9 +1641,7 @@ fn eval_flow_target(
     // and follow the rules.
     let own = is_own_program(proc_pid, proc_path)
         .then_some(proxyfilter_core::AutoBypassReason::OwnProcess);
-    if let Some(reason) =
-        own.or_else(|| guard.auto_bypass(dns, snapshot, proc_pid, proc_name, proc_path, dst.port()))
-    {
+    if let Some(reason) = own {
         let (rule_name, _) = reason.labels();
         return MatchOutcome {
             rule_id: "auto-bypass".into(),
@@ -1661,6 +1661,40 @@ fn eval_flow_target(
         dst_port: dst.port(),
         protocol: proto,
     };
+    if let Some(kind) =
+        guard.auto_bypass_kind(dns, snapshot, proc_pid, proc_name, proc_path, dst.port())
+    {
+        if kind == crate::loop_guard::AutoBypassKind::DnsCacheLoop {
+            let (rule_name, _) = kind.reason().labels();
+            return MatchOutcome {
+                rule_id: "auto-bypass".into(),
+                rule_name: rule_name.into(),
+                rule_source: RuleSource::LoopGuard,
+                action: RuleAction::Direct,
+                via_nic: None,
+                nic_missing_policy: Default::default(),
+                eval_ns: 0,
+            };
+        }
+        let preview = snapshot.preview(&query);
+        if crate::LoopGuard::bypass_applies(kind, snapshot, &preview) {
+            let (rule_name, _) = kind.reason().labels();
+            return MatchOutcome {
+                rule_id: "auto-bypass".into(),
+                rule_name: rule_name.into(),
+                rule_source: RuleSource::LoopGuard,
+                action: RuleAction::Direct,
+                via_nic: None,
+                nic_missing_policy: Default::default(),
+                eval_ns: 0,
+            };
+        }
+        return if count {
+            snapshot.evaluate(&query)
+        } else {
+            preview
+        };
+    }
     if count {
         snapshot.evaluate(&query)
     } else {
@@ -3152,6 +3186,7 @@ mod tests {
             dst: peer_addr,
             domain: None,
             named: false,
+            pid: 0,
             process_name: String::new(),
             process_path: String::new(),
             action: RuleAction::Direct,

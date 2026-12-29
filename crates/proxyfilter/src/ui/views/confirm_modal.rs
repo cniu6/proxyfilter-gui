@@ -772,7 +772,7 @@ fn install_progress(
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.confirm = Some(match kind {
                         Fix::Packages => Confirm::InstallDependencies(InstallRequest::new(
-                            proxyfilter_engine::missing_dependencies(&this.host_env),
+                            this.missing_deps.clone(),
                             this.host_env.is_elevated,
                         )),
                         Fix::Drivers => Confirm::InstallDrivers,

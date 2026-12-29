@@ -62,14 +62,39 @@
 
 ## 快速开始
 
-### 1. 构建程序
+### 1. 下载测试版（预发布，非正式版）
 
-目前还没有发布正式版安装包，需要从源码构建。发布后该下载哪个文件，见 [下载与安装](docs/INSTALL.md)。
+当前提供测试预发布版 [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1)（资产版本号 `0.01`，**未签名**，不是正式版，客户端内自动更新不会推送预发布版）。该下载哪个文件、各系统怎么放行，见 [下载与安装](docs/INSTALL.md)。
+
+| 平台 | 推荐文件 |
+| :--- | :--- |
+| Windows（Win7–11 自动识别） | [`ProxyFilterGUI-0.01-windows-setup.exe`](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe) |
+| macOS（Apple Silicon / Intel） | `ProxyFilterGUI-0.01-macos-arm64.dmg` / `ProxyFilterGUI-0.01-macos-x64.dmg` |
+| Linux（x64 / arm64） | `.deb` / `.rpm` / `.AppImage` / `-portable.tar.gz` |
+| 校验文件 | [`SHA256SUMS.txt`](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/SHA256SUMS.txt) |
+
+<details>
+<summary><b>中国大陆 GitHub 代理加速下载</b></summary>
+
+如果直连 GitHub 较慢或无法访问，可通过软件内置的同一组 HTTPS 镜像下载（下载后请务必对照 GitHub 的 `SHA256SUMS.txt` 核对校验值）：
+
+- `https://gh-proxy.com/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://gh-proxy.org/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://ghproxy.net/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://ghfast.top/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://gitclone.com/github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe`
+
+其他平台安装包把末尾文件名替换成对应文件即可；`gitclone.com` 前缀不带 `https://`。
+
+</details>
+
+### 2. 或从源码构建
 
 先装好最新的 stable Rust（`rustup update stable`）。Windows 需要 MSVC 生成工具，macOS 需要 Xcode。
 
 ```bash
 git clone https://github.com/cniu6/proxyfilter-gui.git
+# 中国大陆可使用: git clone https://gh-proxy.com/https://github.com/cniu6/proxyfilter-gui.git
 cd proxyfilter-gui
 cargo build --locked --release -p proxyfilter
 ./target/release/proxyfilter        # Windows: .\target\release\proxyfilter.exe
@@ -92,16 +117,16 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 
 </details>
 
-### 2. 三步上手
+### 3. 三步上手
 
 1. **代理节点**页添加你的节点。
 2. **分流规则**页添加规则。没有命中的流量走最后的默认规则，默认直连。
-3. **代理分流引擎**页选模式，点启动。
+3. **代理分流引擎**页确认模式（默认推荐 **TUN**，打开软件时自动启动，必要时自动请求管理员权限）。
 
 - **接管所有程序：** 用 TUN，需要管理员或 root 权限，程序里什么都不用设。
-- **不想提权：** 用本地代理端口，把程序的代理指向 `127.0.0.1:8765`，HTTP 和 SOCKS5 都行。
+- **不想提权：** 关闭自动启动并停用 TUN，使用本地代理端口 `127.0.0.1:8765`（HTTP 和 SOCKS5 都行）。
 
-首次打开时引擎是停止的：不开端口，不改系统代理、路由和 DNS。
+也可以在“设置 → 启动与后台”里随时开关自动提权与开机自动启动。
 
 ## 界面
 
@@ -155,7 +180,7 @@ macOS 图来自 GitHub 的 macOS 机器，拍摄于 2026-12-24。更多 Linux �
 
 ## 引擎
 
-主引擎一次选一个，本地代理端口和 Windows 防火墙规则可以同时开。除「进程注入」外都不使用 DLL 注入，也都不使用 Winsock LSP。
+主引擎一次选一个，本地代理端口可以同时开。除「进程注入」外都不使用 DLL 注入，也都不使用 Winsock LSP。
 
 | 模式 | 系统 | 需要什么 |
 | :--- | :--- | :--- |
@@ -167,7 +192,6 @@ macOS 图来自 GitHub 的 macOS 机器，拍摄于 2026-12-24。更多 Linux �
 | pf 重定向 | macOS | root，仅 TCP |
 | Network Extension | macOS | 需要自己签名打包系统扩展 |
 | WFP 内核重定向 | Windows | 需要微软签名的驱动，项目不附带 |
-| Windows 防火墙规则 | Windows | 管理员。只能拦截或放行，不能转发 |
 | 进程注入 | Windows · Linux | 无需提权，仅 TCP。Windows 管规则里点名的程序；Linux 管用 `proxyfilter run` 启动的程序 |
 | NDIS 过滤驱动 | Windows | 管理员，软件自带 WinpkFilter 驱动（仅限非商业使用） |
 | 局域网网关 | Linux | root，`nft` 和 `iproute2`。只处理把本机当网关的其他设备，选中才启用 |

@@ -16,6 +16,51 @@ pub(in crate::ui) const FLAG_ROOM: f32 = 17.;
 
 /// One flag per line, `CC <svg>`; see `resources/flags/LICENSE`.
 const FLAGS: &str = include_str!("../../../resources/flags/flags.txt");
+/// ISO 3166-1 alpha-2 region names generated from Unicode CLDR (`Locale::ALL` order).
+const COUNTRIES: &str = include_str!("../../../resources/countries/countries.txt");
+
+/// Localized country or region name for the active UI language.
+pub(in crate::ui) fn country_name(code: CountryCode) -> Option<&'static str> {
+    static TABLE: LazyLock<HashMap<String, [&'static str; 14]>> = LazyLock::new(|| {
+        let mut map = HashMap::new();
+        for line in COUNTRIES.lines() {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut cols = line.split('\t');
+            let Some(code) = cols.next() else {
+                continue;
+            };
+            let mut names = [""; 14];
+            let mut count = 0;
+            for slot in &mut names {
+                if let Some(name) = cols.next() {
+                    *slot = name;
+                    count += 1;
+                }
+            }
+            if count == 14 {
+                map.insert(code.to_owned(), names);
+            }
+        }
+        map
+    });
+    let index = crate::i18n::current() as usize;
+    TABLE
+        .get(code.as_str())
+        .and_then(|names| names.get(index).copied())
+        .filter(|name| !name.is_empty())
+}
+
+/// Prefer the active locale's country name over the raw string returned by an API.
+pub(in crate::ui) fn country_value(a: &Attribution) -> Option<String> {
+    let raw = a
+        .country_code
+        .and_then(country_name)
+        .or(a.country.as_deref())?;
+    let name = short_name(raw);
+    (!name.is_empty()).then(|| name.to_owned())
+}
 
 fn flag_source(code: CountryCode) -> Option<String> {
     let svg = FLAGS
@@ -48,7 +93,7 @@ pub(in crate::ui) fn flag(code: CountryCode) -> Option<Div> {
 }
 
 /// The large Chinese carriers by the name people use for them.
-fn carrier(isp: &str) -> String {
+pub(in crate::ui) fn carrier(isp: &str) -> String {
     match Carrier::of(isp) {
         Some(Carrier::Telecom) => tr::isp_telecom().into(),
         Some(Carrier::Unicom) => tr::isp_unicom().into(),
@@ -59,22 +104,32 @@ fn carrier(isp: &str) -> String {
     }
 }
 
-/// Country, region, city and carrier, without repeating a name.
-fn whole(a: &Attribution) -> String {
+/// Country, region and city in display order, without repeating adjacent names.
+pub(in crate::ui) fn region_parts(a: &Attribution) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
-    for name in [&a.country, &a.region, &a.city].into_iter().flatten() {
+    if let Some(country) = country_value(a) {
+        parts.push(country);
+    }
+    for name in [&a.region, &a.city].into_iter().flatten() {
         let name = short_name(name);
         if !name.is_empty() && parts.last().is_none_or(|last| last != name) {
             parts.push(name.to_owned());
         }
     }
+    parts
+}
+
+/// Country, region, city and carrier, without repeating a name.
+fn whole(a: &Attribution) -> String {
+    let mut parts = region_parts(a);
     if let Some(isp) = a.isp.as_deref().filter(|isp| !isp.is_empty()) {
         parts.push(carrier(isp));
     }
     if parts.is_empty() {
-        return a
-            .country_code
-            .map_or_else(|| tr::result_unknown().into(), |c| c.as_str().to_owned());
+        return a.country_code.map_or_else(
+            || tr::result_unknown().into(),
+            |c| country_name(c).unwrap_or_else(|| c.as_str()).to_owned(),
+        );
     }
     parts.join(" ")
 }
@@ -173,9 +228,9 @@ mod tests {
     use super::*;
     use core::prelude::v1::test;
 
-    fn found(country: &str, region: &str, city: &str, isp: &str) -> Place {
+    fn found(code: &str, country: &str, region: &str, city: &str, isp: &str) -> Place {
         Place::Known(Attribution {
-            country_code: CountryCode::parse("cn"),
+            country_code: CountryCode::parse(code),
             country: Some(country.into()),
             region: Some(region.into()),
             city: Some(city.into()),
@@ -188,15 +243,22 @@ mod tests {
     #[test]
     fn a_place_reads_as_country_province_city_carrier() {
         assert_eq!(
-            text(&found("中国", "浙江省", "丽水市", "Chinanet")),
+            text(&found("cn", "中国", "浙江省", "丽水市", "Chinanet")),
             "中国 浙江 丽水 电信"
         );
         assert_eq!(
-            text(&found("中国", "北京市", "北京", "China Unicom Beijing")),
+            text(&found(
+                "cn",
+                "中国",
+                "北京市",
+                "北京",
+                "China Unicom Beijing"
+            )),
             "中国 北京 联通"
         );
         assert_eq!(
             text(&found(
+                "us",
                 "美国",
                 "California",
                 "Los Angeles",
@@ -204,6 +266,48 @@ mod tests {
             )),
             "美国 California Los Angeles Example Hosting"
         );
+    }
+
+    #[test]
+    fn country_names_adapt_to_every_locale() {
+        use crate::i18n::{with_locale, Locale};
+        let cn = CountryCode::parse("CN").unwrap();
+        let us = CountryCode::parse("US").unwrap();
+        let jp = CountryCode::parse("JP").unwrap();
+        let tw = CountryCode::parse("TW").unwrap();
+        for locale in Locale::ALL {
+            with_locale(locale, || {
+                for code in [cn, us, jp, tw] {
+                    assert!(
+                        country_name(code).is_some(),
+                        "missing {code:?} for {locale:?}"
+                    );
+                }
+            });
+        }
+        let sample = found("CN", "中国", "浙江省", "丽水市", "Chinanet");
+        with_locale(Locale::En, || {
+            let line = text(&sample);
+            assert!(line.starts_with("China "), "{line}");
+            assert!(line.ends_with("China Telecom"), "{line}");
+        });
+        with_locale(Locale::ZhTw, || {
+            let line = text(&sample);
+            assert!(line.starts_with("中國 "), "{line}");
+            assert!(line.ends_with("電信"), "{line}");
+        });
+        with_locale(Locale::Ko, || {
+            assert!(text(&sample).starts_with("중국 "));
+        });
+        with_locale(Locale::Ru, || {
+            assert!(text(&sample).starts_with("Китай "));
+        });
+        with_locale(Locale::Ar, || {
+            assert!(text(&sample).starts_with("الصين "));
+        });
+        with_locale(Locale::He, || {
+            assert!(text(&sample).starts_with("סין "));
+        });
     }
 
     #[test]

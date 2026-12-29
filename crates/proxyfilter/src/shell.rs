@@ -20,7 +20,7 @@ const HANDOVER: Duration = Duration::from_secs(5);
 /// already running only gets another window.
 pub(crate) fn run(data_dir: PathBuf, minimized: bool) -> Result<()> {
     crate::web::keep_on();
-    let result = start(&data_dir, minimized);
+    let result = start_with(None, &data_dir, minimized, None);
     if let Err(error) = &result {
         let problem = Problem::from_error(error);
         show(&format!("{problem} · {}", problem.code()));
@@ -28,8 +28,33 @@ pub(crate) fn run(data_dir: PathBuf, minimized: bool) -> Result<()> {
     result
 }
 
-fn start(data_dir: &Path, minimized: bool) -> Result<()> {
-    let core = match boot(data_dir) {
+/// Continue launching the browser shell after a verified elevated restart.
+pub(crate) fn run_after_elevation(
+    waited: Option<Result<Arc<UnifiedCore>>>,
+    data_dir: PathBuf,
+    auto_activate: Option<crate::elevation::ElevationTarget>,
+) -> Result<()> {
+    crate::web::keep_on();
+    let result = start_with(waited, &data_dir, false, auto_activate);
+    if let Err(error) = &result {
+        let problem = Problem::from_error(error);
+        show(&format!("{problem} · {}", problem.code()));
+    }
+    result
+}
+
+fn start_with(
+    waited: Option<Result<Arc<UnifiedCore>>>,
+    data_dir: &Path,
+    minimized: bool,
+    auto_activate: Option<crate::elevation::ElevationTarget>,
+) -> Result<()> {
+    let booted = match waited {
+        Some(Ok(core)) => Ok(Some(core)),
+        Some(Err(err)) => Err(err),
+        None => boot(data_dir),
+    };
+    let core = match booted {
         Ok(Some(core)) => core,
         // The passphrase prompt was closed.
         Ok(None) => return Ok(()),
@@ -54,6 +79,27 @@ fn start(data_dir: &Path, minimized: bool) -> Result<()> {
     core.stop_on_session_end();
     #[cfg(unix)]
     core.stop_on_signal();
+
+    if let Some(target) = auto_activate {
+        if proxyfilter_engine::is_process_elevated() {
+            let outcome = match target {
+                crate::elevation::ElevationTarget::ElevateOnly => Ok(()),
+                crate::elevation::ElevationTarget::Engine(mode) => {
+                    core.switch_engine(mode).and_then(|()| {
+                        if core.engine_status() != EngineStatus::Running {
+                            core.start_engine()
+                        } else {
+                            Ok(())
+                        }
+                    })
+                }
+                crate::elevation::ElevationTarget::StartActiveEngine => core.start_engine(),
+            };
+            if let Err(err) = outcome {
+                tracing::warn!(%err, "post-elevation activation failed in web-shell");
+            }
+        }
+    }
 
     let mut wanted = core.web_settings();
     wanted.enabled = true;

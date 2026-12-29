@@ -97,7 +97,7 @@ impl Domain {
     }
 }
 
-fn normalized_path(value: &str) -> String {
+pub(super) fn normalized_path(value: &str) -> String {
     let mut path = value.to_lowercase();
     if path.contains('\\') {
         path = path.replace('\\', "/");
@@ -535,7 +535,10 @@ pub fn program_matches(patterns: &[String], name: &str, path: &str) -> bool {
 
 /// Whether any process pattern fits: patterns with a `/` compare the full
 /// path, others the file name.
-fn process_match<'a>(mut patterns: impl Iterator<Item = &'a str>, norm: &Normalized<'_>) -> bool {
+pub(super) fn process_match<'a>(
+    mut patterns: impl Iterator<Item = &'a str>,
+    norm: &Normalized<'_>,
+) -> bool {
     patterns.any(|pattern| {
         let value: &str = if pattern.contains('/') {
             &norm.path

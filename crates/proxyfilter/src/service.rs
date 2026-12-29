@@ -131,6 +131,16 @@ pub(crate) enum BootStart {
     SignInOnly,
 }
 
+/// Outcome of trying to invoke the OS privilege prompt for service changes.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+enum ElevateOutcome {
+    Done,
+    /// No interactive elevation helper (`pkexec`/`osascript`) available; fall
+    /// back to showing the manual administrator command.
+    #[cfg(unix)]
+    Unavailable,
+}
+
 /// Whether the tray program of this account starts at sign-in.
 pub(crate) fn sign_in_entry() -> bool {
     #[cfg(any(feature = "desktop", feature = "web-shell"))]
@@ -169,10 +179,16 @@ pub(crate) fn set_boot_start(on: bool, data_dir: &Path) -> Result<BootStart, Ser
     } else {
         query_status() != ServiceState::NotInstalled
     };
-    // Windows asks for the rights itself; elsewhere the caller shows the command.
-    let outcome = if encrypted {
+    // Ask the OS for rights on Windows (UAC), Linux (pkexec), and macOS
+    // (osascript). If a Unix desktop lacks an interactive helper, fall back to
+    // the manual command.
+    #[cfg_attr(windows, allow(unused_mut))]
+    let mut outcome = if encrypted {
         BootStart::SignInOnly
-    } else if change_service && !elevated && !cfg!(windows) {
+    } else if change_service
+        && !elevated
+        && !cfg!(any(windows, target_os = "linux", target_os = "macos"))
+    {
         BootStart::NeedsAdmin
     } else {
         BootStart::Done
@@ -185,8 +201,14 @@ pub(crate) fn set_boot_start(on: bool, data_dir: &Path) -> Result<BootStart, Ser
                 uninstall()?;
             }
         } else {
-            #[cfg(windows)]
-            elevate(on, &data_dir)?;
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            match elevate(on, &data_dir)? {
+                ElevateOutcome::Done => {}
+                #[cfg(unix)]
+                ElevateOutcome::Unavailable => {
+                    outcome = BootStart::NeedsAdmin;
+                }
+            }
         }
     }
     // Under `sudo` this account is root, whose sign-in starts nothing.
@@ -198,13 +220,31 @@ pub(crate) fn set_boot_start(on: bool, data_dir: &Path) -> Result<BootStart, Ser
 
 /// Have an elevated copy of this program change the service.
 #[cfg(windows)]
-fn elevate(on: bool, data_dir: &Path) -> Result<(), ServiceError> {
+fn elevate(on: bool, data_dir: &Path) -> Result<ElevateOutcome, ServiceError> {
     let flag = if on { INSTALL_FLAG } else { UNINSTALL_FLAG };
     match crate::elevation::run_service_command(flag, data_dir) {
-        Some(0) => Ok(()),
+        Some(0) => Ok(ElevateOutcome::Done),
         Some(number) => Err(ServiceError::from_number(number)),
         // The elevation prompt was declined.
         None => Err(ServiceError::AccessDenied),
+    }
+}
+
+/// Ask Polkit (`pkexec`) or macOS Authorization Services (`osascript`) to run
+/// the service command once; after installation, future boots run as root with
+/// no prompt.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn elevate(on: bool, data_dir: &Path) -> Result<ElevateOutcome, ServiceError> {
+    let flag = if on { INSTALL_FLAG } else { UNINSTALL_FLAG };
+    match crate::elevation::run_service_command(flag, data_dir) {
+        Ok(Some(0)) => Ok(ElevateOutcome::Done),
+        // User cancelled the OS authorization dialog.
+        Ok(Some(126)) => Err(ServiceError::AccessDenied),
+        // Helper missing or no GUI authentication agent (headless/SSH).
+        Ok(Some(127)) | Err(()) => Ok(ElevateOutcome::Unavailable),
+        Ok(Some(_)) | Ok(None) => Err(ServiceError::Io(io::Error::other(
+            "the elevated service command failed",
+        ))),
     }
 }
 
@@ -393,7 +433,7 @@ fn ensure_no_symlink_ancestors(path: &Path) -> Result<(), ServiceError> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
-fn shell_single_quote(text: &str) -> String {
+pub(crate) fn shell_single_quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('\'');
     for c in text.chars() {

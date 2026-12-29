@@ -64,7 +64,7 @@
 
 ### 1. ビルドする
 
-正式版のインストーラーはまだ公開していないため、ソースからビルドします。公開後にどのファイルを選ぶかは [ダウンロードとインストール](../INSTALL.md) を参照してください。
+現在、**テスト用プレリリース** [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1)（正式版ではありません。アセット名は `0.01`）を公開しています。ファイルの選び方は [ダウンロードとインストール](../INSTALL.md) を参照してください。ソースからもビルドできます：
 
 最新の stable Rust を用意します（`rustup update stable`）。Windows は MSVC ビルドツール、macOS は Xcode が必要です。
 

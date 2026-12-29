@@ -33,6 +33,8 @@
   "autostart_encrypted": "Die Konfiguration ist verschlüsselt, daher kann kein Dienst unbeaufsichtigt starten; nur ein Start nach der Anmeldung ist möglich.",
   "autostart_takeover": "Aktiviert. Dieses Fenster führt den Proxy weiter aus; beim Beenden übernimmt der Hintergrunddienst.",
   "autostart_remove_hint": "Der Hintergrunddienst startet weiterhin mit dem Computer. Um ihn zu entfernen, führen Sie dies als Administrator im Terminal aus:",
+  "auto_elevate": "Beim Start automatisch Administratorrechte anfordern",
+  "auto_elevate_summary": "Wenn aktiviert, fragt die App beim Start automatisch die Systemberechtigung an und startet die Engine, falls der Modus sie benötigt. Deaktivieren Sie dies, um automatische Abfragen zu stoppen.",
   "autostart_failed": "Der Autostart-Eintrag konnte nicht geändert werden. Prüfen, ob dieses Konto ihn bearbeiten darf.",
   "memory": "Speicher im Hintergrund freigeben",
   "memory_summary": "Gibt ungenutzten Speicher im Hintergrund frei. Im Tray unter Windows und Linux werden auch Fenster und Grafikgerät freigegeben und beim Öffnen neu aufgebaut.",

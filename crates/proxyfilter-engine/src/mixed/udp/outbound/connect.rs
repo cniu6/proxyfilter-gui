@@ -188,6 +188,13 @@ async fn via_shadowsocks(
             (UdpSocket::bind((local, 0)).await?, false)
         }
     };
+    let rules = session.published.ctx.rules.snapshot();
+    session
+        .published
+        .ctx
+        .loop_guard
+        .before_local_dial(&rules, upstream, (0, ""))
+        .await;
     let guard = &session.published.ctx.loop_guard;
     guard.socket_guard(bound).protect(&socket, upstream)?;
     socket.connect(upstream).await?;
@@ -221,6 +228,13 @@ async fn via_socks(
     } else {
         false
     };
+    let rules = session.published.ctx.rules.snapshot();
+    session
+        .published
+        .ctx
+        .loop_guard
+        .before_local_dial(&rules, upstream, (0, ""))
+        .await;
     let guard = &session.published.ctx.loop_guard;
     guard.socket_guard(bound).protect(&tcp, upstream)?;
     let mut control = tcp.connect(upstream).await?;

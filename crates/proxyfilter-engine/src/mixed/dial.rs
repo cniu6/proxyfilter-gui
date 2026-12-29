@@ -113,6 +113,11 @@ impl Dial<'_> {
             let address = SocketAddr::new(ip, address.port());
             if proxy {
                 self.check_proxy(&ip.to_string(), address.port())?;
+                // Mixed clients ask for a proxy themselves; this only makes the
+                // core known before it connects onwards.
+                self.guard
+                    .before_local_dial(self.rules, address, (0, ""))
+                    .await;
                 if ip.is_ipv4()
                     && self.target.host.parse::<std::net::Ipv6Addr>().is_ok()
                     && self.protection.dns_ip_leak_protection

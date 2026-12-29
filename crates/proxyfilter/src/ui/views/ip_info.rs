@@ -1,5 +1,6 @@
-//! Manual IP queries. Neither a render nor switching the language starts a lookup.
-use crate::core::ip_info::{LookupState, NodeIps};
+//! Manual IP queries. Places adapt to the active language using local CLDR
+//! country names, localized carriers, and one cached background lookup per language.
+use crate::core::ip_info::{LookupState, NodeIps, Place};
 use crate::i18n::ip_info as tr;
 use crate::ui::views::ip_places;
 use crate::ui::{
@@ -77,7 +78,8 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         )
         .child(hint(tr::privacy_notice(), cx))
         .when(!matches!(state, LookupState::Idle), |card| {
-            card.child(horizontal_rule(cx)).child(result(state, cx))
+            card.child(horizontal_rule(cx))
+                .child(result(state, app, cx))
         });
     v_flex()
         .w_full()
@@ -144,28 +146,68 @@ fn join_fields(fields: &[Option<String>]) -> String {
     }
 }
 
-fn result(state: LookupState, cx: &App) -> Div {
+fn result(state: LookupState, app: &ProxyFilterApp, cx: &App) -> Div {
     let body = v_flex()
         .gap_1()
         .child(div().font_semibold().child(tr::section_result()));
     match state {
         LookupState::Found(result) => {
-            let a = result.attribution;
-            let ip = match a.country_code {
-                Some(code) => format!("{} {}", result.ip, code.flag()),
-                None => result.ip.to_string(),
+            let live = app.core.ip_place(result.ip);
+            let pending = matches!(live, Place::Pending);
+            let a = match live {
+                Place::Known(fresh) => fresh,
+                _ => result.attribution.clone(),
             };
-            body.child(compact_line("ip", tr::result_ip(), ip, cx))
-                .child(compact_line(
-                    "country",
-                    tr::result_country(),
-                    join_fields(&[a.country, a.region, a.city]),
-                    cx,
-                ))
+            let code = a.country_code.or(result.attribution.country_code);
+            let location = if pending {
+                let mut parts = Vec::new();
+                if let Some(country) = ip_places::country_value(&a) {
+                    parts.push(country);
+                }
+                parts.push(tr::place_pending().into());
+                parts.join(" · ")
+            } else {
+                let parts = ip_places::region_parts(&a);
+                if parts.is_empty() {
+                    tr::result_unknown().into()
+                } else {
+                    parts.join(" · ")
+                }
+            };
+            let isp = a
+                .isp
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(ip_places::carrier);
+            let ip_row = h_flex()
+                .id("ip")
+                .role(Role::Label)
+                .aria_value(format!("{} · {}", tr::result_ip(), result.ip))
+                .items_center()
+                .gap_2()
+                .flex_wrap()
+                .text_size(BODY)
+                .child(
+                    div()
+                        .w(px(92.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tr::result_ip()),
+                )
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w(px(140.))
+                        .items_center()
+                        .gap_1p5()
+                        .children(code.and_then(ip_places::flag))
+                        .child(result.ip.to_string()),
+                );
+            body.child(ip_row)
+                .child(compact_line("country", tr::result_country(), location, cx))
                 .child(compact_line(
                     "isp",
                     tr::result_isp(),
-                    join_fields(&[a.isp, a.asn]),
+                    join_fields(&[isp, a.asn]),
                     cx,
                 ))
                 .child(compact_line("source", tr::result_source(), a.provider, cx))
@@ -199,10 +241,15 @@ fn own_card(
     label: &'static str,
     value: String,
     detail: String,
+    place: Option<Place>,
     cx: &App,
 ) -> Stateful<Div> {
     let theme = cx.theme();
-    let a11y = format!("{label} · {value} · {detail}");
+    let place_text = place.as_ref().map(ip_places::text);
+    let a11y = match &place_text {
+        Some(p) => format!("{label} · {value} · {p}"),
+        None => format!("{label} · {value} · {detail}"),
+    };
     v_flex()
         .id(id)
         .role(Role::Group)
@@ -228,7 +275,10 @@ fn own_card(
         )
         .child(div().text_size(BODY).font_semibold().child(label))
         .child(div().text_size(px(18.)).font_semibold().child(value))
-        .child(hint(detail, cx))
+        .map(|card| match &place {
+            Some(place) => card.child(ip_places::line(place, cx)),
+            None => card.child(hint(detail, cx)),
+        })
 }
 
 fn own(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
@@ -255,12 +305,34 @@ fn own(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     ));
     let (v4_value, v4_detail) = own_family(ips.v4, ips.failed_v4, ips.running);
     let (v6_value, v6_detail) = own_family(ips.v6, ips.failed_v6, ips.running);
+    let v4_place = (!ips.running)
+        .then_some(ips.v4)
+        .flatten()
+        .map(|ip| app.core.ip_place(ip));
+    let v6_place = (!ips.running)
+        .then_some(ips.v6)
+        .flatten()
+        .map(|ip| app.core.ip_place(ip));
     body.child(
         h_flex()
             .gap_2()
             .flex_wrap()
-            .child(own_card("public-v4", "IPv4", v4_value, v4_detail, cx))
-            .child(own_card("public-v6", "IPv6", v6_value, v6_detail, cx)),
+            .child(own_card(
+                "public-v4",
+                "IPv4",
+                v4_value,
+                v4_detail,
+                v4_place,
+                cx,
+            ))
+            .child(own_card(
+                "public-v6",
+                "IPv6",
+                v6_value,
+                v6_detail,
+                v6_place,
+                cx,
+            )),
     )
 }
 
