@@ -11,7 +11,6 @@ members = [
 [workspace.package]
 version = "0.0.1"
 edition = "2021"
-authors = ["ProxyFilterGUI Contributors"]
 license = "MIT"
 repository = "https://github.com/cniu6/proxyfilter-gui"
 
