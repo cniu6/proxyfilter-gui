@@ -27,6 +27,20 @@ pub(in crate::ui) enum DeleteBlocker {
     Chain(String),
 }
 
+impl DeleteBlocker {
+    /// Who is still using it, in the interface language.
+    pub(in crate::ui) fn text(&self) -> String {
+        use crate::i18n::nodes as tr;
+        match self {
+            Self::Rule(name) => tr::blocked_rule(name.clone()),
+            Self::DefaultAction => tr::blocked_default().to_owned(),
+            Self::Group(name) => tr::blocked_group(name.clone()),
+            Self::Port(name) => tr::blocked_port(name.clone()),
+            Self::Chain(name) => tr::blocked_chain(name.clone()),
+        }
+    }
+}
+
 /// Where a selected entry moves inside its own list. Groups and nodes never
 /// cross lists: their order is a separate policy input for each kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -425,19 +439,10 @@ fn expand_reached<'a>(cfg: &'a AppConfig, ids: &'a [String]) -> HashSet<&'a str>
     seen
 }
 
-/// Expand a mixed selection to concrete nodes in the displayed order. An empty
-/// selection must never become the runtime's special request for every node.
-pub(super) fn expand_nodes(cfg: &AppConfig, ids: &[String]) -> Vec<String> {
-    let seen = expand_reached(cfg, ids);
-    cfg.proxies
-        .iter()
-        .filter(|node| seen.contains(node.id.as_str()))
-        .map(|node| node.id.clone())
-        .collect()
-}
-
-/// Probe targets for a mixed selection: every concrete node it reaches, then
-/// every selected or group-member chain, which is measured end to end as one route.
+/// Probe and exit-lookup targets for a mixed selection: every concrete node it
+/// reaches, in the displayed order, then every selected or group-member chain,
+/// which is asked end to end as one route. An empty selection must never become
+/// the runtime's special request for every node.
 pub(super) fn expand_probe_targets(cfg: &AppConfig, ids: &[String]) -> Vec<String> {
     let seen = expand_reached(cfg, ids);
     let mut targets: Vec<String> = cfg

@@ -1,7 +1,7 @@
 //! In-page confirmation for batch deletion. The shared global `Confirm` modal
 //! is owned by the shell and cannot carry a selection snapshot, so this card
 //! lives with the table and rechecks ids and config revision on confirmation.
-use super::batch::{self, DeleteBlocker};
+use super::batch;
 use super::tr;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::prose::prose;
@@ -59,18 +59,11 @@ pub(super) fn banner(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         );
     }
     for blocker in &blockers {
-        let text = match blocker {
-            DeleteBlocker::Rule(name) => tr::blocked_rule(name.clone()),
-            DeleteBlocker::DefaultAction => tr::blocked_default().to_owned(),
-            DeleteBlocker::Group(name) => tr::blocked_group(name.clone()),
-            DeleteBlocker::Port(id) => tr::blocked_port(id.clone()),
-            DeleteBlocker::Chain(name) => tr::blocked_chain(name.clone()),
-        };
         details = details.child(
             div()
                 .text_size(crate::ui::tokens::CAPTION)
                 .text_color(cx.theme().danger)
-                .child(prose(text)),
+                .child(prose(blocker.text())),
         );
     }
     Some(

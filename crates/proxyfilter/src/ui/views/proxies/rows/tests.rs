@@ -229,7 +229,7 @@ fn chains_show_their_path_and_have_their_own_filter() {
     assert_eq!(down[0].health, Health::Down);
 
     // Only the first hop is contacted from this machine, so its server
-    // address is the one the chain row shows; exits are never looked up.
+    // address is the one the chain row shows; the exit is the chain's own.
     let server: Ipv4Addr = "198.51.100.4".parse().unwrap();
     let with_server = build_all(
         &nodes,
@@ -240,7 +240,10 @@ fn chains_show_their_path_and_have_their_own_filter() {
         &usage(),
         Lookups {
             probe: |_: &str| None,
-            ips: |_: &str| -> ExitIps { panic!("chain rows never read exit addresses") },
+            ips: |id: &str| -> ExitIps {
+                assert_eq!(id, "c", "a chain's exit is not a hop's");
+                (Some(Ipv4Addr::new(203, 0, 113, 9)), None, false, false)
+            },
             server_ips: |id: &str| {
                 assert_eq!(id, "a");
                 (Some(server), None)
@@ -248,7 +251,7 @@ fn chains_show_their_path_and_have_their_own_filter() {
         },
     );
     assert_eq!(with_server[0].server_v4, Some(server));
-    assert_eq!(with_server[0].v4, None);
+    assert_eq!(with_server[0].v4, Some(Ipv4Addr::new(203, 0, 113, 9)));
 }
 
 #[test]

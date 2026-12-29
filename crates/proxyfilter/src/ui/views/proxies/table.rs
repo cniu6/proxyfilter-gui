@@ -1319,7 +1319,7 @@ fn actions(row: &ProxyRow, member_of: Option<&str>, cx: &Context<ProxyFilterApp>
                 tr::refresh_ips(),
             )
             .accessibility_label(tr::refresh_ips_a11y(name.clone()))
-            .disabled(row.ip_running || row.kind == Kind::Chain),
+            .disabled(row.ip_running),
             cx.listener(move |this, _, _, cx| {
                 this.refresh_exits_for(std::slice::from_ref(&refresh_id), cx);
             }),

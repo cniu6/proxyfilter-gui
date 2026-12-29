@@ -1,5 +1,6 @@
 //! Explicit HTTPS lookups. Server addresses belong to TCP probes; the exit
-//! address here is observed through a separate, interface-bound proxy tunnel.
+//! address here is observed through a separate, interface-bound proxy tunnel,
+//! through one node or through every hop of a chain.
 mod book;
 mod cache;
 mod core_impl;
@@ -15,9 +16,13 @@ pub(crate) use model::{
     short_name, Attribution, Carrier, CountryCode, Lookup, LookupState, NodeIps, OwnIps, Place,
 };
 // Internal types shared between submodules through `use super::*`.
-use book::{print, Book};
-use model::{Cached, CachedExit, Endpoint, ManualState, NodeSlot, ProviderState};
-use node::exit_through_node;
+#[cfg(test)]
+use book::print;
+use book::{path_print, Book};
+use model::{
+    path, route_to, Cached, CachedExit, Endpoint, Job, ManualState, NodeSlot, Path, ProviderState,
+};
+use node::exit_through;
 #[cfg(test)]
 use providers::GeoPayload;
 use providers::{fetch_echo, is_local, local_place, lookup_attribution};
@@ -26,7 +31,9 @@ use super::{notices, UnifiedCore};
 use crate::{i18n::ip_info as tr, problem::Problem};
 use anyhow::{ensure, Result};
 use parking_lot::Mutex;
-use proxyfilter_core::{AppConfig, MemoryLogRing, ProxyNode, ProxyProtocol};
+use proxyfilter_core::{
+    preview_chain_route, AppConfig, MemoryLogRing, ProxyNode, ProxyProtocol, UpstreamRoute,
+};
 use serde::Deserialize;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};

@@ -4,7 +4,7 @@
 //! unusable; a chain is never shortened.
 use super::policy::{resolve_target, ResolvedRoute};
 use super::{ProxyGroup, ProxyNode, RuleAction, TransportProtocol};
-use crate::chain::{ProxyChain, MAX_CHAIN_HOPS, MIN_CHAIN_HOPS};
+use crate::chain::{ProxyChain, UpstreamRoute, MAX_CHAIN_HOPS, MIN_CHAIN_HOPS};
 use crate::issue::{Issue, Position};
 use anyhow::{ensure, Result};
 use std::collections::{HashMap, HashSet};
@@ -99,6 +99,27 @@ pub(super) fn hop_nodes<'a>(
         nodes.push(proxies.get(&node_id)?);
     }
     Some((nodes, entry_nic))
+}
+
+/// The path a configured chain would be dialed with right now, group hops
+/// picked as a connection would pick them. `None` when `id` is not a chain or
+/// a hop can't be used. The entry carries the adapter the engines dial it on.
+pub fn preview_chain_route(
+    id: &str,
+    proxies: &[ProxyNode],
+    groups: &[ProxyGroup],
+    chains: &[ProxyChain],
+) -> Option<UpstreamRoute> {
+    let chain = chains.iter().find(|c| c.id == id)?;
+    let proxies = proxies.iter().map(|p| (p.id.clone(), p.clone())).collect();
+    let groups = groups.iter().map(|g| (g.id.clone(), g.clone())).collect();
+    let (nodes, entry_nic) = hop_nodes(chain, &proxies, &groups)?;
+    let mut via: Vec<ProxyNode> = nodes.into_iter().cloned().collect();
+    let exit = via.pop()?;
+    if let Some(entry) = via.first_mut() {
+        entry.bind_nic_id = entry_nic;
+    }
+    Some(UpstreamRoute { via, exit })
 }
 
 /// Chain as a rule or group target. UDP and QUIC never use a chain, because
