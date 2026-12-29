@@ -685,6 +685,36 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 cx,
             ))
         }
+        Some(Confirm::InstallDrivers) => Some(modal_frame(
+            app,
+            "confirm-install-drivers-modal",
+            Tone::Warning,
+            eng_tr::drivers_title(),
+            eng_tr::drivers_confirm().to_owned(),
+            h_flex()
+                .justify_end()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    Button::new("install-drivers-cancel")
+                        .text_label(common::cancel())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("install-drivers-run")
+                        .primary()
+                        .text_label(eng_tr::install_btn())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.confirm = None;
+                            this.download_drivers_now(window, cx);
+                        })),
+                ),
+            dismiss_backdrop(cx),
+            cx,
+        )),
         Some(Confirm::Elevate(modal)) => Some(elevation_modal(app, modal, cx)),
         None => None,
     }

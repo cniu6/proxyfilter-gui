@@ -160,6 +160,8 @@ enum Confirm {
     Engine(views::engines::Review),
     Elevate(crate::elevation::ElevationModal),
     InstallDependencies(views::engines::InstallRequest),
+    /// Download the signed Windows drivers.
+    InstallDrivers,
 }
 
 pub(crate) fn initial_prefs(core: &UnifiedCore) -> prefs::UiPrefs {

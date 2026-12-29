@@ -24,7 +24,7 @@ use crate::i18n::{common, engines as tr, shell};
 use crate::ui::widgets::control::{refresh_button, ControlExt};
 use crate::ui::{
     components::{card, hint, horizontal_rule},
-    palette, tokens, ProxyFilterApp,
+    palette, tokens, Confirm, ProxyFilterApp,
 };
 use availability::{readiness_label, FADED};
 use gpui_kit::assets::IconName as AssetIcon;
@@ -114,8 +114,9 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
                     tr::drivers_download_btn()
                 })
                 .disabled(app.drivers_downloading)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.download_drivers_now(window, cx);
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm = Some(Confirm::InstallDrivers);
+                    cx.notify();
                 })),
         );
     }
@@ -451,6 +452,8 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
         let switch = layer_switch(desc.mode, desc.stage, view, &stack);
         let on = matches!(switch, LayerSwitch::Exclusive { on: true, .. });
         let blocked = availability::blocker(desc, &app.host_env);
+        let fix = availability::fix(desc, &app.host_env)
+            .map(|fix| availability::install_button(("layer-fix", i), fix, app, cx));
         // A blocked mode that is still on keeps its switch in full colour.
         let dim = blocked.is_some();
         let title = descriptor::title(desc.mode);
@@ -500,6 +503,7 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                     )
                     .child(row_state(app, view, desc, blocked, cx)),
             )
+            .children(fix)
             .child(
                 div()
                     .flex_shrink_0()

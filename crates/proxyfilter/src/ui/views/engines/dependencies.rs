@@ -23,7 +23,7 @@ pub(in crate::ui) struct InstallRequest {
 }
 
 impl InstallRequest {
-    fn new(missing: Vec<Dependency>, elevated: bool) -> Self {
+    pub(super) fn new(missing: Vec<Dependency>, elevated: bool) -> Self {
         Self {
             script: install_script(&missing, PackageManager::detect()),
             can_run: can_run_as_root(elevated),
