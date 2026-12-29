@@ -64,7 +64,7 @@ Browser über Hongkong, Musik über Tokio, Firmennetz direkt, Werbedomains gespe
 
 ### 1. Bauen
 
-Eine **Test-Vorabversion** [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1) (kein offizielles Release; Dateiversion `0.01`, unsigniert) ist verfügbar. [Download und Installation](../INSTALL.md) nennt die passende Datei und die Prüfung. Du kannst auch aus dem Quellcode bauen:
+Eine **Test-Vorabversion** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) (kein offizielles Release; Dateiversion `0.01`, unsigniert) ist verfügbar. [Download und Installation](../INSTALL.md) nennt die passende Datei und die Prüfung. Du kannst auch aus dem Quellcode bauen:
 
 Neuestes stabiles Rust installieren (`rustup update stable`). Windows braucht die MSVC-Buildtools, macOS Xcode.
 

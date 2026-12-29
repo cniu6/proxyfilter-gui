@@ -95,4 +95,6 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 rm -f "$out/$name.zip"
 (cd "$stage" && zip -q -r -X "$out/$name.zip" "$name")
-sha256sum "$out/$name.zip"
+# The program alone, as one file: the interface is built in, the drivers are not.
+cp "$exe" "$out/$name.exe"
+sha256sum "$out/$name.zip" "$out/$name.exe"

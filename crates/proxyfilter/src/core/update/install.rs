@@ -12,10 +12,15 @@ pub(super) fn target() -> Result<Target, Fault> {
     let exe = env::current_exe().map_err(|_| Fault::Storage)?;
     let installed = installed_path(&exe);
     Ok(Target {
-        os: env::consts::OS,
+        // The Windows 7 build is a program of its own: a portable copy of it
+        // must never be replaced by the Windows 10 one.
+        os: if cfg!(target_vendor = "win7") {
+            "windows7"
+        } else {
+            env::consts::OS
+        },
         arch: env::consts::ARCH,
-        // Windows publishes only the installer, so every copy updates with it.
-        kind: if installed || cfg!(windows) {
+        kind: if installed {
             Kind::Installer
         } else {
             Kind::Portable

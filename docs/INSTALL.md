@@ -4,20 +4,20 @@
 
 ## 中文
 
-版本发布在 [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases)。当前提供**测试预发布版** [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1)（资产文件名仍为 `ProxyFilterGUI-0.01-*`，**不是正式版**，客户端内自动更新只会检查正式版）。每个版本都有 `SHA256SUMS.txt`，下载后请核对校验值。目前所有安装包都**没有签名**，第一次打开时系统会拦一下，下面写了每个系统怎么放行。
+版本发布在 [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases)。当前提供**测试预发布版** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3)（资产文件名仍为 `ProxyFilterGUI-0.01-*`，**不是正式版**，客户端内自动更新只会检查正式版）。每个版本都有 `SHA256SUMS.txt`，下载后请核对校验值。目前所有安装包都**没有签名**，第一次打开时系统会拦一下，下面写了每个系统怎么放行。
 
 ### 中国大陆 GitHub 代理镜像下载
 
 直连 GitHub 较慢或失败时，可用内置同一组 HTTPS 镜像下载任意发布文件（下载后请务必对照 GitHub 的 `SHA256SUMS.txt` 校验）：
 
-| 镜像 | `v0.0.1-test1` Windows 四合一安装包示例 |
+| 镜像 | `v0.0.1-test3` Windows 四合一安装包示例 |
 | --- | --- |
-| GitHub 直连 | `https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe` |
-| `gh-proxy.com` | `https://gh-proxy.com/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe` |
-| `gh-proxy.org` | `https://gh-proxy.org/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe` |
-| `ghproxy.net` | `https://ghproxy.net/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe` |
-| `ghfast.top` | `https://ghfast.top/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe` |
-| `gitclone.com` | `https://gitclone.com/github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test1/ProxyFilterGUI-0.01-windows-setup.exe` |
+| GitHub 直连 | `https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe` |
+| `gh-proxy.com` | `https://gh-proxy.com/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe` |
+| `gh-proxy.org` | `https://gh-proxy.org/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe` |
+| `ghproxy.net` | `https://ghproxy.net/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe` |
+| `ghfast.top` | `https://ghfast.top/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe` |
+| `gitclone.com` | `https://gitclone.com/github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe` |
 
 其他平台把末尾的文件名替换为对应包名即可；`gitclone.com` 后面直接接 `github.com/...`（不加 `https://`）。注意 `windows-x64-setup.exe` 仅含 64 位 Win10/11 图形版，**Windows 7/8/8.1/32 位请务必下载 Releases 里的四合一 `ProxyFilterGUI-0.01-windows-setup.exe`**。
 
@@ -26,7 +26,7 @@
 | 系统 | 怎么看 | 选哪个 |
 | --- | --- | --- |
 | macOS | 左上角苹果菜单 → 关于本机。写“芯片 Apple M…”是 Apple Silicon；写“处理器 Intel…”是 Intel | Apple Silicon 选 `macos-arm64`，Intel 选 `macos-x64` |
-| Windows | 不用看 | 只有一个下载 `windows-setup.exe`，会自己识别 |
+| Windows | 安装版不用看；便携版看“设置 → 系统 → 关于 → 系统类型” | 安装版 `windows-setup.exe` 会自己识别；便携版选 `windows-x64` 或 `windows-arm64`，Windows 7/8/8.1 和 32 位选 `windows7-x64` 或 `windows7-x86` |
 | Linux | 终端执行 `uname -m` | `x86_64` 选 `linux-x64`，`aarch64` 选 `linux-arm64` |
 
 ### 系统要求与旧电脑
@@ -76,6 +76,8 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 ### Windows
 
 - **安装版** `windows-setup.exe`：双击安装，按当前用户安装，不需要管理员。首次安装会弹出语言选择框（14 种，含简体和繁体中文），默认选中系统语言，可以改；升级时沿用上次的选择。
+- **便携版** `-portable.zip`（Windows 7 版为 `-web-portable.zip`）：解压后运行 `proxyfilter.exe`，不用安装。
+- **单文件版** `-portable.exe` / `-web-portable.exe`：下载后直接运行。只有 x64 单文件版内置了驱动；ARM64 和 Windows 7 单文件版不带驱动文件，要用 TUN 或 WinDivert 请用 ZIP 版或安装版。
 - 未签名时 SmartScreen 会提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”。
 
 ### Linux
@@ -95,7 +97,7 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 
 ## English
 
-Releases are on [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases). A **test prerelease** [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1) is currently available (asset filenames carry `0.01`; it is **not a formal release**, and the in-app updater ignores prereleases). Every release includes a `SHA256SUMS.txt` to check your download. The packages are currently **unsigned**, so each system asks once before the first launch; the steps to allow it are below.
+Releases are on [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases). A **test prerelease** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) is currently available (asset filenames carry `0.01`; it is **not a formal release**, and the in-app updater ignores prereleases). Every release includes a `SHA256SUMS.txt` to check your download. The packages are currently **unsigned**, so each system asks once before the first launch; the steps to allow it are below.
 
 Windows 7/8/8.1 and 32-bit systems must use the universal `ProxyFilterGUI-0.01-windows-setup.exe` from Releases (not a single-arch `windows-x64-setup.exe` local build).
 
@@ -104,7 +106,7 @@ Windows 7/8/8.1 and 32-bit systems must use the universal `ProxyFilterGUI-0.01-w
 | System | How to check | Download |
 | --- | --- | --- |
 | macOS | Apple menu → About This Mac. "Chip Apple M…" is Apple Silicon; "Processor Intel…" is Intel | `macos-arm64` for Apple Silicon, `macos-x64` for Intel |
-| Windows | No need | There is one download, `windows-setup.exe`; it detects the system |
+| Windows | Installer: no need. Portable: Settings → System → About → System type | `windows-setup.exe` detects the system; for a portable copy take `windows-x64` or `windows-arm64`, and `windows7-x64` or `windows7-x86` on Windows 7/8/8.1 and 32-bit systems |
 | Linux | Run `uname -m` | `linux-x64` for `x86_64`, `linux-arm64` for `aarch64` |
 
 ### System requirements and old computers
@@ -154,6 +156,8 @@ If the `.pkg` itself is blocked, use Open Anyway in Privacy & Security the same 
 ### Windows
 
 - **Installer** `windows-setup.exe`: installs for the current user, no administrator rights needed. The first run asks for a language (14, including Simplified and Traditional Chinese) with the system language preselected; upgrades keep your choice.
+- **Portable ZIP** `-portable.zip` (`-web-portable.zip` for Windows 7): unzip and run `proxyfilter.exe`; nothing is installed.
+- **Single file** `-portable.exe` / `-web-portable.exe`: download and run. Only the x64 one has the drivers built in; the ARM64 and Windows 7 ones ship without them, so use the ZIP or the installer for TUN or WinDivert.
 - While unsigned, SmartScreen shows "Windows protected your PC"; click More info → Run anyway.
 
 ### Linux
