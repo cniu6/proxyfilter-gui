@@ -428,6 +428,11 @@ macro_rules! embed_locale_sections {
                 "fakeip",
                 include_str!(concat!("../../locales/", $dir, "/fakeip.json")),
             ),
+            #[cfg(any(feature = "console", test))]
+            (
+                "logs",
+                include_str!(concat!("../../locales/", $dir, "/logs.json")),
+            ),
         ]
     }};
 }
@@ -646,6 +651,8 @@ pub(crate) mod engines;
 pub(crate) mod fakeip;
 #[cfg(feature = "console")]
 pub(crate) mod ip_info;
+#[cfg(feature = "console")]
+pub(crate) mod logs;
 #[cfg(feature = "console")]
 pub(crate) mod nodes;
 #[cfg(feature = "console")]

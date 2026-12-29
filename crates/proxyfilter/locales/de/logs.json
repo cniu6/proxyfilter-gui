@@ -1,0 +1,15 @@
+{
+  "copy_all": "Alles kopieren",
+  "copy_picked": "Auswahl kopieren: {n}",
+  "export": "Exportieren",
+  "clear_pick": "Auswahl aufheben",
+  "copy_line": "Diese Zeile kopieren",
+  "pick_hint": "Klick wählt eine Zeile. {key}+Klick oder Umschalt+Klick wählt mehrere; {key}+C kopiert.",
+  "picked_hint": "Ausgewählt: {n}. Die Liste ist angehalten; Esc setzt sie fort.",
+  "shown_limit": "Die Liste zeigt die neuesten {n} Zeilen. Kopieren und Exportieren enthalten alle Treffer.",
+  "copied": "Kopierte Protokollzeilen: {n}",
+  "exported": "Exportierte Protokollzeilen: {n}",
+  "nothing": "Keine Protokollzeilen zum Kopieren oder Exportieren",
+  "copy_text": "Text kopieren",
+  "text_copied": "Kopiert"
+}

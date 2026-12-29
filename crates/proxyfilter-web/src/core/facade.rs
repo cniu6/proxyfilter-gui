@@ -41,13 +41,18 @@ impl ConfigView {
 pub struct MemLogs(MemoryLogRing);
 
 impl MemLogs {
-    pub fn snapshot(
+    pub fn snapshot_upto(
         &self,
         query: &str,
         category: Option<MemLogCategory>,
         limit: usize,
+        upto: Option<u64>,
     ) -> MemoryLogSnapshot {
-        self.0.snapshot(query, category, limit)
+        self.0.snapshot_upto(query, category, limit, upto)
+    }
+
+    pub fn version(&self) -> (u64, u64, usize) {
+        self.0.version()
     }
 
     pub fn clear(&self) {

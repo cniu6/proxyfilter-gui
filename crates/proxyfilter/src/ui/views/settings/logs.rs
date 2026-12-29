@@ -1,13 +1,22 @@
-//! Pure in-memory live diagnostic log stream sub-tab inside Settings (~10 MiB cap, never on disk).
+//! Pure in-memory live diagnostic log stream sub-tab inside Settings (~10 MiB cap,
+//! written to disk only when the user exports it).
+mod actions;
+mod pick;
+mod row;
+
+pub(in crate::ui) use actions::{escape, shortcut};
+pub(in crate::ui) use pick::LogPick;
+
 use crate::format::format_bytes;
+use crate::i18n::logs as copy_tr;
 use crate::i18n::settings as tr;
 use crate::ui::components::{card, hint, section_header};
 use crate::ui::palette;
-use crate::ui::tokens::{BADGE_TEXT, CAPTION, SUBCARD_RADIUS};
+use crate::ui::tokens::SUBCARD_RADIUS;
 use crate::ui::widgets::control::{search_input, ControlExt};
 use crate::ui::widgets::segmented::segmented_wrap;
 use crate::ui::ProxyFilterApp;
-use chrono::Local;
+use actions::Which;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -15,25 +24,26 @@ use gpui_kit::component::{
     scroll::ScrollableElement,
     tag::Tag,
     theme::ActiveTheme,
-    v_flex, Sizable, StyledExt,
+    v_flex, Sizable,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{MemLogCategory, MemLogLevel};
 
 const RENDER_LIMIT: usize = 250;
 
-fn format_ts(ms: u64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms as i64)
-        .map(|dt| dt.with_timezone(&Local).format("%H:%M:%S%.3f").to_string())
-        .unwrap_or_else(|| "00:00:00.000".to_owned())
-}
+/// The key that picks several lines, as the hint names it.
+const PICK_KEY: &str = if cfg!(target_os = "macos") {
+    "⌘"
+} else {
+    "Ctrl"
+};
 
-fn level_tag(level: MemLogLevel, cx: &App) -> (&'static str, Hsla) {
-    let theme = cx.theme();
+fn level_name(level: MemLogLevel) -> &'static str {
     match level {
-        MemLogLevel::Info => ("INFO", theme.info),
-        MemLogLevel::Warn => ("WARN", theme.warning),
-        MemLogLevel::Error => ("ERR", theme.danger),
+        MemLogLevel::Info => "INFO",
+        MemLogLevel::Warn => "WARN",
+        MemLogLevel::Error => "ERR",
     }
 }
 
@@ -47,13 +57,15 @@ fn category_label(cat: MemLogCategory) -> &'static str {
 }
 
 pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
-    let theme = cx.theme();
     let query = app.mem_log_search.text(cx);
-    let snap = app
-        .core
-        .telemetry
-        .mem_logs()
-        .snapshot(&query, app.mem_log_category, RENDER_LIMIT);
+    let held = actions::held(app);
+    let picked = held.map_or(0, |_| app.log_pick.len());
+    let snap = app.core.telemetry.mem_logs().snapshot_upto(
+        &query,
+        app.mem_log_category,
+        RENDER_LIMIT,
+        held,
+    );
 
     let mut summary = tr::live_logs_summary(
         format_bytes(snap.used_bytes as u64),
@@ -72,9 +84,31 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .text_label(tr::live_logs_clear())
         .on_click(cx.listener(|this, _, _, cx| {
             this.core.telemetry.mem_logs().clear();
+            this.log_pick.clear();
             cx.notify();
         }));
 
+    let copy_picked = Button::new("copy-picked-logs")
+        .primary()
+        .icon(AssetIcon::Copy)
+        .text_label(copy_tr::copy_picked(picked))
+        .on_click(cx.listener(|this, _, _, cx| actions::copy(this, Which::Picked, cx)));
+    let drop_picks = Button::new("clear-picked-logs")
+        .text_label(copy_tr::clear_pick())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.log_pick.clear();
+            cx.notify();
+        }));
+    let copy_all = Button::new("copy-all-logs")
+        .icon(AssetIcon::Copy)
+        .text_label(copy_tr::copy_all())
+        .on_click(cx.listener(|this, _, _, cx| actions::copy(this, Which::All, cx)));
+    let export = Button::new("export-logs")
+        .icon(AssetIcon::Upload)
+        .text_label(copy_tr::export())
+        .on_click(cx.listener(|this, _, window, cx| actions::export(this, window, cx)));
+
+    let theme = cx.theme();
     let ram_tag = Tag::custom(
         theme.info.opacity(0.14),
         theme.foreground,
@@ -88,8 +122,22 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .items_center()
         .gap_2()
         .child(ram_tag)
+        .when(picked > 0, |controls| {
+            controls.child(copy_picked).child(drop_picks)
+        })
+        .child(copy_all)
+        .child(export)
         .child(clear)
         .into_any_element();
+
+    let mut note = if picked > 0 {
+        copy_tr::picked_hint(picked)
+    } else {
+        copy_tr::pick_hint(PICK_KEY)
+    };
+    if snap.entries.len() == RENDER_LIMIT {
+        note = format!("{note} {}", copy_tr::shown_limit(RENDER_LIMIT));
+    }
 
     let header = card(cx)
         .gap_3()
@@ -123,10 +171,12 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                     app.mem_log_category,
                     |this, cat, _, _| {
                         this.mem_log_category = cat;
+                        this.log_pick.clear();
                     },
                     cx,
                 )),
-        );
+        )
+        .child(hint(note, cx));
 
     let list_body = if snap.entries.is_empty() {
         card(cx)
@@ -134,66 +184,18 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             .items_center()
             .child(hint(tr::live_logs_empty(), cx))
     } else {
-        let rows = snap.entries.iter().map(|entry| {
-            let (lvl_text, lvl_color) = level_tag(entry.level, cx);
-            h_flex()
-                .items_start()
-                .gap_2()
-                .py_1p5()
-                .px_2()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(
-                    div()
-                        .text_size(CAPTION)
-                        .text_color(theme.muted_foreground)
-                        .flex_shrink_0()
-                        .child(format_ts(entry.timestamp_ms)),
-                )
-                .child(
-                    div()
-                        .px_1p5()
-                        .py_0p5()
-                        .rounded(px(4.))
-                        .bg(lvl_color.opacity(0.16))
-                        .text_size(BADGE_TEXT)
-                        .font_semibold()
-                        .text_color(lvl_color)
-                        .flex_shrink_0()
-                        .child(lvl_text),
-                )
-                .child(
-                    Tag::secondary()
-                        .small()
-                        .child(category_label(entry.category)),
-                )
-                .child(
-                    div()
-                        .max_w(px(150.))
-                        .truncate()
-                        .px_1p5()
-                        .py_0p5()
-                        .rounded(px(4.))
-                        .bg(palette::track(cx))
-                        .text_size(CAPTION)
-                        .font_medium()
-                        .text_color(theme.foreground)
-                        .flex_shrink_0()
-                        .child(if entry.target.is_empty() {
-                            "-".to_owned()
-                        } else {
-                            entry.target.clone()
-                        }),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(CAPTION)
-                        .text_color(theme.foreground)
-                        .child(entry.message.clone()),
-                )
-        });
+        let listed = row::Listed {
+            newest: snap.entries[0].seq,
+            picked,
+        };
+        let rows: Vec<AnyElement> = snap
+            .entries
+            .iter()
+            .map(|entry| {
+                let on = picked > 0 && app.log_pick.holds(entry.seq);
+                row::render(entry, on, listed, cx)
+            })
+            .collect();
         card(cx).p_2().child(
             v_flex()
                 .id("mem-logs-scroll")

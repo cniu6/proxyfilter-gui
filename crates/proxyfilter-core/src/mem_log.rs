@@ -212,12 +212,25 @@ impl MemoryLogRing {
         category: Option<MemLogCategory>,
         limit: usize,
     ) -> MemoryLogSnapshot {
+        self.snapshot_upto(query, category, limit, None)
+    }
+
+    /// [`Self::snapshot`] without entries after number `upto`, so a list can
+    /// stay still while lines are picked on it.
+    pub fn snapshot_upto(
+        &self,
+        query: &str,
+        category: Option<MemLogCategory>,
+        limit: usize,
+        upto: Option<u64>,
+    ) -> MemoryLogSnapshot {
         let needle = query.trim().to_ascii_lowercase();
         let inner = self.inner.lock();
         let entries = inner
             .entries
             .iter()
             .rev()
+            .filter(|entry| upto.is_none_or(|last| entry.seq <= last))
             .filter(|entry| category.is_none_or(|c| entry.category == c))
             .filter(|entry| {
                 needle.is_empty()
@@ -297,6 +310,23 @@ mod tests {
         ring.clear();
         assert_eq!(ring.used_bytes(), 0);
         assert!(ring.snapshot("", None, 10).entries.is_empty());
+    }
+
+    #[test]
+    fn a_held_snapshot_leaves_out_newer_entries() {
+        let ring = MemoryLogRing::default();
+        let (level, category) = (MemLogLevel::Info, MemLogCategory::Engine);
+        ring.push(level, category, "a", "first");
+        ring.push(level, category, "b", "second");
+        let held = ring.snapshot("", None, 10).entries[0].seq;
+        ring.push(level, category, "c", "third");
+        let targets: Vec<_> = ring
+            .snapshot_upto("", None, 10, Some(held))
+            .entries
+            .into_iter()
+            .map(|entry| entry.target)
+            .collect();
+        assert_eq!(targets, ["b", "a"]);
     }
 
     #[test]
