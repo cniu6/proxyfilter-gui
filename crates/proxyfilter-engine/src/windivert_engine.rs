@@ -755,7 +755,6 @@ mod win_worker {
                     match ip_packet_len(&buf[at..total]) {
                         Some(len) => len,
                         None => {
-                            eprintln!("PFSTAT batch stop count={count} at={at} total={total} head={:02x?}", &buf[at..total.min(at + 8)]);
                             parsed = idx;
                             break;
                         }

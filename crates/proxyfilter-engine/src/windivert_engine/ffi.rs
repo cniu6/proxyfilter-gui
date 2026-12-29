@@ -314,11 +314,7 @@ impl PacketIo for WinDivertHandle {
 
     /// Take whatever is already queued, up to 255 packets, in one call.
     fn recv_batch(&self, buf: &mut [u8], addrs: &mut Vec<WinDivertAddress>) -> Result<usize> {
-        let max = if std::env::var_os("PF_BENCH_WD_SINGLE").is_some() {
-            1
-        } else {
-            WINDIVERT_BATCH_MAX
-        };
+        let max = WINDIVERT_BATCH_MAX;
         addrs.clear();
         addrs.resize(max, WinDivertAddress::default());
         let size = std::mem::size_of::<WinDivertAddress>();

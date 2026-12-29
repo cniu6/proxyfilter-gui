@@ -84,7 +84,7 @@
 - **核心设计（吸收 `ProxyBridge` 实战经验）**：
   - 运行时动态加载官方签名 `WinDivert.dll` + 同目录 `WinDivert64.sys`（x64）/ `WinDivert32.sys`（x86）；
   - 过滤表达式内置 `not impostor` 防止重注入回环，排除 `127.0.0.0/8` 与 `::1` 回环流量，显式放行 DHCP（UDP 67/68/546/547）与本程序自身中继/上游连接；
-  - **批量收发与零拷贝原地改写**：`WinDivertRecvEx` / `WinDivertSendEx` 批量收发（单批最多 255 包，队列参数 16384 包 / 2000 ms / 32 MiB），按 `ip_packet_len` 拆批，全原地包用 `send_batch_inplace` 重注入（被拒单包自动回退逐包发送）；改端口用 RFC 1624 增量校验和并带校验和有效标志，避免全载荷重算；`orig_dst_and_touch` 用读锁与 `Copy` 地址替代写锁 + 流表克隆；中继使用多线程 Tokio 运行时；
+  - **批量收发与零拷贝原地改写**：`WinDivertRecvEx` / `WinDivertSendEx` 批量收发（单批最多 255 包，队列参数 16384 包 / 2000 ms / 32 MiB），按 `ip_packet_len` 拆批，全原地包用 `send_batch_inplace` 重注入（被拒单包自动回退逐包发送）；改过的包整包重算校验和（驱动的校验和有效标志不可靠：回环应答标着有效时字段其实只是部分和，增量更新会算错）；`orig_dst_and_touch` 用读锁与 `Copy` 地址替代写锁 + 流表克隆；中继使用多线程 Tokio 运行时；
   - **域名规则与每流一次判定**：可能命中域名规则的 TCP 先接到中继，读到域名再判定，与 nftables、eBPF 共用同一套中继；UDP 每条流只判定一次并记住，QUIC 后续包不会改走别处，命中数也不再按包累计；
   - **32 KiB 原子端口决策位图**：对已判定 `DIRECT` 的连接后续数据包 1 次原子读直接放行（IPv4/IPv6 × TCP/UDP 四张 `65536` bit 位图共 32 KiB），避免高频调用 `GetExtendedTcpTable` 吃满 CPU；
   - **进程归属与自进程豁免**：改用 `lookup_tcp_owner`（支持非回环 `SYN_SENT | ESTABLISHED`）与 `lookup_udp_owner` 反查源 PID，确保按进程规则命中与 `self_pid` 自身出站连接豁免生效；

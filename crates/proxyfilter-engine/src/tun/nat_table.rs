@@ -57,10 +57,6 @@ impl NatSlot {
         self.closed_at_ms.store(ms, Ordering::Release);
     }
 
-    pub(crate) fn pf_born_ms(&self) -> u64 {
-        self.created_at_ms
-    }
-
     pub(crate) fn mark_accepted(&self) {
         self.accepted.store(true, Ordering::Release);
     }

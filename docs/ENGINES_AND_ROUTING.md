@@ -31,7 +31,9 @@
 | — | `EbpfRedirect` | 已实装 | Linux cgroup v2 `connect4/6`、`sendmsg4/6`、`recvmsg4/6` 钩子改写目的地址并记下进程号，用 bpf link 持有，进程退出时内核自动摘除；需要 Linux 5.14+。原生 IPv6 首选 `fd70:6672:6f78::7f00:0/104`（`dev lo src ::1 table local`）本地槽位路由，支持单未连接 UDPv6 socket 并发访问任意数量 IPv6 目的地址（区别于 ProxyBridge 的 `EPERM` 限制）；路由或 `IPV6_TRANSPARENT` 不可用时自动回退 `[::1]` + `socket_cookie` + 4-stripe 方案 |
 | — | `PfRedirect` | 实验 | macOS pf：只在 `com.apple/proxyfilter` 锚点里放 `rdr` 和 `route-to`，用 `DIOCNATLOOK` 取原目的地；只管 TCP，不接管 root 进程；停止时清空锚点并释放自己的启用令牌 |
 | — | `NetworkExtension` | 实验 | macOS `NETransparentProxyProvider` 系统扩展把每条 TCP/UDP 流经回环桥接交给本程序并附进程号；Swift 端与打包脚本见 [macos/NetworkExtension](../macos/NetworkExtension/README.md)，需要 Apple 开发者签名；无签名路径已验证：universal（x86_64+arm64）`.app` 组装成功，扩展 `SYSX` 包型、`NEProviderClasses` 映射、`LSMinimumSystemVersion 11.0` 与双语用途说明均校验通过，未签名二进制未出现在 bundle 时引擎如实报缺 |
-| L8 | `WinDivert` | 已实装 | Windows 通过 WinDivert 处理 TCP 和 UDP：`WinDivertRecvEx`/`WinDivertSendEx` 批量收发（队列 16384/2000ms/32 MiB）、过滤器排除回环地址、RFC 1624 增量校验和与原地重注入、多线程中继运行时。内部中继分别建立 IPv4、IPv6 套接字，按地址族隔离端口判定。引擎运行期间用 WFP 动态会话只放行到中继端口的入站连接，否则 Windows 防火墙会拦下没有放行规则的程序，所有 TCP 都不通。CI 的 Windows 机器上用真实驱动跑过（见[测试](TESTING.md)） |
+| L8 | `WinDivert` | 已实装 | Windows 通过 WinDivert 处理 TCP 和 UDP：`WinDivertRecvEx`/`WinDivertSendEx` 批量收发（队列 16384/2000ms/32 MiB）、过滤器排除回环地址、改写后的包整包重算校验和、原地重注入、多线程中继运行时。内部中继分别建立 IPv4、IPv6 套接字，按地址族隔离端口判定。引擎运行期间用 WFP 动态会话只放行到中继端口的入站连接，否则 Windows 防火墙会拦下没有放行规则的程序，所有 TCP 都不通。CI 的 Windows 机器上用真实驱动跑过（见[测试](TESTING.md)） |
+
+**切换引擎时。** 透明接管的引擎共用路由、WFP 子层和驱动状态，切换时先停旧引擎再启动新引擎（新引擎启动失败则恢复旧引擎）。两者之间的短暂时间里流量不经过任何引擎，按系统原样直连。
 
 **大量连接时。** TUN、nftables、eBPF 和 pf 查发起程序时不阻塞收包或接受连接：查询交给后台线程按批完成（一批最多 512 个），Linux 上一次扫描 `/proc` 回答整批，最近见过的程序排在前面先查。Network Extension 由系统扩展直接给出进程号，不用查。WinDivert 由独立的判定线程处理查归属请求并调用后台 `resolver` 查询（不在收包线程里查），已判直连的流由端口决策位图直接放行，批量 UDP 查表减少系统调用次数。等待答案的连接最多缓存 8 个首包，UDP 查不到程序或被拒的目标 10 秒内不再重查。每个引擎的并发连接数受[高级防护](ADVANCED_PROTECTION.md#并发连接上限)里的上限约束（默认 8192），启动时把打开文件数上限提到系统允许的最大值。实测数字见[Linux 数据面实测](TESTING.md#linux-数据面实测)。
 
