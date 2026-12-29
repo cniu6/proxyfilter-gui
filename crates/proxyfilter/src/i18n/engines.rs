@@ -164,6 +164,10 @@ crate::i18n::catalog! {
     elevate_retry_btn;
     drivers_download_btn;
     drivers_downloading;
+    drivers_title;
+    drivers_confirm;
+    install_btn;
+    needs_signed_build(reason);
     drivers_download_ok;
     drivers_download_fail(reason);
     elevate_auto_activated(target);
