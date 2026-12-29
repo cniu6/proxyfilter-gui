@@ -549,11 +549,11 @@ impl TrafficEngine for WinDivertEngine {
 
 #[cfg(windows)]
 mod win_worker {
-    use super::io::{PacketAddr, PacketIo};
+    use super::io::{Outbox, PacketAddr, PacketIo};
     use super::nat::{
-        action_fails_closed, build_udp_reply_packet, inspect_packet, redirect_to_relay,
-        relay_peer_matches, restore_relay_reply, DivertedFlow, DivertedFlowTable, FlowKey,
-        PortDecisionBitmap, UdpFlowKey,
+        action_fails_closed, build_udp_reply_packet, inspect_packet, ip_packet_len,
+        redirect_to_relay, redirect_to_relay_with, relay_peer_matches, restore_relay_reply_with,
+        DivertedFlow, DivertedFlowTable, FlowKey, PortDecisionBitmap, UdpFlowKey,
     };
     use super::verdict::{UdpDecision, UdpVerdicts};
     use crate::sniff::{self, Found};
@@ -703,6 +703,10 @@ mod win_worker {
         }
     }
 
+    fn relay_workers() -> usize {
+        std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn packet_loop<H: PacketIo>(
         handle: Arc<H>,
@@ -715,12 +719,13 @@ mod win_worker {
         decision_tx: std::sync::mpsc::Sender<DecisionEvent<H::Addr>>,
         queued_pkts: Arc<AtomicUsize>,
     ) {
-        let mut buf = vec![0u8; 65_535];
-        let mut addr = H::Addr::default();
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut addrs = Vec::new();
+        let mut out = Outbox::new();
         let mut consecutive_errors = 0u32;
 
         while running.load(Ordering::Acquire) {
-            let Ok(len) = handle.recv(&mut buf, &mut addr) else {
+            let Ok(total) = handle.recv_batch(&mut buf, &mut addrs) else {
                 if !running.load(Ordering::Acquire) {
                     break;
                 }
@@ -737,86 +742,159 @@ mod win_worker {
                 continue;
             };
             consecutive_errors = 0;
-            let pkt = &mut buf[..len];
-            let Some(meta) = inspect_packet(pkt) else {
-                let _ = handle.send(pkt, &mut addr, false);
-                continue;
-            };
-
-            // Leg 2: Return packets emitted by our own local relay back to original application.
-            if (meta.proto == 6 && meta.src.port() == tcp_relay_port)
-                || (meta.proto == 17 && meta.src.port() == udp_relay_port)
-            {
-                let key = FlowKey {
-                    proto: meta.proto,
-                    is_ipv6: meta.is_ipv6,
-                    src_ip: meta.dst.ip().to_canonical(),
-                    src_port: meta.dst.port(),
-                };
-                if let Some(flow) = flows.get_and_touch(&key) {
-                    if restore_relay_reply(pkt, flow.orig_dst, H::REFLECTS) {
-                        addr.set_outbound(false);
-                        addr.set_impostor(true);
-                        addr.mark_checksums_valid();
-                        let _ = handle.send(pkt, &mut addr, true);
-                        continue;
-                    }
-                }
-                let _ = handle.send(pkt, &mut addr, false);
-                continue;
-            }
-
-            // Never divert loopback, multicast, unspecified, link-local, or broadcast traffic.
             let bypass_lan = ctx_swap.load().dns_cfg.load().bypass_lan_multicast;
-            if meta.dst.ip().is_loopback()
-                || meta.dst.ip().is_multicast()
-                || meta.dst.ip().is_unspecified()
-                || (bypass_lan && proxyfilter_core::is_multicast_or_link_local(meta.dst.ip()))
-            {
-                let _ = handle.send(pkt, &mut addr, false);
-                continue;
-            }
-
-            // Fast-path: 1 atomic load for already-decided direct TCP source ports!
-            if meta.proto == 6 {
-                let is_syn = (meta.tcp_flags & 0x02) != 0 && (meta.tcp_flags & 0x10) == 0;
-                let is_fin_rst = (meta.tcp_flags & 0x05) != 0;
-                if !is_syn {
-                    if let Some(is_direct) = bitmap.lookup(meta.src.port(), meta.is_ipv6) {
-                        if is_direct {
-                            if is_fin_rst {
-                                bitmap.clear_port(meta.src.port(), meta.is_ipv6);
-                            }
-                            let _ = handle.send(pkt, &mut addr, false);
-                            continue;
+            let count = addrs.len();
+            let mut at = 0usize;
+            let mut all_inplace = true;
+            for idx in 0..count {
+                let len = if count == 1 {
+                    total
+                } else {
+                    match ip_packet_len(&buf[at..total]) {
+                        Some(len) => len,
+                        None => {
+                            all_inplace = false;
+                            break;
                         }
-                        // Established intercepted TCP flow -> redirect to local TCP relay.
-                        flows.touch(&tcp_key::<H>(&meta));
-                        if redirect_to_relay(pkt, tcp_relay_port, H::REFLECTS).is_some() {
+                    }
+                };
+                let (prev_buf, cur_buf) = buf.split_at_mut(at);
+                let pkt = &mut cur_buf[..len];
+                at += len;
+                let (prev_addrs, cur_addrs) = addrs.split_at_mut(idx);
+                let addr = &mut cur_addrs[0];
+                let Some(meta) = inspect_packet(pkt) else {
+                    if !all_inplace {
+                        out.push(pkt, *addr, false);
+                    }
+                    continue;
+                };
+
+                // Leg 2: Return packets emitted by our own local relay back to original application.
+                if (meta.proto == 6 && meta.src.port() == tcp_relay_port)
+                    || (meta.proto == 17 && meta.src.port() == udp_relay_port)
+                {
+                    let key = FlowKey {
+                        proto: meta.proto,
+                        is_ipv6: meta.is_ipv6,
+                        src_ip: meta.dst.ip().to_canonical(),
+                        src_port: meta.dst.port(),
+                    };
+                    if let Some(orig_dst) = flows.orig_dst_and_touch(&key) {
+                        let csum_ok = addr.checksums_valid(meta.proto, meta.is_ipv6);
+                        if restore_relay_reply_with(pkt, orig_dst, H::REFLECTS, csum_ok) {
                             addr.set_outbound(false);
                             addr.set_impostor(true);
                             addr.mark_checksums_valid();
-                            let _ = handle.send(pkt, &mut addr, true);
+                            if !all_inplace {
+                                out.push(pkt, *addr, false);
+                            }
                             continue;
                         }
                     }
+                    if !all_inplace {
+                        out.push(pkt, *addr, false);
+                    }
+                    continue;
+                }
+
+                // Never divert loopback, multicast, unspecified, link-local, or broadcast traffic.
+                if meta.dst.ip().is_loopback()
+                    || meta.dst.ip().is_multicast()
+                    || meta.dst.ip().is_unspecified()
+                    || (bypass_lan && proxyfilter_core::is_multicast_or_link_local(meta.dst.ip()))
+                {
+                    if !all_inplace {
+                        out.push(pkt, *addr, false);
+                    }
+                    continue;
+                }
+
+                // Fast-path: 1 atomic load for already-decided direct TCP source ports!
+                if meta.proto == 6 {
+                    let is_syn = (meta.tcp_flags & 0x02) != 0 && (meta.tcp_flags & 0x10) == 0;
+                    let is_fin_rst = (meta.tcp_flags & 0x05) != 0;
+                    let is_rst = (meta.tcp_flags & 0x04) != 0;
+                    if !is_syn {
+                        if let Some(is_direct) = bitmap.lookup(meta.src.port(), meta.is_ipv6) {
+                            if is_direct {
+                                if is_fin_rst {
+                                    bitmap.clear_port(meta.src.port(), meta.is_ipv6);
+                                }
+                                if !all_inplace {
+                                    out.push(pkt, *addr, false);
+                                }
+                                continue;
+                            }
+                            // Established intercepted TCP flow -> redirect to local TCP relay.
+                            flows.touch(&tcp_key::<H>(&meta));
+                            let csum_ok = addr.checksums_valid(meta.proto, meta.is_ipv6);
+                            if redirect_to_relay_with(pkt, tcp_relay_port, H::REFLECTS, csum_ok)
+                                .is_some()
+                            {
+                                if is_rst {
+                                    bitmap.clear_port(meta.src.port(), meta.is_ipv6);
+                                }
+                                addr.set_outbound(false);
+                                addr.set_impostor(true);
+                                addr.mark_checksums_valid();
+                                if !all_inplace {
+                                    out.push(pkt, *addr, false);
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                // First packet diverted to the decision thread: switch from zero-copy
+                // inplace send to `out` containing only packets still being reinjected.
+                if all_inplace {
+                    all_inplace = false;
+                    let mut p_at = 0usize;
+                    for prev_addr in prev_addrs.iter() {
+                        let Some(plen) = ip_packet_len(&prev_buf[p_at..]) else {
+                            break;
+                        };
+                        out.push(&prev_buf[p_at..p_at + plen], *prev_addr, false);
+                        p_at += plen;
+                    }
+                }
+
+                // Offload process-table lookup and rule evaluation off the packet hot path.
+                if queued_pkts.load(Ordering::Acquire) >= MAX_QUEUED_DECISION_PKTS {
+                    continue;
+                }
+                queued_pkts.fetch_add(1, Ordering::AcqRel);
+                if decision_tx
+                    .send(DecisionEvent::Packet(PendingPacket {
+                        meta,
+                        bytes: pkt.to_vec(),
+                        addr: *addr,
+                    }))
+                    .is_err()
+                {
+                    queued_pkts.fetch_sub(1, Ordering::AcqRel);
                 }
             }
-
-            // Offload process-table lookup and rule evaluation off the packet hot path.
-            if queued_pkts.load(Ordering::Acquire) >= MAX_QUEUED_DECISION_PKTS {
-                continue;
-            }
-            queued_pkts.fetch_add(1, Ordering::AcqRel);
-            if decision_tx
-                .send(DecisionEvent::Packet(PendingPacket {
-                    meta,
-                    bytes: pkt.to_vec(),
-                    addr,
-                }))
-                .is_err()
-            {
-                queued_pkts.fetch_sub(1, Ordering::AcqRel);
+            if all_inplace {
+                if !handle.send_batch_inplace(&buf[..at], &addrs) {
+                    let mut p_at = 0usize;
+                    for addr in &mut addrs {
+                        let plen = if count == 1 {
+                            total
+                        } else {
+                            match ip_packet_len(&buf[p_at..at]) {
+                                Some(l) => l,
+                                None => break,
+                            }
+                        };
+                        let _ = handle.send(&mut buf[p_at..p_at + plen], addr, false);
+                        p_at += plen;
+                    }
+                }
+            } else {
+                handle.flush(&mut out);
             }
         }
     }
@@ -1170,7 +1248,9 @@ mod win_worker {
         mut udp_rx: mpsc::Receiver<DivertedUdpDatagram<H::Addr>>,
         mut rx: watch::Receiver<bool>,
     ) {
-        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(relay_workers())
+            .thread_name("windivert-relay")
             .enable_all()
             .max_blocking_threads(16)
             .build()

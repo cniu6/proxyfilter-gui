@@ -5,7 +5,7 @@ pub mod connections;
 pub mod dns;
 pub mod driver_policy;
 #[cfg(windows)]
-mod embedded_drivers;
+pub mod embedded_drivers;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod failure;
 #[cfg(not(target_arch = "wasm32"))]

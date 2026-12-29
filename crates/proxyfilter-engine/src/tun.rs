@@ -7,7 +7,10 @@ pub mod device;
 pub(crate) mod fragments;
 #[cfg(test)]
 mod ipv6_tests;
+pub(crate) mod nat_table;
 pub mod stack;
+#[cfg(windows)]
+mod system_stack;
 #[cfg(unix)]
 pub(crate) mod unix_tun;
 pub(crate) mod upstream;
@@ -316,8 +319,9 @@ impl TrafficEngine for TunEngine {
                 // This thread spends its life in the blocking smoltcp loop and
                 // never drives the runtime, so upstream tasks need their own
                 // workers; a current-thread runtime would never poll them.
+                let workers = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(4, 8));
                 let runtime = match tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
+                    .worker_threads(workers)
                     .thread_name("tun-upstream")
                     .enable_all()
                     .max_blocking_threads(16)
@@ -331,9 +335,36 @@ impl TrafficEngine for TunEngine {
                 };
                 if ready_tx.send(Ok(())).is_ok() {
                     let handle = runtime.handle().clone();
-                    if let Some(issue) =
-                        stack::run_stack_loop(device, cfg_worker, worker_ctx, rx, handle)
-                    {
+                    #[cfg(windows)]
+                    let issue = match system_stack::SystemTcpRelay::bind(
+                        &cfg_worker,
+                        Arc::clone(&worker_ctx.load().loop_guard),
+                    ) {
+                        Ok(relay) => {
+                            worker_ctx.load().telemetry.mem_logs().push(
+                                MemLogLevel::Info,
+                                MemLogCategory::Engine,
+                                "tun",
+                                "Windows TUN using kernel System Stack TCP relay",
+                            );
+                            system_stack::run_system_loop(
+                                device, cfg_worker, worker_ctx, rx, handle, relay,
+                            )
+                        }
+                        Err(err) => {
+                            tracing::warn!(%err, "System Stack TCP relay unavailable; falling back to smoltcp");
+                            worker_ctx.load().telemetry.mem_logs().push(
+                                MemLogLevel::Warn,
+                                MemLogCategory::Engine,
+                                "tun",
+                                format!("System Stack unavailable, using smoltcp fallback: {err}"),
+                            );
+                            stack::run_stack_loop(device, cfg_worker, worker_ctx, rx, handle)
+                        }
+                    };
+                    #[cfg(not(windows))]
+                    let issue = stack::run_stack_loop(device, cfg_worker, worker_ctx, rx, handle);
+                    if let Some(issue) = issue {
                         let _ = gave_up.set(issue);
                     }
                 }

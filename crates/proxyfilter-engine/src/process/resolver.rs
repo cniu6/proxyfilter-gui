@@ -76,6 +76,8 @@ fn resolve_queries(queries: &[Query]) -> Vec<Option<RunningProcessInfo>> {
         let mut out: Vec<Option<RunningProcessInfo>> = vec![None; queries.len()];
         let mut tcp_indices = Vec::new();
         let mut tcp_tuples = Vec::new();
+        let mut udp_indices = Vec::new();
+        let mut udp_locals = Vec::new();
         for (idx, &q) in queries.iter().enumerate() {
             match q {
                 Query::Peer(peer, listener) => {
@@ -86,7 +88,12 @@ fn resolve_queries(queries: &[Query]) -> Vec<Option<RunningProcessInfo>> {
                 }
                 Query::Owner((proto, local, remote)) => match proto {
                     TransportProtocol::Udp | TransportProtocol::Quic => {
-                        out[idx] = super::lookup_udp_owner(local, remote);
+                        let l = SocketAddr::new(local.ip().to_canonical(), local.port());
+                        let r = SocketAddr::new(remote.ip().to_canonical(), remote.port());
+                        if l.port() != 0 && l.is_ipv4() == r.is_ipv4() {
+                            udp_indices.push(idx);
+                            udp_locals.push(l);
+                        }
                     }
                     _ => {
                         let l = SocketAddr::new(local.ip().to_canonical(), local.port());
@@ -102,6 +109,14 @@ fn resolve_queries(queries: &[Query]) -> Vec<Option<RunningProcessInfo>> {
                         }
                     }
                 },
+            }
+        }
+        if !udp_locals.is_empty() {
+            for (idx, info) in udp_indices
+                .into_iter()
+                .zip(super::windows_udp::lookup_udp_batch(&udp_locals))
+            {
+                out[idx] = info;
             }
         }
         if !tcp_tuples.is_empty() {

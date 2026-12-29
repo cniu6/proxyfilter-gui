@@ -205,6 +205,63 @@ pub(super) fn lookup_udp_owner(local: SocketAddr) -> Option<RunningProcessInfo> 
     query_pid(pid)
 }
 
+/// Resolve a batch of local UDP socket owners using at most one IPv4 and one
+/// IPv6 `GetExtendedUdpTable` snapshot for the whole batch.
+pub(crate) fn lookup_udp_batch(locals: &[SocketAddr]) -> Vec<Option<RunningProcessInfo>> {
+    let mut pids = vec![None; locals.len()];
+    let any_v4 = locals.iter().any(SocketAddr::is_ipv4);
+    let any_v6 = locals.iter().any(SocketAddr::is_ipv6);
+    if any_v4 {
+        let _ = with_udp_table(AF_INET.0.into(), |v4_data| {
+            let v4_rows = unsafe {
+                rows::<MIB_UDPROW_OWNER_PID>(v4_data, offset_of!(MIB_UDPTABLE_OWNER_PID, table))?
+            };
+            let v6_ok = with_udp_table(AF_INET6.0.into(), |v6_data| {
+                let v6_rows = unsafe {
+                    rows::<MIB_UDP6ROW_OWNER_PID>(
+                        v6_data,
+                        offset_of!(MIB_UDP6TABLE_OWNER_PID, table),
+                    )?
+                };
+                for (slot, &local) in pids.iter_mut().zip(locals) {
+                    match local {
+                        SocketAddr::V4(v4) => {
+                            *slot = find_v4_with_dual_stack(v4_rows, v6_rows, v4);
+                        }
+                        SocketAddr::V6(v6) => {
+                            *slot = find_v6_pid(v6_rows, v6);
+                        }
+                    }
+                }
+                Some(())
+            });
+            if v6_ok.is_none() {
+                for (slot, &local) in pids.iter_mut().zip(locals) {
+                    if let SocketAddr::V4(v4) = local {
+                        *slot = find_v4_pid(v4_rows, v4);
+                    }
+                }
+            }
+            Some(())
+        });
+    } else if any_v6 {
+        let _ = with_udp_table(AF_INET6.0.into(), |v6_data| {
+            let v6_rows = unsafe {
+                rows::<MIB_UDP6ROW_OWNER_PID>(v6_data, offset_of!(MIB_UDP6TABLE_OWNER_PID, table))?
+            };
+            for (slot, &local) in pids.iter_mut().zip(locals) {
+                if let SocketAddr::V6(v6) = local {
+                    *slot = find_v6_pid(v6_rows, v6);
+                }
+            }
+            Some(())
+        });
+    }
+    pids.into_iter()
+        .map(|pid| pid.and_then(query_pid))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

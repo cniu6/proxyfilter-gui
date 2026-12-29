@@ -270,3 +270,182 @@ fn the_exit_check_names_the_rule_that_decided() {
     assert_eq!(route.source, proxyfilter_core::RuleSource::Default);
     assert_eq!(route.action, RuleAction::Block.summary());
 }
+
+struct OrderedMockEngine {
+    mode: EngineMode,
+    running: std::sync::atomic::AtomicBool,
+    events: Arc<Mutex<Vec<(&'static str, EngineMode)>>>,
+    fail_start: bool,
+}
+
+impl TrafficEngine for OrderedMockEngine {
+    fn mode(&self) -> EngineMode {
+        self.mode
+    }
+    fn name(&self) -> &'static str {
+        "ordered mock"
+    }
+    fn stage(&self) -> ImplementationStage {
+        ImplementationStage::Real
+    }
+    fn capabilities(&self) -> EngineCapabilities {
+        MixedInboundEngine::new().capabilities()
+    }
+    fn status(&self) -> EngineStatus {
+        if self.running.load(std::sync::atomic::Ordering::Acquire) {
+            EngineStatus::Running
+        } else {
+            EngineStatus::Stopped
+        }
+    }
+    fn start(&self, _: Arc<EngineContext>) -> Result<()> {
+        self.events.lock().push(("start", self.mode));
+        if self.fail_start {
+            anyhow::bail!("simulated start failure");
+        }
+        self.running
+            .store(true, std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
+    fn stop(&self) -> Result<()> {
+        self.events.lock().push(("stop", self.mode));
+        self.running
+            .store(false, std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
+    fn replace_context(&self, _: Arc<EngineContext>) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn exclusive_capture_switch_stops_old_before_starting_new_and_recovers_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig {
+        active_engine: EngineMode::Tun,
+        mixed_listen_addr: free_addr().to_string(),
+        stacked_engines: Vec::new(),
+        ..Default::default()
+    };
+    PersistenceStore::new(dir.path())
+        .save_config(&cfg)
+        .unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = EngineRegistry::empty();
+    let e_tun = Arc::clone(&events);
+    registry.register(EngineMode::Tun, move || {
+        Arc::new(OrderedMockEngine {
+            mode: EngineMode::Tun,
+            running: std::sync::atomic::AtomicBool::new(false),
+            events: Arc::clone(&e_tun),
+            fail_start: false,
+        })
+    });
+    let e_wd = Arc::clone(&events);
+    registry.register(EngineMode::WinDivert, move || {
+        Arc::new(OrderedMockEngine {
+            mode: EngineMode::WinDivert,
+            running: std::sync::atomic::AtomicBool::new(false),
+            events: Arc::clone(&e_wd),
+            fail_start: false,
+        })
+    });
+    let e_ndis = Arc::clone(&events);
+    registry.register(EngineMode::NdisFilter, move || {
+        Arc::new(OrderedMockEngine {
+            mode: EngineMode::NdisFilter,
+            running: std::sync::atomic::AtomicBool::new(false),
+            events: Arc::clone(&e_ndis),
+            fail_start: true,
+        })
+    });
+
+    let core = UnifiedCore::boot_with(dir.path().to_owned(), registry).unwrap();
+    events.lock().clear();
+    core.switch_engine(EngineMode::WinDivert).unwrap();
+    assert_eq!(
+        *events.lock(),
+        vec![
+            ("stop", EngineMode::Tun),
+            ("start", EngineMode::WinDivert),
+        ]
+    );
+    assert_eq!(core.config.read().active_engine, EngineMode::WinDivert);
+    assert_eq!(core.engine_status(), EngineStatus::Running);
+
+    events.lock().clear();
+    let err = core.switch_engine(EngineMode::NdisFilter).unwrap_err();
+    assert_eq!(Problem::from_error(&err).code(), "PF1052");
+    assert_eq!(
+        *events.lock(),
+        vec![
+            ("stop", EngineMode::WinDivert),
+            ("start", EngineMode::NdisFilter),
+            ("stop", EngineMode::NdisFilter),
+            ("start", EngineMode::WinDivert),
+        ]
+    );
+    assert_eq!(core.config.read().active_engine, EngineMode::WinDivert);
+    assert_eq!(core.engine_status(), EngineStatus::Running);
+}
+
+#[test]
+fn switching_between_mixed_and_capture_preserves_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig {
+        active_engine: EngineMode::MixedInbound,
+        mixed_listen_addr: free_addr().to_string(),
+        stacked_engines: vec![EngineMode::MixedInbound],
+        ..Default::default()
+    };
+    PersistenceStore::new(dir.path())
+        .save_config(&cfg)
+        .unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = EngineRegistry::empty();
+    let e_mixed = Arc::clone(&events);
+    registry.register(EngineMode::MixedInbound, move || {
+        Arc::new(OrderedMockEngine {
+            mode: EngineMode::MixedInbound,
+            running: std::sync::atomic::AtomicBool::new(false),
+            events: Arc::clone(&e_mixed),
+            fail_start: false,
+        })
+    });
+    let e_tun = Arc::clone(&events);
+    registry.register(EngineMode::Tun, move || {
+        Arc::new(OrderedMockEngine {
+            mode: EngineMode::Tun,
+            running: std::sync::atomic::AtomicBool::new(false),
+            events: Arc::clone(&e_tun),
+            fail_start: false,
+        })
+    });
+
+    let core = UnifiedCore::boot_with(dir.path().to_owned(), registry).unwrap();
+    events.lock().clear();
+    core.switch_engine(EngineMode::Tun).unwrap();
+    assert_eq!(
+        *events.lock(),
+        vec![
+            ("start", EngineMode::Tun),
+            ("stop", EngineMode::MixedInbound),
+            ("start", EngineMode::MixedInbound),
+        ]
+    );
+    assert_eq!(core.config.read().active_engine, EngineMode::Tun);
+    assert_eq!(core.engine_status(), EngineStatus::Running);
+
+    events.lock().clear();
+    core.switch_engine(EngineMode::MixedInbound).unwrap();
+    assert_eq!(
+        *events.lock(),
+        vec![
+            ("stop", EngineMode::MixedInbound),
+            ("stop", EngineMode::Tun),
+            ("start", EngineMode::MixedInbound),
+        ]
+    );
+    assert_eq!(core.config.read().active_engine, EngineMode::MixedInbound);
+    assert_eq!(core.engine_status(), EngineStatus::Running);
+}

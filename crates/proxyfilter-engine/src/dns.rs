@@ -12,8 +12,9 @@ pub mod wire;
 pub use node::{resolve_node, resolve_through};
 
 pub use pool::{FakePool, PoolStats};
-pub(crate) use server::{serve_bridge, serve_datagrams};
+pub(crate) use server::{serve_bridge, serve_datagrams, serve_stream};
 pub use service::{DnsService, DnsStats, FakeLookup};
+pub(crate) use transport::over_stream;
 
 use crate::tun::device::OutboundGuard;
 use anyhow::{Context, Result};
@@ -31,25 +32,34 @@ static CURRENT: ArcSwapOption<DnsService> = ArcSwapOption::const_empty();
 /// The global DNS for the engines' own lookups, when the user turned it on.
 static GLOBAL: ArcSwapOption<DnsService> = ArcSwapOption::const_empty();
 /// Keeps resolver sockets out of the running capture engine's own capture.
-static OUTBOUND: RwLock<OutboundGuard> = RwLock::new(OutboundGuard::None);
+/// Paired with a monotonic generation so an older engine stopping late cannot
+/// wipe the guard installed by a newer engine.
+static OUTBOUND: RwLock<(u64, OutboundGuard)> = RwLock::new((0, OutboundGuard::None));
 
 pub(crate) fn outbound_guard() -> OutboundGuard {
-    *OUTBOUND.read()
+    OUTBOUND.read().1
 }
 
 /// Set for as long as a capture engine runs.
-pub(crate) struct OutboundScope;
+pub(crate) struct OutboundScope {
+    owner: u64,
+}
 
 impl OutboundScope {
     pub(crate) fn enter(guard: OutboundGuard) -> Self {
-        *OUTBOUND.write() = guard;
-        Self
+        let mut current = OUTBOUND.write();
+        let owner = current.0.wrapping_add(1).max(1);
+        *current = (owner, guard);
+        Self { owner }
     }
 }
 
 impl Drop for OutboundScope {
     fn drop(&mut self) {
-        *OUTBOUND.write() = OutboundGuard::None;
+        let mut current = OUTBOUND.write();
+        if current.0 == self.owner {
+            current.1 = OutboundGuard::None;
+        }
     }
 }
 
@@ -184,5 +194,24 @@ impl Drop for DnsRuntime {
         if let Some(runtime) = self.runtime.take() {
             runtime.shutdown_background();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outbound_scope_drop_does_not_clear_a_newer_scope() {
+        let g1 = OutboundGuard::FwMark(1);
+        let g2 = OutboundGuard::FwMark(2);
+        let s1 = OutboundScope::enter(g1);
+        assert_eq!(outbound_guard(), g1);
+        let s2 = OutboundScope::enter(g2);
+        assert_eq!(outbound_guard(), g2);
+        drop(s1);
+        assert_eq!(outbound_guard(), g2);
+        drop(s2);
+        assert_eq!(outbound_guard(), OutboundGuard::None);
     }
 }

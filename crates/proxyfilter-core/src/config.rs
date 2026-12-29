@@ -133,7 +133,7 @@ impl Default for AppConfig {
             mixed_protocol: PortProtocol::Mixed,
             stacked_engines: stack::default_stack(),
             tun_name: "ProxyFilter-TUN".to_string(),
-            tun_mtu: 1500,
+            tun_mtu: 9000,
             tun_ipv6: false,
             retired_independent_nic_path: false,
             proxy_ports: Vec::new(),

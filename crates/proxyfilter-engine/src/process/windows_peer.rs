@@ -4,6 +4,7 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::mem::{offset_of, size_of, size_of_val};
 use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
+use std::time::{Duration, Instant};
 use windows::core::{Owned, PWSTR};
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, FILETIME};
 use windows::Win32::NetworkManagement::IpHelper::{
@@ -19,11 +20,25 @@ use windows::Win32::System::Threading::{
 };
 
 const MAX_PID_CACHE: usize = 1024;
-static PID_CACHE: Mutex<Option<HashMap<u32, (u64, RunningProcessInfo)>>> = Mutex::new(None);
+/// Skip `OpenProcess` + `GetProcessTimes` when the same PID was verified moments ago.
+const PID_CACHE_FRESH_TTL: Duration = Duration::from_millis(250);
+type PidCacheMap = HashMap<u32, (u64, Instant, RunningProcessInfo)>;
+static PID_CACHE: Mutex<Option<PidCacheMap>> = Mutex::new(None);
 
 fn query(pid: u32, path: &mut [u16]) -> Option<RunningProcessInfo> {
     if pid == 0 {
         return None;
+    }
+    let now = Instant::now();
+    {
+        let guard = PID_CACHE.lock();
+        if let Some(map) = guard.as_ref() {
+            if let Some((_, checked_at, info)) = map.get(&pid) {
+                if now.saturating_duration_since(*checked_at) < PID_CACHE_FRESH_TTL {
+                    return Some(info.clone());
+                }
+            }
+        }
     }
     // Only image metadata is needed. The handle is owned even on query failure.
     let handle =
@@ -41,10 +56,11 @@ fn query(pid: u32, path: &mut [u16]) -> Option<RunningProcessInfo> {
             .unwrap_or(0)
     };
     if stamp != 0 {
-        let guard = PID_CACHE.lock();
-        if let Some(map) = guard.as_ref() {
-            if let Some((cached_stamp, info)) = map.get(&pid) {
+        let mut guard = PID_CACHE.lock();
+        if let Some(map) = guard.as_mut() {
+            if let Some((cached_stamp, checked_at, info)) = map.get_mut(&pid) {
                 if *cached_stamp == stamp {
+                    *checked_at = now;
                     return Some(info.clone());
                 }
             }
@@ -67,7 +83,7 @@ fn query(pid: u32, path: &mut [u16]) -> Option<RunningProcessInfo> {
         if map.len() >= MAX_PID_CACHE {
             map.clear();
         }
-        map.insert(pid, (stamp, info.clone()));
+        map.insert(pid, (stamp, now, info.clone()));
     }
     Some(info)
 }
