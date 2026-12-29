@@ -1,0 +1,15 @@
+{
+  "copy_all": "Copiar tudo",
+  "copy_picked": "Copiar seleção: {n}",
+  "export": "Exportar",
+  "clear_pick": "Limpar seleção",
+  "copy_line": "Copiar esta linha",
+  "pick_hint": "Clique para escolher uma linha. {key}+clique ou Shift+clique escolhem mais; {key}+C copia.",
+  "picked_hint": "Selecionadas: {n}. A lista está pausada; Esc retoma.",
+  "shown_limit": "A lista mostra as {n} linhas mais recentes. Copiar tudo e Exportar incluem todas as correspondências.",
+  "copied": "Linhas copiadas: {n}",
+  "exported": "Linhas exportadas: {n}",
+  "nothing": "Não há linhas para copiar ou exportar",
+  "copy_text": "Copiar texto",
+  "text_copied": "Copiado"
+}

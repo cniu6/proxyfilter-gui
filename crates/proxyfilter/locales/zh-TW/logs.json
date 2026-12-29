@@ -1,0 +1,15 @@
+{
+  "copy_all": "全部複製",
+  "copy_picked": "複製選取（{n}）",
+  "export": "匯出",
+  "clear_pick": "取消選取",
+  "copy_line": "複製這一行",
+  "pick_hint": "按一下選取一行，{key} 或 Shift 按一下可多選，{key}+C 複製。",
+  "picked_hint": "已選 {n} 行，清單暫停更新；按 Esc 繼續。",
+  "shown_limit": "清單只顯示最新 {n} 行；全部複製與匯出包含篩選出的所有行。",
+  "copied": "已複製 {n} 行記錄",
+  "exported": "已匯出 {n} 行記錄",
+  "nothing": "沒有可複製或匯出的記錄",
+  "copy_text": "複製內容",
+  "text_copied": "已複製"
+}

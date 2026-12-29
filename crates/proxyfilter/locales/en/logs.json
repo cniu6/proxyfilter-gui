@@ -1,0 +1,15 @@
+{
+  "copy_all": "Copy all",
+  "copy_picked": "Copy selected: {n}",
+  "export": "Export",
+  "clear_pick": "Clear selection",
+  "copy_line": "Copy this line",
+  "pick_hint": "Click to select a line. {key}+click or Shift+click selects more; {key}+C copies.",
+  "picked_hint": "Selected: {n}. The list is paused; press Esc to resume.",
+  "shown_limit": "The list shows the newest {n} lines. Copy all and Export include every line that matches.",
+  "copied": "Log lines copied: {n}",
+  "exported": "Log lines exported: {n}",
+  "nothing": "No log lines to copy or export",
+  "copy_text": "Copy text",
+  "text_copied": "Copied"
+}

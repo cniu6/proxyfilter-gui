@@ -1,0 +1,15 @@
+{
+  "copy_all": "모두 복사",
+  "copy_picked": "선택 복사: {n}",
+  "export": "내보내기",
+  "clear_pick": "선택 해제",
+  "copy_line": "이 줄 복사",
+  "pick_hint": "클릭하면 한 줄을 선택합니다. {key}+클릭 또는 Shift+클릭으로 여러 줄 선택, {key}+C로 복사.",
+  "picked_hint": "선택: {n}. 목록이 일시 중지되었습니다. Esc로 다시 시작합니다.",
+  "shown_limit": "목록에는 최신 {n}줄만 표시됩니다. 모두 복사와 내보내기에는 일치하는 모든 줄이 포함됩니다.",
+  "copied": "복사한 로그 줄: {n}",
+  "exported": "내보낸 로그 줄: {n}",
+  "nothing": "복사하거나 내보낼 로그가 없습니다",
+  "copy_text": "내용 복사",
+  "text_copied": "복사했습니다"
+}

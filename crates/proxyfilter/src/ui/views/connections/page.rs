@@ -4,14 +4,17 @@
 use super::lines::{lines, Line};
 use super::view::Focus;
 use super::{detail, display, shown_snapshot, table, tr, visible};
+use crate::i18n::logs as copy_tr;
 use crate::ui::app_icons;
 use crate::ui::components::{card, hint, mono_box, section_header};
 use crate::ui::prefs::BandMode;
 use crate::ui::tokens;
 use crate::ui::views::overview::band;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::{columns, dense_table, hold::pointer_watch, side_panel::GAP};
 use crate::ui::ProxyFilterApp;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::{button::Button, h_flex, v_flex, Disableable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -55,13 +58,19 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
 
 fn log(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> AnyElement {
     let lines = display::logs(&visible(app, cx), &super::proxy_names(app));
+    let text = lines.join("\n");
+    let copy = Button::new("copy-connection-log")
+        .icon(AssetIcon::Copy)
+        .text_label(copy_tr::copy_all())
+        .disabled(lines.is_empty())
+        .on_click(cx.listener(move |this, _, _, cx| this.copy_text(&text, cx)));
     card(cx)
         .flex_1()
         .min_h_0()
         .child(section_header(
             tr::logs(),
             tr::log_limit(lines.len()),
-            None,
+            Some(copy.into_any_element()),
             cx,
         ))
         .child(mono_box(lines, tr::no_logs(), cx))
