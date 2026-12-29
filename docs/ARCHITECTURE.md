@@ -68,7 +68,7 @@ flowchart TD
 [默认数据目录](../crates/proxyfilter/src/core/cli.rs)在 Windows 取 `%LOCALAPPDATA%\ProxyFilterGUI`（未设置时退回 `HOME` 或当前目录）；Linux 遵守 XDG Base Directory，优先 `$XDG_DATA_HOME/proxyfiltergui`，否则 `~/.local/share/proxyfiltergui`；macOS 取 `~/Library/Application Support/ProxyFilterGUI`。安装版和便携版共用这个目录。Linux 与 macOS 启动时（`Options::settle_data_dir`，只在未传 `--data-dir` 时）把旧的 `~/ProxyFilterGUI` 整目录移到新位置：新目录已存在、旧目录不是目录或旧目录的锁被其他进程持有时保持不动，移动失败时继续用旧目录。`--data-dir` 直接指定目录。每个目录仅允许一个活动实例。
 
 - `config.toml`（最多 8 MiB）保存运行设置，`wifi.toml` 保存本机无线网络偏好。两者均可能包含敏感元数据，如进程路径、节点标识和地址。使用个人可控目录，避免公开分享。
-- [原生格式](../crates/proxyfilter-core/src/config/native.rs)当前 `schema_version` 为 **6**，含独立代理端口、TUN IPv6 开关、主端口认证与协议限定、叠加引擎（`stacked_engines`）及默认端口 `8765` 迁移。未标版本和兼容旧版在内存中迁移，旧文件保留至显式保存。未来版本、未知字段、非法规则与不支持的凭据不会因存在备份而自动降级。
+- [原生格式](../crates/proxyfilter-core/src/config/native.rs)当前 `schema_version` 为 **7**（仍是旧默认值 1500 的 TUN MTU 在载入时改为新默认值，之后再选 1500 会保留），含独立代理端口、TUN IPv6 开关、主端口认证与协议限定、叠加引擎（`stacked_engines`）及默认端口 `8765` 迁移。未标版本和兼容旧版在内存中迁移，旧文件保留至显式保存。未来版本、未知字段、非法规则与不支持的凭据不会因存在备份而自动降级。
 - [持久化](../crates/proxyfilter-core/src/config/storage.rs)通过同目录临时文件替换，正常保存前把可用原件备份为同名 `.bak`。主文件缺失或语法损坏时尝试读取有效备份并提示。只有主文件和备份均不存在时才用初始值。恢复前先保留原件，以便复核。
 - [从备份启动](../crates/proxyfilter/src/core.rs)会停用独立端口并关闭 TUN IPv6 开关。有效的 Mixed 备份仍会尝试启动监听。旧备份可能采用直连作为未匹配动作，或重新打开直连明细。看到恢复提示后，请先暂停客户端接入并核对监听、规则、默认动作和隐私设置。
 
