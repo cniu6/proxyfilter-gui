@@ -3,8 +3,6 @@ use std::net::IpAddr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EngineMode {
-    /// Windows WFP connect-redirect callout driver (needs a Microsoft-signed driver)
-    WfpCalloutRedirect,
     /// Virtual TUN adapter (wintun / utun) + userspace TCP/IP stack (smoltcp)
     #[cfg_attr(
         not(any(target_os = "linux", all(windows, not(target_arch = "aarch64")))),
@@ -29,9 +27,6 @@ pub enum EngineMode {
     PfRedirect,
     /// macOS Network Extension transparent proxy (needs an Apple-signed system extension).
     NetworkExtension,
-    /// Windows: a DLL loaded into the programs the rules name hooks their TCP
-    /// connects, as proxychains and Proxifier do.
-    ProcessHook,
     /// Windows: NT KERNEL's WinpkFilter NDIS driver rewrites
     /// packets below the IP stack.
     NdisFilter,
@@ -44,7 +39,6 @@ impl EngineMode {
     /// Compact display name for tables.
     pub fn short_name(&self) -> &'static str {
         match self {
-            Self::WfpCalloutRedirect => "WFP-Callout",
             Self::Tun => "TUN",
             Self::WinDivert => "WinDivert",
             Self::WfpFirewall => "WFP-FW",
@@ -53,7 +47,6 @@ impl EngineMode {
             Self::EbpfRedirect => "eBPF",
             Self::PfRedirect => "pf",
             Self::NetworkExtension => "NE",
-            Self::ProcessHook => "Inject",
             Self::NdisFilter => "NDIS",
             Self::Gateway => "Gateway",
         }

@@ -26,7 +26,7 @@ pub(super) fn toggle(
         .latency_test_url
         .clone()
         .unwrap_or_else(|| DEFAULT_LATENCY_TEST_URL.to_owned());
-    app.latency_url = Some(Field::new(current, tr::latency_url, window, cx));
+    app.latency_url = Some(Field::new_no_space(current, tr::latency_url, window, cx));
 }
 
 pub(super) fn strip(field: &Field, cx: &mut Context<ProxyFilterApp>) -> Div {

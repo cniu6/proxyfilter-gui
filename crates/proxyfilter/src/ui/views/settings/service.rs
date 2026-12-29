@@ -52,7 +52,6 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div
             .accessibility_label(tr::service_refresh())
             .disabled(busy),
         cx.listener(|this, _, window, cx| {
-            this.autostart = crate::system::autostart_enabled();
             this.refresh_service_state_async(window, cx);
         }),
         AssetIcon::RefreshCw,

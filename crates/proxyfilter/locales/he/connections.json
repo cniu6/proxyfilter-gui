@@ -69,5 +69,18 @@
   "batch_select_all": "בחירת כל המסוננים",
   "batch_clear_selected": "ניקוי הבחירה",
   "batch_copy": "העתקת סיכום",
-  "batch_copied": "הסיכום הועתק. חיבורים: {count}"
+  "batch_copied": "הסיכום הועתק. חיבורים: {count}",
+  "auto_clean_hint": "חיבורים סגורים מנוקים לאחר 3 שניות",
+  "history": "היסטוריה",
+  "history_ram_only": "זיכרון בלבד",
+  "history_record": "תיעוד היסטוריה",
+  "history_enable": "התחל תיעוד",
+  "history_ttl_minutes": "שמור {n} דקות",
+  "history_ttl_hint": "ניקוי אוטומטי של רשומות ישנות מעבר לזמן או למגבלת הזיכרון",
+  "history_summary": "זיכרון {used} / {max} · {count} רשומות",
+  "history_evicted": "נוקו: {count}",
+  "history_clear": "נקה",
+  "history_search_hint": "סנן בתיבת החיפוש העליונה (הפרד עם |)",
+  "history_off_empty": "תיעוד ההיסטוריה כבוי. כשהוא פעיל נשמר בזיכרון בלבד.",
+  "history_waiting": "התיעוד פעיל. ממתין לחיבורים שיסתיימו…"
 }

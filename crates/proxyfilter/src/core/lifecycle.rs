@@ -128,6 +128,7 @@ impl UnifiedCore {
         state.strict.close();
         let _ = self.system_proxy.restore();
         let mut first_error = None;
+        state.forwards.stop();
         if let Err(error) = state
             .ports
             .stop()
@@ -229,6 +230,13 @@ impl Lifecycle {
         let unchanged = super::Probes::restore_observations(&old, &mut cfg);
         let candidate = self.rule_engine.candidate(&cfg);
         let ports = self.plan_ports(&cfg, &candidate)?;
+        let forwards = match self.plan_forwards(&cfg, &candidate) {
+            Ok(plan) => plan,
+            Err(error) => {
+                let _ = ports.rollback();
+                return Err(error);
+            }
+        };
         let reserve = !in_place && session.want_running;
         // What to put back beside the old engine if this change is refused.
         let previous = self.rule_engine.0.load_full();
@@ -248,12 +256,16 @@ impl Lifecycle {
         // A Mixed engine takes over the address the stacked port holds.
         if cfg.active_engine == EngineMode::MixedInbound && !in_place {
             if let Err(error) = self.companions.stop(Some(EngineMode::MixedInbound)) {
+                forwards.rollback(&previous);
+                let _ = ports.rollback();
                 restore_pre_activate();
                 return Err(error);
             }
         }
         if reserve {
             if let Err(error) = next.prepare(Arc::clone(&candidate)) {
+                forwards.rollback(&previous);
+                let _ = ports.rollback();
                 let error = notices::classify(error, notices::RESERVE);
                 let error = cleanup(&*next, error);
                 restore_pre_activate();
@@ -266,6 +278,8 @@ impl Lifecycle {
             hook();
         }
         if let Err(error) = self.persistence.save_config(&cfg) {
+            forwards.rollback(&previous);
+            let _ = ports.rollback();
             let error = error.context(notices::SAVE);
             let error = if reserve {
                 cleanup(&*next, error)
@@ -279,6 +293,7 @@ impl Lifecycle {
         // say that a new mode or the added firewall rules are what did not start.
         let mode_changed = old.active_engine != cfg.active_engine;
         let activation = ports.replace().and_then(|()| {
+            forwards.replace(&candidate);
             if in_place {
                 active
                     .replace_mode_context(cfg.active_engine, Arc::clone(&candidate))
@@ -313,6 +328,7 @@ impl Lifecycle {
         if let Err(mut error) = activation {
             #[cfg(feature = "console")]
             notices::change_failed(candidate.telemetry.mem_logs(), &error);
+            forwards.rollback(&previous);
             if ports.rollback().is_err() {
                 error = error.context(notices::RESTART);
             }
@@ -340,6 +356,7 @@ impl Lifecycle {
         }
         candidate.loop_guard.sync_servers(&cfg.proxies);
         ports.publish(self);
+        forwards.publish(self);
         #[cfg(feature = "console")]
         self.ip_info.retain(&cfg);
         let version = candidate.rules.version();

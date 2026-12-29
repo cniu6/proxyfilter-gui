@@ -10,6 +10,7 @@ mod exit;
 pub(crate) mod exit_guard;
 #[cfg(feature = "console")]
 mod exit_ip;
+pub(crate) mod forwards;
 mod health;
 #[cfg(feature = "console")]
 pub(crate) mod ip_info;
@@ -26,7 +27,6 @@ pub(crate) use private_file::write_private;
 mod probes;
 mod profiles;
 mod remote;
-pub(crate) mod run_program;
 #[cfg(all(windows, feature = "console"))]
 mod session_end;
 pub(crate) mod shared;
@@ -147,6 +147,7 @@ struct Lifecycle {
     active_engine: RwLock<Arc<dyn TrafficEngine>>,
     registry: EngineRegistry,
     ports: Arc<ports::Ports>,
+    forwards: Arc<forwards::Forwards>,
     companions: stack::Companions,
     strict: strict_mode::StrictGate,
     system_port: RwLock<Option<String>>,
@@ -370,7 +371,13 @@ impl UnifiedCore {
         loop_guard.sync_servers(&cfg.proxies);
         let rule_engine = LiveRules::new(&cfg, Arc::clone(&telemetry), Arc::clone(&loop_guard));
         let ports = Arc::new(ports::Ports::default());
-        let sampler = start_sampler(Arc::clone(&telemetry), ports.clone(), &runtime);
+        let forwards = Arc::new(forwards::Forwards::default());
+        let sampler = start_sampler(
+            Arc::clone(&telemetry),
+            ports.clone(),
+            forwards.clone(),
+            &runtime,
+        );
         let session_key = persistence.session_key();
         #[cfg(feature = "console")]
         let ip_info = {
@@ -387,6 +394,7 @@ impl UnifiedCore {
             active_engine: RwLock::new(engine),
             registry,
             ports,
+            forwards,
             companions: Default::default(),
             strict: Default::default(),
             system_port: RwLock::new(None),
@@ -428,6 +436,7 @@ impl UnifiedCore {
             runtime: Some(runtime),
         });
         core.lifecycle.boot_ports();
+        core.lifecycle.boot_forwards();
         if opts.process {
             health::spawn(&core);
         }
@@ -517,6 +526,7 @@ impl UnifiedCore {
 fn start_sampler(
     telemetry: Arc<TelemetryStore>,
     ports: Arc<ports::Ports>,
+    forwards: Arc<forwards::Forwards>,
     runtime: &Runtime,
 ) -> tokio::task::JoinHandle<()> {
     let start = Instant::now();
@@ -530,6 +540,7 @@ fn start_sampler(
             let now = Instant::now();
             let label = chrono::Local::now().format("%H:%M:%S").to_string();
             ports.sample(now.duration_since(previous));
+            forwards.sample(now.duration_since(previous));
             telemetry.sample(label, now.duration_since(previous));
             previous = now;
             telemetry.set_process_rss_kb(current_process_rss_kb());

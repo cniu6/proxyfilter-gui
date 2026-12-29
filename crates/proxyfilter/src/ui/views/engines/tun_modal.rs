@@ -69,9 +69,10 @@ impl TunModalState {
                 window,
                 cx,
             ),
-            tun_mtu: Field::new(
+            tun_mtu: Field::new_uint(
                 cfg.tun_mtu.to_string(),
                 eng_tr::tun_mtu_placeholder,
+                5,
                 window,
                 cx,
             ),
@@ -79,13 +80,14 @@ impl TunModalState {
             bypass_lan: cfg.dns_and_leak.bypass_lan_multicast,
             profile: buf.profile,
             tcp_nodelay: buf.tcp_nodelay,
-            ring_kb: Field::new(ring_kb.to_string(), || "16", window, cx),
-            adaptive_min_kb: Field::new(min_kb.to_string(), || "4", window, cx),
-            adaptive_max_kb: Field::new(max_kb.to_string(), || "256", window, cx),
-            idle_shrink_ms: Field::new(idle_ms.to_string(), || "3000", window, cx),
-            max_flows: Field::new(
+            ring_kb: Field::new_uint(ring_kb.to_string(), || "16", 5, window, cx),
+            adaptive_min_kb: Field::new_uint(min_kb.to_string(), || "4", 5, window, cx),
+            adaptive_max_kb: Field::new_uint(max_kb.to_string(), || "256", 5, window, cx),
+            idle_shrink_ms: Field::new_uint(idle_ms.to_string(), || "3000", 7, window, cx),
+            max_flows: Field::new_uint(
                 cfg.advanced_protection.max_concurrent_flows.to_string(),
                 || "8192",
+                7,
                 window,
                 cx,
             ),

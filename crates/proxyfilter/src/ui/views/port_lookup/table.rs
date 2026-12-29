@@ -12,7 +12,6 @@ use crate::ui::widgets::hold::pointer_watch;
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::widgets::side_panel;
 use crate::ui::ProxyFilterApp;
-use gpui_kit::base::ElementExt;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, IconName};
 use gpui_kit::prelude::FluentBuilder;
@@ -167,17 +166,15 @@ pub(in crate::ui) fn section(
         down = Some(app.port_lookup.scroll());
         body_el = body(rows.clone(), shown.clone(), app, cx).into_any_element();
     }
-    let frame = frame
-        .child(dt::sideways(
-            "ports-across",
-            sizes,
-            &across,
-            down,
-            crate::ui::tokens::TABLE_HEADER_H,
-            head,
-            body_el,
-        ))
-        .on_prepaint(app.desk.record_room(KEY));
+    let frame = frame.child(dt::sideways(
+        "ports-across",
+        sizes,
+        &across,
+        down,
+        crate::ui::tokens::TABLE_HEADER_H,
+        head,
+        body_el,
+    ));
     // While the pointer is on the table rows keep their places.
     let weak = cx.weak_entity();
     let watch = pointer_watch(app.port_lookup.hovered(), move |inside, cx| {
@@ -447,7 +444,7 @@ fn detail_card(row: &model::Row, app: &ProxyFilterApp, cx: &Context<ProxyFilterA
             tr::readonly_note(),
             Some(
                 Button::new("port-detail-close")
-                    .icon(IconName::CircleX)
+                    .icon(IconName::Close)
                     .text_label(tr::close_details())
                     .on_click(cx.listener(|this, _, _, cx| {
                         *this.port_lookup.detail.borrow_mut() = None;

@@ -551,25 +551,29 @@ fn open_inner(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TargetKind {
+pub(in crate::ui::views::rules) enum TargetKind {
     Group,
     Chain,
     Node,
 }
 
-struct TargetRow {
-    id: String,
-    name: String,
-    meta: String,
-    kind: TargetKind,
+pub(in crate::ui::views::rules) struct TargetRow {
+    pub(in crate::ui::views::rules) id: String,
+    pub(in crate::ui::views::rules) name: String,
+    pub(in crate::ui::views::rules) meta: String,
+    pub(in crate::ui::views::rules) kind: TargetKind,
     udp_capable: bool,
     udp_eligible: bool,
     /// Why the row cannot be picked for UDP.
     udp_reason: Option<&'static str>,
-    status: String,
+    pub(in crate::ui::views::rules) status: String,
 }
 
-fn collect_targets(app: &ProxyFilterApp, is_udp: bool, query: &str) -> Vec<TargetRow> {
+pub(in crate::ui::views::rules) fn collect_targets(
+    app: &ProxyFilterApp,
+    is_udp: bool,
+    query: &str,
+) -> Vec<TargetRow> {
     let cfg = app.core.config.read();
     let q = query.trim().to_lowercase();
     let matches_q = |name: &str, meta: &str, tags: &[String]| {

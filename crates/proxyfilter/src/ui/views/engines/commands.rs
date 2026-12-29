@@ -154,7 +154,7 @@ fn run(
         app.gate.invalidate();
         if matches!(event, Event::Revert) {
             let addr = app.core.config.read().mixed_listen_addr.clone();
-            app.listener = Field::new(addr, common::listener_placeholder, window, cx);
+            app.listener = Field::new_no_space(addr, common::listener_placeholder, window, cx);
             app.message(tr::restored());
         } else {
             app.message(tr::cancelled());

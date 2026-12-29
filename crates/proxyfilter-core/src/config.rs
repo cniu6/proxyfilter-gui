@@ -6,6 +6,7 @@ mod crypto;
 #[cfg(test)]
 mod crypto_tests;
 mod encryption;
+mod forwards;
 mod listeners;
 mod native;
 mod ports;
@@ -15,6 +16,7 @@ pub use crypto::{
     Argon2Params, CryptoError, DocKind, SessionKey, SessionKeyHandle, ENVELOPE_MAGIC,
     MAX_ENCRYPTED_BYTES, MAX_PASSPHRASE_BYTES,
 };
+pub use forwards::{PortForward, PortForwardProtocol, MAX_PORT_FORWARDS};
 pub use listeners::PortProtocol;
 pub use ports::{PortListen, ProxyPort, MAX_PORT_LISTENS, MAX_PROXY_PORTS};
 pub use stack::{PortAuth, DEFAULT_PORT, PORT_RANGE};
@@ -81,6 +83,9 @@ pub struct AppConfig {
     /// Independent, machine-local HTTP/SOCKS listeners, opt-in per entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_ports: Vec<ProxyPort>,
+    /// Local TCP/UDP port-forwarding rules, opt-in per entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub port_forwards: Vec<PortForward>,
     /// Explicit permission for the TUN engine to take over IPv6 routes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tun_ipv6: bool,
@@ -137,6 +142,7 @@ impl Default for AppConfig {
             tun_ipv6: false,
             retired_independent_nic_path: false,
             proxy_ports: Vec::new(),
+            port_forwards: Vec::new(),
             dns_and_leak: DnsAndLeakConfig::default(),
             advanced_protection: AdvancedProtectionConfig::default(),
             default_action: RuleAction::Direct,

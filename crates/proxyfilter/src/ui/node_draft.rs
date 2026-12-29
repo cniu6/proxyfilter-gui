@@ -53,7 +53,7 @@ impl NodeDraft {
                 window,
                 cx,
             ),
-            host: Field::new(
+            host: Field::new_host(
                 node.map(|n| n.host.clone()).unwrap_or_default(),
                 tr::host_placeholder,
                 window,
@@ -93,6 +93,11 @@ impl NodeDraft {
             interface: node.and_then(|n| n.bind_nic_id.clone()),
             original: source,
         }
+    }
+
+    /// ID of the existing node being edited, if any.
+    pub(in crate::ui) fn editing_id(&self) -> Option<&str> {
+        self.original.as_ref().map(|n| n.id.as_str())
     }
 
     /// Switch protocol and update protocol-specific defaults and placeholders.
@@ -373,17 +378,19 @@ impl GroupDraft {
             strategy: grp.map_or(ProxyGroupStrategy::Manual, |g| g.strategy),
             members: grp.map(|g| g.members.clone()).unwrap_or_default(),
             selected_member: grp.and_then(|g| g.selected_member.clone()),
-            max_latency: Field::new(
+            max_latency: Field::new_uint(
                 grp.map(|g| g.max_latency_ms.to_string())
                     .unwrap_or_else(|| "2500".to_owned()),
                 || "2500",
+                9,
                 window,
                 cx,
             ),
-            tolerance: Field::new(
+            tolerance: Field::new_uint(
                 grp.map(|g| g.tolerance_ms.to_string())
                     .unwrap_or_else(|| "30".to_owned()),
                 || "30",
+                9,
                 window,
                 cx,
             ),

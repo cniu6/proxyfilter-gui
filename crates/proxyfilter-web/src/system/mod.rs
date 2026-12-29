@@ -3,9 +3,34 @@
 //! about the computer come from the server.
 
 use crate::remote;
+use parking_lot::Mutex;
 use serde_json::json;
 use std::io;
 use std::path::Path;
+use std::sync::LazyLock;
+use std::time::Duration;
+use web_time::Instant;
+
+static INITIAL_AUTOSTART: Mutex<Option<bool>> = Mutex::new(None);
+static LOCATION_BLOCKER: LazyLock<Mutex<LocationCache>> = LazyLock::new(Default::default);
+const LOCATION_CACHE_TTL: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct LocationCache {
+    value: Option<LocationAccessOutcome>,
+    fetched_at: Option<Instant>,
+    in_flight: bool,
+}
+
+/// Seed the initial sign-in autostart flag from `StartupMirror`.
+pub(crate) fn seed_autostart(enabled: bool) {
+    *INITIAL_AUTOSTART.lock() = Some(enabled);
+}
+
+/// Clear the cached location blocker after requesting access so the next check refreshes.
+pub(crate) fn invalidate_location_blocker() {
+    LOCATION_BLOCKER.lock().fetched_at = None;
+}
 
 #[path = "../../../proxyfilter/src/system/diagnostics.rs"]
 mod diagnostics;
@@ -28,7 +53,16 @@ pub(crate) fn activate_window(_: &gpui_kit::Window, _: Option<&str>) {}
 pub(crate) fn activate_app() {}
 
 pub(crate) fn autostart_enabled() -> bool {
+    if let Some(seeded) = INITIAL_AUTOSTART.lock().take() {
+        return seeded;
+    }
     remote::get("autostart_enabled", json!(null))
+}
+
+pub(crate) async fn autostart_enabled_async() -> bool {
+    remote::later("autostart_enabled", json!(null))
+        .await
+        .unwrap_or_default()
 }
 
 pub(crate) fn is_elevated() -> bool {
@@ -79,11 +113,40 @@ pub(crate) enum LocationAccessOutcome {
 }
 
 pub(crate) fn location_blocker() -> Option<LocationAccessOutcome> {
-    remote::get("location_blocker", json!(null))
+    let mut cache = LOCATION_BLOCKER.lock();
+    let stale = cache
+        .fetched_at
+        .is_none_or(|at| at.elapsed() >= LOCATION_CACHE_TTL);
+    if stale && !cache.in_flight {
+        cache.in_flight = true;
+        cache.fetched_at = Some(Instant::now());
+        drop(cache);
+        remote::then::<Option<LocationAccessOutcome>>("location_blocker", json!(null), |answer| {
+            let mut cache = LOCATION_BLOCKER.lock();
+            cache.in_flight = false;
+            if let Ok(next) = answer {
+                if cache.value != next {
+                    cache.value = next;
+                    crate::core::wake_ui();
+                }
+            }
+        });
+        return LOCATION_BLOCKER.lock().value;
+    }
+    cache.value
 }
 
 pub(crate) fn request_location_access() -> LocationAccessOutcome {
+    invalidate_location_blocker();
     remote::get("request_location_access", json!(null))
+}
+
+pub(crate) async fn request_location_access_async() -> LocationAccessOutcome {
+    let outcome = remote::later("request_location_access", json!(null))
+        .await
+        .unwrap_or_default();
+    invalidate_location_blocker();
+    outcome
 }
 
 pub(crate) fn open_location_privacy() -> io::Result<()> {

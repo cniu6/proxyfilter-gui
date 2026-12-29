@@ -1,17 +1,76 @@
 use super::usage::{Bytes, Route, Usage};
 use super::{ConnectionRecord, ConnectionState, TelemetryStore, RING_CAPACITY};
 use crate::model::{FailureReason, RuleAction, TransportProtocol};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use parking_lot::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
+use std::task::Waker;
 use web_time::Instant;
+
+#[derive(Default)]
+struct AbortState {
+    aborted: bool,
+    waker: Option<Waker>,
+}
+
+/// Cooperative cancellation signal owned by an active flow so the UI can
+/// disconnect a live relay cleanly without holding locks across awaits.
+#[derive(Default)]
+struct AbortSignal {
+    aborted: AtomicBool,
+    state: Mutex<AbortState>,
+}
+
+impl AbortSignal {
+    fn abort(&self) -> bool {
+        let was = self.aborted.swap(true, Relaxed);
+        let waker = {
+            let mut state = self.state.lock();
+            state.aborted = true;
+            state.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+        !was
+    }
+
+    fn is_aborted(&self) -> bool {
+        self.aborted.load(Relaxed)
+    }
+}
+
+/// Future that resolves as soon as [`TelemetryStore::close_connection`] (or a
+/// batch/process close) requests aborting this flow.
+pub struct FlowAborted<'a>(&'a AbortSignal);
+
+impl std::future::Future for FlowAborted<'_> {
+    type Output = ();
+
+    fn poll(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<()> {
+        if self.0.is_aborted() {
+            return std::task::Poll::Ready(());
+        }
+        let mut state = self.0.state.lock();
+        if state.aborted {
+            return std::task::Poll::Ready(());
+        }
+        state.waker = Some(cx.waker().clone());
+        std::task::Poll::Pending
+    }
+}
 
 struct Pending {
     up: AtomicU64,
     down: AtomicU64,
     /// Whether any payload moved in either direction, kept after `collect`.
-    moved: std::sync::atomic::AtomicBool,
+    moved: AtomicBool,
     /// Whether any downstream payload was delivered, kept across `clear_all` and `slot == None`.
-    replied: std::sync::atomic::AtomicBool,
+    replied: AtomicBool,
+    abort: AbortSignal,
     rtt: AtomicU32,
     route: Route,
     proto: TransportProtocol,
@@ -56,6 +115,18 @@ impl Active {
             .saturating_add(self.started.elapsed().as_millis() as u64);
         Some(row)
     }
+
+    pub fn record_id(&self) -> Option<u64> {
+        self.record.as_ref().map(|r| r.id)
+    }
+
+    pub fn record_pid(&self) -> Option<u32> {
+        self.record.as_ref().map(|r| r.pid)
+    }
+
+    pub fn abort(&self) -> bool {
+        self.pending.abort.abort()
+    }
 }
 
 /// A single TCP relay or UDP destination flow. Terminal methods consume the
@@ -77,7 +148,7 @@ impl FlowGuard {
     /// Attach a port dimension without creating a second connection record.
     pub fn on_port(mut self, meter: Option<&Arc<super::PortMeter>>) -> Self {
         if let Some(meter) = meter {
-            meter.active.fetch_add(1, Relaxed);
+            meter.open(self.pending.proto);
             self.port = Some(Arc::clone(meter));
         }
         self
@@ -173,6 +244,21 @@ impl FlowGuard {
         self.pending.moved.load(Relaxed)
     }
 
+    /// Whether the user asked to disconnect this flow.
+    pub fn is_aborted(&self) -> bool {
+        self.pending.abort.is_aborted()
+    }
+
+    /// Resolves when the user asks to disconnect this flow.
+    pub fn aborted(&self) -> FlowAborted<'_> {
+        FlowAborted(&self.pending.abort)
+    }
+
+    /// Non-allocating poll helper for loops that monitor multiple flows at once.
+    pub fn poll_aborted(&self, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+        std::future::Future::poll(std::pin::Pin::new(&mut self.aborted()), cx)
+    }
+
     /// Marks a policy rejection during a flow, preserving any earlier writes.
     /// Returns false when this repeats a rejection just recorded for the same
     /// source and destination, so callers can skip logging it again.
@@ -191,40 +277,50 @@ impl FlowGuard {
 impl Drop for FlowGuard {
     fn drop(&mut self) {
         if let Some(meter) = &self.port {
-            meter.active.fetch_sub(1, Relaxed);
+            meter.close(self.pending.proto);
         }
-        let mut state = self.store.state.lock();
-        if let Some(mut active) = self.slot.and_then(|slot| state.active.remove(&slot)) {
-            active.collect(&mut state.usage);
-            if let Some(mut record) = active.snapshot().filter(|_| !self.retry) {
-                record.state = self.terminal;
-                if self.terminal == ConnectionState::Error {
-                    record.failure = self.failure;
+        let mut finished: Option<ConnectionRecord> = None;
+        {
+            let mut state = self.store.state.lock();
+            if let Some(mut active) = self.slot.and_then(|slot| state.active.remove(&slot)) {
+                active.collect(&mut state.usage);
+                if let Some(mut record) = active.snapshot().filter(|_| !self.retry) {
+                    record.state = self.terminal;
+                    if self.terminal == ConnectionState::Error {
+                        record.failure = self.failure;
+                    }
+                    if self.store.conn_history.is_recording() {
+                        finished = Some(record.clone());
+                    }
+                    state.remember(record);
                 }
-                state.remember(record);
+            }
+            let replied = self.pending.replied.load(Relaxed);
+            if let Route::Proxy(node) = &self.pending.route {
+                if matches!(self.terminal, ConnectionState::Error)
+                    && !replied
+                    && state.upstream_failures.len() < RING_CAPACITY
+                {
+                    state.upstream_failures.insert(node.clone());
+                }
+            }
+            state
+                .counts
+                .finish(self.terminal, self.pending.proto, self.retry);
+            if self.retry {
+                let (app, flow) = (self.pending.app.as_deref(), self.pending.flow.as_deref());
+                state.usage.uncount(app, flow);
+            }
+            if let Some(name) = &self.pending.app {
+                state.usage.close(name);
+            }
+            if let Some(flow) = &self.pending.flow {
+                state.usage.close_flow(flow);
             }
         }
-        let replied = self.pending.replied.load(Relaxed);
-        if let Route::Proxy(node) = &self.pending.route {
-            if matches!(self.terminal, ConnectionState::Error)
-                && !replied
-                && state.upstream_failures.len() < RING_CAPACITY
-            {
-                state.upstream_failures.insert(node.clone());
-            }
-        }
-        state
-            .counts
-            .finish(self.terminal, self.pending.proto, self.retry);
-        if self.retry {
-            let (app, flow) = (self.pending.app.as_deref(), self.pending.flow.as_deref());
-            state.usage.uncount(app, flow);
-        }
-        if let Some(name) = &self.pending.app {
-            state.usage.close(name);
-        }
-        if let Some(flow) = &self.pending.flow {
-            state.usage.close_flow(flow);
+        // Push to the opt-in history ring after releasing `state` lock.
+        if let Some(record) = finished {
+            self.store.conn_history.record(record);
         }
     }
 }
@@ -260,6 +356,7 @@ impl TelemetryStore {
             down: AtomicU64::default(),
             moved: Default::default(),
             replied: Default::default(),
+            abort: AbortSignal::default(),
             rtt: AtomicU32::new(record.rtt_ms),
             route,
             proto,
@@ -288,5 +385,45 @@ impl TelemetryStore {
             port: None,
             retry: false,
         }
+    }
+
+    /// Requests immediate teardown of one live connection identified by `id`.
+    /// Returns `true` when a matching active flow was signaled for the first time.
+    pub fn close_connection(&self, id: u64) -> bool {
+        let state = self.state.lock();
+        state
+            .active
+            .values()
+            .find(|active| active.record_id() == Some(id))
+            .is_some_and(Active::abort)
+    }
+
+    /// Requests teardown of all live connections whose IDs appear in `ids`.
+    pub fn close_connections(&self, ids: &[u64]) -> usize {
+        if ids.is_empty() {
+            return 0;
+        }
+        let wanted: std::collections::HashSet<u64> = ids.iter().copied().collect();
+        let state = self.state.lock();
+        state
+            .active
+            .values()
+            .filter(|active| active.record_id().is_some_and(|id| wanted.contains(&id)))
+            .filter(|active| active.abort())
+            .count()
+    }
+
+    /// Requests teardown of all live connections owned by `pid`.
+    pub fn close_process_connections(&self, pid: u32) -> usize {
+        if pid == 0 {
+            return 0;
+        }
+        let state = self.state.lock();
+        state
+            .active
+            .values()
+            .filter(|active| active.record_pid() == Some(pid))
+            .filter(|active| active.abort())
+            .count()
     }
 }

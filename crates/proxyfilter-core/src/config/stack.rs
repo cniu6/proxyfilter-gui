@@ -147,18 +147,11 @@ mod tests {
     #[test]
     fn only_the_port_stacks() {
         use EngineMode::*;
-        for primary in [
-            Tun,
-            WinDivert,
-            WfpCalloutRedirect,
-            NftRedirect,
-            EbpfRedirect,
-        ] {
+        for primary in [Tun, WinDivert, NftRedirect, EbpfRedirect] {
             assert!(primary.can_stack(MixedInbound), "{primary:?}");
             assert!(!primary.can_stack(Tun) && !primary.can_stack(WinDivert));
             assert!(!primary.can_stack(WfpFirewall));
         }
-        assert!(!WfpCalloutRedirect.can_stack(WfpFirewall));
         assert!(!WfpFirewall.can_stack(WfpFirewall));
         assert!(!MixedInbound.can_stack(MixedInbound));
     }

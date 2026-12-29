@@ -59,7 +59,7 @@ impl ActionDraft {
             scroll: UniformListScrollHandle::new(),
             adaptive: AdaptiveDraft {
                 candidates: Vec::new(),
-                max_latency: Field::new("100", tr::latency_placeholder, window, cx),
+                max_latency: Field::new_uint("100", tr::latency_placeholder, 9, window, cx),
                 fallback: false,
             },
             direct_nic: None,
@@ -89,9 +89,10 @@ impl ActionDraft {
                 draft.kind = ActionPick::Adaptive;
                 draft.adaptive.candidates = candidates.clone();
                 draft.adaptive.fallback = *fallback_direct;
-                draft.adaptive.max_latency = Field::new(
+                draft.adaptive.max_latency = Field::new_uint(
                     max_latency_ms.to_string(),
                     tr::latency_placeholder,
+                    9,
                     window,
                     cx,
                 );

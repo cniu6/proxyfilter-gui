@@ -69,5 +69,18 @@
   "batch_select_all": "Select all filtered",
   "batch_clear_selected": "Clear selection",
   "batch_copy": "Copy summary",
-  "batch_copied": "Copied summary for {count} connections"
+  "batch_copied": "Copied summary for {count} connections",
+  "auto_clean_hint": "Closed connections clear after 3 s",
+  "history": "History",
+  "history_ram_only": "RAM only",
+  "history_record": "Record history",
+  "history_enable": "Start recording",
+  "history_ttl_minutes": "Keep {n} min",
+  "history_ttl_hint": "Auto-removes old entries beyond retention or memory cap",
+  "history_summary": "RAM {used} / {max} · {count} entries",
+  "history_evicted": "Cleaned {count}",
+  "history_clear": "Clear",
+  "history_search_hint": "Filter with the top search box (separate terms with |)",
+  "history_off_empty": "History recording is off. When enabled, finished connections are kept in RAM only and auto-cleaned.",
+  "history_waiting": "Recording is on. Waiting for finished connections…"
 }

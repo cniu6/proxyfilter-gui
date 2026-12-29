@@ -28,7 +28,7 @@ impl AccessForm {
         cx: &mut Context<ProxyFilterApp>,
     ) -> Self {
         Self {
-            entry: Field::new(saved.entry.clone(), tr::entry, window, cx),
+            entry: Field::new_no_space(saved.entry.clone(), tr::entry, window, cx),
             password: Field::new_secret("", tr::new_password, window, cx),
             #[cfg(target_arch = "wasm32")]
             current: Field::new_secret("", tr::current_password, window, cx),

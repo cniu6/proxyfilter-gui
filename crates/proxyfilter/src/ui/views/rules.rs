@@ -31,7 +31,7 @@ pub(in crate::ui) use screen::Screen;
 use crate::i18n::rules as tr;
 use crate::ui::tokens::{TABLE_HEADER_H, TABLE_ROW_H};
 use crate::ui::widgets::{control::ControlExt, side_panel};
-use crate::ui::{components::card, fields, NavTab, ProxyFilterApp, RuleFilter};
+use crate::ui::{fields, NavTab, ProxyFilterApp, RuleFilter};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -660,13 +660,13 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         let reset = crate::ui::widgets::control::refresh_button(
             "reset-rule-filters-spin",
             Button::new("reset-rule-filters")
-                .icon(AssetIcon::RefreshCw)
+                .icon(AssetIcon::RefreshCcw)
                 .text_label(tr::empty_hero_clear_filter()),
             cx.listener(|this, _, window, cx| {
                 this.reset_rule_filters(window, cx);
                 cx.notify();
             }),
-            AssetIcon::RefreshCw,
+            AssetIcon::RefreshCcw,
             false,
             cx,
         );
@@ -694,9 +694,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 ),
         );
     }
-    view.when(app.rule.is_none(), |view| {
-        view.children(pickers::conn_view::panel(app, false, cx).map(|panel| card(cx).child(panel)))
-    })
+    view
 }
 
 /// From this page width the details sit beside the list.
@@ -737,11 +735,8 @@ impl ProxyFilterApp {
     }
 
     /// The rules page fills the window (only the table scrolls) unless the
-    /// editor, the preview or the connection picker adds content below.
+    /// editor or preview adds content below.
     pub(in crate::ui) fn rules_fill_viewport(&self) -> bool {
-        self.tables_fill()
-            && self.rule_screen.editor.is_none()
-            && !self.rule_screen.preview
-            && !self.rule_screen.connections.open
+        self.tables_fill() && self.rule_screen.editor.is_none() && !self.rule_screen.preview
     }
 }

@@ -4,7 +4,6 @@ use super::{category_label, level_name};
 use crate::i18n::logs as tr;
 use crate::ui::palette;
 use crate::ui::tokens::{BADGE_TEXT, CAPTION};
-use crate::ui::widgets::control::menu_item;
 use crate::ui::widgets::dense_table::icon_action;
 use crate::ui::ProxyFilterApp;
 use chrono::Local;
@@ -13,6 +12,7 @@ use gpui_kit::component::{
     menu::{ContextMenuExt, PopupMenu},
     tag::Tag,
     theme::ActiveTheme,
+    tooltip::Tooltip,
     IconName, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
@@ -54,11 +54,13 @@ pub(super) fn render(
     };
     let seq = entry.seq;
     let weak = cx.weak_entity();
+    let full_message = entry.message.clone();
     h_flex()
         .id(("mem-log", seq))
-        .items_start()
+        .h(px(28.))
+        .w_full()
+        .items_center()
         .gap_2()
-        .py_0p5()
         .px_2()
         .border_b_1()
         .border_color(border)
@@ -66,7 +68,6 @@ pub(super) fn render(
         .when(picked, |row| row.bg(primary.opacity(0.16)))
         .child(
             div()
-                .py_1()
                 .text_size(CAPTION)
                 .text_color(muted)
                 .flex_shrink_0()
@@ -74,7 +75,6 @@ pub(super) fn render(
         )
         .child(
             div()
-                .mt_0p5()
                 .px_1p5()
                 .py_0p5()
                 .rounded(px(4.))
@@ -94,7 +94,6 @@ pub(super) fn render(
             div()
                 .max_w(px(150.))
                 .truncate()
-                .mt_0p5()
                 .px_1p5()
                 .py_0p5()
                 .rounded(px(4.))
@@ -111,11 +110,13 @@ pub(super) fn render(
         )
         .child(
             div()
+                .id(("mem-log-msg", seq))
                 .flex_1()
                 .min_w_0()
-                .py_1()
+                .truncate()
                 .text_size(CAPTION)
                 .text_color(foreground)
+                .tooltip(move |window, cx| Tooltip::new(full_message.clone()).build(window, cx))
                 .child(entry.message.clone()),
         )
         .child(
@@ -146,13 +147,20 @@ fn build_menu(
             let _ = app.update(cx, |app, cx| actions::copy(app, which, cx));
         }
     };
+    use crate::ui::widgets::control::menu_item_icon;
+    use gpui_kit::assets::IconName as AssetIcon;
     let app = app.clone();
-    let mut menu = menu.item(menu_item(tr::copy_line()).on_click(copy(Which::One(seq))));
+    let mut menu =
+        menu.item(menu_item_icon(AssetIcon::Copy, tr::copy_line()).on_click(copy(Which::One(seq))));
     if picked > 0 {
-        menu = menu.item(menu_item(tr::copy_picked(picked)).on_click(copy(Which::Picked)));
+        menu = menu.item(
+            menu_item_icon(AssetIcon::Copy, tr::copy_picked(picked)).on_click(copy(Which::Picked)),
+        );
     }
-    menu.item(menu_item(tr::copy_all()).on_click(copy(Which::All)))
-        .item(menu_item(tr::export()).on_click(move |_, window, cx| {
-            let _ = app.update(cx, |app, cx| actions::export(app, window, cx));
-        }))
+    menu.item(menu_item_icon(AssetIcon::Copy, tr::copy_all()).on_click(copy(Which::All)))
+        .item(
+            menu_item_icon(AssetIcon::FileDown, tr::export()).on_click(move |_, window, cx| {
+                let _ = app.update(cx, |app, cx| actions::export(app, window, cx));
+            }),
+        )
 }

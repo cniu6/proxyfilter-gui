@@ -63,6 +63,8 @@ fn close_top(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<Pro
         app.ports.pending = None;
     } else if app.ports.dialog.is_some() {
         app.ports.dialog = None;
+    } else if app.ports.forward_confirm.is_some() {
+        app.ports.forward_confirm = None;
     } else if app.proc_modal.is_some() {
         views::rules::proc_modal::escape(app);
     } else if app.tun_modal.is_some() {

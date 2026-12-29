@@ -4,9 +4,6 @@ use super::{EngineReadiness, HostEnvironment, ReadinessLevel};
 use proxyfilter_core::EngineMode;
 use std::path::{Path, PathBuf};
 
-/// File name of the WFP connect-redirect callout driver.
-pub const WFP_REDIRECT_DRIVER: &str = "proxyfilter_redirect.sys";
-
 fn result(
     mode: EngineMode,
     level: ReadinessLevel,
@@ -28,23 +25,15 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
         EngineMode::EbpfRedirect => ("linux", "eBPF connect hooks"),
         EngineMode::PfRedirect => ("macos", "pf redirect"),
         EngineMode::NetworkExtension => ("macos", "Network Extension"),
-        EngineMode::WfpCalloutRedirect => ("windows", "WFP connect redirect"),
-        EngineMode::ProcessHook => ("windows", "Process injection"),
         EngineMode::Gateway => ("linux", "LAN gateway"),
         _ => return None,
     };
-    let hook_on_linux = mode == EngineMode::ProcessHook && env.os_family == "linux";
-    if env.os_family != os && !hook_on_linux {
-        let os = match mode {
-            EngineMode::ProcessHook => "windows and linux",
-            _ => os,
-        };
+    if env.os_family != os {
         let reason = format!("{name} is only available on {os}");
         return Some(result(mode, ReadinessLevel::UnsupportedOs, &reason, None));
     }
     // The Network Extension runs as root itself; the app only needs the user's approval.
-    // Injection only needs the right to open the user's own programs.
-    let unprivileged = matches!(mode, EngineMode::NetworkExtension | EngineMode::ProcessHook);
+    let unprivileged = matches!(mode, EngineMode::NetworkExtension);
     if !unprivileged && !env.is_elevated {
         let reason = format!("{name} needs administrator or root privileges");
         return Some(result(mode, ReadinessLevel::NeedsElevation, &reason, None));
@@ -90,48 +79,8 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
             "The signed ProxyFilter system extension is not in the app bundle; see macos/NetworkExtension/README.md",
             Some("Network Extension"),
         ),
-        EngineMode::WfpCalloutRedirect
-            if super::locate_runtime_binary(WFP_REDIRECT_DRIVER, None).is_none() =>
-        {
-            let hint = format!("drivers/{}/{WFP_REDIRECT_DRIVER}", super::driver_arch_dir());
-            result(
-                mode,
-                ReadinessLevel::MissingDriver,
-                "Place the signed proxyfilter_redirect.sys and its .inf/.cat next to the app; see windows/wfp-redirect/README.md",
-                Some(&hint),
-            )
-        }
-        #[cfg(target_os = "linux")]
-        EngineMode::ProcessHook if !crate::redirect::inject::preload::available() => result(
-            mode,
-            ReadinessLevel::MissingComponent,
-            "libproxyfilter_hook.so is missing; use a packaged build or place it next to the app",
-            Some("libproxyfilter_hook.so"),
-        ),
-        EngineMode::ProcessHook if env.os_family == "windows" && env.arch == "aarch64" => result(
-            mode,
-            ReadinessLevel::BlockedByPolicy,
-            "Process injection is built for x64 and x86 Windows only; use TUN on ARM64",
-            None,
-        ),
-        #[cfg(windows)]
-        EngineMode::ProcessHook if !crate::redirect::inject::library::available(native()) => result(
-            mode,
-            ReadinessLevel::MissingComponent,
-            "proxyfilter_hook.dll is missing; use a packaged build or place it under hook\\<arch>\\ next to the app",
-            Some("proxyfilter_hook.dll"),
-        ),
         _ => result(mode, ReadinessLevel::Ready, &format!("{name} ready"), None),
     })
-}
-
-#[cfg(windows)]
-fn native() -> u16 {
-    if cfg!(target_pointer_width = "64") {
-        crate::redirect::inject::pe::X64
-    } else {
-        crate::redirect::inject::pe::X86
-    }
 }
 
 /// First match of `bin` on `PATH`, plus the sbin directories root shells use.
@@ -222,7 +171,6 @@ mod tests {
             (EngineMode::NftRedirect, "linux"),
             (EngineMode::EbpfRedirect, "linux"),
             (EngineMode::PfRedirect, "macos"),
-            (EngineMode::WfpCalloutRedirect, "windows"),
         ] {
             let other = if os == "linux" { "windows" } else { "linux" };
             assert_eq!(

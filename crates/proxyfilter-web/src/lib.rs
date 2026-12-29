@@ -35,6 +35,7 @@ pub(crate) const VERSION: &str = env!("PF_DISPLAY_VERSION");
 pub fn start(fonts: Vec<js_sys::Uint8Array>) -> Result<(), wasm_bindgen::JsValue> {
     gpui_kit::platform::web_init();
     proxyfilter_engine::answer_with(remote::call::<serde_json::Value>);
+    proxyfilter_engine::answer_async_with(remote::call_async_value);
     let failed = |error: anyhow::Error| wasm_bindgen::JsValue::from_str(&error.to_string());
     let core = core::UnifiedCore::connect().map_err(failed)?;
     i18n::activate(core.preferences().language);
@@ -82,37 +83,63 @@ fn open(
             cx.default_global::<ui::MainWindowState>().entity = Some(entity);
         }
     });
-    // Sync server polling with the window's refresh setting (default 1s) and
-    // pause state. Wait for each reply before scheduling the next poll so slow
-    // requests can never pile up concurrently.
+    // Coalesce async icon, Wi-Fi, and location-blocker arrivals into a single redraw.
+    let wake_ui = std::sync::Arc::new(tokio::sync::Notify::new());
+    core::install_wake_ui(wake_ui.clone());
+    cx.spawn(async move |cx| loop {
+        wake_ui.notified().await;
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(32))
+            .await;
+        cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+
+    // Unified server poll loop: drives both mirror updates and UI snapshot refreshes
+    // once per interval so there are never duplicate 1 Hz redraws. Waits for each
+    // reply before scheduling the next poll, slows down while unfocused, and wakes
+    // immediately when switching to live views or regaining focus.
+    let poll_signal = core.poll_signal();
     let mut ticks = 0u8;
     cx.spawn(async move |cx| loop {
-        cx.background_executor()
-            .timer(std::time::Duration::from_secs(1))
-            .await;
-        // Nothing to fetch or draw while the tab is out of sight.
-        if web_sys::window()
-            .and_then(|window| window.document())
-            .is_some_and(|document| document.hidden())
-        {
+        let woke_early = {
+            let timer = cx
+                .background_executor()
+                .timer(std::time::Duration::from_secs(1));
+            let woken = poll_signal.notified();
+            tokio::pin!(timer, woken);
+            tokio::select! {
+                _ = &mut timer => false,
+                _ = &mut woken => true,
+            }
+        };
+        let document = web_sys::window().and_then(|window| window.document());
+        if document.as_ref().is_some_and(|doc| doc.hidden()) {
             ticks = 0;
             continue;
         }
-        let Some(interval) = cx.update(|cx| ui::poll_interval(cx)) else {
+        let Some((interval, want_connections)) = cx.update(|cx| ui::poll_spec(cx)) else {
             ticks = 0;
             continue;
         };
-        ticks = ticks.saturating_add(1);
-        if ticks < interval {
-            continue;
+        let unfocused = document
+            .as_ref()
+            .and_then(|doc| doc.has_focus().ok())
+            .is_some_and(|focused| !focused);
+        let effective = if unfocused { interval.max(4) } else { interval };
+        if !woke_early {
+            ticks = ticks.saturating_add(1);
+            if ticks < effective {
+                continue;
+            }
         }
         ticks = 0;
         let (done, seen) = tokio::sync::oneshot::channel();
-        core.poll(move || {
+        core.poll_with(want_connections, move || {
             let _ = done.send(());
         });
         let _ = seen.await;
-        let _ = cx.update(|cx| cx.refresh_windows());
+        cx.update(ui::on_mirror_updated);
     })
     .detach();
 }

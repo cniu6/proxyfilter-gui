@@ -11,8 +11,8 @@ use gpui_kit::component::{theme::ActiveTheme, Sizable};
 use gpui_kit::*;
 use proxyfilter_core::EngineMode;
 use proxyfilter_engine::{
-    assess_engine, missing_dependencies, EngineDescriptor, EngineReadiness, HostEnvironment,
-    ReadinessLevel,
+    assess_engine, missing_dependencies, Dependency, EngineDescriptor, EngineReadiness,
+    HostEnvironment, ReadinessLevel,
 };
 
 /// How much of a blocked mode's text and controls shows through.
@@ -43,6 +43,34 @@ pub(super) fn readiness_label(readiness: &EngineReadiness) -> String {
 fn driver_file(hint: &str) -> Option<&str> {
     let name = hint.rsplit('/').next()?;
     (name.ends_with(".dll") || name.ends_with(".sys")).then_some(name)
+}
+
+/// Compute `(blocker, fix)` in one readiness pass reusing the cached `missing_deps`.
+pub(super) fn inspect(
+    desc: &EngineDescriptor,
+    env: &HostEnvironment,
+    missing_deps: &[Dependency],
+) -> (Option<String>, Option<Fix>) {
+    if !desc.stage.runnable() {
+        return (Some(tr::reserved_layer().to_owned()), None);
+    }
+    let Some(readiness) = obstacle(desc.mode, env) else {
+        return (None, None);
+    };
+    let label = readiness_label(&readiness);
+    let reason = if needs_signed_build(desc.mode, &readiness.level) {
+        tr::needs_signed_build(label)
+    } else {
+        label
+    };
+    let fix = fix_for(
+        desc.mode,
+        env.os_family,
+        &readiness.level,
+        readiness.search_hint.as_deref(),
+    )
+    .filter(|fix| *fix == Fix::Drivers || !missing_deps.is_empty());
+    (Some(reason), fix)
 }
 
 /// `Some(reason)` when turning the mode on could only fail: it is not built
@@ -80,9 +108,6 @@ fn needs_signed_build(mode: EngineMode, level: &ReadinessLevel) -> bool {
     matches!(
         (mode, level),
         (
-            EngineMode::WfpCalloutRedirect,
-            ReadinessLevel::MissingDriver
-        ) | (
             EngineMode::NetworkExtension,
             ReadinessLevel::MissingComponent
         )
@@ -98,20 +123,6 @@ pub(in crate::ui) enum Fix {
     Drivers,
     /// The NDIS driver's installer, run before switching to that mode.
     Ndis,
-}
-
-pub(super) fn fix(desc: &EngineDescriptor, env: &HostEnvironment) -> Option<Fix> {
-    if !desc.stage.runnable() {
-        return None;
-    }
-    let readiness = obstacle(desc.mode, env)?;
-    let fix = fix_for(
-        desc.mode,
-        env.os_family,
-        &readiness.level,
-        readiness.search_hint.as_deref(),
-    )?;
-    (fix == Fix::Drivers || !missing_dependencies(env).is_empty()).then_some(fix)
 }
 
 fn fix_for(mode: EngineMode, os: &str, level: &ReadinessLevel, hint: Option<&str>) -> Option<Fix> {
@@ -245,9 +256,6 @@ mod tests {
         let page = Some("https://example.com/driver");
         let fix = fix_for(EngineMode::NdisFilter, "windows", &MissingDriver, page);
         assert_eq!(fix, Some(Fix::Drivers));
-        let redirect = Some("drivers/amd64/proxyfilter_redirect.sys");
-        let callout = EngineMode::WfpCalloutRedirect;
-        assert_eq!(fix_for(callout, "windows", &MissingDriver, redirect), None);
     }
 
     #[test]

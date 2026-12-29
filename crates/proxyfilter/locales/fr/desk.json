@@ -97,5 +97,19 @@
   "set_refresh_hint": "Fréquence de mise à jour de la fenêtre. Sans effet sur le routage. Aussi dans la barre d’état.",
   "seconds_n": "{n} s",
   "set_details": "Volet de détails",
-  "set_details_hint": "Affiche les détails de la règle ou de la connexion sélectionnée. Glissez son bord gauche ; double-clic pour rétablir."
+  "set_details_hint": "Affiche les détails de la règle ou de la connexion sélectionnée. Glissez son bord gauche ; double-clic pour rétablir.",
+  "disconnect_conn": "Disconnect",
+  "disconnect_selected": "Disconnect selected",
+  "disconnected_n": "Disconnected {n} connection(s)",
+  "no_active_conn": "No active connections to disconnect",
+  "stop_process": "Stop process",
+  "restart_process": "Restart process",
+  "stop_process_warning": "Force-stop “{name}” (PID {pid})? Unsaved work may be lost.",
+  "restart_process_warning": "Stop “{name}” (PID {pid}) and relaunch the executable? Original command-line arguments are not kept and unsaved work may be lost.",
+  "process_stopped": "Stopped “{name}” (PID {pid})",
+  "process_restarted": "Restarted “{name}”",
+  "process_action_failed": "Action failed: {reason}",
+  "process_protected": "Protected system process or ProxyFilter itself",
+  "process_missing_exe": "Executable path unavailable; cannot restart",
+  "process_unknown_pid": "Process ID unavailable"
 }

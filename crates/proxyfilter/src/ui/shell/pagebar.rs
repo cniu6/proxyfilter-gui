@@ -92,6 +92,7 @@ impl ProxyFilterApp {
                         (ViewKind::List, AssetIcon::List, tr::view_list()),
                         (ViewKind::Programs, AssetIcon::ListTree, tr::view_apps()),
                         (ViewKind::Log, AssetIcon::FileText, conn_tr::logs()),
+                        (ViewKind::History, AssetIcon::Clock, conn_tr::history()),
                     ],
                     self.conn_view_kind(),
                     |this, kind, _, _| this.show_conn_view(kind),
@@ -99,13 +100,13 @@ impl ProxyFilterApp {
                 )
                 .into_any_element(),
             );
-            width += 104. + GAP;
+            width += 136. + GAP;
             if self.conn_view_kind() == ViewKind::Programs {
                 let all_open = connections::all_open(self, cx);
                 let (icon, tip) = if all_open {
-                    (AssetIcon::ListCollapse, tr::fold_all())
+                    (AssetIcon::FoldVertical, tr::fold_all())
                 } else {
-                    (AssetIcon::ChevronsDown, tr::unfold_all())
+                    (AssetIcon::UnfoldVertical, tr::unfold_all())
                 };
                 items.push(
                     tool("conn-fold-all", icon, tip, false, cx)
@@ -119,24 +120,6 @@ impl ProxyFilterApp {
             }
             items.push(divider(cx).into_any_element());
             width += 9. + GAP;
-        }
-        if matches!(self.active_tab, NavTab::Overview | NavTab::Connections) {
-            let paused = self.desk.paused;
-            let held = self.active_tab == NavTab::Connections && self.conn_hover_frozen();
-            let (icon, tip) = if paused {
-                (AssetIcon::Play, tr::resume())
-            } else {
-                (AssetIcon::Pause, tr::pause())
-            };
-            items.push(
-                tool("refresh-pause", icon, tip, paused || held, cx)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_refresh();
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
-            width += SIDE + GAP;
         }
         items.push(self.finder(cx).into_any_element());
         items.push(self.more_menu(cx).into_any_element());
@@ -216,7 +199,11 @@ fn page_items(
     match tab {
         NavTab::Connections => {
             menu = menu.item(
-                PopupMenuItem::new(tr::export_csv()).on_click(run(app, |app, window, cx| {
+                crate::ui::widgets::control::menu_item_icon(
+                    gpui_kit::assets::IconName::FileDown,
+                    tr::export_csv(),
+                )
+                .on_click(run(app, |app, window, cx| {
                     connections::export_csv(app, window, cx)
                 })),
             );
@@ -256,7 +243,11 @@ fn reset_columns(
     table: &'static str,
 ) -> PopupMenu {
     menu.item(
-        PopupMenuItem::new(tr::reset_cols()).on_click(run(app, move |app, _, _| {
+        crate::ui::widgets::control::menu_item_icon(
+            gpui_kit::assets::IconName::RefreshCcw,
+            tr::reset_cols(),
+        )
+        .on_click(run(app, move |app, _, _| {
             app.desk.tables.reset(table);
             app.save_ui_prefs();
         })),
@@ -266,23 +257,28 @@ fn reset_columns(
 
 /// Copy the page's entries as text, or paste some in.
 fn batch_text(menu: PopupMenu, app: &WeakEntity<ProxyFilterApp>, kind: BatchIoKind) -> PopupMenu {
+    use crate::ui::widgets::control::menu_item_icon;
+    use gpui_kit::assets::IconName as AssetIcon;
     menu.item(
-        PopupMenuItem::new(crate::i18n::batch_io::copy_export())
+        menu_item_icon(AssetIcon::Copy, crate::i18n::batch_io::copy_export())
             .on_click(run(app, move |app, _, cx| {
                 batch_io::request_copy(app, kind, cx)
             })),
     )
     .item(
-        PopupMenuItem::new(crate::i18n::profiles::save_file())
+        menu_item_icon(AssetIcon::FileDown, crate::i18n::profiles::save_file())
             .on_click(run(app, move |app, window, cx| {
                 batch_io::request_save(app, kind, window, cx)
             })),
     )
     .item(
-        PopupMenuItem::new(crate::i18n::batch_io::paste_import())
-            .on_click(run(app, move |app, window, cx| {
-                batch_io::open(app, kind, window, cx)
-            })),
+        menu_item_icon(
+            AssetIcon::ClipboardPaste,
+            crate::i18n::batch_io::paste_import(),
+        )
+        .on_click(run(app, move |app, window, cx| {
+            batch_io::open(app, kind, window, cx)
+        })),
     )
 }
 
@@ -294,28 +290,33 @@ fn common_items(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let (theme, nav) = {
+    let (theme, nav, icon_only) = {
         let this = entity.read(cx);
-        (this.theme, this.desk.nav)
+        (this.theme, this.desk.nav, this.nav_icon_only)
     };
-    let weak = app.clone();
-    let menu = menu.submenu(shell_tr::theme(), window, cx, move |menu, _, _| {
-        [
-            (ThemeChoice::System, shell_tr::theme_auto()),
-            (ThemeChoice::Light, shell_tr::theme_light()),
-            (ThemeChoice::Dark, shell_tr::theme_dark()),
-        ]
-        .into_iter()
-        .fold(menu, |menu, (choice, label)| {
-            menu.item(
-                PopupMenuItem::new(label)
-                    .checked(theme == choice)
-                    .on_click(run(&weak, move |app, window, cx| {
-                        app.set_theme(choice, window, cx)
-                    })),
-            )
+    // The left sidebar already pins the three-state theme switch while expanded.
+    let menu = if nav == NavPlace::Top || icon_only {
+        let weak = app.clone();
+        menu.submenu(shell_tr::theme(), window, cx, move |menu, _, _| {
+            [
+                (ThemeChoice::System, shell_tr::theme_auto()),
+                (ThemeChoice::Light, shell_tr::theme_light()),
+                (ThemeChoice::Dark, shell_tr::theme_dark()),
+            ]
+            .into_iter()
+            .fold(menu, |menu, (choice, label)| {
+                menu.item(
+                    PopupMenuItem::new(label)
+                        .checked(theme == choice)
+                        .on_click(run(&weak, move |app, window, cx| {
+                            app.set_theme(choice, window, cx)
+                        })),
+                )
+            })
         })
-    });
+    } else {
+        menu
+    };
     let weak = app.clone();
     let menu = menu.submenu(tr::nav_place(), window, cx, move |menu, _, _| {
         [
@@ -332,5 +333,11 @@ fn common_items(
         })
     });
     let shortcuts: Act = |app, _, _| app.desk.shortcuts_open = true;
-    menu.item(PopupMenuItem::new(tr::shortcuts()).on_click(run(app, shortcuts)))
+    menu.item(
+        crate::ui::widgets::control::menu_item_icon(
+            gpui_kit::assets::IconName::Keyboard,
+            tr::shortcuts(),
+        )
+        .on_click(run(app, shortcuts)),
+    )
 }

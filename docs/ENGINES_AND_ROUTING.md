@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | 本机端口（默认开） | 任何主引擎 | 只接主动连它的客户端，和接管流量不冲突。叠加时不另开内置 DNS。端口被占用时主引擎照常运行，诊断里提示 |
 | WFP 防火墙规则（默认关） | TUN、WinDivert、NDIS 过滤驱动、Mixed | 只做拦截。叠加时不装默认阻断，只装阻断和防泄漏规则。启动失败时整个启动失败 |
-| TUN、WinDivert、NDIS 过滤驱动、WFP 重定向、进程注入、nftables、eBPF、pf、Network Extension、局域网网关 | 互相不能叠加 | 都在抢同一批连接，同时开会绕圈或漏掉。TUN 本身已能按规则指定出口网卡 |
+| TUN、WinDivert、NDIS 过滤驱动、nftables、eBPF、pf、Network Extension、局域网网关 | 互相不能叠加 | 都在抢同一批连接，同时开会绕圈或漏掉。TUN 本身已能按规则指定出口网卡 |
 
 ## 引擎和平台支持
 
@@ -25,7 +25,6 @@
 | L1 | `MixedInbound` | 已实装 | 支持 HTTP、HTTP CONNECT、SOCKS5 CONNECT 与 UDP ASSOCIATE、SOCKS4/4a。密码默认关闭，开启后 HTTP 用 Basic、SOCKS5 用用户名密码认证，SOCKS4 一律拒绝（协议本身带不了密码）。历史模式限回环，独立端口还可选具体网卡地址和客户端白名单 |
 | L2 | 可选系统代理 | 需明确确认 | 指向已启动的本机回环入口，目标停止或程序退出时尝试还原 |
 | L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈（含 TCP 上行背压、SOCKS5 `UDP ASSOCIATE` fail-closed 转发与 TCP/UDP 进程归属）；Windows 先探测物理默认出口再装分裂路由，只给默认路由才覆盖的代理节点加 `/32` 绕过（局域网节点走原有直连路由），并用 `OutboundGuard::WindowsUnicastIf`（`IP_UNICAST_IF`/`IPV6_UNICAST_IF`）把非回环出站钉在物理网卡（直连流量不绕回 Wintun，实机 `wintun.dll` 抓包待验）；Windows 对部分虚拟网卡（实测 Clash/mihomo 的 TUN）不理会这个指定，直连会绕回本引擎，所以默认路由在这样的网卡上时拒绝启动（`PF3093`），运行中它后开起来时 TUN 停下让出网络，Clash 只开代理端口不受影响；Linux 用独立路由表 1898 加 `ip rule` 与 `SO_MARK 0x1898`，被强杀时单独的看守进程立即删掉这两条 `ip rule`（网卡和路由随进程一起由内核回收，看守没能运行时下次启动再清）；macOS 用分裂路由加 `IP_BOUND_IF`，macOS 26（Tahoe）起内核按最长前缀校验绑定连接的可达性，分裂路由会让绑定物理网卡的出站被判 ENETUNREACH，因此引擎为物理网卡补装同前缀的 `-ifscope` 作用域路由（网关指向真实默认网关），停止时与普通路由配对删除（macOS 26.2 实机 curl HTTP/HTTPS 200 与逐应用归属已验证）；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
-| L6 | `WfpCalloutRedirect` | 实验 | 内核驱动 [`proxyfilter_redirect.sys`](../windows/wfp-redirect/README.md) 在 `ALE_CONNECT_REDIRECT_V4/V6` 层把 TCP 连接改送本机回环监听，附上原目的地和发起进程号；用户态见 [wfp_redirect](../crates/proxyfilter-engine/src/redirect/wfp_redirect.rs)。需要管理员和微软签名的驱动，只管 TCP，尚未实机运行 |
 | L7 | `WfpFirewall` | 已实装 | 零内核驱动 Windows BFE 动态会话（`FWPM_SESSION_FLAG_DYNAMIC`），将阻断规则与 QUIC/IPv6 防泄漏编译为 ALE 筛选器并支持事务热重载，兼容 Win7–11 (x64/ARM64) 与 HVCI，崩溃或退出由系统内核自动清理（待管理员实机验收） |
 | — | `NftRedirect` | 已实装 | Linux nftables：TCP 走 `redirect`、UDP 走 `TPROXY`，按 `/proc` 找所属程序；启动前核对 `inet proxyfilter`、规则优先级和策略路由表 1897。已占用时拒绝写入，部分失败或停止时按逆序撤销本次成功添加的条目。被强杀（`SIGKILL`、崩溃）时，单独的看守进程会立即按同样的逆序撤销这些条目，整机不会断网；看守进程也没能运行时（例如整个进程组被强杀），下次启动会先清掉没有程序监听的残留表 |
 | — | `EbpfRedirect` | 已实装 | Linux cgroup v2 `connect4/6`、`sendmsg4/6`、`recvmsg4/6` 钩子改写目的地址并记下进程号，用 bpf link 持有，进程退出时内核自动摘除；需要 Linux 5.14+。原生 IPv6 首选 `fd70:6672:6f78::7f00:0/104`（`dev lo src ::1 table local`）本地槽位路由，支持单未连接 UDPv6 socket 并发访问任意数量 IPv6 目的地址（区别于 ProxyBridge 的 `EPERM` 限制）；路由或 `IPV6_TRANSPARENT` 不可用时自动回退 `[::1]` + `socket_cookie` + 4-stripe 方案 |
@@ -49,7 +48,7 @@
 
 “指定网卡”是规则的动作，接管流量的引擎和本机端口都支持。原来单独的“指定网卡出站”模式已删除；选着它保存的配置会改用 Windows x86/x64 的 WinDivert、Linux 的 nftables，其他系统的 TUN。
 
-“不注入”指不往别的程序里塞 DLL 或改它的代码，只在网络层面接管（Windows 另有一个按需选用的[进程注入](#windows-进程注入与-ndis-过滤驱动)模式，不在此列）。按系统整理如下，全部都会出现在引擎页。“实验”表示代码已完成并有单元测试，但还没在该系统的真机上跑过，切换时会多一句提醒：
+“不注入”指不往别的程序里塞 DLL 或改它的代码，只在网络层面接管（原 Windows/Linux 进程注入与 Windows WFP 内核重定向已于 2026-12 移除，详见[引擎清理记录](ENGINE_CLEANUP_2026-12.md)）。按系统整理如下，全部都会出现在引擎页。“实验”表示代码已完成并有单元测试，但还没在该系统的真机上跑过，切换时会多一句提醒：
 
 | 系统 | 方案 | 状态 | 说明 |
 | --- | --- | --- | --- |
@@ -57,23 +56,14 @@
 | 三端 | 独立代理端口 | 已实装，可选 | 只处理主动接入的客户端流量 |
 | Windows | WinDivert 数据包拦截 | 已实装 | 用户态改包，不建虚拟网卡；需要管理员和签名驱动文件；参考 [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge) 的 Windows 实现 |
 | Windows | WFP 防火墙规则 | 已实装 | 只能拦截，不能转发。规则按顺序生效，排在阻断前面的直连或代理规则是它的例外；只写程序名或通配的规则，对引擎启动后见过的程序生效，新程序第一次启动后约 1 秒内补上；默认动作「阻断」只管 TCP 和 UDP，放行回环、DHCP 和代理核心；只写域名的规则不生效，因为系统在连接时只给地址 |
-| Windows | WFP 内核重定向 | 实验 | 按程序重定向 TCP，需要微软签名的内核驱动（编译与签名见 [windows/wfp-redirect](../windows/wfp-redirect/README.md)） |
 | Linux | nftables 按程序重定向 | 已实装 | 本机发出的 TCP 用 `redirect`、UDP 用 `TPROXY` 转到本地中转，再按连接所属程序执行规则；自己的上游连接、节点探测和 Mixed 出站都打标记绕开；思路参考 [cproxy](https://github.com/NOBLES5E/cproxy) 与 sing-box 的 `auto_redirect`。已在隔离网络命名空间实测 |
 | Linux | eBPF cgroup 连接钩子 | 已实装 | 在 `connect4/6`、`sendmsg4/6` 钩子里把目标改成 `127.a.b.c` / `fd70:6672:6f78::7fab:cdef`（`src ::1` 本地路由）槽位并记下进程号，`recvmsg4/6` 还原回包来源（`BPF_PROG_TYPE_CGROUP_SOCK_ADDR`，见 [docs.ebpf.io](https://docs.ebpf.io/linux/program-type/BPF_PROG_TYPE_CGROUP_SOCK_ADDR/)）；字节码手写、无需 clang；路由不可用时回退 `[::1]` + `socket_cookie` 4-stripe。已在隔离网络命名空间实测（含单未连接 UDPv6 socket 访问 6 个不同目的地址） |
 | macOS | Network Extension 透明代理 | 实验 | `NETransparentProxyProvider`（macOS 11+），TCP 与 UDP 按程序接管；需要打包成 `.app`、Apple 开发者签名、Network Extension 权限和公证 |
 | macOS | pf 重定向 | 实验 | 系统自带包过滤做 `rdr`，不需要签名；按 libproc 反查程序，只管 TCP |
 
-## Windows 进程注入与 NDIS 过滤驱动
+## Windows NDIS 过滤驱动与 Linux 局域网网关
 
-这两个模式都是实验状态。Linux 上的进程注入和局域网网关见[下一节](#linux-进程注入与局域网网关)。
-
-**进程注入**（[inject](../crates/proxyfilter-engine/src/redirect/inject/mod.rs)、[proxyfilter-hook](../crates/proxyfilter-hook/src/lib.rs)）是本页唯一往别的程序里装代码的模式，做法和 proxychains、Proxifier 一类：引擎用 `CreateRemoteThread` + `LoadLibraryW` 把一个小 DLL 装进规则里点名的程序，DLL 只钩 `connect`、`WSAConnect` 和 `ConnectEx`，经命名管道告诉引擎原目的地，再连到本机回环中转，之后按同一套规则处理。不做任何隐藏或绕过安全软件的处理。
-
-- 目标：启用中、动作不是直连、写了程序名的规则所匹配的程序。只写通配符的模式和系统进程（`lsass.exe`、`csrss.exe` 等）永远不处理。
-- 不覆盖：UDP（含 QUIC、DNS 查询）；装入前已打开的连接，以及程序启动后约 200 毫秒内发起的连接；应用商店（AppContainer）应用；不走 Winsock 的程序；绑定到某块网卡地址的套接字会直接连接失败，不会绕开规则。
-- 以管理员身份运行的程序，引擎也要以管理员身份运行才能装入。
-- 引擎停止后 DLL 仍留在程序里，找不到引擎就照常直连；引擎在运行但无法转交时拒绝连接。
-- DLL 由打包脚本内嵌进 x64 程序（含 64 位和 32 位两份）。开发构建从程序旁的 `hook\x64\`、`hook\x86\` 读取。ARM64 和 Win7 包不带。
+这两个模式都是实验状态。原 Windows 与 Linux 的「进程注入」模式已移除，见[引擎清理记录](ENGINE_CLEANUP_2026-12.md)。
 
 **NDIS 过滤驱动**（[ndis_engine](../crates/proxyfilter-engine/src/ndis_engine/mod.rs)）经 [WinpkFilter](https://www.ntkernel.com/windows-packet-filter/) 驱动在 IP 协议栈下面截取本机发出的以太网帧，复用 WinDivert 引擎的改包和路由判定。驱动截不到本机发给自己的包，所以转给本机中转的 TCP 会交换源和目的地址，让中转的回包从网卡发出；发出方向的校验和本来由网卡补，截下后由引擎自己算。
 
@@ -83,18 +73,6 @@
 - Win7 需要系统支持 SHA-2 驱动签名（KB4474419、KB3033929）。
 - 只接管已启动时和之后出现的 TCP/IP 网卡的发出方向；IP 分片和超过一个以太网帧的 UDP 回包不处理。
 - 需要管理员权限。CI 在一次性的 Windows 机器上装驱动实跑分流、再卸载；Win7、ARM64 尚未实机验证。
-
-## Linux 进程注入与局域网网关
-
-这两个模式也是实验状态。
-
-**进程注入**（[inject/linux](../crates/proxyfilter-engine/src/redirect/inject/linux.rs)、[proxyfilter-hook](../crates/proxyfilter-hook/src/linux.rs)）和 proxychains 一类：引擎运行时，用 `proxyfilter run <程序> [参数]` 启动的程序预加载 `libproxyfilter_hook.so`（`LD_PRELOAD`），它接管 `connect`，经抽象 Unix 套接字告诉引擎原目的地，再连到本机回环中转。子进程跟着生效。不需要 root，不改任何系统设置。
-
-- 只管 TCP。UDP（含 QUIC、DNS 查询）照常直连。
-- 装不进去的程序直接拒绝启动，不会悄悄直连：静态链接、其他架构、带 setuid/setgid、Go 写的程序。
-- 查不出的情况：直接发系统调用连接的程序、清掉 `LD_PRELOAD` 再启动子进程的程序、带文件能力（capabilities）的程序、脚本启动的静态或 Go 子程序，都会直连。
-- 引擎停止后，已启动的程序照常直连。
-- Linux 的任何构建都把库嵌进主程序（没给 `PROXYFILTER_EMBED_HOOK` 时构建脚本自己编译一份），运行时写到用户缓存目录。
 
 **局域网网关**（[gateway](../crates/proxyfilter-engine/src/redirect/gateway.rs)）让局域网里的手机、电视或其他电脑经本机分流。在设备上把网关设成本机地址，DNS 设成公共 DNS。默认不启用，在引擎页选中并确认后才接管。
 

@@ -159,17 +159,41 @@ fn is_refined(lookup: &state::State) -> bool {
 
 pub(super) fn selection(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     let lookup = &app.port_lookup;
+    let visible = lookup.visible_rows(cx);
+    let all_selected = !visible.is_empty() && {
+        let sel = lookup.selected.borrow();
+        visible.iter().all(|row| sel.contains(&row.id))
+    };
     h_flex()
         .flex_wrap()
         .items_center()
         .gap_2()
         .child(
             Button::new("port-select-all")
-                .text_label(tr::select_all())
+                .text_label(if all_selected {
+                    common::deselect_all()
+                } else {
+                    tr::select_all()
+                })
+                .disabled(visible.is_empty())
                 .on_click(cx.listener(|this, _, _, cx| {
                     let rows = this.port_lookup.visible_rows(cx);
-                    *this.port_lookup.selected.borrow_mut() =
-                        rows.iter().map(|row| row.id.clone()).collect();
+                    let mut selected = this.port_lookup.selected.borrow_mut();
+                    let all_on =
+                        !rows.is_empty() && rows.iter().all(|row| selected.contains(&row.id));
+                    if all_on {
+                        for row in rows.iter() {
+                            selected.remove(&row.id);
+                        }
+                        let mut detail = this.port_lookup.detail.borrow_mut();
+                        if detail.as_ref().is_some_and(|id| !selected.contains(id)) {
+                            *detail = None;
+                        }
+                    } else {
+                        for row in rows.iter() {
+                            selected.insert(row.id.clone());
+                        }
+                    }
                     cx.notify();
                 })),
         )

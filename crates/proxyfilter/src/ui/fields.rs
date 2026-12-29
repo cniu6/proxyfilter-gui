@@ -53,8 +53,74 @@ impl Field {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
+        Self::new_uint(value, placeholder, 5, window, cx)
+    }
+
+    /// Single-token input that strips whitespace and control characters while
+    /// preserving IME composition and the caret column.
+    pub(super) fn new_no_space(
+        value: impl Into<SharedString>,
+        placeholder: fn() -> &'static str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        Self::new_sanitized(value, placeholder, sanitize_no_space_text, window, cx)
+    }
+
+    /// Hostname or IP input that strips whitespace and control characters
+    /// while keeping IME composition intact and preserving the caret column.
+    pub(super) fn new_host(
+        value: impl Into<SharedString>,
+        placeholder: fn() -> &'static str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        Self::new_no_space(value, placeholder, window, cx)
+    }
+
+    /// Non-negative ASCII integer input capped at `max_digits`.
+    pub(super) fn new_uint(
+        value: impl Into<SharedString>,
+        placeholder: fn() -> &'static str,
+        max_digits: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        Self::new_sanitized(
+            value,
+            placeholder,
+            move |raw| sanitize_uint_text(raw, max_digits),
+            window,
+            cx,
+        )
+    }
+
+    /// Signed ASCII integer input allowing one optional leading `'-'`, capped at `max_len`.
+    pub(super) fn new_int(
+        value: impl Into<SharedString>,
+        placeholder: fn() -> &'static str,
+        max_len: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        Self::new_sanitized(
+            value,
+            placeholder,
+            move |raw| sanitize_int_text(raw, max_len),
+            window,
+            cx,
+        )
+    }
+
+    fn new_sanitized(
+        value: impl Into<SharedString>,
+        placeholder: fn() -> &'static str,
+        sanitize: impl Fn(&str) -> String + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
         let initial: SharedString = value.into();
-        let cleaned = sanitize_port_text(&initial);
+        let cleaned = sanitize(&initial);
         let entity = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(cleaned)
@@ -71,9 +137,18 @@ impl Field {
                         return;
                     }
                     let raw = input.value();
-                    let cleaned = sanitize_port_text(&raw);
+                    let cleaned = sanitize(&raw);
                     if cleaned != raw.as_ref() {
+                        let col = sanitized_cursor_column(&raw, input.cursor(), &sanitize);
+                        let focused = input.focus_handle(cx).is_focused(window);
                         input.set_value(cleaned, window, cx);
+                        if focused {
+                            input.set_cursor_position(
+                                gpui_kit::component::input::Position::new(0, col),
+                                window,
+                                cx,
+                            );
+                        }
                     }
                 });
             });
@@ -247,8 +322,52 @@ pub(super) fn choice(
         })
 }
 
+pub(super) fn sanitize_no_space_text(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect()
+}
+
+pub(super) fn sanitize_uint_text(raw: &str, max_digits: usize) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_digit())
+        .take(max_digits)
+        .collect()
+}
+
+pub(super) fn sanitize_int_text(raw: &str, max_len: usize) -> String {
+    let mut out = String::new();
+    for ch in raw.chars() {
+        if out.len() >= max_len {
+            break;
+        }
+        if (ch == '-' && out.is_empty()) || ch.is_ascii_digit() {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub(super) fn sanitize_host_text(raw: &str) -> String {
+    sanitize_no_space_text(raw)
+}
+
+#[cfg(test)]
 fn sanitize_port_text(raw: &str) -> String {
-    raw.chars().filter(|c| c.is_ascii_digit()).take(5).collect()
+    sanitize_uint_text(raw, 5)
+}
+
+fn sanitized_cursor_column(
+    raw: &str,
+    cursor_bytes: usize,
+    sanitize: &impl Fn(&str) -> String,
+) -> u32 {
+    let mut end = cursor_bytes.min(raw.len());
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    sanitize(&raw[..end]).chars().count() as u32
 }
 
 pub(super) fn port(value: &str) -> anyhow::Result<u16> {
@@ -287,5 +406,50 @@ mod tests {
         assert_eq!(super::sanitize_port_text("1080中文abc"), "1080");
         assert_eq!(super::sanitize_port_text("123456"), "12345");
         assert_eq!(super::sanitize_port_text(" ４４３ 443"), "443");
+    }
+
+    #[test]
+    fn sanitize_host_strips_spaces_and_controls_and_preserves_caret() {
+        assert_eq!(super::sanitize_host_text("g es"), "ges");
+        assert_eq!(super::sanitize_host_text(" 127.0.0.1\t\r\n"), "127.0.0.1");
+        assert_eq!(
+            super::sanitize_host_text("192.168.\u{3000}1.1"),
+            "192.168.1.1"
+        );
+        assert_eq!(super::sanitize_host_text("[::1]"), "[::1]");
+        // Caret right after "g e" -> byte index 3 -> cleaned prefix "ge" -> col 2.
+        assert_eq!(
+            super::sanitized_cursor_column("g es", 3, &super::sanitize_host_text),
+            2
+        );
+        // Multi-byte UTF-8: full-width space is 3 bytes; caret at byte 8 (after "b")
+        // lands right after "中文b" (3 chars).
+        let mixed = "中\u{3000}文b";
+        assert_eq!(
+            super::sanitized_cursor_column(mixed, mixed.len(), &super::sanitize_host_text),
+            3
+        );
+        // Port caret after "12 3" -> col 3; mid-char byte snaps down cleanly.
+        assert_eq!(
+            super::sanitized_cursor_column("12 345", 4, &super::sanitize_port_text),
+            3
+        );
+        assert_eq!(
+            super::sanitized_cursor_column("中12", 2, &super::sanitize_port_text),
+            0
+        );
+    }
+
+    #[test]
+    fn sanitize_uint_and_int_keep_valid_numbers_and_leading_minus() {
+        assert_eq!(super::sanitize_uint_text(" 12a3456 ", 5), "12345");
+        assert_eq!(super::sanitize_uint_text("-50ms", 9), "50");
+        assert_eq!(super::sanitize_int_text("- 100", 11), "-100");
+        assert_eq!(super::sanitize_int_text("--50", 11), "-50");
+        assert_eq!(super::sanitize_int_text("10-20", 11), "1020");
+        assert_eq!(super::sanitize_int_text("-", 11), "-");
+        assert_eq!(super::sanitize_int_text("-12345", 4), "-123");
+        let int_s = |s: &str| super::sanitize_int_text(s, 11);
+        assert_eq!(super::sanitized_cursor_column("- 12", 3, &int_s), 2);
     }
 }

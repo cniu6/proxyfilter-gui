@@ -131,6 +131,7 @@ pub(super) fn interface_toggle(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp
         tr::hide_adapters()
     };
     Button::new("interface-picker")
+        .icon(AssetIcon::EthernetPort)
         .text_label(label)
         .on_click(cx.listener(|this, _, window, cx| {
             if this.interfaces.is_none() {
@@ -155,34 +156,65 @@ impl ProxyFilterApp {
         self.interfaces_pending = true;
         self.interfaces_epoch = self.interfaces_epoch.wrapping_add(1);
         let epoch = self.interfaces_epoch;
-        let task = cx
-            .background_executor()
-            .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await;
-            let _ = weak.update(cx, |app, cx| {
-                if app.interfaces_epoch != epoch {
-                    return;
-                }
-                app.interfaces_pending = false;
-                match result {
-                    Ok(list) => {
-                        let found = list.iter().any(|nic| nic.is_up);
-                        app.interfaces = Some(list);
-                        app.message(if found {
-                            tr::refreshed()
-                        } else {
-                            tr::none_available()
-                        });
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |weak, cx| {
+                let result = proxyfilter_engine::try_list_system_interfaces_async().await;
+                let _ = weak.update(cx, |app, cx| {
+                    if app.interfaces_epoch != epoch {
+                        return;
                     }
-                    Err(err) => {
-                        app.problem(&err.context(Problem::new(tr::adapter_error, "PF5006")))
+                    app.interfaces_pending = false;
+                    match result {
+                        Ok(list) => {
+                            let found = list.iter().any(|nic| nic.is_up);
+                            app.interfaces = Some(list);
+                            app.message(if found {
+                                tr::refreshed()
+                            } else {
+                                tr::none_available()
+                            });
+                        }
+                        Err(err) => {
+                            app.problem(&err.context(Problem::new(tr::adapter_error, "PF5006")))
+                        }
                     }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let task = cx
+                .background_executor()
+                .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
+            cx.spawn(async move |weak, cx| {
+                let result = task.await;
+                let _ = weak.update(cx, |app, cx| {
+                    if app.interfaces_epoch != epoch {
+                        return;
+                    }
+                    app.interfaces_pending = false;
+                    match result {
+                        Ok(list) => {
+                            let found = list.iter().any(|nic| nic.is_up);
+                            app.interfaces = Some(list);
+                            app.message(if found {
+                                tr::refreshed()
+                            } else {
+                                tr::none_available()
+                            });
+                        }
+                        Err(err) => {
+                            app.problem(&err.context(Problem::new(tr::adapter_error, "PF5006")))
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 }
 

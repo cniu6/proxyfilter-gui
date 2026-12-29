@@ -19,21 +19,13 @@ fn missing_and_mismatched_factories_are_rejected() {
 #[test]
 fn default_registry_registers_all_engines_with_honest_capabilities() {
     let registry = EngineRegistry::with_defaults();
-    assert_eq!(registry.descriptors().len(), 12);
+    assert_eq!(registry.descriptors().len(), 10);
     // Redirect engines report a real/experimental stage only on the OS that has their hook.
     for (mode, here) in [
         (EngineMode::NftRedirect, cfg!(target_os = "linux")),
         (EngineMode::EbpfRedirect, cfg!(target_os = "linux")),
         (EngineMode::PfRedirect, cfg!(target_os = "macos")),
         (EngineMode::NetworkExtension, cfg!(target_os = "macos")),
-        (EngineMode::WfpCalloutRedirect, cfg!(windows)),
-        (
-            EngineMode::ProcessHook,
-            cfg!(any(
-                target_os = "linux",
-                all(windows, not(target_arch = "aarch64"))
-            )),
-        ),
         (EngineMode::Gateway, cfg!(target_os = "linux")),
     ] {
         let engine = registry.try_create(mode).unwrap();

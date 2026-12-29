@@ -10,17 +10,22 @@
 use super::auth::{host_allowed, same, Refused, Sessions};
 use super::origin::{self, Slots};
 use super::{assets, Api};
+use flate2::{write::GzEncoder, Compression};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{self, HeaderValue};
+use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{json, Value};
+use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{watch, OnceCell};
+
+/// Only gzip API JSON replies large enough to offset header/compression work.
+const GZIP_API_MIN_BYTES: usize = 1024;
 
 const MAX_BODY: usize = 4 * 1024 * 1024;
 /// Before signing in, a request holds a password and nothing else.
@@ -182,6 +187,8 @@ async fn serve(
                 let Ok(here) = stream.local_addr() else {
                     continue;
                 };
+                // Avoid 40ms Nagle + delayed-ACK stalls on small keep-alive RPCs.
+                let _ = stream.set_nodelay(true);
                 let Some(slot) = slots.take(peer.ip()) else {
                     continue;
                 };
@@ -235,13 +242,9 @@ fn under_entry<'a>(path: &'a str, entry: &str) -> Option<Option<&'a str>> {
     (!entry.is_empty() && same(first, entry)).then_some(rest)
 }
 
-fn answer(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>) -> Answer {
-    let mut response = Response::new(Full::new(body.into()));
-    *response.status_mut() = status;
-    let headers = response.headers_mut();
+fn insert_security_headers(headers: &mut HeaderMap, cache_control: &'static str) {
     for (name, value) in [
-        (header::CONTENT_TYPE, content_type),
-        (header::CACHE_CONTROL, "no-store"),
+        (header::CACHE_CONTROL, cache_control),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::X_FRAME_OPTIONS, "DENY"),
         (header::REFERRER_POLICY, "no-referrer"),
@@ -254,7 +257,93 @@ fn answer(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>
     ] {
         headers.insert(name, HeaderValue::from_static(value));
     }
+}
+
+fn answer(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>) -> Answer {
+    let mut response = Response::new(Full::new(body.into()));
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    insert_security_headers(headers, "no-store");
     response
+}
+
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    let Some(raw) = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    raw.split(',').any(|part| {
+        let mut pieces = part.split(';');
+        let Some(name) = pieces.next().map(str::trim) else {
+            return false;
+        };
+        if !name.eq_ignore_ascii_case("gzip") {
+            return false;
+        }
+        !pieces.any(|param| {
+            let p = param.trim();
+            p.strip_prefix("q=")
+                .or_else(|| p.strip_prefix("Q="))
+                .is_some_and(|q| q.trim().parse::<f32>().ok() == Some(0.0))
+        })
+    })
+}
+
+fn matches_etag(headers: &HeaderMap, etag: &str) -> bool {
+    let Some(raw) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    raw.split(',').any(|candidate| {
+        let tag = candidate.trim();
+        let normalized = tag.strip_prefix("W/").unwrap_or(tag);
+        normalized == "*" || normalized == etag
+    })
+}
+
+fn static_answer(
+    request_headers: &HeaderMap,
+    content_type: &'static str,
+    body: impl Into<Bytes>,
+    etag: &str,
+    gzipped: bool,
+    vary_encoding: bool,
+) -> Answer {
+    let mut response = if matches_etag(request_headers, etag) {
+        let mut resp = Response::new(Full::new(Bytes::new()));
+        *resp.status_mut() = StatusCode::NOT_MODIFIED;
+        resp
+    } else {
+        let mut resp = Response::new(Full::new(body.into()));
+        *resp.status_mut() = StatusCode::OK;
+        resp.headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+        if gzipped {
+            resp.headers_mut()
+                .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        }
+        resp
+    };
+    let headers = response.headers_mut();
+    insert_security_headers(headers, "private, no-cache");
+    if let Ok(value) = HeaderValue::from_str(etag) {
+        headers.insert(header::ETAG, value);
+    }
+    if vary_encoding {
+        headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    }
+    response
+}
+
+fn gzip_bytes(raw: &[u8]) -> Option<Vec<u8>> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(raw).ok()?;
+    encoder.finish().ok()
 }
 
 fn reply(status: StatusCode, body: &Value) -> Answer {
@@ -265,18 +354,33 @@ fn refuse(status: StatusCode, error: &str) -> Answer {
     reply(status, &json!({ "error": error }))
 }
 
-fn font_answer(path: &str) -> Answer {
+async fn font_answer(path: &str, request_headers: &HeaderMap) -> Answer {
     let found = super::fonts::installed();
     if path == "/api/fonts" {
         return reply(StatusCode::OK, &json!(found.len()));
     }
-    path.strip_prefix("/api/font/")
-        .and_then(|index| found.get(index.parse::<usize>().ok()?))
-        .and_then(|file| std::fs::read(file).ok())
-        .map_or_else(
-            || refuse(StatusCode::NOT_FOUND, "not_found"),
-            |body| answer(StatusCode::OK, "font/ttf", body),
-        )
+    let Some(index) = path
+        .strip_prefix("/api/font/")
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&i| i < found.len())
+    else {
+        return refuse(StatusCode::NOT_FOUND, "not_found");
+    };
+    // Read, hash, and gzip the font off the single-threaded HTTP reactor.
+    let cached = tokio::task::spawn_blocking(move || super::fonts::load_cached(index))
+        .await
+        .ok()
+        .flatten();
+    let Some(font) = cached else {
+        return refuse(StatusCode::NOT_FOUND, "not_found");
+    };
+    let send_gz = accepts_gzip(request_headers) && font.gz.len() < font.raw.len();
+    let body = if send_gz {
+        font.gz.clone()
+    } else {
+        font.raw.clone()
+    };
+    static_answer(request_headers, "font/ttf", body, &font.etag, send_gz, true)
 }
 
 fn header_text<'a>(request: &'a Request<Incoming>, name: &str) -> Option<&'a str> {
@@ -359,17 +463,16 @@ async fn serve_path(
             if !signed_in {
                 return refuse(StatusCode::UNAUTHORIZED, "signed_out");
             }
-            return font_answer(&path);
+            return font_answer(&path, request.headers()).await;
         }
-        if let Some((content_type, body)) = assets::packed(&path) {
-            let mut response = answer(StatusCode::OK, content_type, body);
-            response
-                .headers_mut()
-                .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-            return response;
+        if let Some((content_type, body, etag)) = assets::packed(&path) {
+            return static_answer(request.headers(), content_type, body, etag, true, false);
         }
         return match assets::asset(&path) {
-            Some((content_type, body)) => answer(StatusCode::OK, content_type, body),
+            Some((content_type, body, Some(etag))) => {
+                static_answer(request.headers(), content_type, body, etag, false, false)
+            }
+            Some((content_type, body, None)) => answer(StatusCode::OK, content_type, body),
             None => refuse(StatusCode::NOT_FOUND, "not_found"),
         };
     }
@@ -382,6 +485,7 @@ async fn serve_path(
     {
         return refuse(StatusCode::FORBIDDEN, "origin");
     }
+    let want_gzip = accepts_gzip(request.headers());
     let largest = match (signed_in, path.as_str()) {
         (true, _) => MAX_BODY,
         (false, "/api/login") => MAX_LOGIN_BODY,
@@ -437,8 +541,31 @@ async fn serve_path(
             let params = body.get("params").cloned().unwrap_or(Value::Null);
             let api = shared.api.clone();
             let local = ours(peer);
-            match tokio::task::spawn_blocking(move || api.call(&method, params, local)).await {
-                Ok(Some(result)) => reply(StatusCode::OK, &result),
+            let outcome = tokio::task::spawn_blocking(move || {
+                let text = api.call_json(&method, params, local)?;
+                if want_gzip && text.len() >= GZIP_API_MIN_BYTES {
+                    if let Some(gz) = gzip_bytes(text.as_bytes()) {
+                        if gz.len() < text.len() {
+                            return Some((Bytes::from(gz), true));
+                        }
+                    }
+                }
+                Some((Bytes::from(text), false))
+            })
+            .await;
+            match outcome {
+                Ok(Some((bytes, compressed))) => {
+                    let mut response = answer(StatusCode::OK, "application/json", bytes);
+                    if compressed {
+                        response
+                            .headers_mut()
+                            .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+                        response
+                            .headers_mut()
+                            .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+                    }
+                    response
+                }
                 Ok(None) => refuse(StatusCode::NOT_FOUND, "method"),
                 Err(_) => refuse(StatusCode::INTERNAL_SERVER_ERROR, "call"),
             }
@@ -687,5 +814,61 @@ mod tests {
         assert_eq!(server.listening, [addr]);
         drop(server);
         std::net::TcpListener::bind(addr).expect("the port is free again");
+    }
+
+    #[test]
+    fn static_assets_support_etag_revalidation_and_fonts_stay_authenticated() {
+        let server = start();
+        let addr = server.listening[0];
+        let (status, first) = get(addr, &format!("/{ENTRY}/login.js"));
+        assert_eq!(status, 200);
+        let etag = first
+            .lines()
+            .find_map(|line| line.strip_prefix("etag: "))
+            .expect("etag header");
+        let (status, revalidated) = send(
+            addr,
+            &format!("GET /{ENTRY}/login.js HTTP/1.1\r\nHost: {addr}\r\nIf-None-Match: {etag}"),
+            "",
+        );
+        assert_eq!(status, 304, "{revalidated}");
+        assert!(revalidated.contains("etag: "), "{revalidated}");
+
+        // Signed-out font requests must still return 401 even with If-None-Match.
+        let (status, font_reply) = send(
+            addr,
+            &format!("GET /{ENTRY}/api/font/0 HTTP/1.1\r\nHost: {addr}\r\nIf-None-Match: *"),
+            "",
+        );
+        assert_eq!(status, 401, "{font_reply}");
+    }
+
+    #[test]
+    fn large_api_replies_compress_only_when_accepted() {
+        let server = start();
+        let addr = server.listening[0];
+        let cookie = signed_in_cookie(addr, "right");
+        let large = json!({ "method": "echo", "params": "a".repeat(4096) }).to_string();
+
+        let (status, plain) = post(addr, "/api/call", &format!("\r\nCookie: {cookie}"), &large);
+        assert_eq!(status, 200);
+        assert!(
+            !plain.to_ascii_lowercase().contains("content-encoding: gzip"),
+            "{plain}"
+        );
+
+        let (status, compressed) = post(
+            addr,
+            "/api/call",
+            &format!("\r\nCookie: {cookie}\r\nAccept-Encoding: gzip"),
+            &large,
+        );
+        assert_eq!(status, 200);
+        assert!(
+            compressed
+                .to_ascii_lowercase()
+                .contains("content-encoding: gzip"),
+            "{compressed}"
+        );
     }
 }

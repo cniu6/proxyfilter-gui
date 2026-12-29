@@ -34,7 +34,7 @@
 - [x] **[P1] `os_compat.rs` 修复 `test_signing` 与 Linux `CAP_NET_ADMIN` 探测**（`crates/proxyfilter-engine/src/os_compat.rs`）
 - [x] **[P1/P2] 其他引擎小修**
   - [x] `chain.rs` `http_connect` 跳过 `100`/`102`/`103` 临时响应。
-  - [x] `EbpfRedirect` 回退模式 `tcp6` 就绪但 `udp6_ports` 全 0 时记录明确告警；`WfpCalloutRedirect` `port6 == 0` 记录明确告警。
+  - [x] `EbpfRedirect` 回退模式 `tcp6` 就绪但 `udp6_ports` 全 0 时记录明确告警（`WfpCalloutRedirect` 已于 2026-12 移除）。
   - [x] `macos/NetworkExtension/Extension/Provider.swift` 排除规则补 `0.0.0.0/8` 与 `::/128`。
   - [x] `proxyfilter-core/src/config/validate.rs` 检查方括号 IPv6 字面量一致性。
 
@@ -104,7 +104,7 @@
 - [ ] **Windows 任务栏托盘亮/暗色自动切换实机复核**：真实 Windows 10/11 切换深浅色时 `SystemUsesLightTheme` + `WM_SETTINGCHANGE` 即时切色，以及 `explorer.exe` 重启恢复。
 - [x] **WinDivert 驱动的 IPv4 分流**：GitHub 的 Windows 机器用签名驱动实测 10 项（程序、端口、域名、UDP、QUIC），由 [host_engines](../crates/proxyfilter-engine/tests/host_engines.rs) 随 `PR Full Check` 运行。
 - [ ] **WinDivert 其余场景**：IPv6、DNS 检查、限流与防泄漏，和桌面版 Windows 10/11。
-- [ ] **真实 WFP 内核重定向驱动**：`proxyfilter_redirect.sys` 微软签名加载、HVCI / Secure Boot、Driver Verifier 压测。
+- [x] **已确认的清理**：`WfpCalloutRedirect`（`proxyfilter_redirect.sys`）与 `ProcessHook` 已于 2026-12 移除，见[引擎清理记录](ENGINE_CLEANUP_2026-12.md)。
 - [x] **WFP 防火墙动态会话**：同一测试覆盖只写程序名的阻断、默认动作「阻断」加放行程序，以及停止后恢复。
 - [ ] **WFP 防火墙其余场景**：QUIC:443、IPv6 防泄漏及崩溃清理。
 - [x] **Wintun 虚拟网卡的 IPv4 分流**：同一测试 10 项，停止后网络恢复。
@@ -134,4 +134,4 @@
 - [ ] **PR 自动审查**（需在浏览器从 Marketplace 安装 CodeRabbit / Gemini Code Assist）。
 - [ ] **历史 Contributors 侧栏 bot 头像**（来自已合并 PR #2/#3 作者身份，不重建仓库无法清除）。
 - [ ] **macOS Bundle ID 统一**（`com.proxyfiltergui.desktop` / `com.proxyfilter.gui` / `com.proxyfiltergui.app`）、**Linux Portal `accent-color` / `SettingChanged` 实时订阅**、**`installer/build-unix.sh` 签名公证参数**、**`icon.sh` 改用矢量 `logo.svg`**、**Linux SVG/多尺寸应用图标**、**macOS CoreWLAN 定位授权引导按钮**、**Windows 文件对话框 `hwnd_owner` 与 `CommDlgExtendedError`**。
-- [ ] **已确认的设计边界**：`EbpfRedirect` 显式绑定非 `::1` 源地址的 IPv6 socket 边缘行为；`EbpfRedirect` `LRU_HASH` >65k 活跃流驱逐；`WfpFirewall` 仅阻断且不支持只写域名的规则；`PfRedirect`/`WfpCalloutRedirect` 仅 TCP；`WinDivert` 不支持 ARM64 / 24H2 HVCI。
+- [ ] **已确认的设计边界**：`EbpfRedirect` 显式绑定非 `::1` 源地址的 IPv6 socket 边缘行为；`EbpfRedirect` `LRU_HASH` >65k 活跃流驱逐；`WfpFirewall` 仅阻断且不支持只写域名的规则；`PfRedirect` 仅 TCP；`WinDivert` 不支持 ARM64 / 24H2 HVCI。

@@ -4,7 +4,7 @@
   "subtitle_draft": "סמנו את התוכניות להוספה לכלל זה. הסימונים מכל הכרטיסיות מצטברים.",
   "tab_running": "פועלות ({count})",
   "tab_window": "לפי חלון",
-  "tab_connections": "חיבורים ({count})",
+  "tab_connections": "מערכת ({count})",
   "tab_folder": "תיקייה",
   "target_button": "גררו אל חלון",
   "target_tooltip": "לחצו והחזיקו, גררו אל חלון של תוכנית ושחררו כדי לבחור אותה עם תהליכי העזר שלה.",
@@ -66,5 +66,10 @@
   "snapshot_at": "נקרא ב-{time}",
   "make_rule": "כלל מהתוכניות המסומנות…",
   "no_program_ticked": "לאף אחד מהחיבורים המסומנים אין תוכנית ידועה.",
-  "open_picker": "בחירת תוכניות…"
+  "open_picker": "בחירת תוכניות…",
+  "subtitle_hosts": "סמן חיבורים כדי להוסיף יעדים לטיוטה (אפשר גם שמות תוכניות או פורטים).",
+  "tab_recent": "אחרונים ({count})",
+  "include_apps": "כלול שמות תוכניות",
+  "include_hosts": "כלול יעדים",
+  "add_hosts_to_draft": "הוסף {count} תנאים"
 }

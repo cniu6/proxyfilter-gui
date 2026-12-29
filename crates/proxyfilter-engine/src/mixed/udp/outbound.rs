@@ -268,6 +268,11 @@ pub(super) async fn next_reply(
 ) -> (usize, std::io::Result<Option<usize>>) {
     poll_fn(|cx| {
         for (i, flow) in flows.iter_mut().enumerate() {
+            if let Some(guard) = &flow.guard {
+                if guard.poll_aborted(cx).is_ready() {
+                    return Poll::Ready((i, Ok(None)));
+                }
+            }
             if let connect::Relay::Socks5(control) = &mut flow.relay {
                 let mut byte = [0];
                 let mut probe = ReadBuf::new(&mut byte);

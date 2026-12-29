@@ -5,8 +5,9 @@ use super::auth::AuthDraft;
 use super::reuse::{port_name, reuse_picker};
 use crate::i18n::ports as tr;
 use crate::ui::components::hint;
-use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::resizable::{self, Spec};
+use crate::ui::widgets::suggest::{self, listen_suggestions};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -18,6 +19,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::AppConfig;
+use std::rc::Rc;
 
 const SPEC: Spec = Spec::small("port-account", 440.);
 
@@ -66,7 +68,7 @@ pub(super) fn open_main_address(
     cx: &mut Context<ProxyFilterApp>,
 ) {
     let (revision, cfg) = app.core.config_snapshot();
-    let field = crate::ui::fields::Field::new(
+    let field = crate::ui::fields::Field::new_no_space(
         cfg.mixed_listen_addr,
         crate::i18n::common::listener_placeholder,
         window,
@@ -90,14 +92,33 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 save_account(cx),
             )
         }
-        PortDialog::MainAddress(draft) => (
-            tr::main_port_title().to_owned(),
-            v_flex()
-                .gap_1()
-                .child(hint(tr::field_listen(), cx))
-                .child(control::input(&draft.field.entity(), tr::field_listen())),
-            save_address(cx),
-        ),
+        PortDialog::MainAddress(draft) => {
+            let used_addrs = Rc::new({
+                let cfg = app.core.config.read();
+                let mut used: Vec<String> = cfg
+                    .proxy_ports
+                    .iter()
+                    .flat_map(|p| p.addresses().into_iter().map(|a| a.to_string()))
+                    .collect();
+                used.extend(cfg.port_forwards.iter().map(|f| f.listen_addr.clone()));
+                used
+            });
+            (
+                tr::main_port_title().to_owned(),
+                v_flex().gap_1().child(hint(tr::field_listen(), cx)).child(
+                    suggest::SuggestInput::input(
+                        &draft.field.entity(),
+                        tr::field_listen(),
+                        move |query, typed| {
+                            listen_suggestions(query, typed, false, None, &used_addrs, &[])
+                        },
+                    )
+                    .common_heading(crate::i18n::common::suggest_common_listens())
+                    .min_popup_width(px(260.)),
+                ),
+                save_address(cx),
+            )
+        }
     };
     let theme = cx.theme();
     let card = v_flex()

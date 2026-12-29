@@ -69,5 +69,18 @@
   "batch_select_all": "Filtrelenenleri seç",
   "batch_clear_selected": "Seçimi temizle",
   "batch_copy": "Özeti kopyala",
-  "batch_copied": "{count} bağlantının özeti kopyalandı"
+  "batch_copied": "{count} bağlantının özeti kopyalandı",
+  "auto_clean_hint": "Kapanan bağlantılar 3 sn sonra temizlenir",
+  "history": "Geçmiş",
+  "history_ram_only": "Yalnızca RAM",
+  "history_record": "Geçmişi kaydet",
+  "history_enable": "Kaydı başlat",
+  "history_ttl_minutes": "{n} dk tut",
+  "history_ttl_hint": "Süre veya bellek sınırı aşıldığında eski kayıtlar silinir",
+  "history_summary": "RAM {used} / {max} · {count} kayıt",
+  "history_evicted": "Temizlenen: {count}",
+  "history_clear": "Temizle",
+  "history_search_hint": "Üst arama kutusuyla filtrele (| ile ayır)",
+  "history_off_empty": "Geçmiş kaydı kapalı. Açıldığında yalnızca RAM üzerinde tutulur.",
+  "history_waiting": "Kayıt açık. Biten bağlantılar bekleniyor…"
 }

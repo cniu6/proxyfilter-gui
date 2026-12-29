@@ -42,8 +42,8 @@ impl State {
             controller: None,
             loading: false,
             notice: None,
-            interval: Field::new("", tr::custom_interval, window, cx),
-            check_target: Field::new(
+            interval: Field::new_uint("", tr::custom_interval, 6, window, cx),
+            check_target: Field::new_no_space(
                 DEFAULT_CHECK_TARGET,
                 tr::check_target_placeholder,
                 window,
@@ -120,6 +120,15 @@ impl ProxyFilterApp {
             return;
         }
         if self.wifi.controller.is_none() {
+            // In the web console over a desktop host, avoid fetching Wi-Fi state
+            // until the user actually visits the Wi-Fi tab.
+            #[cfg(target_arch = "wasm32")]
+            if crate::core::host().has_desktop_window
+                && !(self.active_tab == crate::ui::NavTab::Tools
+                    && self.tool_tab == crate::ui::ToolTab::Wifi)
+            {
+                return;
+            }
             if self.wifi.loading {
                 return;
             }

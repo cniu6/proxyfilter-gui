@@ -40,16 +40,6 @@ PROGRAMS = [
         ["--no-default-features", "--features", "web-shell"],
     ),
     ("proxyfilter-web", ["wasm32-unknown-unknown"], []),
-    (
-        "proxyfilter-hook",
-        [
-            "x86_64-pc-windows-msvc",
-            "i686-pc-windows-msvc",
-            "x86_64-unknown-linux-gnu",
-            "aarch64-unknown-linux-gnu",
-        ],
-        [],
-    ),
 ]
 
 LICENSE_FILE = re.compile(r"(?i)^(licen[cs]e|copying|copyright|notice|unlicense)")

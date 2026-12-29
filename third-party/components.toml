@@ -35,14 +35,6 @@ note = "Windows x64 and x86. Used unmodified under the LGPL version 3; its sourc
 text = "third-party/texts/windivert.txt"
 
 [[component]]
-name = "MinHook and Hacker Disassembler Engine"
-version = ""
-license = "BSD-2-Clause"
-url = "https://github.com/TsudaKageyu/minhook"
-note = "Windows x64. Compiled into the process injection library."
-text = "third-party/texts/minhook.txt"
-
-[[component]]
 name = "Lucide icons (some derived from Feather)"
 version = ""
 license = "ISC AND MIT"

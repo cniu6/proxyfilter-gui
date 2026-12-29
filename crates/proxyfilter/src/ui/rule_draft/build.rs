@@ -107,18 +107,18 @@ impl RuleDraft {
         window: &mut Window,
         cx: &mut Context<crate::ui::ProxyFilterApp>,
     ) -> Self {
-        let (name_f, group_f, tags_f, priority_f, apps_f, hosts_f, ports_f) = {
+        let (name_f, group_f, tags_f, apps_f, hosts_f, ports_f) = {
             let mut field = |s: String, hint: fn() -> &'static str| Field::new(s, hint, window, cx);
             (
                 field(name, tr::name_placeholder),
                 field(group, editor_tr::group_placeholder),
                 field(tags, editor_tr::tags_placeholder),
-                field(priority, editor_tr::priority_placeholder),
                 field(apps, tr::processes_placeholder),
                 field(hosts, tr::hosts_label),
                 field(ports, tr::ports_label),
             )
         };
+        let priority_f = Field::new_int(priority, editor_tr::priority_placeholder, 11, window, cx);
         let rule = original.as_ref();
         let (action_draft, udp_draft, nic_any, nic_id, nic_missing_policy, pending, place) =
             match rule {

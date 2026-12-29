@@ -148,6 +148,7 @@ pub(in crate::ui) struct Draft {
     pub listen_nic_id: Option<String>,
     pub more_listen: Vec<PortListen>,
     pub route: RouteChoice,
+    pub route_scroll: UniformListScrollHandle,
     pub outbound_nic_id: Option<String>,
     pub enabled: bool,
     pub auth: Option<AuthDraft>,
@@ -171,7 +172,12 @@ impl Draft {
         Self {
             editing_id: source.map(|p| p.id.clone()),
             name: Field::new(base.name.clone(), tr::name_placeholder, window, cx),
-            listen: Field::new(base.listen_addr.clone(), tr::listen_placeholder, window, cx),
+            listen: Field::new_no_space(
+                base.listen_addr.clone(),
+                tr::listen_placeholder,
+                window,
+                cx,
+            ),
             clients: Field::new(
                 base.allowed_clients.join(", "),
                 tr::clients_placeholder,
@@ -181,6 +187,7 @@ impl Draft {
             listen_nic_id: base.listen_nic_id.clone(),
             more_listen: base.more_listen.clone(),
             route,
+            route_scroll: UniformListScrollHandle::new(),
             outbound_nic_id: base.outbound_nic_id.clone(),
             enabled: base.enabled,
             auth: base
@@ -241,14 +248,7 @@ impl Draft {
 
     /// Read inputs into a candidate; stable id is never taken from user text.
     pub(in crate::ui) fn value(&self, cx: &App) -> ProxyPort {
-        let clients = self
-            .clients
-            .text(cx)
-            .split([',', ';'])
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect();
+        let clients = validate::split_clients(&self.clients.text(cx));
         let mut port = ProxyPort {
             id: self.original.id.clone(),
             name: self.name.text(cx),
@@ -310,12 +310,19 @@ pub struct State {
     pub(in crate::ui) nic_epoch: u64,
     /// The account or main address dialog over the list.
     pub(in crate::ui) dialog: Option<PortDialog>,
+    /// Inline draft for creating/editing a port-forwarding rule.
+    pub(in crate::ui) forward_draft: Option<super::forwards::ForwardDraft>,
+    /// Pending confirmation for deleting, enabling, or reconfiguring a port forward.
+    pub(in crate::ui) forward_confirm: Option<super::forwards::ForwardConfirm>,
 }
 
 impl State {
     pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {
         if let Some(draft) = &self.draft {
             draft.refresh(window, cx);
+        }
+        if let Some(fwd) = &self.forward_draft {
+            fwd.refresh(window, cx);
         }
         match &self.dialog {
             Some(PortDialog::Account(account)) => {
@@ -329,13 +336,14 @@ impl State {
     }
 
     pub(in crate::ui) fn editing(&self) -> bool {
-        self.draft.is_some()
+        self.draft.is_some() || self.forward_draft.is_some()
     }
 
     /// Leaving clears confirmations and selection, and invalidates pending NIC enumeration.
     pub(in crate::ui) fn leave(&mut self) {
         self.pending = None;
         self.dialog = None;
+        self.forward_confirm = None;
         self.selected.clear();
         self.nic_epoch = self.nic_epoch.wrapping_add(1);
         self.refreshing = false;
@@ -355,22 +363,41 @@ pub(in crate::ui) fn spawn_nic_refresh(
     state.nics = None;
     state.nic_epoch = state.nic_epoch.wrapping_add(1);
     let epoch = state.nic_epoch;
-    let task = cx
-        .background_executor()
-        .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
-    cx.spawn(async move |weak, cx| {
-        let result = task.await;
-        let _ = weak.update(cx, |app, cx| {
-            let ports = &mut app.ports;
-            if ports.nic_epoch != epoch {
-                return;
-            }
-            ports.refreshing = false;
-            ports.nics = Some(result.unwrap_or_default());
-            cx.notify();
-        });
-    })
-    .detach();
+    #[cfg(target_arch = "wasm32")]
+    {
+        cx.spawn(async move |weak, cx| {
+            let result = proxyfilter_engine::try_list_system_interfaces_async().await;
+            let _ = weak.update(cx, |app, cx| {
+                let ports = &mut app.ports;
+                if ports.nic_epoch != epoch {
+                    return;
+                }
+                ports.refreshing = false;
+                ports.nics = Some(result.unwrap_or_default());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let task = cx
+            .background_executor()
+            .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update(cx, |app, cx| {
+                let ports = &mut app.ports;
+                if ports.nic_epoch != epoch {
+                    return;
+                }
+                ports.refreshing = false;
+                ports.nics = Some(result.unwrap_or_default());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 /// True when the address reaches beyond loopback.

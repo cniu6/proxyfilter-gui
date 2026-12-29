@@ -16,7 +16,7 @@
 | **L2** | 系统代理（直连本机端口） | 完整支持 (WinINet) | 完整支持 (WinINet) | 完整支持 (WinINet) | 完整支持 (WinINet) | GNOME/KDE 直写 | `networksetup` 直写 | 标准用户、零驱动 |
 | **L3** | `WinsockHook`（已移除） | 已废弃 (LSP) | 受 UWP/反作弊拦截 | 受 PPL/ACG/HVCI 拦截 | 不可行 | `LD_PRELOAD` 局限 | SIP 禁止注入 | 已移除，推荐 `Tun` / `WinDivert` |
 | **L5** | `Tun` (`smoltcp` + 虚拟网卡) | 需 `wintun.dll` | 需 `wintun.dll` (amd64) | 需 `wintun.dll` (amd64, WHQL) | 需 `wintun.dll` (arm64, WHQL) | `/dev/net/tun` 原生支持 | `utun` 原生支持 | 管理员/root；Windows 需官方签名 `wintun.dll` |
-| **L6** | `WfpCalloutRedirect` | 需 EV 签名 `.sys` | 需 WHQL/HLK `.sys` | 需 WHQL+HVCI `.sys` | 需原生 ARM64 `.sys` | 对应 `EbpfRedirect` / `NftRedirect` | 对应 `NetworkExtension` | 需微软 HLK 认证内核驱动（源码见 `windows/wfp-redirect/`） |
+| **L6** | `WfpCalloutRedirect`（已移除） | 已于 2026-12 移除 | 见 [引擎清理记录](ENGINE_CLEANUP_2026-12.md) | 见清理记录 | 对应 `EbpfRedirect` / `NftRedirect` | 对应 `NetworkExtension` | 无现成兼容 MIT 的已签名驱动，已移除 |
 | **L7** | `WfpFirewall` (用户态 BFE) | 完整支持 | 完整支持 | 完整支持 (Secure Boot/HVCI 兼容) | 完整支持 | `nft`/`iptables` 独立链 | `pf` 锚点规则 | 管理员/root、**零内核驱动** |
 | **L8** | `WinDivert` (透明包改写) | 需 `WinDivert64.sys` | 需 `WinDivert.dll/sys` | 需签名驱动，**注意 24H2 HVCI/内存完整性拦截** | **无官方签名 ARM64 驱动** | 对应 `EbpfRedirect` / `NftRedirect` | 不适用 | 管理员 + 官方 `WinDivert.dll` & `.sys` |
 
@@ -43,8 +43,7 @@
 - **Windows 版本演进限制**：
   - Windows 8 起微软正式弃用 Winsock2 LSP，UWP/Store AppContainer 进程拒绝加载非签名 LSP；
   - Windows 10/11 启用 **ACG（任意代码防护）/ CFG / PPL（受保护进程）** 及反作弊（BattlEye、EAC、Vanguard）环境时，外部 DLL 注入会直接失败或触发安全拦截。
-- **架构结论**：不向第三方进程注入未签名 DLL；本层保留实时系统安全策略探测，明确引导用户选用 **L5 TUN** 或 **L8 WinDivert** 实现零进程注入的透明分流。
-- **后续增补**：应用户要求另有一个默认不启用的[进程注入](ENGINES_AND_ROUTING.md#windows-进程注入与-ndis-过滤驱动)模式，只装进规则点名的程序；上述受保护进程与反作弊限制对它同样适用，装不进时只记录日志。
+- **架构结论**：不向第三方进程注入未签名 DLL；本层保留实时系统安全策略探测，明确引导用户选用 **L5 TUN** 或 **L8 WinDivert** 实现零进程注入的透明分流（早先试验的进程注入模式已于 2026-12 移除，见 [引擎清理记录](ENGINE_CLEANUP_2026-12.md)）。
 
 ### 指定网卡规则的套接字绑定
 - **跨平台套接字出站绑定**：

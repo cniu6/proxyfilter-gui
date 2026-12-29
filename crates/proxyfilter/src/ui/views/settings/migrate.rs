@@ -20,7 +20,7 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div
         .flex_wrap()
         .child(
             Button::new("export-all")
-                .icon(AssetIcon::Upload)
+                .icon(AssetIcon::FileDown)
                 .text_label(tr::all_export())
                 .disabled(app.bundle_pending)
                 .on_click(cx.listener(|this, _, window, cx| {

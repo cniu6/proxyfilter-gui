@@ -362,21 +362,26 @@ fn strict_schema_allows_removed_dev_fields_and_rejects_unknown_or_future_version
         assert!(diag.0.contains(expected_key), "diag was: {}", diag.0);
     }
 
-    let pac_engine_err =
-        decode_toml("schema_version = 1\nactive_engine = \"SystemProxyPac\"\n").unwrap_err();
-    assert_eq!(
-        pac_engine_err.downcast_ref::<Issue>(),
-        Some(&Issue::InvalidFields)
-    );
-    let pac_diag = pac_engine_err
-        .chain()
-        .find_map(|e| e.downcast_ref::<crate::issue::ConfigDiagnostic>())
-        .expect("invalid fields must carry ConfigDiagnostic");
-    assert!(
-        pac_diag.0.contains("field: active_engine") && !pac_diag.0.contains("SystemProxyPac"),
-        "diag was: {}",
-        pac_diag.0
-    );
+    for retired in ["SystemProxyPac", "WfpCalloutRedirect", "ProcessHook"] {
+        let err = decode_toml(&format!(
+            "schema_version = 1\nactive_engine = \"{retired}\"\n"
+        ))
+        .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<Issue>(),
+            Some(&Issue::InvalidFields),
+            "{retired}"
+        );
+        let diag = err
+            .chain()
+            .find_map(|e| e.downcast_ref::<crate::issue::ConfigDiagnostic>())
+            .expect("invalid fields must carry ConfigDiagnostic");
+        assert!(
+            diag.0.contains("field: active_engine") && !diag.0.contains(retired),
+            "{retired}: diag was: {}",
+            diag.0
+        );
+    }
 
     let future_err = decode_toml(&format!(
         "schema_version = {}\n",

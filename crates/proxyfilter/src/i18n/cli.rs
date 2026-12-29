@@ -26,20 +26,6 @@ crate::i18n::catalog! {
     headless_required;
     service_no_duration;
     unknown_option;
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
-    run_linux_only;
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    run_not_running;
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    run_no_library;
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    run_static;
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    run_other_arch;
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    run_privileged;
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    run_go;
     #[cfg_attr(windows, allow(dead_code))]
     service_failed;
     #[cfg(feature = "console")]

@@ -97,5 +97,19 @@
   "set_refresh_hint": "תדירות עדכון החלון. הניתוב אינו מושפע. זמין גם בשורת המצב.",
   "seconds_n": "{n} שנ׳",
   "set_details": "חלונית פרטים",
-  "set_details_hint": "מציגה פרטים כשנבחרים כלל או חיבור. גררו את הקצה השמאלי שלה; לחיצה כפולה מאפסת."
+  "set_details_hint": "מציגה פרטים כשנבחרים כלל או חיבור. גררו את הקצה השמאלי שלה; לחיצה כפולה מאפסת.",
+  "disconnect_conn": "Disconnect",
+  "disconnect_selected": "Disconnect selected",
+  "disconnected_n": "Disconnected {n} connection(s)",
+  "no_active_conn": "No active connections to disconnect",
+  "stop_process": "Stop process",
+  "restart_process": "Restart process",
+  "stop_process_warning": "Force-stop “{name}” (PID {pid})? Unsaved work may be lost.",
+  "restart_process_warning": "Stop “{name}” (PID {pid}) and relaunch the executable? Original command-line arguments are not kept and unsaved work may be lost.",
+  "process_stopped": "Stopped “{name}” (PID {pid})",
+  "process_restarted": "Restarted “{name}”",
+  "process_action_failed": "Action failed: {reason}",
+  "process_protected": "Protected system process or ProxyFilter itself",
+  "process_missing_exe": "Executable path unavailable; cannot restart",
+  "process_unknown_pid": "Process ID unavailable"
 }

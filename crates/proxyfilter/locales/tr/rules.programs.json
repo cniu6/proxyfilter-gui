@@ -4,7 +4,7 @@
   "subtitle_draft": "Bu kurala eklenecek programları işaretleyin. Tüm sekmelerdeki işaretler birleşir.",
   "tab_running": "Çalışan ({count})",
   "tab_window": "Pencereye göre",
-  "tab_connections": "Bağlantılar ({count})",
+  "tab_connections": "Sistem ({count})",
   "tab_folder": "Klasör",
   "target_button": "Pencereye sürükle",
   "target_tooltip": "Basılı tutup bir programın penceresine sürükleyin ve bırakın; program, yardımcı işlemleriyle seçilir.",
@@ -66,5 +66,10 @@
   "snapshot_at": "Okunma: {time}",
   "make_rule": "İşaretli programlardan kural…",
   "no_program_ticked": "İşaretli bağlantıların hiçbirinin programı bilinmiyor.",
-  "open_picker": "Program seç…"
+  "open_picker": "Program seç…",
+  "subtitle_hosts": "Hedef ana makineleri taslağa eklemek için bağlantıları seçin (program/port isteğe bağlı).",
+  "tab_recent": "Son ({count})",
+  "include_apps": "Program adlarını ekle",
+  "include_hosts": "Hedef ana makineleri ekle",
+  "add_hosts_to_draft": "{count} koşul ekle"
 }

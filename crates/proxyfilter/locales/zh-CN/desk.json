@@ -97,5 +97,19 @@
   "set_refresh_hint": "界面多久更新一次，不影响分流。状态栏也能改。",
   "seconds_n": "{n} 秒",
   "set_details": "详情面板",
-  "set_details_hint": "选中一条规则或连接时显示详情。右侧面板可拖动左边缘改宽，双击恢复。"
+  "set_details_hint": "选中一条规则或连接时显示详情。右侧面板可拖动左边缘改宽，双击恢复。",
+  "disconnect_conn": "断开连接",
+  "disconnect_selected": "断开所选",
+  "disconnected_n": "已断开 {n} 条连接",
+  "no_active_conn": "没有可断开的活跃连接",
+  "stop_process": "停止程序",
+  "restart_process": "重启程序",
+  "stop_process_warning": "将强制终止「{name}」（PID {pid}），未保存的内容可能丢失。确定继续吗？",
+  "restart_process_warning": "将先终止「{name}」（PID {pid}），再重新启动同一程序（不会保留原启动参数，未保存的内容可能丢失）。确定继续吗？",
+  "process_stopped": "已停止「{name}」（PID {pid}）",
+  "process_restarted": "已重启「{name}」",
+  "process_action_failed": "操作失败：{reason}",
+  "process_protected": "系统关键进程或本程序自身，禁止操作",
+  "process_missing_exe": "缺少可执行文件路径，无法重启",
+  "process_unknown_pid": "未识别到进程 ID"
 }

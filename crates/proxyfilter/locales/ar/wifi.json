@@ -30,7 +30,7 @@
   "open_privacy_settings": "فتح إعدادات الخصوصية",
   "privacy_settings_failed": "تعذّر فتح إعدادات خصوصية النظام.",
   "priority": "الأولوية",
-  "priority_hint": "فعّل تلقائي للإضافة؛ استخدم ↑/↓ أو اسحب للترتيب.",
+  "priority_hint": "فعّل تلقائي للإضافة؛ اسحب ⋮⋮ أو اضغط Ctrl+↑/↓ للترتيب.",
   "signal": "الإشارة",
   "connect": "اتصال",
   "disconnect": "قطع الاتصال",
@@ -76,7 +76,5 @@
   "col_auto": "تلقائي",
   "col_name": "الشبكة",
   "col_action": "إجراء",
-  "move_up": "لأعلى",
-  "move_down": "لأسفل",
   "disconnecting": "جارٍ القطع…"
 }

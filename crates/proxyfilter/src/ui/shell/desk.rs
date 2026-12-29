@@ -40,8 +40,6 @@ pub(in crate::ui) struct Desk {
     pub(in crate::ui) dialog_bounds: Rc<RefCell<HashMap<&'static str, Size<Pixels>>>>,
     /// The window's content size, as of the frame being drawn.
     pub(in crate::ui) view: (f32, f32),
-    /// The width each table that measures itself was last laid out at.
-    rooms: Rc<RefCell<HashMap<&'static str, f32>>>,
     /// How far each table is scrolled sideways.
     across: RefCell<HashMap<&'static str, ScrollHandle>>,
     /// The widest each column of a live table has needed at one table width.
@@ -68,7 +66,6 @@ impl Desk {
             dialog_drag: None,
             dialog_bounds: Rc::default(),
             view: (0., 0.),
-            rooms: Rc::default(),
             across: RefCell::default(),
             steady: RefCell::default(),
         }
@@ -77,25 +74,6 @@ impl Desk {
     /// The size a dialog is drawn at; see [`Spec::size`].
     pub(in crate::ui) fn dialog_size(&self, spec: &Spec) -> (f32, Option<f32>) {
         spec.size(self.dialogs.get(spec.key).copied(), self.view)
-    }
-
-    /// The width `table` was last laid out at, or `guess` before that.
-    pub(in crate::ui) fn room(&self, table: &'static str, guess: f32) -> f32 {
-        self.rooms.borrow().get(table).copied().unwrap_or(guess)
-    }
-
-    /// Put this on the element whose width [`Desk::room`] should answer with.
-    pub(in crate::ui) fn record_room(
-        &self,
-        table: &'static str,
-    ) -> impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static {
-        let rooms = self.rooms.clone();
-        move |bounds, window, _| {
-            let width = f32::from(bounds.size.width);
-            if rooms.borrow_mut().insert(table, width) != Some(width) {
-                window.request_animation_frame();
-            }
-        }
     }
 
     /// The sideways scroll position of `table`.

@@ -34,6 +34,7 @@
 | [拖动排序](../crates/proxyfilter/src/ui/widgets/reorder.rs) | 所有有先后顺序的列表共用：`reorder::grip` 六点握把、`reorder::drop_style` 落点线、`reorder::preview_frame` 拖动预览、`reorder::move_item` 取出再插入。编辑器内的短列表直接用 `reorder::attach` 接上拖动。规则见下节“有顺序的列表一律拖动排序” |
 | [详情面板](../crates/proxyfilter/src/ui/widgets/side_panel.rs) | 表格右侧的详情一律用 `side_panel::beside`，几页共用一个宽度，拖左边缘改宽，双击恢复 |
 | [搜索词](../crates/proxyfilter/src/ui/search.rs) | 列表搜索用 `Terms`：用竖线分隔几个词，命中任意一个即可，大小写不敏感 |
+| [输入补全](../crates/proxyfilter/src/ui/widgets/suggest/mod.rs) | 域名/IP 与端口输入框用 `Field::new_host` / `Field::new_port`，其他无空格单值输入用 `Field::new_no_space`，纯整数输入用 `Field::new_uint` / `Field::new_int`（均保留输入法组合态与光标位置）。`widgets::suggest` 挂载浮层实时补全列表：支持域名/IP 与端口（已有节点、常用地址与端口、协议自适应排序、`host:port` 拆分填入），以及 [`suggest::net`](../crates/proxyfilter/src/ui/widgets/suggest/net.rs) 的监听地址（选中局域网网卡地址时同步 `listen_nic_id`）、节点/全局 DNS 与 DoH 逗号列表、DNS 监听端口和 FakeIP 网段补全 |
 | 主题切换 | `Theme::change` 会恢复库默认值，随后调用 `palette::apply` 统一设置控件颜色、圆角与焦点环。不要每帧改全局主题。Argus 的同类做法与剩余项见[界面风格研究](archive/STYLE_STUDY_AND_REMAINING_WORK.md) |
 | 对比度 | 小字对比度测试下限 4.5∶1。区分错误文字、按钮背景和选中态，主操作、危险操作分别核对常态、悬停、按下。静态颜色测试后还要检查实窗焦点、禁用态和遮挡 |
 
@@ -51,7 +52,7 @@
 
 - 每种模式只有一个图标（[`mode_icons`](../crates/proxyfilter/src/ui/mode_icons.rs)，SVG 在 `resources/icons/modes/`），凡是点名某个模式供挑选的地方（快速切换菜单、引擎页两处、状态栏）都用它。新增模式要一起画图标。
 - 现在开不了的模式（缺驱动、缺组件、系统不支持、尚未实装）不隐藏：整块底色压暗、文字和图标淡出，原因保持清晰可读（[`availability`](../crates/proxyfilter/src/ui/views/engines/availability.rs)）。只缺管理员权限不算开不了。
-- 缺的东西能在软件里装上时（Linux 的 iproute2、nftables、tun 模块，Windows 的 wintun、WinDivert、WinpkFilter 安装包），那一行和说明块里给一个“安装”按钮，点了先弹确认框。确认框只说装什么，不写命令；安装过程在同一处的深色终端框里实时显示，可“复制全部”，失败可重试。关掉框不中断安装，按钮改为“查看进度”。需要厂商签名的部件（WFP 回调驱动、macOS 网络扩展）只写明装不了，不放按钮。
+- 缺的东西能在软件里装上时（Linux 的 iproute2、nftables、tun 模块，Windows 的 wintun、WinDivert、WinpkFilter 安装包），那一行和说明块里给一个“安装”按钮，点了先弹确认框。确认框只说装什么，不写命令；安装过程在同一处的深色终端框里实时显示，可“复制全部”，失败可重试。关掉框不中断安装，按钮改为“查看进度”。需要厂商签名的部件（macOS 网络扩展）只写明装不了，不放按钮。
 - 引擎页不用标签堆状态，写成一行文字。
 
 ## 有顺序的列表一律拖动排序
