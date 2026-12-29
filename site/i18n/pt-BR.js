@@ -82,7 +82,6 @@
 "Development": "Desenvolvimento",
 "Diagnostic log": "Log de diagnóstico",
 "Direct (default NIC)": "Direto (placa padrão)",
-"Direct NIC": "Saída por placa",
 "Disable": "Desativar",
 "Disabled, skipped": "Desativada, ignorada",
 "Docs": "Documentos",

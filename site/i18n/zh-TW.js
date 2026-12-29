@@ -82,7 +82,6 @@
 "Development": "開發與驗收",
 "Diagnostic log": "診斷日誌",
 "Direct (default NIC)": "直連 (預設網絡卡)",
-"Direct NIC": "指定網絡卡出站",
 "Disable": "停用",
 "Disabled, skipped": "已停用，跳過",
 "Docs": "文件",

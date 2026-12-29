@@ -192,7 +192,6 @@ macOS 图来自 GitHub 的 macOS 机器，拍摄于 2026-12-24。更多 Linux �
 | pf 重定向 | macOS | root，仅 TCP |
 | Network Extension | macOS | 需要自己签名打包系统扩展 |
 | WFP 内核重定向 | Windows | 需要微软签名的驱动，项目不附带 |
-| 指定网卡出站 | Windows · Linux · macOS | 管理员／root |
 | 进程注入 | Windows · Linux | 无需提权，仅 TCP。Windows 管规则里点名的程序；Linux 管用 `proxyfilter run` 启动的程序 |
 | NDIS 过滤驱动 | Windows | 管理员，软件自带 WinpkFilter 驱动（仅限非商业使用） |
 | 局域网网关 | Linux | root，`nft` 和 `iproute2`。只处理把本机当网关的其他设备，选中才启用 |

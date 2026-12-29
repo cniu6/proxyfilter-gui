@@ -182,7 +182,6 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 | Network Extension | macOS | צריך לחתום ולארוז את הרחבת המערכת |
 | הפניית WFP בליבה | Windows | מנהל התקן חתום Microsoft, לא כלול |
 | כללי חומת אש | Windows | מנהל. חוסם או מתיר, לא מעביר |
-| ממשק יוצא | Windows · Linux · macOS | מנהל/root |
 | הזרקה לתהליכים | Windows · Linux | בלי הרשאות מורחבות, TCP בלבד. ב-Windows תוכניות ששמן בכללים, ב-Linux תוכניות שהופעלו עם `proxyfilter run` |
 | מנהל התקן סינון NDIS | Windows | מנהל; מנהל ההתקן WinpkFilter מצורף (לשימוש לא מסחרי בלבד) |
 | שער רשת מקומית | Linux | root, ‏`nft` ו-`iproute2`. רק מכשירים אחרים שמשתמשים במחשב הזה כשער; כבוי עד שבוחרים בו |

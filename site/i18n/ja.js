@@ -82,7 +82,6 @@
 "Development": "開発と検証",
 "Diagnostic log": "診断ログ",
 "Direct (default NIC)": "直接（既定の NIC）",
-"Direct NIC": "NIC 指定送信",
 "Disable": "無効化",
 "Disabled, skipped": "無効のためスキップ",
 "Docs": "ドキュメント",

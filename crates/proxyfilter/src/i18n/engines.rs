@@ -39,7 +39,6 @@ crate::i18n::catalog! {
     pf_name;
     ne_name;
     firewall_name;
-    nic_name;
     local_detail;
     attribution;
     divert_detail;
@@ -54,7 +53,6 @@ crate::i18n::catalog! {
     pf_detail;
     ne_detail;
     firewall_detail;
-    nic_detail;
     auto_start_title;
     auto_start_summary;
     matrix_title(os);
@@ -147,7 +145,6 @@ crate::i18n::catalog! {
     ebpf_use;
     pf_use;
     ne_use;
-    nic_use;
     mixed_use;
     sys_proxy_applied_badge;
     elevate_btn;

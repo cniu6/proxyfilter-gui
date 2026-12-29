@@ -262,14 +262,6 @@ fn interactive_action(
             c.child(dt::muted(udp, cx))
         })
         .when_some(via_text(row), |c, via| c.child(dt::muted(via, cx)))
-        .when_some(
-            (row.action.kind == super::super::super::rows::ActionKind::DirectNic)
-                .then(|| {
-                    super::super::super::independent::chip(&row.id, &app.independent_statuses, cx)
-                })
-                .flatten(),
-            |c, chip| c.child(chip),
-        )
 }
 
 /// The TCP pill keeps its text; a long UDP note beside it is what gets cut.

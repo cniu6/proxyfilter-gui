@@ -15,7 +15,6 @@
 | **L1** | `MixedInbound` | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 标准用户、零驱动 |
 | **L2** | 系统代理（直连本机端口） | 完整支持 (WinINet) | 完整支持 (WinINet) | 完整支持 (WinINet) | 完整支持 (WinINet) | GNOME/KDE 直写 | `networksetup` 直写 | 标准用户、零驱动 |
 | **L3** | `WinsockHook`（已移除） | 已废弃 (LSP) | 受 UWP/反作弊拦截 | 受 PPL/ACG/HVCI 拦截 | 不可行 | `LD_PRELOAD` 局限 | SIP 禁止注入 | 已移除，推荐 `Tun` / `WinDivert` |
-| **L4** | `DirectNic` | 完整支持 (`IP_UNICAST_IF`) | 完整支持 | 完整支持 | 完整支持 | 完整支持 (`SO_BINDTODEVICE`) | 完整支持 (`IP_BOUND_IF`) | 标准用户（Linux 绑定需 `CAP_NET_RAW`/root） |
 | **L5** | `Tun` (`smoltcp` + 虚拟网卡) | 需 `wintun.dll` | 需 `wintun.dll` (amd64) | 需 `wintun.dll` (amd64, WHQL) | 需 `wintun.dll` (arm64, WHQL) | `/dev/net/tun` 原生支持 | `utun` 原生支持 | 管理员/root；Windows 需官方签名 `wintun.dll` |
 | **L6** | `WfpCalloutRedirect` | 需 EV 签名 `.sys` | 需 WHQL/HLK `.sys` | 需 WHQL+HVCI `.sys` | 需原生 ARM64 `.sys` | 对应 `EbpfRedirect` / `NftRedirect` | 对应 `NetworkExtension` | 需微软 HLK 认证内核驱动（源码见 `windows/wfp-redirect/`） |
 | **L7** | `WfpFirewall` (用户态 BFE) | 完整支持 | 完整支持 | 完整支持 (Secure Boot/HVCI 兼容) | 完整支持 | `nft`/`iptables` 独立链 | `pf` 锚点规则 | 管理员/root、**零内核驱动** |
@@ -47,17 +46,11 @@
 - **架构结论**：不向第三方进程注入未签名 DLL；本层保留实时系统安全策略探测，明确引导用户选用 **L5 TUN** 或 **L8 WinDivert** 实现零进程注入的透明分流。
 - **后续增补**：应用户要求另有一个默认不启用的[进程注入](ENGINES_AND_ROUTING.md#windows-进程注入与-ndis-过滤驱动)模式，只装进规则点名的程序；上述受保护进程与反作弊限制对它同样适用，装不进时只记录日志。
 
-### L4：多网卡直连绑定引擎（`DirectNic`）
+### 指定网卡规则的套接字绑定
 - **跨平台套接字出站绑定**：
   - **Windows 7–11**：`IP_UNICAST_IF`（IPv4 网络字节序）与 `IPV6_UNICAST_IF`（IPv6 主机字节序）+ 源地址 `bind()`，仅绑定已连接且存在首选源地址的适配器，绝不静默回退默认网卡。
   - **Linux**：`setsockopt(SO_BINDTODEVICE)` + `/sys/class/net` 枚举（不依赖额外 crate）。
   - **macOS**：`setsockopt(IP_BOUND_IF / IPV6_BOUND_IF)` + `if_nametoindex`。
-- **网段规则走临时系统路由**：只按 IP/网段指定网卡的规则编译成路由（[direct_nic.rs](../crates/proxyfilter-engine/src/direct_nic.rs)）。Windows 用 `CreateIpForwardEntry2`；Linux 用 `ip -4/-6 route add <网段> [via <网关>] dev <网卡> proto static metric 1`；macOS 用 `route -n add -inet/-inet6 -net <网段> <网关>`，没有网关时用 `-interface <网卡>`（[unix_routes.rs](../crates/proxyfilter-engine/src/direct_nic/unix_routes.rs)）。网关取该网卡自己的默认路由。每条路由记下精确的删除命令，重载、停止或退出时删除；系统里已有的同网段路由不会被替换，也不会被删除。此前 Linux/macOS 只计数不写路由，日志却报告已安装，现已补齐。
-- **独立引擎运行**：启用 `DirectNic` 模式时，核验至少存在可用活动网卡并启动回环转发入口，结合 `nic_bindings` 策略和规则级 `DirectNic(id)` 强制走指定物理网卡。
-- **可选独立（非中转）路径（`independent_nic_path`，默认关闭，仅限本机且导出时剥离）**：
-  - **Linux**：基于 cgroup v2 + `nftables`（`inet pf_direct_nic`，`priority -145`，显式跳过 `0x1898` 与 `local/broadcast/multicast`，按地址族分别做 `masquerade`）或回退 `iptables`/`ip6tables -m cgroup --path`（如 WSL2 6.18.58 未编入 `CONFIG_NFT_SOCKET` 时），配合 `fwmark 0x2e1c0001..0x2e1c00c8`、策略表 `41001..41200`、规则优先级 `18001..18200`（与 TUN/redirect 的 `0x1898`/`0x1897`/`1897..1899` 不重叠）。每步写入均记录精确撤销步骤，失败立即逆序回滚；启动前按自有表名、链名、三元一致号段和 cgroup 目录清理崩溃残留，不执行全局 flush。策略层已支持 `meta skuid` / `--uid-owner` 渲染，但 `RoutingRule` 配置与界面尚未暴露 UID 字段。限制：只匹配加入 cgroup 后新建的套接字；主机开启严格 `rp_filter=1` 时第二网卡回包可能被丢弃；systemd/进程管理器可能移回进程；双物理网卡实机与 `CONFIG_NFT_SOCKET=y` 内核待验证。
-  - **macOS**：在系统默认 `com.apple/*` 钩子下的 `com.apple/proxyfilter-nic` 锚点安装 `route-to` + `nat`（通配目标时跳过 `<pf_nic_skip4>`/`<pf_nic_skip6>` 防误劫回环与本地地址，停止时清空锚点并仅用 `-X` 释放自身令牌）。`pf` 不能匹配进程或二进制路径，按程序规则如实报告 `Unsupported`；策略层 `user {uid}` 仅作用于过滤行不作用于 `nat`，且当前规则模型未暴露 UID 字段。macOS 双网卡实机未验证。
-  - **Windows**：评估后无可靠的无驱动按进程独立网卡方案——WinDivert 虽可在 flow-established 层获知 PID 并以 `Network.IfIdx` 重注入，但源地址仍属原网卡，完整方案需内核驱动内维护带源地址改写、校验和重算、分片/MTU 与 TCP/UDP/ICMP 状态的有状态 NAT；WFP ALE/connect-redirect 在无 callout/NAT 驱动下亦无法改写出口网卡；`IP_UNICAST_IF` 仅作用于本进程套接字。因此如实报告 `Unsupported` 并继续由中转路径服务，测试绝不加载驱动。
 
 ### L5：跨平台 TUN 虚拟网卡引擎（`Wintun` / Linux `/dev/net/tun` / macOS `utun` + `smoltcp 0.14`）
 - **为什么选择 Wintun（Windows）**：WireGuard 官方发布的 `wintun.dll` 已通过 **Microsoft WHQL 签名**，在 **Windows 7/8.1/10/11（含 x64 与 ARM64、Secure Boot 开启、HVCI 开启）** 下均可直接运行，无需测试签名模式。

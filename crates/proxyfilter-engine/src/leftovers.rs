@@ -85,8 +85,8 @@ pub enum Leftover {
     NftRedirect,
     /// Linux TUN policy rules.
     TunPolicy,
-    /// Routes of the DirectNIC engine.
-    DirectNicRoutes,
+    /// Routes a killed run of the retired NIC-pinning mode left behind.
+    NicRoutes,
     /// Windows routes that kept proxy servers off the TUN adapter.
     TunBypassRoutes,
     /// macOS pf redirect anchor.
@@ -137,9 +137,9 @@ fn linux(found: &mut Vec<Leftover>) {
     if tun {
         found.push(Leftover::TunPolicy);
     }
-    let marked = crate::direct_nic::unix_routes::flush_marked();
-    if crate::direct_nic::unix_routes::undo_saved() || marked {
-        found.push(Leftover::DirectNicRoutes);
+    let marked = crate::kernel_routes::unix::flush_marked();
+    if crate::kernel_routes::unix::undo_saved() || marked {
+        found.push(Leftover::NicRoutes);
     }
 }
 
@@ -153,15 +153,15 @@ fn macos(found: &mut Vec<Leftover>) {
     if crate::redirect::ne::stop_leftover() {
         found.push(Leftover::NetworkExtension);
     }
-    if crate::direct_nic::unix_routes::undo_saved() {
-        found.push(Leftover::DirectNicRoutes);
+    if crate::kernel_routes::unix::undo_saved() {
+        found.push(Leftover::NicRoutes);
     }
 }
 
 #[cfg(windows)]
 fn windows(found: &mut Vec<Leftover>) {
-    if crate::direct_nic::undo_saved_windows_routes() {
-        found.push(Leftover::DirectNicRoutes);
+    if crate::kernel_routes::windows::undo_saved() {
+        found.push(Leftover::NicRoutes);
     }
     if crate::tun::undo_saved_bypass_routes() {
         found.push(Leftover::TunBypassRoutes);

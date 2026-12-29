@@ -46,7 +46,7 @@ impl HostOs {
 pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
     match mode {
         EngineMode::MixedInbound | EngineMode::WfpFirewall => false,
-        EngineMode::Tun | EngineMode::DirectNic => os != HostOs::Other,
+        EngineMode::Tun => os != HostOs::Other,
         EngineMode::NftRedirect | EngineMode::EbpfRedirect | EngineMode::Gateway => {
             os == HostOs::Linux
         }
@@ -59,13 +59,12 @@ pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
 }
 
 /// How deep a mode reaches into the system, shallowest first: inside the
-/// program, the routing table, the built-in packet filter, a virtual adapter,
+/// program, the built-in packet filter, a virtual adapter,
 /// then kernel hooks on connections, on packets and below the IP stack. Modes that share a rank never appear on the
 /// same system.
 pub(super) fn display_rank(mode: EngineMode) -> u8 {
     match mode {
         EngineMode::ProcessHook => 0,
-        EngineMode::DirectNic => 1,
         EngineMode::WfpFirewall => 2,
         EngineMode::Tun => 3,
         EngineMode::WfpCalloutRedirect | EngineMode::NftRedirect | EngineMode::NetworkExtension => {
@@ -111,7 +110,6 @@ pub(super) fn usage(mode: EngineMode) -> &'static str {
         EngineMode::EbpfRedirect => tr::ebpf_use(),
         EngineMode::PfRedirect => tr::pf_use(),
         EngineMode::NetworkExtension => tr::ne_use(),
-        EngineMode::DirectNic => tr::nic_use(),
         EngineMode::MixedInbound => tr::mixed_use(),
         EngineMode::ProcessHook => inject_usage(HostOs::current()),
         EngineMode::NdisFilter => tr::ndis_use(),
@@ -124,7 +122,7 @@ mod tests {
     use super::*;
     use crate::i18n::{with_locale, Locale};
 
-    const ALL: [EngineMode; 13] = [
+    const ALL: [EngineMode; 12] = [
         EngineMode::Gateway,
         EngineMode::ProcessHook,
         EngineMode::NdisFilter,
@@ -136,7 +134,6 @@ mod tests {
         EngineMode::Tun,
         EngineMode::WinDivert,
         EngineMode::WfpFirewall,
-        EngineMode::DirectNic,
         EngineMode::MixedInbound,
     ];
 
@@ -158,30 +155,13 @@ mod tests {
         use EngineMode::*;
         assert_eq!(
             listed(HostOs::Windows),
-            [
-                ProcessHook,
-                DirectNic,
-                Tun,
-                WfpCalloutRedirect,
-                WinDivert,
-                NdisFilter
-            ]
+            [ProcessHook, Tun, WfpCalloutRedirect, WinDivert, NdisFilter]
         );
         assert_eq!(
             listed(HostOs::Linux),
-            [
-                ProcessHook,
-                DirectNic,
-                Tun,
-                NftRedirect,
-                EbpfRedirect,
-                Gateway
-            ]
+            [ProcessHook, Tun, NftRedirect, EbpfRedirect, Gateway]
         );
-        assert_eq!(
-            listed(HostOs::MacOs),
-            [DirectNic, Tun, NetworkExtension, PfRedirect]
-        );
+        assert_eq!(listed(HostOs::MacOs), [Tun, NetworkExtension, PfRedirect]);
         assert!(listed(HostOs::Other).is_empty());
         assert!(recommended(Tun) && !recommended(MixedInbound));
         assert!(!opens_port(Tun) && !opens_port(WinDivert) && !opens_port(WfpFirewall));

@@ -83,7 +83,7 @@
 - [ ] **XDG Desktop Portal 文件对话框**：GNOME / KDE 下导入、导出、取消与不可用错误（`PF5305` / `PF5306`）。
 - [x] **Linux 内核 `< 6.10` 的 eBPF helper `#120` → `#14` 回退**。2026-12-23 在 Ubuntu 6.8 内核虚拟机里实测：原来每次都用 `#120`，6.10 以前直接启动失败；现在只在容器（嵌套 PID 命名空间）里用 `#120`。
 - [ ] **eBPF `/104` IPv6 槽位路由边缘场景**：显式绑定非 `::1` 源地址、`table local` 失败自动回退 4-stripe 端到端、`SIGKILL` 强杀后残留路由接管与删除。
-- [ ] **真实宿主网络与系统代理**：nftables、TUN、双网卡 `DirectNic` 抓包、GNOME `gsettings` / KDE `kreadconfig` 代理写入与还原、`nmcli` Wi-Fi 切换。
+- [ ] **真实宿主网络与系统代理**：nftables、TUN、双网卡指定网卡规则抓包、GNOME `gsettings` / KDE `kreadconfig` 代理写入与还原、`nmcli` Wi-Fi 切换。
 - [ ] **发行版与架构**：Debian 12 图形会话、Linux ARM64 原生桌面、AppImage / deb 安装卸载闭环、`ps -o rss` 对照。
 - [ ] **无障碍**：Orca 读屏器。
 
@@ -131,7 +131,6 @@
 - [ ] **WinDivert 热路径异步进程归属**：目前仍在收包线程调用 `lookup_tcp_owner` / `lookup_udp_owner`（`Tun`/透明引擎已改为后台批量解析）。
 - [ ] **上游代理认证与客户端 TLS / 额外协议**（`Socks4a` / `Https` / `Shadowsocks`）。
 - [ ] **配置文件加密**、**FakeIP / 内置 DNS 服务**、**跨用户会话服务 IPC（命名管道）**。
-- [ ] **非 relay 的独立 `DirectNic` 按应用出站路径**。
 - [ ] **PR 自动审查**（需在浏览器从 Marketplace 安装 CodeRabbit / Gemini Code Assist）。
 - [ ] **历史 Contributors 侧栏 bot 头像**（来自已合并 PR #2/#3 作者身份，不重建仓库无法清除）。
 - [ ] **macOS Bundle ID 统一**（`com.proxyfiltergui.desktop` / `com.proxyfilter.gui` / `com.proxyfiltergui.app`）、**Linux Portal `accent-color` / `SettingChanged` 实时订阅**、**`installer/build-unix.sh` 签名公证参数**、**`icon.sh` 改用矢量 `logo.svg`**、**Linux SVG/多尺寸应用图标**、**macOS CoreWLAN 定位授权引导按钮**、**Windows 文件对话框 `hwnd_owner` 与 `CommDlgExtendedError`**。

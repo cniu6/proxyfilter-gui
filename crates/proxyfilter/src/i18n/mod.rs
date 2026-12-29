@@ -295,11 +295,6 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "console", test))]
             (
-                "directnic",
-                include_str!(concat!("../../locales/", $dir, "/directnic.json")),
-            ),
-            #[cfg(any(feature = "console", test))]
-            (
                 "engines",
                 include_str!(concat!("../../locales/", $dir, "/engines.json")),
             ),
@@ -645,8 +640,6 @@ pub(crate) mod common;
 pub(crate) mod connections;
 #[cfg(feature = "console")]
 pub(crate) mod desk;
-#[cfg(feature = "console")]
-pub(crate) mod directnic;
 #[cfg(feature = "console")]
 pub(crate) mod engines;
 #[cfg(feature = "console")]

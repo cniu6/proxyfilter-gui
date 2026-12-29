@@ -168,7 +168,6 @@ Escolha um motor principal; a porta proxy local e as regras de firewall do Windo
 | Network Extension | macOS | Você precisa assinar e empacotar a extensão |
 | Redirecionamento WFP no kernel | Windows | Driver assinado pela Microsoft, não incluído |
 | Regras de firewall | Windows | Admin. Bloqueia ou libera, não encaminha |
-| Interface de saída | Windows · Linux · macOS | Admin/root |
 | Injeção em processos | Windows · Linux | Sem elevação, apenas TCP. Windows: programas citados nas regras. Linux: programas iniciados com `proxyfilter run` |
 | Driver de filtro NDIS | Windows | Admin; driver WinpkFilter incluído (apenas uso não comercial) |
 | Gateway de rede local | Linux | root, `nft` e `iproute2`. Só outros aparelhos que usam esta máquina como gateway; desligado até ser escolhido |

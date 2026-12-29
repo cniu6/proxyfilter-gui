@@ -82,7 +82,6 @@
 "Development": "Разработка",
 "Diagnostic log": "Диагностический журнал",
 "Direct (default NIC)": "Напрямую (карта по умолчанию)",
-"Direct NIC": "Выход через карту",
 "Disable": "Выключить",
 "Disabled, skipped": "Выключено, пропущено",
 "Docs": "Документы",

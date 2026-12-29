@@ -526,7 +526,6 @@ fn run(
                 "pool": { "mappings": s.pool.mappings, "capacity": s.pool.capacity },
             })
         })),
-        "independent_statuses" => value(proxyfilter_engine::independent_nic::published_statuses()),
 
         // The window's own two small files.
         "read_ui_file" => arg::<String>(params, 0).and_then(|name| {

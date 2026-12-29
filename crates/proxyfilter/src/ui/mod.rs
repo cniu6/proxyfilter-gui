@@ -258,7 +258,6 @@ pub struct ProxyFilterApp {
     engine_readiness: HashMap<EngineMode, proxyfilter_engine::EngineReadiness>,
     missing_deps: Vec<proxyfilter_engine::Dependency>,
     dns_stats: Option<proxyfilter_engine::dns::DnsStats>,
-    independent_statuses: Vec<proxyfilter_engine::independent_nic::RuleStatus>,
     proto_filter: ProtoFilter,
     tool_tab: ToolTab,
     quick_tools: views::tools::State,
@@ -634,7 +633,6 @@ impl ProxyFilterApp {
             engine_readiness,
             missing_deps,
             dns_stats: None,
-            independent_statuses: Vec::new(),
             core,
             gate: Gate::default(),
             active_tab: NavTab::Overview,
@@ -1008,9 +1006,6 @@ impl ProxyFilterApp {
             }
             if next == NavTab::Protection {
                 self.refresh_dns_stats();
-            }
-            if next == NavTab::Rules {
-                self.refresh_independent_statuses();
             }
             self.profile_form = None;
             if !self.profile_modal.as_ref().is_some_and(|m| m.busy) {
@@ -1536,9 +1531,6 @@ impl ProxyFilterApp {
         if self.active_tab == NavTab::Protection {
             self.refresh_dns_stats();
         }
-        if self.active_tab == NavTab::Rules {
-            self.refresh_independent_statuses();
-        }
     }
 
     pub(in crate::ui) fn refresh_host_env(&mut self) {
@@ -1566,14 +1558,6 @@ impl ProxyFilterApp {
 
     fn refresh_dns_stats(&mut self) {
         self.dns_stats = proxyfilter_engine::dns::current().map(|dns| dns.stats());
-    }
-
-    fn refresh_independent_statuses(&mut self) {
-        if self.core.config.read().independent_nic_path {
-            self.independent_statuses = proxyfilter_engine::independent_nic::published_statuses();
-        } else {
-            self.independent_statuses.clear();
-        }
     }
 
     pub(in crate::ui) fn conn_hover_frozen(&self) -> bool {

@@ -82,7 +82,6 @@
 "Development": "التطوير",
 "Diagnostic log": "سجل التشخيص",
 "Direct (default NIC)": "مباشر (البطاقة الافتراضية)",
-"Direct NIC": "الخروج عبر بطاقة",
 "Disable": "تعطيل",
 "Disabled, skipped": "معطّلة، تُتخطى",
 "Docs": "المستندات",

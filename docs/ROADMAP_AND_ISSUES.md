@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | R1 启停、R2 规则 | 端口冲突与回滚、同端口切换、规则快照及不计命中的预览已测。`8ab1e31` 修复多地址探测本地拒绝误计为已测。`134ee04` 与 `8b35558` 分离配置版本并加入后台命令，`9c955f9` 通过受控排队与关闭测试 | 其余页面后台提交、映射地址试算与实际入口差异、协议兼容与探测有效期、多应用并发和持续重载 |
 | R3 转发、R4 防护 | 本机 HTTP CONNECT、SOCKS5 TCP/UDP、自连、重复 DNS、类型过滤、默认 `FollowRules` UDP/QUIC 与 `FlClash`/`v2rayN`/`svchost.exe:53` 运行时自动旁路已测；`caaa863` 补齐 UDP 地址族校验与失败原因分类 | 真实上游、不同解析路径与本地代理共存验证 |
-| R5 应用与出口 | Windows 回环/非回环 TCP (`SYN_SENT\|ESTAB`) 与 UDP 进程归属、Linux `/proc` TCP/UDP 归属、跨平台套接字绑定、独立 `DirectNic` 引擎与失效接口拒绝已测 | 真实双网卡出口与不依赖本进程中继的独立网卡路径 |
+| R5 应用与出口 | Windows 回环/非回环 TCP (`SYN_SENT\|ESTAB`) 与 UDP 进程归属、Linux `/proc` TCP/UDP 归属、跨平台套接字绑定、指定网卡规则与失效接口拒绝已测 | 真实双网卡出口与不依赖本进程中继的独立网卡路径 |
 | R6 用量、R7 配置 | 回显字节、直连隐私、账本恢复、旧配置迁移和 PPX/YAML 子集样本已测；PPX 现按规则逐条导入并给出报告 | 长时间压力、真实剪贴板、第三方版本互操作 |
 | R8 窗口、R9 性能 | 侧栏现有 9 项（含独立端口和小工具）、焦点轮廓残留修复、空规则引导页、总览 TCP/UDP 与拓扑流、设置 10 MiB 纯内存实时日志子页签均已通过 Release 实窗 11 截图验收；`caaa863` 另修窄窗表格、读屏名称与实时图表内存增长 | `caaa863` 改动的实窗截图、实体键盘、负载恢复、高 DPI、多屏与端到端保存延迟待验 |
 | R10 按需构建 | 手动工作流通过本地静态检查，Windows Release 已在本机构建 | 远程两种模式及下载验收，未公开发布 |
@@ -50,7 +50,6 @@
 - [x] **Linux 按程序重定向（R5，Linux 引擎）**。`NftRedirect`（TCP `redirect` + UDP `TPROXY`）和 `EbpfRedirect`（cgroup `connect`/`sendmsg`/`recvmsg` 钩子）已实装，并用 [redirect-test.sh](../scripts/netns/redirect-test.sh) 在隔离网络命名空间验证了 TCP、UDP 回包来源、按程序拦截、热替换规则、停止后完全还原和二次启动。[出口实测](../crates/proxyfilter-engine/tests/route_exits.rs)另核对每条规则的实际出口（直连、代理 A/B、链、第二块网卡、拦截），PR 检查里自动运行。仍缺真机的 IPv6（测试内核未开 IPv6）、Docker 等改写防火墙的软件共存和长时间运行。
 - [ ] **macOS 按程序接管（R5，macOS 引擎）**。`PfRedirect`（只管 TCP，`DIOCNATLOOK` 取原目的地）与 `NetworkExtension`（TCP + UDP，回环桥接带令牌和进程号）的 Rust 部分已完成并通过两种芯片的交叉编译和桥接单测；[Swift 系统扩展、启动器与打包签名公证脚本](../macos/NetworkExtension/README.md)已写好但本环境没有 Xcode，未编译。需要：Apple Developer Program 账号、Developer ID 证书、Network Extension 与 System Extension 权限的描述文件、公证；然后在 macOS 11+ 真机上验证首次允许、TCP/UDP、按程序拦截、停止与卸载。
 - [ ] **Windows WFP 内核重定向（R5，Windows 引擎）**。[驱动源码、INF、WDK 工程与打包脚本](../windows/wfp-redirect/README.md)和用户态对接已完成，Rust 部分通过 Windows 交叉编译；驱动本身本环境无 WDK，未编译。需要：在 Windows 测试机开测试签名编译加载、Driver Verifier 与内存完整性下运行；正式分发需 EV 代码签名证书和 Partner Center 认证签名。只管 TCP。
-- [ ] **独立网卡路径（R5，平台与路由）**。L4 独立 `DirectNic` 引擎已按套接字级绑定实装，并新增默认关闭的本机开关 `independent_nic_path`（[`independent_nic`](../crates/proxyfilter-engine/src/independent_nic/mod.rs)、四语种 `directnic` 状态标签与引擎页开关）：Linux 实现 cgroup v2 + `nftables`（`CONFIG_NFT_SOCKET` 缺失或 `nft` 不可用时回退 `iptables`/`ip6tables -m cgroup --path`）+ 独立号段 `fwmark`/`table`/`pref` + 精确回滚与崩溃残留清理，WSL2 6.18.58 隔离双 veth `netns` 已验证 IPv4/IPv6 `iptables -m cgroup` 回退路径与源地址改写及清理；macOS `pf` 锚点仅支持目的/端口/协议（按程序规则如实报 `Unsupported`）；Windows 无可靠无驱动方案（如实报 `Unsupported` 并保留中转路径）。仍缺：真实双物理网卡长连接出口保持与程序退出测试、`CONFIG_NFT_SOCKET=y` 内核下 `nft` 实机运行、systemd cgroup 委派与严格 `rp_filter` 场景、macOS `pf` 实机、以及规则模型/界面暴露 UID 条件（策略层渲染已就绪）。
 
 ## 已知风险与排查
 

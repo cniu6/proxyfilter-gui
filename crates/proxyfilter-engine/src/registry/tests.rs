@@ -19,7 +19,7 @@ fn missing_and_mismatched_factories_are_rejected() {
 #[test]
 fn default_registry_registers_all_engines_with_honest_capabilities() {
     let registry = EngineRegistry::with_defaults();
-    assert_eq!(registry.descriptors().len(), 13);
+    assert_eq!(registry.descriptors().len(), 12);
     // Redirect engines report a real/experimental stage only on the OS that has their hook.
     for (mode, here) in [
         (EngineMode::NftRedirect, cfg!(target_os = "linux")),
@@ -42,11 +42,6 @@ fn default_registry_registers_all_engines_with_honest_capabilities() {
         assert_eq!(stub, !here, "{mode:?}");
         assert_eq!(engine.capabilities().tcp, here, "{mode:?}");
     }
-    let direct_nic = registry.try_create(EngineMode::DirectNic).unwrap();
-    assert_eq!(direct_nic.mode(), EngineMode::DirectNic);
-    assert_eq!(direct_nic.stage(), ImplementationStage::Real);
-    assert!(direct_nic.capabilities().tcp && direct_nic.capabilities().udp);
-
     let tun = registry.try_create(EngineMode::Tun).unwrap();
     assert_eq!(tun.mode(), EngineMode::Tun);
     assert_eq!(tun.stage(), ImplementationStage::Real);

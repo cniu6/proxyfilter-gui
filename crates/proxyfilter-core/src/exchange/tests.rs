@@ -179,29 +179,6 @@ fn clash_rejects_multiplicative_target_expansion_before_rendering() {
 }
 
 #[test]
-fn independent_nic_path_is_machine_local_across_export_and_import() {
-    let mut local = AppConfig {
-        independent_nic_path: true,
-        ..AppConfig::default()
-    };
-    let exported = export_config_string(&local, ExportFormat::Json).unwrap();
-    assert!(!exported.contains("independent_nic_path"));
-
-    let imported_into_on = import_routing_into(&local, &exported, ExportFormat::Json).unwrap();
-    assert!(imported_into_on.independent_nic_path);
-
-    let mut hostile: serde_json::Value = serde_json::from_str(&exported).unwrap();
-    hostile
-        .as_object_mut()
-        .unwrap()
-        .insert("independent_nic_path".into(), serde_json::Value::Bool(true));
-    local.independent_nic_path = false;
-    let imported_into_off =
-        import_routing_into(&local, &hostile.to_string(), ExportFormat::Json).unwrap();
-    assert!(!imported_into_off.independent_nic_path);
-}
-
-#[test]
 fn clash_rejects_block_scalar_quote_bypass_for_anchors() {
     let yaml = r#"mode: rule
 proxies:
