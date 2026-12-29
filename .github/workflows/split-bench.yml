@@ -5,110 +5,33 @@ on:
 permissions:
   contents: read
 jobs:
-  bench:
+  wd:
     runs-on: windows-latest
     timeout-minutes: 90
     env:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          path: base
       - uses: actions/cache@v4
         with:
           path: |
             target
-            base/target
             ~/.cargo/registry
-          key: split-bench-${{ github.sha }}
-          restore-keys: split-bench-
-      - name: Widen the client port range
-        shell: pwsh
-        run: netsh int ipv4 set dynamicport tcp start=10000 num=55000
-      - name: Fetch the verified drivers
-        shell: pwsh
-        run: |
-          ./installer/fetch_drivers.ps1 -OutDir "$PWD/drivers" -Arch amd64
-          "PROXYFILTER_EMBED_DRIVERS=$PWD/drivers/amd64" >> $env:GITHUB_ENV
-      - name: Build both versions
-        shell: pwsh
-        run: |
-          cargo build --locked --release -p proxyfilter --no-default-features
-          cargo build --locked --release -p proxyfilter-engine --example split_server --example split_load
-          Push-Location base
-          cargo build --locked --release -p proxyfilter --no-default-features
-          Pop-Location
-          New-Item -ItemType Directory -Force bin | Out-Null
-          Copy-Item target/release/proxyfilter.exe bin/fix.exe
-          Copy-Item base/target/release/proxyfilter.exe bin/base.exe
-          Copy-Item target/release/examples/split_server.exe, target/release/examples/split_load.exe bin/
-      - name: Download mihomo
+          key: wd-diag-${{ github.sha }}
+          restore-keys: |
+            wd-diag-
+            split-bench-
+      - name: WinDivert routing test, one change at a time
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          PROXYFILTER_HOST_ENGINES: '1'
         run: |
-          $release = gh api repos/MetaCubeX/mihomo/releases/latest | ConvertFrom-Json
-          $asset = $release.assets | Where-Object { $_.name -match '^mihomo-windows-amd64-(compatible-)?v\d+\.\d+\.\d+\.zip$' } | Select-Object -First 1
-          Invoke-WebRequest $asset.browser_download_url -OutFile mihomo.zip
-          Expand-Archive mihomo.zip -DestinationPath mihomo
-          Copy-Item (Get-ChildItem mihomo/*.exe | Select-Object -First 1) bin/mihomo.exe
-          Write-Host "::notice title=mihomo::$($asset.name)"
-      - name: Measure
-        shell: pwsh
-        run: python bench/bench.py bin
-
-  func:
-    runs-on: windows-latest
-    timeout-minutes: 90
-    env:
-      CARGO_INCREMENTAL: "0"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          path: base
-      - uses: actions/cache@v4
-        with:
-          path: |
-            target
-            base/target
-            ~/.cargo/registry
-          key: split-bench-${{ github.sha }}
-          restore-keys: split-bench-
-      - name: Widen the client port range
-        shell: pwsh
-        run: netsh int ipv4 set dynamicport tcp start=10000 num=55000
-      - name: Fetch the verified drivers
-        shell: pwsh
-        run: |
-          ./installer/fetch_drivers.ps1 -OutDir "$PWD/drivers" -Arch amd64
-          "PROXYFILTER_EMBED_DRIVERS=$PWD/drivers/amd64" >> $env:GITHUB_ENV
-      - name: Build both versions
-        shell: pwsh
-        run: |
-          cargo build --locked --release -p proxyfilter --no-default-features
-          cargo build --locked --release -p proxyfilter-engine --example split_server --example split_load
-          Push-Location base
-          cargo build --locked --release -p proxyfilter --no-default-features
-          Pop-Location
-          New-Item -ItemType Directory -Force bin | Out-Null
-          Copy-Item target/release/proxyfilter.exe bin/fix.exe
-          Copy-Item base/target/release/proxyfilter.exe bin/base.exe
-          Copy-Item target/release/examples/split_server.exe, target/release/examples/split_load.exe bin/
-      - name: Download mihomo
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $release = gh api repos/MetaCubeX/mihomo/releases/latest | ConvertFrom-Json
-          $asset = $release.assets | Where-Object { $_.name -match '^mihomo-windows-amd64-(compatible-)?v\d+\.\d+\.\d+\.zip$' } | Select-Object -First 1
-          Invoke-WebRequest $asset.browser_download_url -OutFile mihomo.zip
-          Expand-Archive mihomo.zip -DestinationPath mihomo
-          Copy-Item (Get-ChildItem mihomo/*.exe | Select-Object -First 1) bin/mihomo.exe
-          Write-Host "::notice title=mihomo::$($asset.name)"
-      - name: Every mode
-        shell: pwsh
-        run: python bench/func.py bin
+          installer/fetch_drivers.ps1 -OutDir "$env:LOCALAPPDATA\ProxyFilterGUI\drivers"
+          cargo test --locked -p proxyfilter-engine --test host_engines --no-run
+          foreach ($v in 'NONE','PF_WD_ALL','PF_WD_FULLSUM','PF_WD_HELPER','PF_BENCH_WD_SINGLE','PF_WD_OLDFILTER','PF_WD_ST') {
+            Set-Item "env:$v" '1'
+            $out = cargo test --locked -p proxyfilter-engine --test host_engines windivert -- --ignored --test-threads=1 --nocapture 2>&1 | Out-String
+            Remove-Item "env:$v"
+            $keep = ($out -split "`n" | Where-Object { $_ -match 'FAIL|PFWD|PFSTAT|test result' } | Select-Object -First 45) -join '%0A'
+            Write-Host "::notice title=$v::$($keep -replace "`r",'')"
+          }
