@@ -170,10 +170,10 @@ fn references_block_deletion_instead_of_being_silently_broken() {
         delete_blockers(&cfg, &ids),
         vec![
             DeleteBlocker::DefaultAction,
-            DeleteBlocker::Rule("Rule tcp".into()),
-            DeleteBlocker::Rule("Rule udp".into()),
-            DeleteBlocker::Group("Group grp-a".into()),
-            DeleteBlocker::Group("Group grp-b".into()),
+            DeleteBlocker::Rule("tcp".into(), "Rule tcp".into()),
+            DeleteBlocker::Rule("udp".into(), "Rule udp".into()),
+            DeleteBlocker::Group("grp-a".into(), "Group grp-a".into()),
+            DeleteBlocker::Group("grp-b".into(), "Group grp-b".into()),
         ]
     );
 
@@ -183,7 +183,7 @@ fn references_block_deletion_instead_of_being_silently_broken() {
     cfg.proxy_groups[1] = group("grp-b", &["grp-a"]);
     assert_eq!(
         delete_blockers(&cfg, &ids),
-        vec![DeleteBlocker::Group("Group grp-b".into())]
+        vec![DeleteBlocker::Group("grp-b".into(), "Group grp-b".into())]
     );
 }
 
@@ -207,7 +207,7 @@ fn a_fixed_port_reference_blocks_deleting_its_node() {
     });
     assert_eq!(
         delete_blockers(&cfg, &["node-c".to_owned()]),
-        vec![DeleteBlocker::Port("LAN proxy".into())]
+        vec![DeleteBlocker::Port("fixed".into(), "LAN proxy".into())]
     );
     // A node that no rule, group or port references remains safe to delete.
     cfg.proxies.push(node("spare"));
@@ -364,7 +364,7 @@ fn a_chain_hop_blocks_deleting_its_node_unless_the_chain_goes_too() {
     cfg.proxy_chains = vec![chain("ch", &["node-c", "grp-b"])];
     assert_eq!(
         delete_blockers(&cfg, &strings(&["node-c"])),
-        [DeleteBlocker::Chain("Chain ch".into())]
+        [DeleteBlocker::Chain("ch".into(), "Chain ch".into())]
     );
     assert!(delete_blockers(&cfg, &strings(&["node-c", "ch"])).is_empty());
 }

@@ -9,7 +9,7 @@ use crate::ui::controls::perform_delete;
 use crate::ui::shell::overlay;
 use crate::ui::views::engines::console::{self, InstallConsole, Outcome};
 use crate::ui::views::engines::{Fix, InstallRequest};
-use crate::ui::views::proxies::batch::delete_blockers;
+use crate::ui::views::proxies::{batch::delete_blockers, confirm::reference_list};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::prose::prose;
 use crate::ui::widgets::resizable::{self, Spec};
@@ -59,16 +59,14 @@ fn in_use_modal(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<St
     if blockers.is_empty() {
         return None;
     }
-    // The hint says "the references below", so it goes first.
-    let lines: Vec<String> = std::iter::once(nodes_tr::blocked_delete_hint().to_owned())
-        .chain(blockers.iter().map(|blocker| blocker.text()))
-        .collect();
-    Some(modal_frame(
+    Some(sized_modal(
         app,
         "confirm-delete-in-use-modal",
         Tone::Warning,
         nodes_tr::blocked_delete_title(),
-        lines.join("\n"),
+        nodes_tr::blocked_delete_hint(),
+        Some(reference_list(&blockers, cx).into_any_element()),
+        CONFIRM,
         h_flex().justify_end().child(
             Button::new("confirm-delete-in-use-close")
                 .text_label(common::close())
