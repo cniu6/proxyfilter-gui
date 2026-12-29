@@ -2,34 +2,37 @@
 //! supporting Windows 7 SP1+, 8.1, 10, and 11 (x64, ARM64, x86) with Secure Boot
 //! and HVCI enabled.
 
-use super::device::{active_tun_ipv4, beats_split_routes, OutboundGuard, TunConfig, TunDevice};
+use super::device::{
+    active_tun_ipv4, beats_split_routes, OutboundGuard, TunConfig, TunDevice, WakeControl, Waker,
+};
 use crate::embedded_drivers::DriverLibrary;
 use anyhow::{ensure, Context, Result};
 use parking_lot::Mutex;
 use std::ffi::{c_void, OsStr};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStrExt;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use windows::core::{GUID, PCSTR};
+use windows::core::{GUID, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{
-    ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE,
+    CloseHandle, ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
     DeleteIpForwardEntry2, DeleteUnicastIpAddressEntry, FreeMibTable, GetBestRoute2, GetIfEntry2,
     GetIpForwardTable2, GetIpInterfaceEntry, GetUnicastIpAddressEntry, InitializeIpForwardEntry,
-    InitializeIpInterfaceEntry, InitializeUnicastIpAddressEntry, MIB_IF_ROW2, MIB_IPFORWARD_ROW2,
-    MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW, MIB_UNICASTIPADDRESS_ROW,
+    InitializeIpInterfaceEntry, InitializeUnicastIpAddressEntry, SetIpInterfaceEntry, MIB_IF_ROW2,
+    MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW, MIB_UNICASTIPADDRESS_ROW,
 };
 use windows::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows::Win32::Networking::WinSock::{
-    AF_INET, AF_INET6, IN6_ADDR, IN6_ADDR_0, IN_ADDR, IN_ADDR_0, SOCKADDR_IN, SOCKADDR_IN6,
-    SOCKADDR_IN6_0, SOCKADDR_INET,
+    ADDRESS_FAMILY, AF_INET, AF_INET6, IN6_ADDR, IN6_ADDR_0, IN_ADDR, IN_ADDR_0, SOCKADDR_IN,
+    SOCKADDR_IN6, SOCKADDR_IN6_0, SOCKADDR_INET,
 };
 use windows::Win32::System::LibraryLoader::GetProcAddress;
-use windows::Win32::System::Threading::WaitForSingleObject;
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
 
-const WINTUN_RING_CAPACITY: u32 = 0x0040_0000; // 4 MiB ring buffer
+const WINTUN_RING_CAPACITY: u32 = 0x0080_0000; // 8 MiB ring buffer
 const WINTUN_ADAPTER_GUID: GUID = GUID::from_u128(0x9f4c_5d61_7e82_4a31_b540_2209_c0a8_1801);
 
 type WintunCreateAdapterFn = unsafe extern "system" fn(
@@ -52,7 +55,7 @@ type WintunAllocateSendPacketFn =
 type WintunSendPacketFn = unsafe extern "system" fn(session: *mut c_void, packet: *const u8);
 
 struct WintunApi {
-    _library: DriverLibrary,
+    _library: Arc<DriverLibrary>,
     create_adapter: WintunCreateAdapterFn,
     close_adapter: WintunCloseAdapterFn,
     get_adapter_luid: WintunGetAdapterLuidFn,
@@ -396,11 +399,45 @@ impl RouteGuard {
             }
         }
 
+        // Sync the adapter's OS-visible MTU with `cfg.mtu` instead of leaving
+        // Wintun at its 65535 default, which advertises oversized MSS values.
+        configure_interface_mtu(luid, AF_INET, cfg.mtu);
+        if cfg.ipv6_enabled {
+            configure_interface_mtu(luid, AF_INET6, cfg.mtu);
+        }
+
         let outbound_guard = OutboundGuard::WindowsUnicastIf {
             v4: physical_v4.if_index,
             v6: physical_v6_index,
         };
         Ok((guard, outbound_guard))
+    }
+}
+
+fn configure_interface_mtu(luid: NET_LUID_LH, family: ADDRESS_FAMILY, mtu: u16) {
+    let mut row = MIB_IPINTERFACE_ROW::default();
+    unsafe { InitializeIpInterfaceEntry(&mut row) };
+    row.Family = family;
+    row.InterfaceLuid = luid;
+    let rc = unsafe { GetIpInterfaceEntry(&mut row) };
+    if rc != ERROR_SUCCESS {
+        tracing::warn!(
+            code = rc.0,
+            ?family,
+            "GetIpInterfaceEntry failed for Wintun MTU"
+        );
+        return;
+    }
+    row.SitePrefixLength = 0;
+    row.NlMtu = u32::from(mtu);
+    let rc = unsafe { SetIpInterfaceEntry(&mut row) };
+    if rc != ERROR_SUCCESS {
+        tracing::warn!(
+            code = rc.0,
+            ?family,
+            mtu,
+            "SetIpInterfaceEntry failed for Wintun MTU"
+        );
     }
 }
 
@@ -602,11 +639,48 @@ pub struct WintunDevice {
     adapter: *mut c_void,
     session: *mut c_void,
     read_event: HANDLE,
+    /// Dekker-gated auto-reset event set by relay/lookup threads to end waits early.
+    wake: Arc<WakeEvent>,
     guard: OutboundGuard,
     routes: Option<RouteGuard>,
     /// This adapter's interface index, and when a rival was last looked for.
     index: u32,
     looked: Mutex<Instant>,
+}
+
+/// Auto-reset wake event paired with a Dekker gate to avoid `SetEvent` syscalls
+/// while the packet thread is actively draining packets.
+struct WakeEvent {
+    handle: HANDLE,
+    gate: WakeControl,
+}
+
+// SAFETY: event handles may be signaled and waited on from any thread.
+unsafe impl Send for WakeEvent {}
+unsafe impl Sync for WakeEvent {}
+
+impl WakeEvent {
+    fn new() -> Result<Self> {
+        let handle = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }
+            .context("创建 TUN 唤醒事件失败")?;
+        Ok(Self {
+            handle,
+            gate: WakeControl::default(),
+        })
+    }
+
+    #[inline]
+    fn signal(&self) {
+        self.gate.signal(|| {
+            let _ = unsafe { SetEvent(self.handle) };
+        });
+    }
+}
+
+impl Drop for WakeEvent {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.handle) };
+    }
 }
 
 // SAFETY: Wintun ring session supports concurrent single-reader / single-writer; we coordinate cleanly.
@@ -616,6 +690,7 @@ unsafe impl Sync for WintunDevice {}
 impl WintunDevice {
     pub fn open(cfg: &TunConfig) -> Result<Self> {
         let api = WintunApi::load()?;
+        let wake = Arc::new(WakeEvent::new()?);
 
         let wname = wide(&cfg.name);
         let wtype = wide("ProxyFilterGUI");
@@ -667,6 +742,7 @@ impl WintunDevice {
             adapter,
             session,
             read_event,
+            wake,
             guard,
             routes: Some(routes),
         })
@@ -725,11 +801,32 @@ impl TunDevice for WintunDevice {
         Ok(Some(packet))
     }
 
+    fn try_recv_with(&self, f: &mut dyn FnMut(&[u8])) -> Result<bool> {
+        let mut size = 0u32;
+        let ptr = unsafe { (self.api.receive_packet)(self.session, &mut size) };
+        if ptr.is_null() {
+            return Ok(false);
+        }
+        let slice = unsafe { std::slice::from_raw_parts(ptr, size as usize) };
+        f(slice);
+        unsafe { (self.api.release_receive_packet)(self.session, ptr) };
+        Ok(true)
+    }
+
     fn wait_readable(&self, timeout: Duration) {
+        if self.wake.gate.begin_sleep() {
+            return;
+        }
         let ms = timeout.as_millis().min(u32::MAX as u128) as u32;
         unsafe {
-            let _ = WaitForSingleObject(self.read_event, ms);
+            let _ = WaitForMultipleObjects(&[self.read_event, self.wake.handle], false, ms);
         }
+        self.wake.gate.end_sleep();
+    }
+
+    fn waker(&self) -> Waker {
+        let wake = Arc::clone(&self.wake);
+        Arc::new(move || wake.signal())
     }
 
     fn send(&self, packet: &[u8]) -> Result<()> {
@@ -740,6 +837,16 @@ impl TunDevice for WintunDevice {
             std::ptr::copy_nonoverlapping(packet.as_ptr(), dst, packet.len());
             (self.api.send_packet)(self.session, dst);
         }
+        Ok(())
+    }
+
+    fn send_with(&self, len: usize, f: &mut dyn FnMut(&mut [u8])) -> Result<()> {
+        let size = u32::try_from(len).context("TUN 数据包过大")?;
+        let dst = unsafe { (self.api.allocate_send_packet)(self.session, size) };
+        ensure!(!dst.is_null(), "Wintun 发送环形缓冲区已满");
+        let slice = unsafe { std::slice::from_raw_parts_mut(dst, len) };
+        f(slice);
+        unsafe { (self.api.send_packet)(self.session, dst) };
         Ok(())
     }
 }

@@ -23,7 +23,8 @@ fn legacy_import_never_enables_more_listeners_or_capture() {
     assert!(crate::config::decode_json(r#"{"tun_ipv6":true}"#).is_err());
     assert!(decode_toml("[[proxy_ports]]\nid='new'\nname='new'\nlisten_addr='[::1]:9889'\nfollow_rules=true\nenabled=true").is_err());
     assert!(decode_toml("schema_version=4\ntun_ipv6=true").is_err());
-    assert!(decode_toml("schema_version=7").is_err());
+    let future = format!("schema_version={}", crate::CURRENT_SCHEMA_VERSION + 1);
+    assert!(decode_toml(&future).is_err());
 }
 
 #[test]

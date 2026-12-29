@@ -18,6 +18,37 @@ pub(crate) trait PacketStop: Send + Sync {
     fn shutdown(&self);
 }
 
+/// Packets on their way back to the driver, collected so that a driver which
+/// can take several in one call gets them that way.
+pub(crate) struct Outbox<A> {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) addrs: Vec<A>,
+    /// Length of each packet in `bytes`, and whether it needs its checksums.
+    pub(crate) parts: Vec<(usize, bool)>,
+}
+
+impl<A: PacketAddr> Outbox<A> {
+    pub(crate) fn new() -> Self {
+        Self {
+            bytes: Vec::with_capacity(64 * 1024),
+            addrs: Vec::with_capacity(64),
+            parts: Vec::with_capacity(64),
+        }
+    }
+
+    pub(crate) fn push(&mut self, packet: &[u8], addr: A, recalc: bool) {
+        self.bytes.extend_from_slice(packet);
+        self.addrs.push(addr);
+        self.parts.push((packet.len(), recalc));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.bytes.clear();
+        self.addrs.clear();
+        self.parts.clear();
+    }
+}
+
 pub(crate) trait PacketIo: PacketStop + 'static {
     type Addr: PacketAddr;
     /// The engine this capture belongs to, for records and logs.
@@ -32,4 +63,30 @@ pub(crate) trait PacketIo: PacketStop + 'static {
     fn recv(&self, buf: &mut [u8], addr: &mut Self::Addr) -> Result<usize>;
     /// Send an IP packet; `recalc` when its checksums must be computed again.
     fn send(&self, packet: &mut [u8], addr: &mut Self::Addr, recalc: bool) -> Result<()>;
+
+    /// Block for at least one packet. Packets lie back to back in `buf`, with
+    /// one address each in `addrs`; the result is their total length.
+    fn recv_batch(&self, buf: &mut [u8], addrs: &mut Vec<Self::Addr>) -> Result<usize> {
+        let mut addr = Self::Addr::default();
+        let len = self.recv(buf, &mut addr)?;
+        addrs.clear();
+        addrs.push(addr);
+        Ok(len)
+    }
+
+    /// Send everything in `out` and empty it.
+    fn flush(&self, out: &mut Outbox<Self::Addr>) {
+        let mut at = 0;
+        for (&(len, recalc), addr) in out.parts.iter().zip(&mut out.addrs) {
+            let _ = self.send(&mut out.bytes[at..at + len], addr, recalc);
+            at += len;
+        }
+        out.clear();
+    }
+
+    /// Fast-path batch send directly from the receive buffer with zero extra copy.
+    /// Returns `false` if the driver does not support batch sends.
+    fn send_batch_inplace(&self, _bytes: &[u8], _addrs: &[Self::Addr]) -> bool {
+        false
+    }
 }

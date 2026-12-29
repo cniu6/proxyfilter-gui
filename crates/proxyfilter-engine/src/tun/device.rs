@@ -7,7 +7,8 @@ use parking_lot::{Condvar, Mutex};
 #[cfg(test)]
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Adapter addresses for the tunnel, the first free one wins. Proxy programs
@@ -303,7 +304,7 @@ impl Default for TunConfig {
     fn default() -> Self {
         Self {
             name: "ProxyFilterTUN".to_owned(),
-            mtu: 1500,
+            mtu: 9000,
             ipv4_addr: TUN_IPV4_CANDIDATES[0],
             ipv4_prefix: TUN_IPV4_PREFIX,
             ipv6_addr: Ipv6Addr::new(0xfd00, 0x0198, 0x0018, 0, 0, 0, 0, 1),
@@ -332,16 +333,82 @@ impl TunConfig {
     }
 }
 
+/// Cuts a `wait_readable` short. Work for the tunnel also finishes away from
+/// the device (relay tasks, the owner lookup), and the packet thread must not
+/// sleep through it: Windows rounds a short wait up to its 15.6 ms tick.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// Dekker-style lost-wake-free gate guarding an OS wake event or pipe.
+///
+/// While the packet thread is actively processing, `signal` only flips `woken`
+/// with a `SeqCst` exchange and skips the kernel `SetEvent` / `write` syscall.
+#[derive(Default)]
+pub struct WakeControl {
+    sleeping: AtomicBool,
+    woken: AtomicBool,
+}
+
+impl WakeControl {
+    /// Prepare to block on the OS handle. Returns `true` if a wake arrived
+    /// since the last attempt and the caller should skip waiting altogether.
+    #[inline]
+    pub fn begin_sleep(&self) -> bool {
+        self.sleeping.store(true, Ordering::SeqCst);
+        if self.woken.swap(false, Ordering::SeqCst) {
+            self.sleeping.store(false, Ordering::Release);
+            return true;
+        }
+        false
+    }
+
+    /// Exit the sleeping state after the OS wait returns.
+    #[inline]
+    pub fn end_sleep(&self) {
+        self.sleeping.store(false, Ordering::Release);
+        self.woken.store(false, Ordering::Relaxed);
+    }
+
+    /// Record a pending wake. Invokes `os_signal` only when the packet thread
+    /// is actually parked in (or entering) the OS wait.
+    #[inline]
+    pub fn signal(&self, os_signal: impl FnOnce()) {
+        self.woken.store(true, Ordering::SeqCst);
+        if self.sleeping.load(Ordering::SeqCst) {
+            os_signal();
+        }
+    }
+}
+
 /// Raw IPv4/IPv6 packet transport backed by Wintun, `/dev/net/tun`, `utun`, or `MockTunDevice`.
 pub trait TunDevice: Send + Sync {
     fn name(&self) -> &str;
     fn mtu(&self) -> usize;
     /// Pop the next inbound raw IP packet without blocking (`Ok(None)` if empty).
     fn try_recv(&self) -> Result<Option<Vec<u8>>>;
+    /// Borrow the next inbound raw IP packet without copying when supported.
+    fn try_recv_with(&self, f: &mut dyn FnMut(&[u8])) -> Result<bool> {
+        match self.try_recv()? {
+            Some(pkt) => {
+                f(&pkt);
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
     /// Wait up to `timeout` until an inbound packet may be ready.
     fn wait_readable(&self, timeout: Duration);
+    /// Ends the running or the next `wait_readable` early.
+    fn waker(&self) -> Waker {
+        Arc::new(|| {})
+    }
     /// Inject a raw IP packet back into the host OS network stack.
     fn send(&self, packet: &[u8]) -> Result<()>;
+    /// Write a raw IP packet of length `len` directly into the device buffer when supported.
+    fn send_with(&self, len: usize, f: &mut dyn FnMut(&mut [u8])) -> Result<()> {
+        let mut buf = vec![0u8; len];
+        f(&mut buf);
+        self.send(&buf)
+    }
     /// Another tunnel has since taken the traffic in a way we cannot share; the
     /// stack then steps aside. Cheap enough to ask on every turn.
     fn displaced(&self) -> bool {
@@ -443,6 +510,26 @@ mod tests {
         // Sent from the tunnel's own address: it goes into the tunnel.
         assert!(!leaves_outside_tunnel(loopback, Ipv4Addr::LOCALHOST));
         assert!(!leaves_outside_tunnel(Ipv6Addr::LOCALHOST.into(), tunnel));
+    }
+
+    #[test]
+    fn wake_control_skips_os_signal_when_busy_and_never_loses_a_wake() {
+        let gate = super::WakeControl::default();
+        let os_signals = std::sync::atomic::AtomicUsize::new(0);
+        // Busy thread: records wake without invoking OS signal.
+        gate.signal(|| {
+            os_signals.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        assert_eq!(os_signals.load(std::sync::atomic::Ordering::Relaxed), 0);
+        // Next sleep attempt sees the recorded wake and returns true immediately.
+        assert!(gate.begin_sleep());
+        // Now no wake is pending; entering sleep returns false and signals invoke OS wakeup.
+        assert!(!gate.begin_sleep());
+        gate.signal(|| {
+            os_signals.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        assert_eq!(os_signals.load(std::sync::atomic::Ordering::Relaxed), 1);
+        gate.end_sleep();
     }
 
     #[test]

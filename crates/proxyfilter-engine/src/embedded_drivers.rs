@@ -1,11 +1,25 @@
 //! Materialize only the requested Windows runtime. The device owns its files
 //! until after the native library has been released, including on failed opens.
+use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
 
 use windows::Win32::Foundation::HMODULE;
+
+/// Process-wide cache of loaded driver libraries so rapid stop/start cycles do
+/// not churn temp extraction directories or race Windows kernel service removal.
+static LOADED: Mutex<Option<HashMap<String, Arc<DriverLibrary>>>> = Mutex::new(None);
+
+/// Release cached driver libraries on process shutdown once all engines stop.
+pub fn unload_cached_drivers() {
+    if let Some(map) = LOADED.lock().take() {
+        drop(map);
+    }
+}
 
 /// Own the module before resolving its exports. On every failure path the DLL
 /// unloads before the directory and its read locks are released.
@@ -14,8 +28,16 @@ pub(crate) struct DriverLibrary {
     _files: RuntimeFiles,
 }
 
+// SAFETY: `HMODULE` is an immutable DLL base handle read across threads and freed
+// once when the final `Arc<DriverLibrary>` drops.
+unsafe impl Send for DriverLibrary {}
+unsafe impl Sync for DriverLibrary {}
+
 impl DriverLibrary {
-    pub(crate) fn load(name: &str) -> anyhow::Result<Self> {
+    pub(crate) fn load(name: &str) -> anyhow::Result<Arc<Self>> {
+        if let Some(cached) = LOADED.lock().as_ref().and_then(|m| m.get(name)).cloned() {
+            return Ok(cached);
+        }
         use std::os::windows::ffi::OsStrExt;
         use windows::core::PCWSTR;
         use windows::Win32::System::LibraryLoader::{
@@ -32,10 +54,16 @@ impl DriverLibrary {
                 LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
             )
         }?;
-        Ok(Self {
+        let lib = Arc::new(Self {
             module,
             _files: files,
-        })
+        });
+        let mut cache = LOADED.lock();
+        let entry = cache
+            .get_or_insert_with(HashMap::new)
+            .entry(name.to_owned())
+            .or_insert_with(|| Arc::clone(&lib));
+        Ok(Arc::clone(entry))
     }
 }
 

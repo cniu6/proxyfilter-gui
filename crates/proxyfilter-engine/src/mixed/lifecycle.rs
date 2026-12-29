@@ -74,7 +74,8 @@ fn start_worker(listener: TcpListener, settings: Published) -> Result<Worker> {
         .name("mixed-listener".into())
         .spawn(move || {
             let initialize = || -> Result<_> {
-                let runtime = tokio::runtime::Builder::new_current_thread()
+                let runtime = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
                     .enable_all()
                     .max_blocking_threads(16)
                     .build()?;

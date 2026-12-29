@@ -278,7 +278,8 @@ fn open_session(
     let decision = relay.decide(ctx, &flow, announced.as_deref(), TransportProtocol::Udp)?;
     let req = decision.target;
     let proxied = matches!(req.action, RuleAction::Proxy(_));
-    if proxied && !req.node.as_ref().is_some_and(carries_udp) {
+    // A DNS question behind a node without UDP is asked over TCP by `run_udp`.
+    if proxied && flow.dst.port() != 53 && !req.node.as_ref().is_some_and(carries_udp) {
         req.flow.block();
         ctx.telemetry.mem_logs().push(
             MemLogLevel::Warn,

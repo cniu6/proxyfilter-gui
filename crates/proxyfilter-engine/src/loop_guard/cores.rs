@@ -149,6 +149,21 @@ impl LocalCores {
         if !guard.this_host.contains(hop.ip()) {
             return false;
         }
+        // Fast path: once this snapshot's endpoints are loaded and both the
+        // target hop and caller PID have already been vetted, avoid the async
+        // gate mutex and blocking socket-table scan on every connection.
+        {
+            let mut state = self.state.lock();
+            Self::sync_version(&mut state, guard, snapshot);
+            if let Some(loaded_at) = state.loaded_at {
+                if state.covers(hop) && (pid == 0 || state.vetted.contains(&pid)) {
+                    if loaded_at.elapsed() >= REFRESH && !state.refreshing {
+                        self.spawn_refresh(&mut state);
+                    }
+                    return pid != 0 && state.serves(pid, path);
+                }
+            }
+        }
         let _turn = self.gate.lock().await;
         let job = {
             let mut state = self.state.lock();
@@ -651,6 +666,28 @@ mod tests {
         let far = "203.0.113.9:443".parse().unwrap();
         assert!(!guard.before_local_dial(&snap, far, (1234, "")).await);
         assert!(!guard.cores.state.lock().covers(far));
+    }
+
+    #[tokio::test]
+    async fn before_dial_fast_path_skips_blocking_scan_for_vetted_caller() {
+        let guard = LoopGuard::new();
+        let rules = RuleEngine::new(
+            vec![],
+            vec![node("core", "127.0.0.1", 7890)],
+            RuleAction::Direct,
+        );
+        let snap = rules.snapshot();
+        let hop: SocketAddr = "127.0.0.1:7890".parse().unwrap();
+        let me = std::process::id();
+        let _ = guard.before_local_dial(&snap, hop, (me, "")).await;
+        let first_loaded = guard.cores.state.lock().loaded_at.expect("initial scan");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let _ = guard.before_local_dial(&snap, hop, (me, "")).await;
+        assert_eq!(
+            guard.cores.state.lock().loaded_at,
+            Some(first_loaded),
+            "vetted caller hitting a known local hop must reuse the cached scan"
+        );
     }
 
     #[test]

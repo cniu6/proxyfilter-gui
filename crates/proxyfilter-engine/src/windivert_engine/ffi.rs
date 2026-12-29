@@ -1,22 +1,27 @@
 //! Dynamic `WinDivert.dll` 2.2 FFI loader with exact 64-byte `WINDIVERT_ADDRESS`
 //! ABI layout, sibling `.sys` verification, and Win32 error code translation.
 
-use super::io::{PacketAddr, PacketIo, PacketStop};
+use super::io::{Outbox, PacketAddr, PacketIo, PacketStop};
 use crate::embedded_drivers::DriverLibrary;
 use anyhow::{Context, Result};
 use proxyfilter_core::EngineMode;
 use std::ffi::{c_char, c_void, CString};
+use std::sync::Arc;
 use windows::core::PCSTR;
 use windows::Win32::Foundation::{GetLastError, HANDLE, HMODULE, INVALID_HANDLE_VALUE};
 use windows::Win32::System::LibraryLoader::GetProcAddress;
 
 pub const WINDIVERT_LAYER_NETWORK: u32 = 0;
 pub const WINDIVERT_SHUTDOWN_BOTH: u32 = 3;
+/// Most packets one `WinDivertRecvEx` call can return.
+pub const WINDIVERT_BATCH_MAX: usize = 255;
 pub const WINDIVERT_PARAM_QUEUE_LENGTH: u32 = 0;
 pub const WINDIVERT_PARAM_QUEUE_TIME: u32 = 1;
 pub const WINDIVERT_PARAM_QUEUE_SIZE: u32 = 2;
 
-/// Exact WinDivert 2.2 `WINDIVERT_ADDRESS` structure (64 bytes).
+/// Exact WinDivert 2.2 `WINDIVERT_ADDRESS` structure (80 bytes): the trailing
+/// union is `UINT8 Reserved3[64]`. The driver writes and reads all of it, and
+/// steps through a batch of addresses at this stride.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct WinDivertAddress {
@@ -26,10 +31,10 @@ pub struct WinDivertAddress {
     /// 18: Loopback, 19: Impostor, 20: IPv6, 21: IPChecksum, 22: TCPChecksum, 23: UDPChecksum.
     pub flags: u32,
     pub reserved2: u32,
-    pub data: [u8; 48],
+    pub data: [u8; 64],
 }
 
-const _: () = assert!(std::mem::size_of::<WinDivertAddress>() == 64);
+const _: () = assert!(std::mem::size_of::<WinDivertAddress>() == 80);
 
 impl Default for WinDivertAddress {
     fn default() -> Self {
@@ -37,7 +42,7 @@ impl Default for WinDivertAddress {
             timestamp: 0,
             flags: 0,
             reserved2: 0,
-            data: [0; 48],
+            data: [0; 64],
         }
     }
 }
@@ -80,6 +85,26 @@ type WinDivertSendFn = unsafe extern "C" fn(
     send_len: *mut u32,
     addr: *const WinDivertAddress,
 ) -> i32;
+type WinDivertRecvExFn = unsafe extern "C" fn(
+    handle: HANDLE,
+    packet: *mut c_void,
+    packet_len: u32,
+    recv_len: *mut u32,
+    flags: u64,
+    addr: *mut WinDivertAddress,
+    addr_len: *mut u32,
+    overlapped: *mut c_void,
+) -> i32;
+type WinDivertSendExFn = unsafe extern "C" fn(
+    handle: HANDLE,
+    packet: *const c_void,
+    packet_len: u32,
+    send_len: *mut u32,
+    flags: u64,
+    addr: *const WinDivertAddress,
+    addr_len: u32,
+    overlapped: *mut c_void,
+) -> i32;
 type WinDivertShutdownFn = unsafe extern "C" fn(handle: HANDLE, how: u32) -> i32;
 type WinDivertCloseFn = unsafe extern "C" fn(handle: HANDLE) -> i32;
 type WinDivertSetParamFn = unsafe extern "C" fn(handle: HANDLE, param: u32, value: u64) -> i32;
@@ -91,10 +116,12 @@ type WinDivertHelperCalcChecksumsFn = unsafe extern "C" fn(
 ) -> i32;
 
 struct WinDivertApi {
-    _library: DriverLibrary,
+    _library: Arc<DriverLibrary>,
     open: WinDivertOpenFn,
     recv: WinDivertRecvFn,
     send: WinDivertSendFn,
+    recv_ex: WinDivertRecvExFn,
+    send_ex: WinDivertSendExFn,
     shutdown: WinDivertShutdownFn,
     close: WinDivertCloseFn,
     set_param: WinDivertSetParamFn,
@@ -124,6 +151,8 @@ impl WinDivertApi {
                 open: load_sym(module, b"WinDivertOpen\0")?,
                 recv: load_sym(module, b"WinDivertRecv\0")?,
                 send: load_sym(module, b"WinDivertSend\0")?,
+                recv_ex: load_sym(module, b"WinDivertRecvEx\0")?,
+                send_ex: load_sym(module, b"WinDivertSendEx\0")?,
                 shutdown: load_sym(module, b"WinDivertShutdown\0")?,
                 close: load_sym(module, b"WinDivertClose\0")?,
                 set_param: load_sym(module, b"WinDivertSetParam\0")?,
@@ -174,9 +203,9 @@ impl WinDivertHandle {
 
         // Tune capture ring queue to avoid packet drops under burst load.
         unsafe {
-            let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_LENGTH, 4096);
+            let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_LENGTH, 16_384);
             let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_TIME, 2000);
-            let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_SIZE, 4 * 1024 * 1024);
+            let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_SIZE, 32 * 1024 * 1024);
         }
 
         Ok(Self { api, handle })
@@ -281,5 +310,72 @@ impl PacketIo for WinDivertHandle {
 
     fn send(&self, packet: &mut [u8], addr: &mut WinDivertAddress, recalc: bool) -> Result<()> {
         WinDivertHandle::send(self, packet, addr, recalc)
+    }
+
+    /// Take whatever is already queued, up to 255 packets, in one call.
+    fn recv_batch(&self, buf: &mut [u8], addrs: &mut Vec<WinDivertAddress>) -> Result<usize> {
+        let max = WINDIVERT_BATCH_MAX;
+        addrs.clear();
+        addrs.resize(max, WinDivertAddress::default());
+        let size = std::mem::size_of::<WinDivertAddress>();
+        let mut recv_len = 0u32;
+        let mut addr_len = (max * size) as u32;
+        // SAFETY: both buffers match the passed lengths and the call is synchronous.
+        let ok = unsafe {
+            (self.api.recv_ex)(
+                self.handle,
+                buf.as_mut_ptr().cast(),
+                buf.len() as u32,
+                &mut recv_len,
+                0,
+                addrs.as_mut_ptr(),
+                &mut addr_len,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            let code = unsafe { GetLastError().0 };
+            addrs.clear();
+            return Err(std::io::Error::from_raw_os_error(code as i32).into());
+        }
+        addrs.truncate(addr_len as usize / size);
+        Ok(recv_len as usize)
+    }
+
+    /// Rewritten packets already carry checksums summed in Rust; untouched ones
+    /// keep their original flags.
+    fn flush(&self, out: &mut Outbox<WinDivertAddress>) {
+        if out.parts.is_empty() {
+            return;
+        }
+        if !self.send_batch_inplace(&out.bytes, &out.addrs) {
+            // Fall back to one packet at a time so one rejected packet costs only itself.
+            let mut at = 0;
+            for (&(len, recalc), addr) in out.parts.iter().zip(&mut out.addrs) {
+                let _ = WinDivertHandle::send(self, &mut out.bytes[at..at + len], addr, recalc);
+                at += len;
+            }
+        }
+        out.clear();
+    }
+
+    fn send_batch_inplace(&self, bytes: &[u8], addrs: &[WinDivertAddress]) -> bool {
+        if addrs.is_empty() {
+            return true;
+        }
+        let mut sent = 0u32;
+        // SAFETY: `bytes` and `addrs` match the passed lengths and the call is synchronous.
+        unsafe {
+            (self.api.send_ex)(
+                self.handle,
+                bytes.as_ptr().cast(),
+                bytes.len() as u32,
+                &mut sent,
+                0,
+                addrs.as_ptr(),
+                std::mem::size_of_val(addrs) as u32,
+                std::ptr::null_mut(),
+            ) != 0
+        }
     }
 }

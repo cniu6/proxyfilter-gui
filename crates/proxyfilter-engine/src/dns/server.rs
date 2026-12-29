@@ -111,10 +111,42 @@ pub(super) async fn serve_udp(socket: Arc<UdpSocket>, service: Arc<DnsService>) 
     }
 }
 
+pub(crate) async fn serve_stream(mut stream: tokio::net::TcpStream, service: Arc<DnsService>) {
+    let mut framer = TcpFramer::default();
+    let mut buf = vec![0u8; 4096];
+    'conn: loop {
+        let n = match tokio::time::timeout(TCP_IDLE, stream.read(&mut buf)).await {
+            Ok(Ok(n)) if n > 0 => n,
+            _ => break,
+        };
+        let Ok(mut messages) = framer.push(&buf[..n]) else {
+            break;
+        };
+        while !messages.is_empty() {
+            for message in messages {
+                let Some(reply) = service.handle(&message).await else {
+                    break 'conn;
+                };
+                let Some(framed) = frame(&reply) else {
+                    break 'conn;
+                };
+                match tokio::time::timeout(TCP_IDLE, stream.write_all(&framed)).await {
+                    Ok(Ok(())) => {}
+                    _ => break 'conn,
+                }
+            }
+            let Ok(more) = framer.drain() else {
+                break 'conn;
+            };
+            messages = more;
+        }
+    }
+}
+
 pub(super) async fn serve_tcp(listener: TcpListener, service: Arc<DnsService>) {
     let slots = Arc::new(Semaphore::new(MAX_TCP_CONNECTIONS));
     loop {
-        let Ok((mut stream, _)) = listener.accept().await else {
+        let Ok((stream, _)) = listener.accept().await else {
             tokio::time::sleep(Duration::from_millis(20)).await;
             continue;
         };
@@ -123,35 +155,7 @@ pub(super) async fn serve_tcp(listener: TcpListener, service: Arc<DnsService>) {
         };
         let service = Arc::clone(&service);
         tokio::spawn(async move {
-            let mut framer = TcpFramer::default();
-            let mut buf = vec![0u8; 4096];
-            'conn: loop {
-                let n = match tokio::time::timeout(TCP_IDLE, stream.read(&mut buf)).await {
-                    Ok(Ok(n)) if n > 0 => n,
-                    _ => break,
-                };
-                let Ok(mut messages) = framer.push(&buf[..n]) else {
-                    break;
-                };
-                while !messages.is_empty() {
-                    for message in messages {
-                        let Some(reply) = service.handle(&message).await else {
-                            break 'conn;
-                        };
-                        let Some(framed) = frame(&reply) else {
-                            break 'conn;
-                        };
-                        match tokio::time::timeout(TCP_IDLE, stream.write_all(&framed)).await {
-                            Ok(Ok(())) => {}
-                            _ => break 'conn,
-                        }
-                    }
-                    let Ok(more) = framer.drain() else {
-                        break 'conn;
-                    };
-                    messages = more;
-                }
-            }
+            serve_stream(stream, service).await;
             drop(permit);
         });
     }
@@ -192,12 +196,14 @@ pub(crate) async fn serve_bridge(
 
 /// Serve one captured UDP flow: every datagram is answered locally and the
 /// reply is wrapped by wrap into whatever the caller's return path expects.
+/// `sent` runs after each reply is queued.
 pub(crate) async fn serve_datagrams(
     service: Arc<DnsService>,
     mut from_client: mpsc::Receiver<Vec<u8>>,
     idle: Duration,
     to_client: mpsc::Sender<Vec<u8>>,
     wrap: impl Fn(&[u8]) -> Option<Vec<u8>>,
+    sent: impl Fn(),
 ) {
     while let Ok(Some(data)) = tokio::time::timeout(idle, from_client.recv()).await {
         let Some(reply) = service.handle(&data).await else {
@@ -207,6 +213,7 @@ pub(crate) async fn serve_datagrams(
             if to_client.send(packet).await.is_err() {
                 return;
             }
+            sent();
         }
     }
 }
