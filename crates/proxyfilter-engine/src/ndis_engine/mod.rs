@@ -44,6 +44,38 @@ pub(crate) fn installer_bundled() -> bool {
     }
 }
 
+/// Where installing the driver has got to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NdisStage {
+    /// Checking the installer against the pinned release.
+    Verifying,
+    /// Windows Installer is running; the network drops for a moment.
+    Installing,
+    /// Waiting for the network adapters to come back.
+    Network,
+    /// Waiting for the new driver to answer.
+    Starting,
+}
+
+/// Whether starting the NDIS mode would first have to install its driver.
+pub fn ndis_driver_missing() -> bool {
+    !driver_installed() && installer_bundled()
+}
+
+/// Install the bundled driver, reporting each stage. Needs administrator
+/// rights and blocks for as long as Windows Installer takes.
+pub fn install_ndis_driver(stage: &dyn Fn(NdisStage)) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        install::ensure_driver(stage)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = stage;
+        anyhow::bail!("NDIS 驱动只能装在 Windows 上")
+    }
+}
+
 /// Remove the driver if this program installed it; `false` when there was
 /// nothing of ours. For the uninstaller; needs administrator rights.
 pub fn remove_bundled_driver() -> anyhow::Result<bool> {

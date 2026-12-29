@@ -6,7 +6,9 @@ use crate::ui::{
     components::{card, hint},
     tokens,
 };
-use gpui_kit::component::{v_flex, StyledExt};
+use gpui_kit::component::{
+    h_flex, spinner::Spinner, theme::ActiveTheme, v_flex, Sizable, StyledExt,
+};
 use gpui_kit::*;
 
 pub(super) fn render(tab: NavTab, state: CommandState, inset: Pixels, cx: &App) -> Div {
@@ -34,7 +36,13 @@ pub(super) fn render(tab: NavTab, state: CommandState, inset: Pixels, cx: &App) 
         )
         .child(
             card(cx)
-                .child(div().font_semibold().child(status))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(Spinner::new().with_size(px(18.)).color(cx.theme().primary))
+                        .child(div().font_semibold().child(status)),
+                )
                 .child(hint(note, cx)),
         )
 }

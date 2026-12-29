@@ -43,7 +43,7 @@ pub(in crate::ui) use state::Review;
 pub(in crate::ui) use tun_modal::TunModalState;
 
 pub(in crate::ui) use availability::Fix;
-pub(in crate::ui) use commands::{check_rebind, quick_action};
+pub(in crate::ui) use commands::{check_rebind, quick_action, switch_after_install};
 pub(in crate::ui) use dependencies::{dialog_text, InstallRequest};
 
 pub(in crate::ui) fn offered_here(mode: EngineMode) -> bool {
@@ -125,6 +125,14 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
         );
     }
     actions = actions.children(dependencies::button(app, cx));
+    if app.hvci_restorable {
+        actions = actions.child(
+            Button::new("restore-memory-integrity")
+                .icon(AssetIcon::ShieldAlert)
+                .text_label(tr::policy_restore())
+                .on_click(cx.listener(|app, _, _, cx| app.set_memory_integrity(true, cx))),
+        );
+    }
     actions = actions.child(refresh_button(
         "refresh-host-compat-spin",
         Button::new("refresh-host-compat")
@@ -444,6 +452,26 @@ fn row_state(
     )
 }
 
+/// Offered on the WinDivert row when Windows may be keeping its driver out.
+fn why_button(
+    app: &ProxyFilterApp,
+    mode: EngineMode,
+    row: usize,
+    cx: &Context<ProxyFilterApp>,
+) -> Option<Button> {
+    let shown = mode == EngineMode::WinDivert
+        && crate::core::os_is("windows")
+        && app.host_env.arch != "aarch64"
+        && (app.driver_refused
+            || app.engine_readiness(mode).level == ReadinessLevel::BlockedByPolicy);
+    shown.then(|| {
+        Button::new(("layer-why", row))
+            .dense()
+            .text_label(tr::policy_why())
+            .on_click(cx.listener(|app, _, _, cx| app.open_driver_policy(cx)))
+    })
+}
+
 /// The switches only: what each mode does is explained in the guide below,
 /// under the same icons.
 fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) -> Div {
@@ -505,6 +533,7 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                     .child(row_state(app, view, desc, blocked, cx)),
             )
             .children(fix)
+            .children(why_button(app, desc.mode, i, cx))
             .child(
                 div()
                     .flex_shrink_0()

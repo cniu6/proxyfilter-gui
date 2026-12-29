@@ -164,6 +164,14 @@ enum Confirm {
     InstallDrivers,
     /// Follow the install held in `install_console`.
     InstallConsole,
+    /// The NDIS mode was picked and its driver is not installed yet.
+    InstallNdis,
+    /// Why Windows may refuse a driver, and what can be done here.
+    DriverPolicy(proxyfilter_engine::driver_policy::DriverBlocks),
+    /// Memory integrity was just changed and takes effect after a restart.
+    RestartWindows {
+        memory_integrity_on: bool,
+    },
 }
 
 pub(crate) fn initial_prefs(core: &UnifiedCore) -> prefs::UiPrefs {
@@ -370,6 +378,11 @@ pub struct ProxyFilterApp {
     elevated: bool,
     drivers_downloading: bool,
     deps_installing: bool,
+    ndis_installing: bool,
+    /// The last engine start was refused because of its driver.
+    driver_refused: bool,
+    /// Memory integrity is off because this program turned it off.
+    hvci_restorable: bool,
     install_console: Option<views::engines::console::InstallConsole>,
     elevation_epoch: u64,
     hidden_in_tray: bool,
@@ -756,6 +769,9 @@ impl ProxyFilterApp {
             elevated: crate::system::is_elevated(),
             drivers_downloading: false,
             deps_installing: false,
+            ndis_installing: false,
+            driver_refused: false,
+            hvci_restorable: proxyfilter_engine::driver_policy::memory_integrity_turned_off_here(),
             install_console: None,
             elevation_epoch: 0,
             hidden_in_tray: false,
@@ -1543,6 +1559,8 @@ impl ProxyFilterApp {
         self.elevated = self.host_env.is_elevated;
         self.engine_readiness = probe_readiness(&self.descriptors, active, &self.host_env);
         self.missing_deps = proxyfilter_engine::missing_dependencies(&self.host_env);
+        self.hvci_restorable =
+            proxyfilter_engine::driver_policy::memory_integrity_turned_off_here();
     }
 
     pub(in crate::ui) fn engine_readiness(

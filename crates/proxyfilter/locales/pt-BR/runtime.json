@@ -19,6 +19,8 @@
   "cleanup": "Não foi possível liberar a escuta pendente. Verifique a porta antes de tentar de novo.",
   "start": "Não foi possível iniciar a escuta. Verifique o endereço e se a porta está em uso.",
   "engine_start": "Não foi possível iniciar o motor. Verifique os requisitos na página Motores ou escolha outro motor.",
+  "driver_unsigned": "O Windows recusou a assinatura do driver WinDivert (erro 577). Toque em “Por quê?” na página de motores ou use TUN ou NDIS.",
+  "driver_blocked": "O Windows bloqueou o driver WinDivert (erro 1275). Toque em “Por quê?” na página de motores ou use TUN ou NDIS.",
   "stack_port": "A porta local não iniciou; verifique se ela está livre. O mecanismo de roteamento continua rodando.",
   "stack_guard": "As regras de firewall sobrepostas a este mecanismo não iniciaram, então ele foi parado.",
   "strict_needs_admin": "O modo estrito está ativado e a rede continua bloqueada. Reabra o ProxyFilterGUI como administrador para rotear o tráfego ou desativar o modo estrito.",

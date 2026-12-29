@@ -62,6 +62,28 @@ pub(in crate::ui) fn quick_action(
     }
 }
 
+/// Once the NDIS driver is in: switch to its mode, or start it when it is
+/// already the chosen one. The person agreed to both in one dialog.
+pub(in crate::ui) fn switch_after_install(
+    app: &mut ProxyFilterApp,
+    window: &mut Window,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    let view = View {
+        frame: app.frame(),
+        mode: app.core.config.read().active_engine,
+        status: app.core.engine_status(),
+    };
+    let action = if view.mode == proxyfilter_core::EngineMode::NdisFilter {
+        Action::Start
+    } else {
+        Action::Switch(proxyfilter_core::EngineMode::NdisFilter)
+    };
+    if let Err(error) = submit(app, view, action, window, cx) {
+        app.problem(&error);
+    }
+}
+
 /// Submit a validated main-listener address change from the Ports dialog through
 /// the same frame guard and two-step rebind confirmation as the Engines page.
 pub(in crate::ui) fn check_rebind(
@@ -210,6 +232,18 @@ fn run(
             }
         }
     }
+    // Installing a driver takes a while and drops the network for a moment,
+    // so it is asked for and followed on its own before the mode is switched.
+    let ndis = match action {
+        Action::Switch(target) => target == proxyfilter_core::EngineMode::NdisFilter,
+        Action::Start => view.mode == proxyfilter_core::EngineMode::NdisFilter,
+        _ => false,
+    };
+    if ndis && proxyfilter_engine::ndis_driver_missing() {
+        app.gate.invalidate();
+        app.confirm = Some(Confirm::InstallNdis);
+        return Ok(());
+    }
     if !matches!(event, Event::Confirm(_)) && action.requires_confirmation() {
         // Allocate a fresh epoch even if the same confirmation is opened twice.
         app.gate.invalidate();
@@ -279,14 +313,19 @@ fn submit(
                 }
                 match delivery.result {
                     Ok(()) if delivery.same_visit => {
+                        app.driver_refused = false;
                         if matches!(action, Action::Rebind(_)) {
                             check_rebind_draft = true;
                         } else {
                             app.message(action.success());
                         }
                     }
-                    Err(error) if delivery.same_visit => app.problem(&error),
+                    Err(error) if delivery.same_visit => {
+                        app.note_driver_refusal(&error);
+                        app.problem(&error);
+                    }
                     Err(error) => {
+                        app.note_driver_refusal(&error);
                         // Keep the new page's banner intact. Re-translate on return.
                         let problem = Problem::from_error(&error);
                         app.core.journal().report(problem);

@@ -51,6 +51,7 @@ impl InstallConsole {
         match self.kind {
             Fix::Packages => tr::deps_title(),
             Fix::Drivers => tr::drivers_title(),
+            Fix::Ndis => tr::ndis_title(),
         }
     }
 
@@ -58,6 +59,9 @@ impl InstallConsole {
         match (&self.outcome, self.kind) {
             (Outcome::Running, Fix::Packages) => tr::deps_installing().to_owned(),
             (Outcome::Running, Fix::Drivers) => tr::drivers_downloading().to_owned(),
+            (Outcome::Running, Fix::Ndis) => tr::ndis_installing().to_owned(),
+            (Outcome::Done, Fix::Ndis) => tr::ndis_installed().to_owned(),
+            (Outcome::Failed(reason), Fix::Ndis) => tr::ndis_failed(reason),
             (Outcome::Done, Fix::Packages) => tr::deps_ok().to_owned(),
             (Outcome::Done, Fix::Drivers) => tr::drivers_download_ok().to_owned(),
             (Outcome::Denied, _) => tr::deps_denied().to_owned(),

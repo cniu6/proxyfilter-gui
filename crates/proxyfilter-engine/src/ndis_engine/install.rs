@@ -5,6 +5,7 @@
 //! as it is: never upgraded, never removed. Only one this program made is
 //! marked as ours, and only a marked one is removed.
 
+use super::NdisStage;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
@@ -45,6 +46,8 @@ const PINS: &[(&str, &str, &str)] = &[
 const MARK_KEY: PCWSTR = w!(r"SOFTWARE\ProxyFilterGUI");
 const MARK_VALUE: PCWSTR = w!("WinpkFilterProduct");
 const REBOOT_REQUIRED: i32 = 3010;
+/// Longer than any healthy install; past this the start gives up and says so.
+const INSTALLER_LIMIT: Duration = Duration::from_secs(180);
 const ANOTHER_INSTALL_RUNNING: i32 = 1618;
 
 #[cfg(proxyfilter_embedded_ndis)]
@@ -169,8 +172,18 @@ fn msiexec() -> Result<Command> {
 }
 
 fn run(mut command: Command) -> Result<i32> {
-    let status = command.status().context("无法启动 msiexec")?;
-    status.code().context("msiexec 异常退出")
+    let mut child = command.spawn().context("无法启动 msiexec")?;
+    let deadline = Instant::now() + INSTALLER_LIMIT;
+    loop {
+        if let Some(status) = child.try_wait().context("无法等待 msiexec")? {
+            return status.code().context("msiexec 异常退出");
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            bail!("Windows Installer 超过 3 分钟没有结束。请关掉其他安装程序或重启电脑后再试");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 /// The installer's bytes, verified against the pinned release.
@@ -228,7 +241,7 @@ fn wait_for_network(was_online: bool) {
 
 /// Make sure a driver is there, installing the bundled one if the computer has
 /// none. Needs administrator rights.
-pub(crate) fn ensure_driver() -> Result<()> {
+pub(crate) fn ensure_driver(stage: &dyn Fn(NdisStage)) -> Result<()> {
     if super::driver_installed() {
         return Ok(());
     }
@@ -245,13 +258,16 @@ pub(crate) fn ensure_driver() -> Result<()> {
         return Ok(());
     }
     let (sha, product) = pin().context("没有适用于这台电脑的 WinpkFilter 安装包")?;
+    stage(NdisStage::Verifying);
     let bytes = installer(sha)?;
     // Administrators only, and locked, so nothing can swap it before msiexec.
     let (path, _files) = crate::embedded_drivers::staged_installer(FILE, &bytes)?;
     let mut command = msiexec()?;
     command.arg("/i").arg(&path).args(["/qn", "/norestart"]);
     let online = has_route();
+    stage(NdisStage::Installing);
     let code = run(command)?;
+    stage(NdisStage::Network);
     wait_for_network(online);
     match code {
         0 => {}
@@ -263,6 +279,7 @@ pub(crate) fn ensure_driver() -> Result<()> {
         code => return Err(anyhow!("WinpkFilter 驱动安装失败（msiexec 退出码 {code}）")),
     }
     mark(product)?;
+    stage(NdisStage::Starting);
     ensure!(
         answers_within(Duration::from_secs(30)),
         "WinpkFilter 驱动装好了但还打不开，请重启电脑"
