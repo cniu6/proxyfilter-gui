@@ -316,6 +316,7 @@ impl Render for ProxyFilterApp {
         let batch_io = views::batch_io::render(self, cx);
         let tun_modal = views::engines::tun_modal::render(self, cx);
         let picker = views::rules::proc_modal::render(self, cx);
+        let notices = views::settings::render_notices_dialog(self, cx);
         let shortcuts = shortcuts::render(self, cx);
         let open = !self.onboarded
             || shortcuts.is_some()
@@ -323,6 +324,7 @@ impl Render for ProxyFilterApp {
             || encryption.is_some()
             || profile.is_some()
             || batch_io.is_some()
+            || notices.is_some()
             || tun_modal.is_some()
             || picker.is_some();
         if open && !self.overlay_open {
@@ -347,6 +349,7 @@ impl Render for ProxyFilterApp {
         // Drawn bottom to top; a confirmation sits over the dialog that asked.
         let layers = [
             ("profile-trap", profile),
+            ("notices-trap", notices),
             ("batch-io-trap", batch_io),
             ("encryption-trap", encryption),
             ("tun-settings-trap", tun_modal),

@@ -39,6 +39,7 @@ $previous = $env:PROXYFILTER_EMBED_DRIVERS
 $previousNdis = $env:PROXYFILTER_EMBED_NDIS
 $previousHook = $env:PROXYFILTER_EMBED_HOOK
 $previousTarget = $env:CARGO_TARGET_DIR
+$previousWintunLicense = $env:PROXYFILTER_WINTUN_LICENSE
 try {
     if ($resolvedCargoTarget) {
         $env:CARGO_TARGET_DIR = $resolvedCargoTarget
@@ -75,9 +76,11 @@ try {
     $shipped = @()
     Remove-Item Env:PROXYFILTER_EMBED_DRIVERS -ErrorAction SilentlyContinue
     Remove-Item Env:PROXYFILTER_EMBED_NDIS -ErrorAction SilentlyContinue
+    Remove-Item Env:PROXYFILTER_WINTUN_LICENSE -ErrorAction SilentlyContinue
     if (-not $SkipDrivers) {
         & (Join-Path $PSScriptRoot 'fetch_drivers.ps1') -OutDir $drivers -Arch $driverArch
         $licenses = @('Wintun-LICENSE.txt')
+        $env:PROXYFILTER_WINTUN_LICENSE = Join-Path $driverDir 'Wintun-LICENSE.txt'
         if ($Arch -eq 'x64') {
             $env:PROXYFILTER_EMBED_DRIVERS = $driverDir
             $env:PROXYFILTER_EMBED_NDIS = Join-Path $driverDir 'WinpkFilter.msi'
@@ -168,6 +171,7 @@ try {
         Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'proxyfilter.exe')
         Copy-Item -LiteralPath $guide -Destination $stage
         Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
+        Copy-Item -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.txt') -Destination $stage
         foreach ($license in $licenses) {
             Copy-Item -LiteralPath (Join-Path $driverDir $license) -Destination $stage
         }
@@ -211,6 +215,7 @@ try {
     $env:PROXYFILTER_EMBED_DRIVERS = $previous
     $env:PROXYFILTER_EMBED_NDIS = $previousNdis
     $env:PROXYFILTER_EMBED_HOOK = $previousHook
+    $env:PROXYFILTER_WINTUN_LICENSE = $previousWintunLicense
     if ($null -eq $previousTarget) {
         Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
     } else {
