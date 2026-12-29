@@ -156,7 +156,7 @@
 
 ## 兼容性与限制
 
-- `AppConfig.schema_version` 当前为 **7**（`config.rs` `CURRENT_SCHEMA_VERSION`；支持内存非破坏迁移 v6 及更早配置，含未改过的旧默认 TUN MTU `1500 -> 9000`（macOS 保持 1500）、旧默认端口 `17890 -> 8765`、主端口认证/协议限定与叠加引擎 `stacked_engines`），已存 `RoutingProfile.profile_version` 当前为 **2**（兼容 v1）。`proxy_groups`、`proxy_chains`、`proxy_ports`、`mixed_auth`、`notes`、`tags` 等可选字段全部使用 `skip_serializing_if`/`#[serde(default)]`：未使用时不出现在 TOML/JSON 中。
+- `AppConfig.schema_version` 当前为 **7**（`config.rs` `CURRENT_SCHEMA_VERSION`；支持内存非破坏迁移 v6 及更早配置，含未改过的旧默认 TUN MTU `1500 -> 9000`、旧默认端口 `17890 -> 8765`、主端口认证/协议限定与叠加引擎 `stacked_engines`），已存 `RoutingProfile.profile_version` 当前为 **2**（兼容 v1）。`proxy_groups`、`proxy_chains`、`proxy_ports`、`mixed_auth`、`notes`、`tags` 等可选字段全部使用 `skip_serializing_if`/`#[serde(default)]`：未使用时不出现在 TOML/JSON 中。
 - **旧版本拒绝新配置**：含新字段或 `active_profile` 的原生配置交给旧版本时，未知字段检查会拒绝整个文件（「配置含未支持字段，为避免丢失数据已拒绝导入或覆盖」，`config/native.rs:44-53`），不会静默降级丢字段。`schema_version` 高于当前版本同样拒绝（`native.rs:11-17`）。
 - **外部格式导出限制**：PPX 与 Clash YAML 无法表示逻辑代理组 `proxy_groups`、出口网卡、分协议动作、任一匹配或扩展地址写法（非严格 CIDR 的地址项），命中任一情况时**整个导出失败**；`DirectNic` 规则与启用的网卡绑定同理（`exchange.rs`）。请使用规范 `.toml` / 原生 JSON 格式。
 - **已知限制**（部分未经实机验证）：真实双网卡出口、第三方客户端互操作、高 DPI/多显示器环境未实测；进程名解析依赖系统权限，权限不足时归属显示「未知」；UDP 代理仅支持显式启用 UDP 的 SOCKS5 或 Shadowsocks 上游；系统连接页签不支持 Windows、Linux、macOS 以外的系统；macOS 进程识别与系统连接页签尚未实机验证。

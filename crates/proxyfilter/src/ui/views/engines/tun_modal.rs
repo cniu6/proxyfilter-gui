@@ -144,7 +144,7 @@ impl TunModalState {
         self.tun_name
             .set_text("ProxyFilter-TUN".to_owned(), window, cx);
         self.tun_mtu.set_text(
-            proxyfilter_core::tun_tuning::DEFAULT_TUN_MTU.to_string(),
+            proxyfilter_core::AppConfig::default().tun_mtu.to_string(),
             window,
             cx,
         );
@@ -412,13 +412,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         .unwrap_or(proxyfilter_core::protection::DEFAULT_FLOW_LIMIT)
         .clamp(*FLOW_LIMIT_RANGE.start(), *FLOW_LIMIT_RANGE.end());
     let capped_flows = preview_flows.min(proxyfilter_core::protection::TUN_FLOW_CAP);
-    let preview_mtu = modal
-        .tun_mtu
-        .text(cx)
-        .trim()
-        .parse::<u16>()
-        .unwrap_or(proxyfilter_core::tun_tuning::DEFAULT_TUN_MTU);
-    let current_peak = preview_buf.estimate_peak_ring_bytes(capped_flows, preview_mtu);
+    let current_peak = preview_buf.estimate_peak_ring_bytes(capped_flows);
     let legacy_peak = TunBufferConfig::legacy_peak_ring_bytes(capped_flows);
     let saved_label = if current_peak <= legacy_peak && legacy_peak > 0 {
         let pct = ((legacy_peak - current_peak) * 100) / legacy_peak;

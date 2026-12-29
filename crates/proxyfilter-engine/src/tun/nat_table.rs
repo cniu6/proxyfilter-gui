@@ -12,7 +12,7 @@ use crate::windivert_engine::nat::{csum_update_bytes, csum_update_u16, inspect_p
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -44,6 +44,10 @@ pub(crate) struct NatSlot {
     pub orig_dst: SocketAddr,
     /// Relative millisecond timestamp recorded when the relay task finishes; 0 while active.
     closed_at_ms: AtomicU64,
+    created_at_ms: u64,
+    /// Set once the listener hands the connection over. Until then no task
+    /// will ever close the slot, so an abandoned handshake has to expire.
+    accepted: AtomicBool,
 }
 
 impl NatSlot {
@@ -51,6 +55,10 @@ impl NatSlot {
     pub(crate) fn mark_closed(&self, epoch: Instant) {
         let ms = epoch.elapsed().as_millis().min(u64::MAX as u128).max(1) as u64;
         self.closed_at_ms.store(ms, Ordering::Release);
+    }
+
+    pub(crate) fn mark_accepted(&self) {
+        self.accepted.store(true, Ordering::Release);
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -158,6 +166,8 @@ impl SystemNatTable {
             orig_src: src,
             orig_dst: dst,
             closed_at_ms: AtomicU64::new(0),
+            created_at_ms: self.epoch.elapsed().as_millis().min(u64::MAX as u128) as u64,
+            accepted: AtomicBool::new(false),
         });
         rev[usize::from(nat_port)] = Some(Arc::clone(&slot));
         self.fwd.insert(fwd_key, nat_port);
@@ -166,10 +176,12 @@ impl SystemNatTable {
         Some(nat_port)
     }
 
-    /// Reap slots that have remained closed longer than `grace`.
-    pub(crate) fn prune_closed(&mut self, grace: Duration) {
+    /// Reap slots that have remained closed longer than `grace`, and those the
+    /// listener has not accepted within `unaccepted`.
+    pub(crate) fn prune_closed(&mut self, grace: Duration, unaccepted: Duration) {
         let now_ms = self.epoch.elapsed().as_millis().min(u64::MAX as u128) as u64;
         let grace_ms = grace.as_millis().min(u64::MAX as u128) as u64;
+        let unaccepted_ms = unaccepted.as_millis().min(u64::MAX as u128) as u64;
         let mut expired = Vec::new();
         for is_ipv6 in [false, true] {
             let rev = if is_ipv6 {
@@ -180,7 +192,12 @@ impl SystemNatTable {
             for port in NAT_PORT_MIN..=NAT_PORT_MAX {
                 let drop_it = rev[usize::from(port)].as_ref().is_some_and(|slot| {
                     let closed = slot.closed_at_ms.load(Ordering::Acquire);
-                    closed != 0 && now_ms.saturating_sub(closed) >= grace_ms
+                    if closed != 0 {
+                        now_ms.saturating_sub(closed) >= grace_ms
+                    } else {
+                        !slot.accepted.load(Ordering::Acquire)
+                            && now_ms.saturating_sub(slot.created_at_ms) >= unaccepted_ms
+                    }
                 });
                 if drop_it {
                     if let Some(slot) = rev[usize::from(port)].take() {
@@ -372,10 +389,37 @@ mod tests {
         let p2 = nat.lookup_or_allocate_syn(false, src, dst, 64).unwrap();
         assert_ne!(p1, p2);
 
-        nat.prune_closed(Duration::ZERO);
+        nat.prune_closed(Duration::ZERO, Duration::from_secs(60));
         assert!(nat.lookup_rev(false, p1).is_none());
         assert!(nat.lookup_rev(false, p2).is_some());
         assert_eq!(nat.lookup_fwd(false, src.port(), dst), Some(p2));
+    }
+
+    #[test]
+    fn a_handshake_the_listener_never_accepted_is_reaped() {
+        let mut nat = SystemNatTable::new();
+        let src: SocketAddr = "172.31.255.253:50000".parse().unwrap();
+        let dst: SocketAddr = "198.51.100.7:443".parse().unwrap();
+        let other: SocketAddr = "198.51.100.8:443".parse().unwrap();
+        // The app gave up before the kernel handed the connection over.
+        let lost = nat.lookup_or_allocate_syn(false, src, dst, 2).unwrap();
+        let served = nat.lookup_or_allocate_syn(false, src, other, 2).unwrap();
+        nat.lookup_rev(false, served).unwrap().mark_accepted();
+
+        nat.prune_closed(Duration::from_secs(10), Duration::from_secs(60));
+        assert!(
+            nat.lookup_rev(false, lost).is_some(),
+            "still within its time"
+        );
+        nat.prune_closed(Duration::from_secs(10), Duration::ZERO);
+        assert!(nat.lookup_rev(false, lost).is_none());
+        assert_eq!(nat.lookup_fwd(false, src.port(), dst), None);
+        // A long-lived connection stays, however old.
+        assert!(nat.lookup_rev(false, served).is_some());
+        assert!(
+            nat.lookup_or_allocate_syn(false, src, dst, 2).is_some(),
+            "the slot no longer counts against the limit"
+        );
     }
 
     #[test]

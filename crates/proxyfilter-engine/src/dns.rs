@@ -12,7 +12,9 @@ pub mod wire;
 pub use node::{resolve_node, resolve_through};
 
 pub use pool::{FakePool, PoolStats};
-pub(crate) use server::{serve_bridge, serve_datagrams, serve_stream};
+#[cfg(windows)]
+pub(crate) use server::serve_stream;
+pub(crate) use server::{serve_bridge, serve_datagrams};
 pub use service::{DnsService, DnsStats, FakeLookup};
 pub(crate) use transport::over_stream;
 

@@ -123,8 +123,6 @@ impl UnixTunDevice {
         let mtu_str = cfg.mtu.to_string();
         let (wake_rx, wake) = wake_pair()?;
         let mut dev = Self {
-            wake_rx,
-            wake_tx,
             name: actual_name.clone(),
             mtu: usize::from(cfg.mtu),
             fd: owned,
@@ -304,8 +302,6 @@ impl UnixTunDevice {
         )?;
         let (wake_rx, wake) = wake_pair()?;
         let mut dev = Self {
-            wake_rx,
-            wake_tx,
             name: actual_name.clone(),
             mtu: usize::from(cfg.mtu),
             fd: owned,

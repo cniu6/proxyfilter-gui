@@ -43,6 +43,8 @@ const BIND_RETRIES: usize = 10;
 const BIND_RETRY_DELAY: Duration = Duration::from_millis(50);
 const NAT_PRUNE_INTERVAL: Duration = Duration::from_secs(2);
 const NAT_CLOSE_GRACE: Duration = Duration::from_secs(10);
+/// Time for a rewritten handshake to reach the local listener.
+const NAT_ACCEPT_LIMIT: Duration = Duration::from_secs(60);
 const MAX_PACKETS_PER_TURN: usize = 256;
 
 struct ListenerGuard {
@@ -555,6 +557,7 @@ fn spawn_accept_loop(
                 transparent::reset(&client);
                 continue;
             };
+            slot.mark_accepted();
             let _ = client.set_nodelay(true);
             let ctx = accept.ctx_swap.load_full();
             let guard = accept.guard;
@@ -800,7 +803,7 @@ pub(super) fn run_system_loop(
         udp.flush_and_reap(device.as_ref());
 
         if last_prune.elapsed() >= NAT_PRUNE_INTERVAL {
-            nat.prune_closed(NAT_CLOSE_GRACE);
+            nat.prune_closed(NAT_CLOSE_GRACE, NAT_ACCEPT_LIMIT);
             last_prune = Instant::now();
         }
 

@@ -126,7 +126,7 @@ impl AppConfig {
     /// Choosing 1500 again afterwards is kept.
     pub(super) fn adopt_default_mtu(&mut self) {
         if self.schema_version < 7 && self.tun_mtu == OLD_DEFAULT_TUN_MTU {
-            self.tun_mtu = crate::tun_tuning::DEFAULT_TUN_MTU;
+            self.tun_mtu = crate::tun_tuning::TUN_MTU_MAX;
         }
     }
 
@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn only_the_old_default_mtu_moves_to_the_new_one() {
         let load = |text: &str| super::super::native::decode_toml(text).unwrap();
-        let new = crate::tun_tuning::DEFAULT_TUN_MTU;
+        let new = crate::tun_tuning::TUN_MTU_MAX;
         assert_eq!(load("schema_version = 6\ntun_mtu = 1500\n").tun_mtu, new);
         assert_eq!(load("schema_version = 6\ntun_mtu = 1400\n").tun_mtu, 1400);
         // Someone who set 1500 again after the change keeps it.

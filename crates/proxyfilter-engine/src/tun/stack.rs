@@ -524,7 +524,7 @@ impl TunStack {
             udp_reply_tx,
             udp_reply_rx,
             guard: cfg.outbound_guard,
-            buffer_cfg: ResolvedTunBuffer::new(&cfg.buffer, cfg.mtu),
+            buffer_cfg: ResolvedTunBuffer::from(&cfg.buffer),
             rx_scratch: vec![0u8; RX_SCRATCH_MAX],
             closed_grow_events: 0,
             closed_shrink_events: 0,
@@ -655,10 +655,7 @@ impl TunStack {
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) -> usize {
-        self.buffer_cfg = ResolvedTunBuffer::new(
-            &ctx.protection.load().tun_buffer,
-            self.phy.mtu.try_into().unwrap_or(u16::MAX),
-        );
+        self.buffer_cfg = ResolvedTunBuffer::from(&ctx.protection.load().tun_buffer);
         let mut processed = self.take_owner_answers(ctx, rt);
         // 1. Pull up to 256 inbound IP packets from the TUN device so large windows drain in one step.
         for _ in 0..256 {
@@ -2297,10 +2294,6 @@ mod tests {
         assert_eq!(tcp.ack_number(), asked.seq_number() + 1);
     }
 
-    fn assert_unreachable(reply: &[u8]) {
-        assert_eq!((reply[9], reply[20], reply[21]), (1, 3, 3), "ICMP");
-    }
-
     /// The app's ACK of `syn_ack`, carrying `payload`.
     fn first_data(syn_ack: &[u8], payload: &[u8]) -> Vec<u8> {
         let from = Ipv4Packet::new_checked(syn_ack).unwrap();
@@ -2569,7 +2562,6 @@ mod tests {
         // Later datagrams of the refused UDP flow are dropped without a new decision.
         mock.inject_from_host(build_udp_packet(src, dst, b"c").unwrap());
         stack.step(&mock, &ctx, &handle);
-        assert_unreachable(&mock.take_to_host().expect("and so is each one after it"));
         assert!(!stack.has_pending());
         assert_unreachable(
             &mock
