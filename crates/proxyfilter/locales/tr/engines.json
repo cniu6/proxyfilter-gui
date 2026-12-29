@@ -141,6 +141,10 @@
   "drivers_title": "Eksik sürücüleri kur",
   "drivers_confirm": "Resmi imzalı sürücüler indirilip SHA-256 ile doğrulanır: wintun (TUN), WinDivert ve WinpkFilter kurulum dosyası (NDIS; mod ilk açıldığında kurulur, yalnızca ticari olmayan kullanım). Devam edilsin mi?",
   "install_btn": "Kur",
+  "console_progress": "İlerlemeyi göster",
+  "console_copy": "Tümünü kopyala",
+  "console_copied": "Kopyalandı",
+  "console_retry": "Yeniden dene",
   "needs_signed_build": "{reason} · imzalı sürüm gerekir, buradan kurulamaz",
   "drivers_download_ok": "Resmi imzalı sürücüler indirildi ve doğrulandı. Sayfa yenilendi.",
   "drivers_download_fail": "Sürücü indirilemedi: {reason}",
@@ -163,9 +167,9 @@
   "deps_button": "Eksik araçları kur",
   "deps_installing": "Kuruluyor, lütfen bekleyin…",
   "deps_title": "Eksik araçları kur",
-  "deps_run_root": "ProxyFilter zaten root olarak çalışıyor ve şunu yürütecek:\n{command}",
-  "deps_run_prompt": "Onayladığınızda sistem yetki isteyecek, ardından şunu yürütecek:\n{command}",
-  "deps_run_manual": "Bu sistemde grafik yetkilendirme aracı yok. Komutu kopyalayıp terminalde çalıştırın:\n{command}",
+  "deps_confirm": "Sistemin paket yöneticisiyle kurulacak: {names}",
+  "deps_confirm_auth": "Sistemin paket yöneticisiyle kurulacak: {names}. Önce sistem yetki isteyecek.",
+  "deps_manual": "Bu sistemde grafik yetkilendirme aracı yok. {names} kurmak için aşağıdaki satırı kopyalayıp uçbirimde çalıştırın.",
   "deps_no_manager": "Paket yöneticisi tanınamadı. Şunları kendiniz kurun: {names}. Sonra yeniden denetleyin.",
   "deps_authorize": "Yetkilendir ve kur",
   "deps_install": "Kur",
@@ -173,5 +177,5 @@
   "deps_copied": "Komut kopyalandı",
   "deps_ok": "Kuruldu. Denetimler yeniden çalıştırıldı",
   "deps_denied": "Yetki verilmediği için hiçbir şey kurulmadı",
-  "deps_failed": "Kurulum başarısız oldu (çıkış kodu {code}). Nedenini görmek için komutu terminalde çalıştırın"
+  "deps_failed": "Kurulum başarısız (çıkış kodu {code})"
 }

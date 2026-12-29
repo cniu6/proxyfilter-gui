@@ -50,7 +50,7 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
         return Some(result(mode, ReadinessLevel::NeedsElevation, &reason, None));
     }
     Some(match mode {
-        EngineMode::NftRedirect | EngineMode::Gateway if find_in_path("ip").is_none() => result(
+        EngineMode::NftRedirect | EngineMode::Gateway if find_iproute2().is_none() => result(
             mode,
             ReadinessLevel::MissingComponent,
             "Install iproute2 to use policy routes",
@@ -151,6 +151,17 @@ pub fn find_in_path(bin: &str) -> Option<PathBuf> {
             #[cfg(not(unix))]
             p.is_file()
         })
+}
+
+/// `ip` from iproute2. BusyBox ships its own `ip`, which has none of the
+/// policy-rule options the engines use, so it does not count.
+pub fn find_iproute2() -> Option<PathBuf> {
+    find_in_path("ip").filter(|path| !is_busybox(path))
+}
+
+fn is_busybox(path: &std::path::Path) -> bool {
+    std::fs::canonicalize(path)
+        .is_ok_and(|real| real.file_name().is_some_and(|name| name == "busybox"))
 }
 
 /// Where the cgroup v2 hierarchy is mounted (unified or hybrid layout).

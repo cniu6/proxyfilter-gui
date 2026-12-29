@@ -141,6 +141,10 @@
   "drivers_title": "Instalar drivers ausentes",
   "drivers_confirm": "Os drivers oficiais assinados são baixados e conferidos por SHA-256: wintun (TUN), WinDivert e o instalador do WinpkFilter (NDIS; instalado no primeiro início, só uso não comercial). Continuar?",
   "install_btn": "Instalar",
+  "console_progress": "Ver andamento",
+  "console_copy": "Copiar tudo",
+  "console_copied": "Copiado",
+  "console_retry": "Tentar de novo",
   "needs_signed_build": "{reason} · exige uma versão assinada, não dá para instalar aqui",
   "drivers_download_ok": "Drivers oficiais baixados e conferidos. A página foi atualizada.",
   "drivers_download_fail": "Falha ao baixar os drivers: {reason}",
@@ -163,9 +167,9 @@
   "deps_button": "Instalar o que falta",
   "deps_installing": "Instalando, aguarde…",
   "deps_title": "Instalar o que falta",
-  "deps_run_root": "O ProxyFilter já roda como root e vai executar:\n{command}",
-  "deps_run_prompt": "Ao confirmar, o sistema pedirá autorização e depois executará:\n{command}",
-  "deps_run_manual": "Este sistema não tem uma ferramenta gráfica de autorização. Copie o comando e execute-o em um terminal:\n{command}",
+  "deps_confirm": "Será instalado com o gerenciador de pacotes do sistema: {names}",
+  "deps_confirm_auth": "Será instalado com o gerenciador de pacotes do sistema: {names}. Antes o sistema pedirá autorização.",
+  "deps_manual": "Este sistema não tem ferramenta gráfica de autorização. Para instalar {names}, copie a linha abaixo e execute-a em um terminal.",
   "deps_no_manager": "O gerenciador de pacotes não foi reconhecido. Instale por conta própria: {names}. Depois verifique de novo.",
   "deps_authorize": "Autorizar e instalar",
   "deps_install": "Instalar",
@@ -173,5 +177,5 @@
   "deps_copied": "Comando copiado",
   "deps_ok": "Instalado. As verificações foram executadas de novo",
   "deps_denied": "A autorização não foi dada e nada foi instalado",
-  "deps_failed": "A instalação falhou (código de saída {code}). Execute o comando em um terminal para ver o motivo"
+  "deps_failed": "Falha na instalação (código de saída {code})"
 }

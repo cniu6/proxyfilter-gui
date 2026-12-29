@@ -16,6 +16,15 @@ fn color(value: u32) -> Hsla {
     rgb(value).into()
 }
 
+/// The install terminal is dark in both themes, as terminals are.
+pub(super) fn terminal_surface() -> Hsla {
+    color(0x11151c)
+}
+
+pub(super) fn terminal_ink() -> Hsla {
+    color(0xd5dbe5)
+}
+
 fn palette_pair(dark: bool) -> (Palette, GlassMode) {
     let t = theme_tokens::active();
     if dark {

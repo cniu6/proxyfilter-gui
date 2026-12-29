@@ -141,6 +141,10 @@
   "drivers_title": "Installer les pilotes manquants",
   "drivers_confirm": "Les pilotes signés officiels sont téléchargés et vérifiés par SHA-256 : wintun (TUN), WinDivert et l'installateur WinpkFilter (NDIS ; installé au premier démarrage, usage non commercial). Continuer ?",
   "install_btn": "Installer",
+  "console_progress": "Voir la progression",
+  "console_copy": "Tout copier",
+  "console_copied": "Copié",
+  "console_retry": "Réessayer",
   "needs_signed_build": "{reason} · nécessite une version signée, impossible à installer ici",
   "drivers_download_ok": "Pilotes signés officiels téléchargés et vérifiés. La page est à jour.",
   "drivers_download_fail": "Échec du téléchargement des pilotes : {reason}",
@@ -163,9 +167,9 @@
   "deps_button": "Installer les outils manquants",
   "deps_installing": "Installation en cours, patientez…",
   "deps_title": "Installer les outils manquants",
-  "deps_run_root": "ProxyFilter tourne déjà en root et va exécuter :\n{command}",
-  "deps_run_prompt": "Après confirmation, le système demandera une autorisation puis exécutera :\n{command}",
-  "deps_run_manual": "Ce système n’a pas d’outil d’autorisation graphique. Copiez la commande et exécutez-la dans un terminal :\n{command}",
+  "deps_confirm": "Installation avec le gestionnaire de paquets du système : {names}",
+  "deps_confirm_auth": "Installation avec le gestionnaire de paquets du système : {names}. Le système demandera d’abord une autorisation.",
+  "deps_manual": "Ce système n’a pas d’outil d’autorisation graphique. Pour installer {names}, copiez la ligne ci-dessous et exécutez-la dans un terminal.",
   "deps_no_manager": "Gestionnaire de paquets non reconnu. Installez vous-même : {names}. Puis relancez la vérification.",
   "deps_authorize": "Autoriser et installer",
   "deps_install": "Installer",
@@ -173,5 +177,5 @@
   "deps_copied": "Commande copiée",
   "deps_ok": "Installé. Les vérifications ont été relancées",
   "deps_denied": "Autorisation non accordée : rien n’a été installé",
-  "deps_failed": "Échec de l’installation (code de sortie {code}). Exécutez la commande dans un terminal pour voir la cause"
+  "deps_failed": "Échec de l’installation (code de sortie {code})"
 }

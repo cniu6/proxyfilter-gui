@@ -79,12 +79,12 @@ pub use nic::{is_foreign_adapter_id, resolve_interface};
 pub use nic::{list_system_interfaces, try_list_system_interfaces};
 #[cfg(not(target_arch = "wasm32"))]
 pub use os_compat::{
-    assess_engine, can_run_as_root, install_script, missing_dependencies, probe_host, run_install,
-    terminal_command,
+    assess_engine, can_run_as_root, install_progress, install_script, missing_dependencies,
+    probe_host, start_install, terminal_command,
 };
 pub use os_compat::{
     driver_arch_dir, locate_runtime_binary, Dependency, EngineReadiness, HostEnvironment,
-    InstallError, PackageManager, ReadinessLevel,
+    InstallError, InstallProgress, PackageManager, ReadinessLevel,
 };
 pub use platform::is_process_elevated;
 pub use process::{
@@ -110,8 +110,8 @@ pub use web::list_system_connections;
 pub use web::EngineRegistry;
 #[cfg(target_arch = "wasm32")]
 pub use web::{
-    assess_engine, can_run_as_root, install_script, missing_dependencies, probe_host, run_install,
-    terminal_command,
+    assess_engine, can_run_as_root, install_progress, install_script, missing_dependencies,
+    probe_host, start_install, terminal_command,
 };
 #[cfg(target_arch = "wasm32")]
 pub use web::{list_process_nodes, list_running_processes, lookup_process};

@@ -162,6 +162,8 @@ enum Confirm {
     InstallDependencies(views::engines::InstallRequest),
     /// Download the signed Windows drivers.
     InstallDrivers,
+    /// Follow the install held in `install_console`.
+    InstallConsole,
 }
 
 pub(crate) fn initial_prefs(core: &UnifiedCore) -> prefs::UiPrefs {
@@ -365,6 +367,7 @@ pub struct ProxyFilterApp {
     elevated: bool,
     drivers_downloading: bool,
     deps_installing: bool,
+    install_console: Option<views::engines::console::InstallConsole>,
     elevation_epoch: u64,
     hidden_in_tray: bool,
     /// The window is minimized, as last seen by its one-second loop.
@@ -719,6 +722,7 @@ impl ProxyFilterApp {
             elevated: crate::system::is_elevated(),
             drivers_downloading: false,
             deps_installing: false,
+            install_console: None,
             elevation_epoch: 0,
             hidden_in_tray: false,
             minimized: false,

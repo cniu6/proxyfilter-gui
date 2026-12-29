@@ -6,11 +6,13 @@ mod deps;
 mod redirect;
 
 pub use deps::{
-    can_run_as_root, install_script, missing_dependencies, run_install, terminal_command,
-    Dependency, InstallError, PackageManager,
+    can_run_as_root, install_progress, install_script, missing_dependencies, start_install,
+    terminal_command, Dependency, InstallError, InstallProgress, PackageManager,
 };
 use proxyfilter_core::EngineMode;
-pub use redirect::{bundled_system_extension, cgroup2_root, find_in_path, WFP_REDIRECT_DRIVER};
+pub use redirect::{
+    bundled_system_extension, cgroup2_root, find_in_path, find_iproute2, WFP_REDIRECT_DRIVER,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -283,7 +285,7 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
                         reason: "/dev/net/tun is unavailable (load tun kernel module)".to_owned(),
                         search_hint: Some("/dev/net/tun".to_owned()),
                     }
-                } else if find_in_path("ip").is_none() {
+                } else if find_iproute2().is_none() {
                     EngineReadiness {
                         mode,
                         level: ReadinessLevel::MissingComponent,

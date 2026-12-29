@@ -1,0 +1,91 @@
+name: Install check
+
+# 实装“缺组件安装”：把软件生成的安装命令放进各发行版容器里跑一遍，
+# 并在 Windows 机器上跑一遍驱动下载脚本。只在相关代码改动时或手动触发。
+'on':
+  pull_request:
+    branches: [main]
+    paths:
+      - crates/proxyfilter-engine/src/os_compat/deps.rs
+      - crates/proxyfilter/src/elevation.rs
+      - .github/workflows/install-check.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  distros:
+    name: Linux distros
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust-cached
+        with:
+          cache-key: headless
+          save-cache: 'false'
+      - name: Install iproute2 and nftables the way the app does
+        run: |
+          cargo +stable test --locked -p proxyfilter-engine --lib --no-run
+          failed=
+          # manager | image | what a system in daily use already has
+          while IFS='|' read -r manager image setup; do
+            script=$(PF_PACKAGE_MANAGER="$manager" cargo +stable test -q --locked -p proxyfilter-engine --lib \
+              print_install_script -- --ignored --nocapture | sed -n 's/.*SCRIPT //p')
+            test -n "$script"
+            echo "::group::$manager on $image"
+            echo "$script"
+            # BusyBox's own `ip` does not count: iproute2 must have replaced it.
+            if docker run --rm -e SCRIPT="$script" "$image" sh -ec "$setup
+              sh -c \"\$SCRIPT\"
+              nft --version
+              ip -V
+              case \"\$(readlink -f \"\$(command -v ip)\")\" in *busybox) exit 1 ;; esac"; then
+              echo "::endgroup::"
+              echo "PASS $manager ($image)"
+            else
+              echo "::endgroup::"
+              echo "::error::$manager failed on $image"
+              failed="$failed $manager"
+            fi
+          done <<'LIST'
+          apt-get|debian:stable-slim|:
+          dnf|fedora:latest|:
+          yum|amazonlinux:2|:
+          pacman|archlinux:latest|pacman -Sy --noconfirm
+          zypper|opensuse/tumbleweed:latest|:
+          apk|alpine:latest|:
+          xbps-install|ghcr.io/void-linux/void-glibc:latest|xbps-install -Syu xbps
+          LIST
+          test -z "$failed"
+
+  windows-drivers:
+    name: Windows driver download
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the script the app runs
+        shell: powershell
+        run: |
+          $source = Get-Content -Raw -Encoding UTF8 crates/proxyfilter/src/elevation.rs
+          $match = [regex]::Match($source, '(?s)fn build_driver_download_script\(\)[^{]*\{\s*r#"(.*?)"#')
+          if (-not $match.Success) { throw 'driver script not found' }
+          $script = Join-Path $env:RUNNER_TEMP 'drivers.ps1'
+          Set-Content -Path $script -Value $match.Groups[1].Value -Encoding UTF8
+          $env:PF_DRIVER_ARCH = 'amd64'
+          $env:PF_DRIVER_OUT_DIR = Join-Path $env:RUNNER_TEMP 'drivers'
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script
+          if ($LASTEXITCODE -ne 0) { throw "driver script exited with $LASTEXITCODE" }
+          foreach ($name in 'wintun.dll', 'WinDivert.dll', 'WinDivert64.sys', 'WinpkFilter.msi') {
+            if (-not (Test-Path (Join-Path $env:PF_DRIVER_OUT_DIR $name))) { throw "missing $name" }
+          }

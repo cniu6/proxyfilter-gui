@@ -7,6 +7,8 @@ use crate::i18n::{
 };
 use crate::ui::controls::perform_delete;
 use crate::ui::shell::overlay;
+use crate::ui::views::engines::console::{self, InstallConsole, Outcome};
+use crate::ui::views::engines::{Fix, InstallRequest};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::prose::prose;
 use crate::ui::widgets::resizable::{self, Spec};
@@ -23,6 +25,8 @@ use gpui_kit::*;
 
 #[derive(Clone, Copy)]
 enum Tone {
+    /// Progress of something already agreed to.
+    Info,
     Warning,
     Danger,
 }
@@ -41,6 +45,7 @@ fn dismiss_backdrop(
 
 const CONFIRM: Spec = Spec::small("confirm", 440.);
 const ELEVATE: Spec = Spec::small("elevate", 480.);
+const INSTALL: Spec = Spec::small("install-console", 620.);
 
 pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<Stateful<Div>> {
     match &app.confirm {
@@ -637,54 +642,11 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             dismiss_backdrop(cx),
             cx,
         )),
-        Some(Confirm::InstallDependencies(request)) => {
-            let (command, run) = (request.command(), request.script_to_run());
-            let mut actions = h_flex().justify_end().gap_2().flex_wrap().child(
-                Button::new("install-deps-cancel")
-                    .text_label(common::cancel())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm = None;
-                        cx.notify();
-                    })),
-            );
-            if let Some(command) = command {
-                actions = actions.child(
-                    Button::new("install-deps-copy")
-                        .icon(IconName::Copy)
-                        .text_label(eng_tr::deps_copy())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-                            this.message(eng_tr::deps_copied());
-                            cx.notify();
-                        })),
-                );
-            }
-            if let Some(script) = run {
-                actions = actions.child(
-                    Button::new("install-deps-run")
-                        .primary()
-                        .text_label(if request.elevated {
-                            eng_tr::deps_install()
-                        } else {
-                            eng_tr::deps_authorize()
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.confirm = None;
-                            this.install_dependencies(script.clone(), cx);
-                        })),
-                );
-            }
-            Some(modal_frame(
-                app,
-                "confirm-install-deps-modal",
-                Tone::Warning,
-                eng_tr::deps_title(),
-                crate::ui::views::engines::dialog_text(request),
-                actions,
-                dismiss_backdrop(cx),
-                cx,
-            ))
-        }
+        Some(Confirm::InstallDependencies(request)) => Some(install_question(app, request, cx)),
+        Some(Confirm::InstallConsole) => app
+            .install_console
+            .as_ref()
+            .map(|console| install_progress(app, console, cx)),
         Some(Confirm::InstallDrivers) => Some(modal_frame(
             app,
             "confirm-install-drivers-modal",
@@ -707,9 +669,9 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                     Button::new("install-drivers-run")
                         .primary()
                         .text_label(eng_tr::install_btn())
-                        .on_click(cx.listener(|this, _, window, cx| {
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.confirm = None;
-                            this.download_drivers_now(window, cx);
+                            this.download_drivers_now(cx);
                         })),
                 ),
             dismiss_backdrop(cx),
@@ -718,6 +680,139 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         Some(Confirm::Elevate(modal)) => Some(elevation_modal(app, modal, cx)),
         None => None,
     }
+}
+
+/// Asks before installing. Without a way to get root here, the command is
+/// shown in the terminal box to be copied.
+fn install_question(
+    app: &ProxyFilterApp,
+    request: &InstallRequest,
+    cx: &Context<ProxyFilterApp>,
+) -> Stateful<Div> {
+    let run = request.script_to_run();
+    let manual = request.command().filter(|_| run.is_none());
+    let mut actions = h_flex().justify_end().gap_2().flex_wrap().child(
+        Button::new("install-deps-cancel")
+            .text_label(common::cancel())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm = None;
+                cx.notify();
+            })),
+    );
+    let body = manual.as_ref().map(|command| {
+        let scroll = ScrollHandle::new();
+        console::terminal("install-deps-command", command, &scroll, false, cx)
+    });
+    if let Some(command) = manual {
+        actions = actions.child(
+            Button::new("install-deps-copy")
+                .primary()
+                .icon(IconName::Copy)
+                .text_label(eng_tr::deps_copy())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                    this.message(eng_tr::deps_copied());
+                    cx.notify();
+                })),
+        );
+    }
+    if let Some(script) = run {
+        actions = actions.child(
+            Button::new("install-deps-run")
+                .primary()
+                .text_label(if request.elevated {
+                    eng_tr::deps_install()
+                } else {
+                    eng_tr::deps_authorize()
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.confirm = None;
+                    this.install_dependencies(script.clone(), cx);
+                })),
+        );
+    }
+    let spec = if body.is_some() { INSTALL } else { CONFIRM };
+    sized_modal(
+        app,
+        "confirm-install-deps-modal",
+        Tone::Warning,
+        eng_tr::deps_title(),
+        crate::ui::views::engines::dialog_text(request),
+        body,
+        spec,
+        actions,
+        dismiss_backdrop(cx),
+        cx,
+    )
+}
+
+/// The running or finished install. Closing it leaves the install running.
+fn install_progress(
+    app: &ProxyFilterApp,
+    console: &InstallConsole,
+    cx: &Context<ProxyFilterApp>,
+) -> Stateful<Div> {
+    let kind = console.kind;
+    let output = console.output.clone();
+    let mut actions = h_flex().justify_end().gap_2().flex_wrap().child(
+        Button::new("install-console-copy")
+            .icon(IconName::Copy)
+            .text_label(eng_tr::console_copy())
+            .disabled(output.is_empty())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(output.clone()));
+                this.message(eng_tr::console_copied());
+                cx.notify();
+            })),
+    );
+    if matches!(console.outcome, Outcome::Denied | Outcome::Failed(_)) {
+        actions = actions.child(
+            Button::new("install-console-retry")
+                .text_label(eng_tr::console_retry())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.confirm = Some(match kind {
+                        Fix::Packages => Confirm::InstallDependencies(InstallRequest::new(
+                            proxyfilter_engine::missing_dependencies(&this.host_env),
+                            this.host_env.is_elevated,
+                        )),
+                        Fix::Drivers => Confirm::InstallDrivers,
+                    });
+                    cx.notify();
+                })),
+        );
+    }
+    actions = actions.child(
+        Button::new("install-console-close")
+            .primary()
+            .text_label(common::close())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm = None;
+                cx.notify();
+            })),
+    );
+    let body = console::terminal(
+        "install-console-output",
+        &console.output,
+        &console.scroll,
+        true,
+        cx,
+    );
+    sized_modal(
+        app,
+        "confirm-install-console-modal",
+        if matches!(console.outcome, Outcome::Failed(_)) {
+            Tone::Danger
+        } else {
+            Tone::Info
+        },
+        console.title(),
+        console.status(),
+        Some(body),
+        INSTALL,
+        actions,
+        dismiss_backdrop(cx),
+        cx,
+    )
 }
 
 fn elevation_modal(
@@ -995,10 +1090,30 @@ fn modal_frame(
     on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
+    sized_modal(
+        app, id, tone, title, warning, None, CONFIRM, actions, on_close, cx,
+    )
+}
+
+/// [`modal_frame`] with room for one more block under the words.
+#[allow(clippy::too_many_arguments)]
+fn sized_modal(
+    app: &ProxyFilterApp,
+    id: &'static str,
+    tone: Tone,
+    title: impl Into<SharedString>,
+    warning: impl Into<SharedString>,
+    body: Option<AnyElement>,
+    spec: Spec,
+    actions: Div,
+    on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    cx: &Context<ProxyFilterApp>,
+) -> Stateful<Div> {
     let theme = cx.theme().clone();
     let title = title.into();
     let warning = warning.into();
     let (icon_color, badge_icon) = match tone {
+        Tone::Info => (theme.primary, AssetIcon::Download),
         Tone::Warning => (theme.warning, AssetIcon::ShieldAlert),
         Tone::Danger => (theme.danger, AssetIcon::ShieldAlert),
     };
@@ -1081,9 +1196,10 @@ fn modal_frame(
                         .text_color(theme.muted_foreground)
                         .child(prose(warning.clone())),
                 )
+                .children(body)
                 .child(actions.flex_wrap().flex_shrink_0()),
         );
-    let dialog = resizable::dialog(app, CONFIRM, dialog, cx);
+    let dialog = resizable::dialog(app, spec, dialog, cx);
 
     div()
         .id("confirm-modal-backdrop")

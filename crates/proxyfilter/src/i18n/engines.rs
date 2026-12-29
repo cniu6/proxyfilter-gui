@@ -100,9 +100,9 @@ crate::i18n::catalog! {
     deps_button;
     deps_installing;
     deps_title;
-    deps_run_root(command);
-    deps_run_prompt(command);
-    deps_run_manual(command);
+    deps_confirm(names);
+    deps_confirm_auth(names);
+    deps_manual(names);
     deps_no_manager(names);
     deps_authorize;
     deps_install;
@@ -164,6 +164,10 @@ crate::i18n::catalog! {
     drivers_title;
     drivers_confirm;
     install_btn;
+    console_progress;
+    console_copy;
+    console_copied;
+    console_retry;
     needs_signed_build(reason);
     drivers_download_ok;
     drivers_download_fail(reason);

@@ -141,6 +141,10 @@
   "drivers_title": "安裝缺少的驅動",
   "drivers_confirm": "將從官方位址下載簽章驅動並核對 SHA-256：wintun（TUN）、WinDivert，以及 WinpkFilter 安裝檔（NDIS 模式第一次啟動時安裝，僅限非商業用途）。要繼續嗎？",
   "install_btn": "安裝",
+  "console_progress": "查看進度",
+  "console_copy": "複製全部",
+  "console_copied": "已複製",
+  "console_retry": "重試",
   "needs_signed_build": "{reason} · 需要簽章版本，軟體裡裝不了",
   "drivers_download_ok": "官方簽章驅動已下載並核對，環境已重新整理。",
   "drivers_download_fail": "取得驅動失敗：{reason}",
@@ -163,9 +167,9 @@
   "deps_button": "安裝缺少的相依套件",
   "deps_installing": "正在安裝相依套件，請稍候…",
   "deps_title": "安裝缺少的相依套件",
-  "deps_run_root": "本軟體已經是 root 權限，確認後直接執行：\n{command}",
-  "deps_run_prompt": "確認後系統會彈出授權視窗，通過後執行：\n{command}",
-  "deps_run_manual": "這台系統沒有圖形授權工具。請複製下面的指令到終端機執行：\n{command}",
+  "deps_confirm": "將用系統的套件管理器安裝：{names}",
+  "deps_confirm_auth": "將用系統的套件管理器安裝：{names}。按下面的按鈕後，系統會先彈出授權視窗。",
+  "deps_manual": "這台系統沒有圖形授權工具。要裝 {names}，請複製下面這行到終端機執行。",
   "deps_no_manager": "沒認出這台系統的套件管理器。請手動安裝：{names}，然後按「重新偵測」。",
   "deps_authorize": "授權並安裝",
   "deps_install": "安裝",
@@ -173,5 +177,5 @@
   "deps_copied": "指令已複製",
   "deps_ok": "相依套件已裝好，偵測結果已更新",
   "deps_denied": "沒有通過系統授權，什麼都沒有安裝",
-  "deps_failed": "安裝失敗（結束代碼 {code}）。請複製指令到終端機執行，查看具體原因"
+  "deps_failed": "安裝失敗（結束代碼 {code}）"
 }

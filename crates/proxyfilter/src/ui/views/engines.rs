@@ -5,6 +5,7 @@
 use crate::ui::widgets::prose::prose;
 pub(in crate::ui) mod availability;
 mod commands;
+pub(in crate::ui) mod console;
 mod dependencies;
 mod descriptor;
 mod listener;
@@ -43,6 +44,7 @@ use proxyfilter_engine::{
 pub(in crate::ui) use state::Review;
 pub(in crate::ui) use tun_modal::TunModalState;
 
+pub(in crate::ui) use availability::Fix;
 pub(in crate::ui) use commands::{check_rebind, quick_action};
 pub(in crate::ui) use dependencies::{dialog_text, InstallRequest};
 
@@ -110,13 +112,16 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
             Button::new("download-drivers-btn")
                 .icon(AssetIcon::Download)
                 .text_label(if app.drivers_downloading {
-                    tr::drivers_downloading()
+                    tr::console_progress()
                 } else {
                     tr::drivers_download_btn()
                 })
-                .disabled(app.drivers_downloading)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm = Some(Confirm::InstallDrivers);
+                    this.confirm = Some(if this.drivers_downloading {
+                        Confirm::InstallConsole
+                    } else {
+                        Confirm::InstallDrivers
+                    });
                     cx.notify();
                 })),
         );

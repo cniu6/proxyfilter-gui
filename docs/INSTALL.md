@@ -72,7 +72,9 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 | `.AppImage`（单文件，免安装） | `chmod +x ProxyFilterGUI-<版本>-linux-<架构>.AppImage` 后双击或在终端运行。系统没有 FUSE 时加 `--appimage-extract-and-run` |
 | `-portable.tar.gz`（免安装） | `tar -xzf` 解压后运行目录里的 `./proxyfilter` |
 
-`.deb` 和 `.rpm` 装到 `/opt/proxyfiltergui`，在应用菜单里出现，并在 `/usr/bin/proxyfilter` 放一个链接，命令行可以直接输入 `proxyfilter`。AppImage 和 `.tar.gz` 使用系统自带的图形和字体库，需要 glibc 2.35 或更新（Ubuntu 22.04、Debian 12、Fedora 36 及以后）。
+`.deb` 和 `.rpm` 装到 `/opt/proxyfiltergui`，在应用菜单里出现，并在 `/usr/bin/proxyfilter` 放一个链接，命令行可以直接输入 `proxyfilter`。AppImage 和 `.tar.gz` 使用系统自带的图形和字体库，需要 glibc 2.35 或更新（Ubuntu 22.04、Debian 12、Fedora 36 及以后）。Alpine 等 musl 系统不能直接运行这些包，需要从源码构建。
+
+缺 `iproute2`、`nftables` 时，引擎页点“安装”即可，支持 apt、dnf、yum、pacman、zypper、apk、xbps、emerge、eopkg。过程显示在框里的终端中，可整段复制。BusyBox 自带的 `ip` 功能不够，会按缺少 `iproute2` 处理。系统没有 pkexec 且软件不是 root 时，框里给出一行可复制的命令。
 
 卸载或删除程序前先在设置里关闭“开机自动启动”，否则 AppImage 和 `.tar.gz` 版装的开机服务会继续在后台运行。
 
@@ -146,6 +148,8 @@ If the `.pkg` itself is blocked, use Open Anyway in Privacy & Security the same 
 | `.AppImage` (single file, no install) | `chmod +x ProxyFilterGUI-<version>-linux-<arch>.AppImage`, then open it. Without FUSE, add `--appimage-extract-and-run` |
 | `-portable.tar.gz` (no install) | Extract with `tar -xzf` and run `./proxyfilter` in the folder |
 
-`.deb` and `.rpm` install into `/opt/proxyfiltergui`, add a menu entry and link `/usr/bin/proxyfilter`, so `proxyfilter` works from a terminal. The AppImage and `.tar.gz` use the system's graphics and font libraries and need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later).
+`.deb` and `.rpm` install into `/opt/proxyfiltergui`, add a menu entry and link `/usr/bin/proxyfilter`, so `proxyfilter` works from a terminal. The AppImage and `.tar.gz` use the system's graphics and font libraries and need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). They do not run as they are on musl systems such as Alpine; build from source there.
+
+When `iproute2` or `nftables` is missing, press Install on the engine page. apt, dnf, yum, pacman, zypper, apk, xbps, emerge and eopkg are supported, and the run is shown in a terminal inside the dialog that you can copy. BusyBox's `ip` lacks features the engines need, so it counts as missing `iproute2`. Without pkexec, and when the app is not root, the dialog gives one command to copy instead.
 
 Turn off "Start at sign-in" in the settings before you uninstall or delete the program. Otherwise the boot service of an AppImage or `.tar.gz` copy keeps running in the background.

@@ -2,7 +2,8 @@
 //! missing ones. The command is built only from fixed package names; nothing
 //! typed or read from a file ever reaches the root shell.
 
-use super::{find_in_path, HostEnvironment};
+use super::{find_in_path, find_iproute2, HostEnvironment};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Something an engine needs that this system does not have yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -31,16 +32,22 @@ pub enum PackageManager {
     Pacman,
     Zypper,
     Apk,
+    Xbps,
+    Emerge,
+    Eopkg,
 }
 
 impl PackageManager {
-    const ALL: [(Self, &'static str); 6] = [
+    const ALL: [(Self, &'static str); 9] = [
         (Self::Apt, "apt-get"),
         (Self::Dnf, "dnf"),
         (Self::Yum, "yum"),
         (Self::Pacman, "pacman"),
         (Self::Zypper, "zypper"),
         (Self::Apk, "apk"),
+        (Self::Xbps, "xbps-install"),
+        (Self::Emerge, "emerge"),
+        (Self::Eopkg, "eopkg"),
     ];
 
     pub fn detect() -> Option<Self> {
@@ -52,6 +59,8 @@ impl PackageManager {
 
     fn package(self, dependency: Dependency) -> Option<&'static str> {
         match dependency {
+            Dependency::Iproute2 if self == Self::Emerge => Some("sys-apps/iproute2"),
+            Dependency::Nftables if self == Self::Emerge => Some("net-firewall/nftables"),
             Dependency::Iproute2 if matches!(self, Self::Dnf | Self::Yum) => Some("iproute"),
             Dependency::Iproute2 => Some("iproute2"),
             Dependency::Nftables => Some("nftables"),
@@ -70,7 +79,15 @@ impl PackageManager {
             Self::Yum => format!("yum install -y {packages}"),
             Self::Pacman => format!("pacman -S --needed --noconfirm {packages}"),
             Self::Zypper => format!("zypper --non-interactive install {packages}"),
-            Self::Apk => format!("apk add {packages}"),
+            // Alpine images and live systems often start without an index.
+            Self::Apk => {
+                let get = format!("apk add {packages}");
+                format!("{{ {get} || {{ apk update && {get}; }}; }}")
+            }
+            // `-S` refreshes the repository index first.
+            Self::Xbps => format!("xbps-install -Sy {packages}"),
+            Self::Emerge => format!("emerge --noreplace {packages}"),
+            Self::Eopkg => format!("eopkg install -y {packages}"),
         }
     }
 }
@@ -81,7 +98,7 @@ pub fn missing_dependencies(env: &HostEnvironment) -> Vec<Dependency> {
         return Vec::new();
     }
     let mut missing = Vec::new();
-    if find_in_path("ip").is_none() {
+    if find_iproute2().is_none() {
         missing.push(Dependency::Iproute2);
     }
     if find_in_path("nft").is_none() {
@@ -117,8 +134,14 @@ pub fn terminal_command(script: &str, elevated: bool) -> String {
     if elevated {
         script.to_owned()
     } else {
+        // Alpine and Void installs often ship `doas` and no `sudo`.
+        let root = if find_in_path("sudo").is_none() && find_in_path("doas").is_some() {
+            "doas"
+        } else {
+            "sudo"
+        };
         // `install_script` never produces a single quote.
-        format!("sudo sh -c '{script}'")
+        format!("{root} sh -c '{script}'")
     }
 }
 
@@ -137,10 +160,88 @@ pub enum InstallError {
     Failed(Option<i32>),
 }
 
+/// What the current or last install has printed, and how it ended.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub struct InstallProgress {
+    pub output: String,
+    /// `None` while it is still running.
+    pub result: Option<Result<(), InstallError>>,
+}
+
+/// The newest output kept; a source build can print far more than anyone reads.
+const KEPT_OUTPUT: usize = 256 * 1024;
+
+struct Job {
+    output: Vec<u8>,
+    running: bool,
+    result: Option<Result<(), InstallError>>,
+}
+
+static JOB: Mutex<Job> = Mutex::new(Job {
+    output: Vec::new(),
+    running: false,
+    result: None,
+});
+
+fn job() -> MutexGuard<'static, Job> {
+    JOB.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn keep(output: &mut Vec<u8>, chunk: &[u8]) {
+    output.extend_from_slice(chunk);
+    let extra = output.len().saturating_sub(KEPT_OUTPUT);
+    output.drain(..extra);
+}
+
+/// Run `script` as root in the background; [`install_progress`] follows it.
+/// `false` when an install is already running or could not be started.
+pub fn start_install(script: &str, elevated: bool) -> bool {
+    {
+        let mut job = job();
+        if job.running {
+            return false;
+        }
+        *job = Job {
+            output: Vec::new(),
+            running: true,
+            result: None,
+        };
+    }
+    let script = script.to_owned();
+    let started = std::thread::Builder::new()
+        .name("pf-install".to_owned())
+        .spawn(move || {
+            let result = run_install(&script, elevated, &mut |chunk| {
+                keep(&mut job().output, chunk);
+            });
+            let mut job = job();
+            job.running = false;
+            job.result = Some(result);
+        });
+    if started.is_err() {
+        job().running = false;
+    }
+    started.is_ok()
+}
+
+pub fn install_progress() -> InstallProgress {
+    let job = job();
+    InstallProgress {
+        output: String::from_utf8_lossy(&job.output).into_owned(),
+        result: job.result,
+    }
+}
+
 /// Run `script` as root, asking through `pkexec` when this process is not.
-/// Blocks for as long as the prompt and the package manager take.
+/// Each command and everything it prints goes to `sink` as it arrives. Blocks
+/// for as long as the prompt and the package manager take.
 #[cfg(target_os = "linux")]
-pub fn run_install(script: &str, elevated: bool) -> Result<(), InstallError> {
+fn run_install(
+    script: &str,
+    elevated: bool,
+    sink: &mut dyn FnMut(&[u8]),
+) -> Result<(), InstallError> {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
@@ -152,11 +253,13 @@ pub fn run_install(script: &str, elevated: bool) -> Result<(), InstallError> {
         command.arg("/bin/sh");
         command
     };
-    command.args(["-c", script]);
-    let deadline = Instant::now() + Duration::from_secs(600);
-    let output = crate::unix_command::output(&mut command, &[], deadline, 4 * 1024 * 1024)
-        .map_err(|_| InstallError::Failed(None))?;
-    match output.status.code() {
+    command.args(["-c", &format!("exec 2>&1; set -x; {script}")]);
+    let deadline = Instant::now() + Duration::from_secs(30 * 60);
+    let status = crate::unix_command::stream(&mut command, deadline, sink).map_err(|err| {
+        sink(format!("{err}\n").as_bytes());
+        InstallError::Failed(None)
+    })?;
+    match status.code() {
         Some(0) => Ok(()),
         // pkexec: 126 is a dismissed prompt, 127 a refused authorization.
         Some(126 | 127) if !elevated => Err(InstallError::Denied),
@@ -165,7 +268,11 @@ pub fn run_install(script: &str, elevated: bool) -> Result<(), InstallError> {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn run_install(_script: &str, _elevated: bool) -> Result<(), InstallError> {
+fn run_install(
+    _script: &str,
+    _elevated: bool,
+    _sink: &mut dyn FnMut(&[u8]),
+) -> Result<(), InstallError> {
     Err(InstallError::Failed(None))
 }
 
@@ -184,6 +291,14 @@ mod tests {
             install_script(&both, Some(PackageManager::Pacman)).unwrap(),
             "pacman -S --needed --noconfirm iproute2 nftables"
         );
+        assert_eq!(
+            install_script(&both, Some(PackageManager::Apk)).unwrap(),
+            "{ apk add iproute2 nftables || { apk update && apk add iproute2 nftables; }; }"
+        );
+        assert_eq!(
+            install_script(&both, Some(PackageManager::Emerge)).unwrap(),
+            "emerge --noreplace sys-apps/iproute2 net-firewall/nftables"
+        );
         let apt = install_script(&both, Some(PackageManager::Apt)).unwrap();
         assert!(apt.contains("apt-get install -y iproute2 nftables || { apt-get update"));
         // The manual instructions wrap the script in single quotes.
@@ -201,12 +316,33 @@ mod tests {
         assert_eq!(
             install_script(
                 &[Dependency::Iproute2, Dependency::TunModule],
-                Some(PackageManager::Apk)
+                Some(PackageManager::Xbps)
             )
             .unwrap(),
-            "apk add iproute2 && modprobe tun"
+            "xbps-install -Sy iproute2 && modprobe tun"
         );
         assert_eq!(install_script(&[Dependency::Iproute2], None), None);
         assert_eq!(install_script(&[], Some(PackageManager::Apt)), None);
+    }
+
+    #[test]
+    fn long_output_keeps_the_newest_part() {
+        let mut output = vec![b'a'; KEPT_OUTPUT];
+        keep(&mut output, b"end");
+        assert_eq!(output.len(), KEPT_OUTPUT);
+        assert!(output.ends_with(b"aend"));
+    }
+
+    /// Feeds the distro check in CI with the very script the app would run.
+    #[test]
+    #[ignore = "prints the install script for the package manager on this machine"]
+    fn print_install_script() {
+        let manager = std::env::var("PF_PACKAGE_MANAGER").expect("PF_PACKAGE_MANAGER");
+        let (manager, _) = PackageManager::ALL
+            .into_iter()
+            .find(|(_, bin)| *bin == manager)
+            .expect("a known package manager");
+        let both = [Dependency::Iproute2, Dependency::Nftables];
+        println!("SCRIPT {}", install_script(&both, Some(manager)).unwrap());
     }
 }

@@ -1,5 +1,7 @@
 //! Desktop lifecycle: Windows tray icon integration, minimize-to-tray memory
 //! reclaim, live appearance/backdrop switches, always-on-top pin and SCM actions.
+use super::views::engines::console::{InstallConsole, Outcome};
+use super::views::engines::Fix;
 use super::{
     appearance, prefs, prefs::AccentChoice, prefs::BackdropChoice, zoom, Confirm, NavTab,
     ProxyFilterApp, ToolTab,
@@ -13,7 +15,15 @@ use crate::service::{BootStart, ServiceState};
 use crate::tray::{TrayEvent, TrayHandle, TrayLabels, TrayStatus};
 use gpui_kit::*;
 use proxyfilter_engine::{probe_host, EngineStatus};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+
+/// How often the install view takes what has been printed.
+const INSTALL_POLL: Duration = Duration::from_millis(200);
+
+fn lock(output: &Mutex<Vec<u8>>) -> MutexGuard<'_, Vec<u8>> {
+    output.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Keep a manual service refresh visible long enough to show the spin even
 /// when the service manager query returns immediately.
@@ -713,29 +723,51 @@ impl ProxyFilterApp {
     }
 
     /// Download and SHA-256-verify official Wintun + WinDivert into `<data_dir>/drivers/<arch>/`.
-    pub(in crate::ui) fn download_drivers_now(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(in crate::ui) fn download_drivers_now(&mut self, cx: &mut Context<Self>) {
         if self.drivers_downloading {
             return;
         }
         self.drivers_downloading = true;
-        self.message(eng_tr::drivers_downloading());
+        self.open_install_console(Fix::Drivers);
         let data_dir = self.core.data_dir.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { elevation::download_verified_drivers(&data_dir) });
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let written = Arc::clone(&output);
+        let task = cx.background_executor().spawn(async move {
+            elevation::download_verified_drivers(&data_dir, &|chunk: &[u8]| {
+                lock(&written).extend_from_slice(chunk);
+            })
+        });
+        let shown = Arc::clone(&output);
+        cx.spawn(async move |weak, cx| loop {
+            cx.background_executor().timer(INSTALL_POLL).await;
+            let running = weak.update(cx, |app, cx| {
+                if app.drivers_downloading {
+                    app.show_install_output(Fix::Drivers, &String::from_utf8_lossy(&lock(&shown)));
+                    cx.notify();
+                }
+                app.drivers_downloading
+            });
+            if !running.unwrap_or(false) {
+                break;
+            }
+        })
+        .detach();
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |app, cx| {
                 app.drivers_downloading = false;
                 app.host_env = probe_host(Some(&app.core.data_dir));
                 app.elevated = app.host_env.is_elevated;
+                app.show_install_output(Fix::Drivers, &String::from_utf8_lossy(&lock(&output)));
                 match result {
-                    Ok(()) => app.message(eng_tr::drivers_download_ok()),
-                    Err(err) => app.error(eng_tr::drivers_download_fail(err.to_string())),
+                    Ok(()) => {
+                        app.finish_install(Fix::Drivers, Outcome::Done);
+                        app.message(eng_tr::drivers_download_ok());
+                    }
+                    Err(err) => {
+                        app.finish_install(Fix::Drivers, Outcome::Failed(err.to_string()));
+                        app.error(eng_tr::drivers_download_fail(err.to_string()));
+                    }
                 }
                 cx.notify();
             });
@@ -749,31 +781,69 @@ impl ProxyFilterApp {
         if self.deps_installing {
             return;
         }
+        if !proxyfilter_engine::start_install(&script, self.host_env.is_elevated) {
+            self.error(eng_tr::deps_failed("-"));
+            cx.notify();
+            return;
+        }
         self.deps_installing = true;
-        self.message(eng_tr::deps_installing());
-        let elevated = self.host_env.is_elevated;
-        let task = cx
-            .background_executor()
-            .spawn(async move { proxyfilter_engine::run_install(&script, elevated) });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await;
-            let _ = weak.update(cx, |app, cx| {
-                use proxyfilter_engine::InstallError;
-                app.deps_installing = false;
-                app.host_env = probe_host(Some(&app.core.data_dir));
-                app.elevated = app.host_env.is_elevated;
-                match result {
-                    Ok(()) => app.success(eng_tr::deps_ok()),
-                    Err(InstallError::Denied) => app.message(eng_tr::deps_denied()),
-                    Err(InstallError::Failed(code)) => app.error(eng_tr::deps_failed(
-                        code.map_or_else(|| "-".to_owned(), |code| code.to_string()),
-                    )),
-                }
-                cx.notify();
-            });
+        self.open_install_console(Fix::Packages);
+        cx.spawn(async move |weak, cx| loop {
+            cx.background_executor().timer(INSTALL_POLL).await;
+            let running = weak.update(cx, |app, cx| app.follow_install(cx));
+            if !running.unwrap_or(false) {
+                break;
+            }
         })
         .detach();
         cx.notify();
+    }
+
+    /// Show what the package install printed; `false` once it has ended.
+    fn follow_install(&mut self, cx: &mut Context<Self>) -> bool {
+        use proxyfilter_engine::InstallError;
+        let progress = proxyfilter_engine::install_progress();
+        self.show_install_output(Fix::Packages, &progress.output);
+        cx.notify();
+        let Some(result) = progress.result else {
+            return true;
+        };
+        self.deps_installing = false;
+        self.host_env = probe_host(Some(&self.core.data_dir));
+        self.elevated = self.host_env.is_elevated;
+        match result {
+            Ok(()) => {
+                self.finish_install(Fix::Packages, Outcome::Done);
+                self.success(eng_tr::deps_ok());
+            }
+            Err(InstallError::Denied) => {
+                self.finish_install(Fix::Packages, Outcome::Denied);
+                self.message(eng_tr::deps_denied());
+            }
+            Err(InstallError::Failed(code)) => {
+                let code = code.map_or_else(|| "-".to_owned(), |code| code.to_string());
+                self.error(eng_tr::deps_failed(&code));
+                self.finish_install(Fix::Packages, Outcome::Failed(code));
+            }
+        }
+        false
+    }
+
+    fn open_install_console(&mut self, kind: Fix) {
+        self.install_console = Some(InstallConsole::new(kind));
+        self.confirm = Some(Confirm::InstallConsole);
+    }
+
+    fn show_install_output(&mut self, kind: Fix, output: &str) {
+        if let Some(console) = self.install_console.as_mut().filter(|c| c.kind == kind) {
+            console.show(output);
+        }
+    }
+
+    fn finish_install(&mut self, kind: Fix, outcome: Outcome) {
+        if let Some(console) = self.install_console.as_mut().filter(|c| c.kind == kind) {
+            console.outcome = outcome;
+        }
     }
 
     /// Executed once on startup when launched via verified UAC elevation handoff.
