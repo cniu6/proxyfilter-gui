@@ -280,19 +280,33 @@ LangString STRICT_ON ${LANG_HEBREW} "המצב המחמיר עדיין פעיל, 
 LangString STRICT_ON ${LANG_UKRAINIAN} "Суворий режим досі ввімкнено: після видалення комп’ютер залишиться без мережі. Вимкніть його та запустіть видалення ще раз."
 LangString STRICT_ON ${LANG_ARABIC} "ما زال الوضع الصارم مفعّلًا، وإلغاء التثبيت الآن سيترك هذا الكمبيوتر بلا اتصال. أوقفه ثم شغّل أداة إلغاء التثبيت مرة أخرى."
 LangString SERVICE_LEFT ${LANG_ENGLISH} "The background service is still installed and would keep running after this. Allow the administrator prompt to remove it, and run the uninstaller again."
+LangString NDIS_LEFT ${LANG_ENGLISH} "The WinpkFilter network driver that ProxyFilterGUI installed is still there. You can remove it under Apps & features: Windows Packet Filter."
 LangString SERVICE_LEFT ${LANG_SIMPCHINESE} "后台服务还没有移除，继续卸载的话它仍会在后台运行。请重新运行卸载程序，并允许管理员权限提示。"
+LangString NDIS_LEFT ${LANG_SIMPCHINESE} "ProxyFilterGUI 装的 WinpkFilter 网络驱动没有卸掉。可以到“应用和功能”里卸载 Windows Packet Filter。"
 LangString SERVICE_LEFT ${LANG_TRADCHINESE} "背景服務尚未移除，繼續解除安裝的話它仍會在背景執行。請重新執行解除安裝程式，並允許系統管理員權限提示。"
+LangString NDIS_LEFT ${LANG_TRADCHINESE} "ProxyFilterGUI 安裝的 WinpkFilter 網路驅動程式尚未移除。可到「應用程式與功能」解除安裝 Windows Packet Filter。"
 LangString SERVICE_LEFT ${LANG_JAPANESE} "バックグラウンドサービスがまだ残っており、このままでは動作し続けます。アンインストーラーをもう一度実行し、管理者権限の確認を許可してください。"
+LangString NDIS_LEFT ${LANG_JAPANESE} "ProxyFilterGUI がインストールした WinpkFilter ネットワークドライバーが残っています。「アプリと機能」から Windows Packet Filter を削除できます。"
 LangString SERVICE_LEFT ${LANG_SPANISH} "El servicio en segundo plano sigue instalado y continuaría funcionando. Vuelve a ejecutar el desinstalador y acepta la solicitud de administrador."
+LangString NDIS_LEFT ${LANG_SPANISH} "El controlador de red WinpkFilter que instaló ProxyFilterGUI sigue instalado. Puedes quitarlo en Aplicaciones y características: Windows Packet Filter."
 LangString SERVICE_LEFT ${LANG_GERMAN} "Der Hintergrunddienst ist noch installiert und würde weiterlaufen. Starten Sie die Deinstallation erneut und bestätigen Sie die Administratorabfrage."
+LangString NDIS_LEFT ${LANG_GERMAN} "Der von ProxyFilterGUI installierte Netzwerktreiber WinpkFilter ist noch vorhanden. Sie können ihn unter Apps & Features entfernen: Windows Packet Filter."
 LangString SERVICE_LEFT ${LANG_KOREAN} "백그라운드 서비스가 아직 설치되어 있어 계속 실행됩니다. 제거 프로그램을 다시 실행하고 관리자 권한 요청을 허용하세요."
+LangString NDIS_LEFT ${LANG_KOREAN} "ProxyFilterGUI가 설치한 WinpkFilter 네트워크 드라이버가 남아 있습니다. '앱 및 기능'에서 Windows Packet Filter를 제거할 수 있습니다."
 LangString SERVICE_LEFT ${LANG_FRENCH} "Le service d’arrière-plan est toujours installé et continuerait de fonctionner. Relancez la désinstallation et acceptez la demande d’administrateur."
+LangString NDIS_LEFT ${LANG_FRENCH} "Le pilote réseau WinpkFilter installé par ProxyFilterGUI est toujours là. Vous pouvez le supprimer dans Applications et fonctionnalités : Windows Packet Filter."
 LangString SERVICE_LEFT ${LANG_RUSSIAN} "Фоновая служба всё ещё установлена и продолжит работать. Запустите удаление снова и разрешите запрос прав администратора."
+LangString NDIS_LEFT ${LANG_RUSSIAN} "Сетевой драйвер WinpkFilter, установленный ProxyFilterGUI, остался в системе. Его можно удалить в «Приложения и возможности»: Windows Packet Filter."
 LangString SERVICE_LEFT ${LANG_TURKISH} "Arka plan hizmeti hâlâ yüklü ve çalışmaya devam eder. Kaldırıcıyı yeniden çalıştırıp yönetici iznini onaylayın."
+LangString NDIS_LEFT ${LANG_TURKISH} "ProxyFilterGUI'nin kurduğu WinpkFilter ağ sürücüsü hâlâ duruyor. Uygulamalar ve özellikler bölümünden kaldırabilirsiniz: Windows Packet Filter."
 LangString SERVICE_LEFT ${LANG_PORTUGUESEBR} "O serviço em segundo plano ainda está instalado e continuaria em execução. Execute o desinstalador de novo e aceite a solicitação de administrador."
+LangString NDIS_LEFT ${LANG_PORTUGUESEBR} "O driver de rede WinpkFilter instalado pelo ProxyFilterGUI continua no sistema. Você pode removê-lo em Aplicativos e recursos: Windows Packet Filter."
 LangString SERVICE_LEFT ${LANG_HEBREW} "שירות הרקע עדיין מותקן וימשיך לפעול. הפעילו שוב את תוכנית ההסרה ואשרו את בקשת הרשאות המנהל."
+LangString NDIS_LEFT ${LANG_HEBREW} "מנהל התקן הרשת WinpkFilter שהתקינה ProxyFilterGUI עדיין מותקן. אפשר להסיר אותו ב'אפליקציות ותכונות': Windows Packet Filter."
 LangString SERVICE_LEFT ${LANG_UKRAINIAN} "Фонова служба досі встановлена й працюватиме далі. Запустіть видалення ще раз і дозвольте запит прав адміністратора."
+LangString NDIS_LEFT ${LANG_UKRAINIAN} "Мережевий драйвер WinpkFilter, встановлений ProxyFilterGUI, залишився в системі. Його можна видалити в «Програми та засоби»: Windows Packet Filter."
 LangString SERVICE_LEFT ${LANG_ARABIC} "ما زالت خدمة الخلفية مثبّتة وستستمر في العمل. شغّل أداة إلغاء التثبيت مرة أخرى واسمح بطلب صلاحيات المسؤول."
+LangString NDIS_LEFT ${LANG_ARABIC} "ما زال برنامج تشغيل الشبكة WinpkFilter الذي ثبّته ProxyFilterGUI موجودًا. يمكنك إزالته من «التطبيقات والميزات»: Windows Packet Filter."
 
 LangString OLD_WINDOWS ${LANG_ENGLISH} "ProxyFilterGUI needs Windows 7 or later."
 LangString OLD_WINDOWS ${LANG_SIMPCHINESE} "ProxyFilterGUI 需要 Windows 7 或更高版本。"
@@ -552,17 +566,32 @@ FunctionEnd
   Delete "$INSTDIR\drivers\amd64\wintun.dll"
   Delete "$INSTDIR\drivers\amd64\WinDivert.dll"
   Delete "$INSTDIR\drivers\amd64\WinDivert64.sys"
+  Delete "$INSTDIR\drivers\amd64\WinpkFilter.msi"
   RMDir "$INSTDIR\drivers\amd64"
   Delete "$INSTDIR\drivers\x86\wintun.dll"
   Delete "$INSTDIR\drivers\x86\WinDivert.dll"
   Delete "$INSTDIR\drivers\x86\WinDivert32.sys"
+  Delete "$INSTDIR\drivers\x86\WinpkFilter.msi"
   RMDir "$INSTDIR\drivers\x86"
   Delete "$INSTDIR\drivers\arm64\wintun.dll"
+  Delete "$INSTDIR\drivers\arm64\WinpkFilter.msi"
   RMDir "$INSTDIR\drivers\arm64"
   RMDir "$INSTDIR\drivers"
   Delete "$INSTDIR\README-windows7.txt"
   Delete "$INSTDIR\Wintun-LICENSE.txt"
   Delete "$INSTDIR\WinDivert-LICENSE.txt"
+  Delete "$INSTDIR\WinpkFilter-NOTICE.txt"
+!macroend
+
+; The NDIS driver this program installed, if it did: one installed by anything
+; else is not marked and is never touched. The mark is in the native registry.
+!macro FindNdisMark RESULT
+  ${If} ${RunningX64}
+    SetRegView 64
+  ${EndIf}
+  ClearErrors
+  ReadRegStr ${RESULT} HKLM "SOFTWARE\ProxyFilterGUI" "WinpkFilterProduct"
+  SetRegView 32
 !macroend
 
 !macro InstallPayload NAME DEFINE
@@ -679,6 +708,15 @@ Section "Uninstall"
     ${If} $1 == 1
       MessageBox MB_OK|MB_ICONSTOP "$(SERVICE_LEFT)" /SD IDOK
       Abort
+    ${EndIf}
+  ${EndIf}
+  ; Installed on the first use of NDIS mode, by the program as administrator.
+  !insertmacro FindNdisMark $1
+  ${If} $1 != ""
+    ExecShellWait "runas" "$INSTDIR\${APP_EXE}" "--remove-ndis-driver"
+    !insertmacro FindNdisMark $1
+    ${If} $1 != ""
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(NDIS_LEFT)" /SD IDOK
     ${EndIf}
   ${EndIf}
   Delete "$INSTDIR\${APP_EXE}"

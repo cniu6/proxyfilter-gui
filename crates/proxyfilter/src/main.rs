@@ -74,6 +74,10 @@ fn main() -> ExitCode {
     }
 }
 
+/// How the Windows uninstaller takes out the NDIS driver this program
+/// installed. A driver that was there before is left alone.
+const REMOVE_NDIS_FLAG: &str = "--remove-ndis-driver";
+
 fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
     // First: what follows `run` belongs to the program being started, and it
     // must not inherit the raised open-file limit below.
@@ -85,6 +89,12 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
     }
     if let Some(result) = service::run_admin_command(&args) {
         return result;
+    }
+    if let [only] = args.as_slice() {
+        if only == REMOVE_NDIS_FLAG {
+            // The exit status says whether it worked; nothing is printed.
+            return proxyfilter_engine::remove_bundled_driver().map(drop);
+        }
     }
     if let Some(done) = crate::core::exit_guard::run_hidden_command(&args) {
         // Cleanup runs of this executable print nothing and open no window.

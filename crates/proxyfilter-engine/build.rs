@@ -35,6 +35,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(proxyfilter_embedded_drivers)");
 
     embed_hook();
+    embed_ndis();
 
     // The option is defined only for Windows x64 portable packaging. Other
     // builds must not change behavior even if the variable is present.
@@ -108,4 +109,23 @@ fn embed_hook() {
             .unwrap_or_else(|err| panic!("cannot read {}: {err}", source.display()));
     }
     println!("cargo:rustc-cfg=proxyfilter_embedded_hook");
+}
+
+/// NT KERNEL's WinpkFilter installer, carried by the Windows programs that
+/// embed their drivers: `PROXYFILTER_EMBED_NDIS` names the verified `.msi` for
+/// the target's architecture. The program checks its SHA-256 before running it.
+fn embed_ndis() {
+    println!("cargo:rerun-if-env-changed=PROXYFILTER_EMBED_NDIS");
+    println!("cargo:rustc-check-cfg=cfg(proxyfilter_embedded_ndis)");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let Some(source) = env::var_os("PROXYFILTER_EMBED_NDIS").map(PathBuf::from) else {
+        return;
+    };
+    println!("cargo:rerun-if-changed={}", source.display());
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"));
+    fs::copy(&source, out.join("embedded_winpkfilter.msi"))
+        .unwrap_or_else(|err| panic!("cannot read {}: {err}", source.display()));
+    println!("cargo:rustc-cfg=proxyfilter_embedded_ndis");
 }

@@ -13,8 +13,8 @@ use parking_lot::Mutex;
 use proxyfilter_core::EngineMode;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use windows_62::Win32::Foundation::{CloseHandle, HANDLE};
-use windows_62::Win32::System::Threading::{
+use windows_54::Win32::Foundation::{CloseHandle, HANDLE};
+use windows_54::Win32::System::Threading::{
     CreateEventW, ResetEvent, SetEvent, WaitForMultipleObjects,
 };
 
@@ -142,7 +142,7 @@ impl NdisHandle {
     fn deliver(&self, link: &Link, packet: &[u8]) -> Result<()> {
         ensure!(link.adapter != 0, "数据包没有来源网卡");
         // A link names its adapter by the driver's handle value.
-        let adapter = HANDLE(link.adapter as *mut core::ffi::c_void);
+        let adapter = HANDLE(link.adapter as isize);
         let mut buffer = Box::<IntermediateBuffer>::default();
         let length =
             frame::join(link, packet, &mut buffer.buffer.0).context("数据包超过以太网帧")?;
@@ -176,6 +176,7 @@ impl PacketIo for NdisHandle {
     type Addr = Link;
     const MODE: EngineMode = EngineMode::NdisFilter;
     const NAME: &'static str = "ndis";
+    const REFLECTS: bool = true;
 
     fn recv(&self, out: &mut [u8], link: &mut Link) -> Result<usize> {
         let mut reader = self.reader.lock();
@@ -223,8 +224,9 @@ impl PacketIo for NdisHandle {
     }
 
     fn send(&self, packet: &mut [u8], link: &mut Link, recalc: bool) -> Result<()> {
-        if recalc {
-            crate::windivert_engine::nat::recalc_checksums(packet);
+        // Outgoing frames were taken before the adapter's checksum offload.
+        if recalc || link.outbound {
+            frame::complete_checksums(packet);
         }
         self.deliver(link, packet)
     }

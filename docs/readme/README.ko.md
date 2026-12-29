@@ -170,7 +170,7 @@ macOS 이미지는 GitHub의 macOS 머신에서 2026-12-24에 촬영했습니다
 | Windows 방화벽 규칙 | Windows | 관리자. 차단·허용만 하며 전달은 불가 |
 | NIC 지정 송신 | Windows · Linux · macOS | 관리자/root |
 | 프로세스 주입 | Windows · Linux | 권한 상승 불필요, TCP만. Windows는 규칙에 지정한 프로그램, Linux는 `proxyfilter run`으로 시작한 프로그램 |
-| NDIS 필터 드라이버 | Windows | 관리자. WinpkFilter를 직접 설치(비상업용 무료) |
+| NDIS 필터 드라이버 | Windows | 관리자. WinpkFilter 드라이버 포함(비상업용만) |
 | LAN 게이트웨이 | Linux | root, `nft`와 `iproute2`. 이 컴퓨터를 게이트웨이로 쓰는 다른 기기만. 선택해야 켜짐 |
 
 모드별 제약은 [엔진과 분기](../ENGINES_AND_ROUTING.md)를 참고하세요.

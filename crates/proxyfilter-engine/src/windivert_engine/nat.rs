@@ -466,7 +466,7 @@ fn inspect_l4(
     }
 }
 
-fn rfc1071_checksum(mut sum: u32, data: &[u8]) -> u16 {
+pub(crate) fn rfc1071_checksum(mut sum: u32, data: &[u8]) -> u16 {
     let (chunks, rem) = data.as_chunks::<2>();
     for c in chunks {
         sum += u32::from(u16::from_be_bytes(*c));
@@ -546,6 +546,17 @@ pub fn rewrite_outbound_to_relay(pkt: &mut [u8], relay_port: u16) -> Option<Pack
     recalc_checksums(pkt).then_some(meta)
 }
 
+/// Exchange the source and destination addresses; checksums are not updated.
+pub fn swap_addresses(pkt: &mut [u8]) -> bool {
+    let Some(meta) = inspect_packet(pkt) else {
+        return false;
+    };
+    let (at, len) = if meta.is_ipv6 { (8, 16) } else { (12, 4) };
+    let (src, dst) = pkt[at..at + 2 * len].split_at_mut(len);
+    src.swap_with_slice(dst);
+    true
+}
+
 /// NAT rewrite Leg 2 (Outbound local relay reply -> Original client):
 /// Restores `src_ip = orig_dst.ip()` and `src_port = orig_dst.port()`, then recalculates checksums.
 /// Caller flips `WinDivertAddress` direction to Inbound so the app transparently sees `orig_dst`.
@@ -564,6 +575,26 @@ pub fn rewrite_relay_reply_to_client(pkt: &mut [u8], orig_dst: SocketAddr) -> bo
     }
     pkt[meta.l4_offset..meta.l4_offset + 2].copy_from_slice(&orig_dst.port().to_be_bytes());
     recalc_checksums(pkt)
+}
+
+/// Leg 1 as [`rewrite_outbound_to_relay`], or with `reflect` so that the relay
+/// sees the connection come from the address the app was calling and answers
+/// there: what a driver below the IP stack needs to see the replies.
+pub fn redirect_to_relay(pkt: &mut [u8], relay_port: u16, reflect: bool) -> Option<PacketMeta> {
+    if !reflect {
+        return rewrite_outbound_to_relay(pkt, relay_port);
+    }
+    let meta = inspect_packet(pkt)?;
+    swap_addresses(pkt);
+    pkt[meta.l4_offset + 2..meta.l4_offset + 4].copy_from_slice(&relay_port.to_be_bytes());
+    recalc_checksums(pkt).then_some(meta)
+}
+
+/// Leg 2 for either form of Leg 1.
+pub fn restore_relay_reply(pkt: &mut [u8], orig_dst: SocketAddr, reflect: bool) -> bool {
+    // A reflected reply is addressed to `orig_dst`; turned round first, it is
+    // addressed to this machine like any other.
+    (!reflect || swap_addresses(pkt)) && rewrite_relay_reply_to_client(pkt, orig_dst)
 }
 
 /// Build a complete IPv4 or IPv6 UDP reply packet (`src -> dst`) with valid
@@ -948,5 +979,30 @@ mod tests {
         pkt[6] = 0x00;
         pkt[7] = 0x01;
         assert!(inspect_packet(&pkt).is_none());
+    }
+
+    #[test]
+    fn a_reflected_connection_looks_to_both_ends_like_the_real_one() {
+        let app: SocketAddr = "192.0.2.10:50000".parse().unwrap();
+        let site: SocketAddr = "203.0.113.7:443".parse().unwrap();
+        let syn = |from: SocketAddr, to: SocketAddr| {
+            let mut pkt = build_udp_reply_packet(from, to, &[0; 12]).unwrap();
+            pkt[9] = 6;
+            pkt[32] = 0x50;
+            pkt[33] = 0x02;
+            assert!(recalc_checksums(&mut pkt));
+            pkt
+        };
+        let mut pkt = syn(app, site);
+        redirect_to_relay(&mut pkt, 41000, true).unwrap();
+        let meta = inspect_packet(&pkt).unwrap();
+        assert_eq!(meta.src, SocketAddr::new(site.ip(), app.port()));
+        assert_eq!(meta.dst, SocketAddr::new(app.ip(), 41000));
+
+        let relay = SocketAddr::new(app.ip(), 41000);
+        let mut reply = syn(relay, SocketAddr::new(site.ip(), app.port()));
+        assert!(restore_relay_reply(&mut reply, site, true));
+        let meta = inspect_packet(&reply).unwrap();
+        assert_eq!((meta.src, meta.dst), (site, app));
     }
 }

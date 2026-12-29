@@ -265,6 +265,7 @@ impl PacketStop for WinDivertHandle {
 impl PacketIo for WinDivertHandle {
     type Addr = WinDivertAddress;
     const MODE: EngineMode = EngineMode::WinDivert;
+    const REFLECTS: bool = false;
     const NAME: &'static str = "windivert";
 
     fn recv(&self, buf: &mut [u8], addr: &mut WinDivertAddress) -> Result<usize> {

@@ -48,12 +48,25 @@ impl Drop for DriverLibrary {
     }
 }
 
-struct RuntimeFiles {
+pub(crate) struct RuntimeFiles {
     dll: PathBuf,
     // Drop read locks before the private directory. Rust does not drop statics on exit.
     _locks: Vec<std::fs::File>,
-    #[cfg(any(test, proxyfilter_embedded_drivers))]
     _dir: Option<tempfile::TempDir>,
+}
+
+/// A copy of an installer in a fresh directory only administrators can write,
+/// locked until the returned files are dropped.
+pub(crate) fn staged_installer(
+    name: &str,
+    bytes: &[u8],
+) -> anyhow::Result<(PathBuf, RuntimeFiles)> {
+    let dir = tempfile::Builder::new()
+        .prefix("proxyfilter-setup-")
+        .tempdir()?;
+    protect(dir.path())?;
+    let files = RuntimeFiles::stage(dir, &[(name, bytes)])?;
+    Ok((files.dll.clone(), files))
 }
 
 /// Pinned SHA-256 digests for supported signed Windows runtime binaries.
@@ -149,7 +162,6 @@ impl RuntimeFiles {
         Ok(Self {
             dll,
             _locks: locks,
-            #[cfg(test)]
             _dir: None,
         })
     }
@@ -173,7 +185,6 @@ impl RuntimeFiles {
         }
     }
 
-    #[cfg(any(test, proxyfilter_embedded_drivers))]
     fn stage(dir: tempfile::TempDir, files: &[(&str, &[u8])]) -> anyhow::Result<Self> {
         use anyhow::ensure;
         use std::fs::{File, OpenOptions};
@@ -213,7 +224,6 @@ impl RuntimeFiles {
 
 /// Device creation requires elevation. Restrict the directory and its children
 /// to administrators and SYSTEM before writing any executable bytes.
-#[cfg(proxyfilter_embedded_drivers)]
 fn protect(path: &std::path::Path) -> std::io::Result<()> {
     use std::{io, os::windows::ffi::OsStrExt, ptr::null_mut};
     use windows_sys::Win32::{
