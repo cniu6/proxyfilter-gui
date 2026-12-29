@@ -28,13 +28,25 @@ pub const TUN_MTU_MIN: u16 = 576;
 pub const TUN_MTU_IPV6_MIN: u16 = 1280;
 /// Maximum allowed TUN MTU (matches Clash / mihomo jumbo frame preset).
 pub const TUN_MTU_MAX: u16 = 9000;
+/// MTU of a new TUN adapter. Windows and Linux move far more per packet with
+/// the jumbo size Clash / mihomo use; macOS utun has not been measured.
+pub const DEFAULT_TUN_MTU: u16 = if cfg!(target_os = "macos") {
+    1500
+} else {
+    TUN_MTU_MAX
+};
+/// From this MTU the balanced profile uses larger rings: 16 KiB holds less
+/// than two jumbo segments, while at 1500 bytes larger rings slow uploads.
+pub const TUN_JUMBO_MTU: u16 = 4000;
+const JUMBO_ADAPTIVE_RING_BYTES: usize = 64 * 1024;
 /// Legacy fixed per-direction TCP buffer used before adaptive tuning (64 KiB).
 pub const LEGACY_TCP_RING_BYTES: usize = 65_536;
 
 /// Preset profiles for the userspace `smoltcp` TUN TCP buffer hierarchy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum TunStackProfile {
-    /// Balanced default: 16 KiB `smoltcp` rings + 0–256 KiB elastic staging + TCP_NODELAY.
+    /// Balanced default: 16 KiB `smoltcp` rings (64 KiB at [`TUN_JUMBO_MTU`] and
+    /// up) + 0–256 KiB elastic staging + TCP_NODELAY.
     #[default]
     Adaptive,
     /// Tight memory: 8 KiB `smoltcp` rings + 0–64 KiB elastic staging + 1 s idle shrink.
@@ -114,6 +126,15 @@ impl TunBufferConfig {
         self
     }
 
+    /// [`Self::effective_params`] on an adapter with this MTU.
+    pub fn effective_params_at(&self, mtu: u16) -> (usize, usize, usize, Duration) {
+        let (mut ring, min, max, idle) = self.effective_params();
+        if self.profile == TunStackProfile::Adaptive && mtu >= TUN_JUMBO_MTU {
+            ring = JUMBO_ADAPTIVE_RING_BYTES;
+        }
+        (ring, min, max, idle)
+    }
+
     /// Return the effective `(ring_bytes, min_bytes, max_bytes, idle_shrink)` clamped safely.
     pub fn effective_params(&self) -> (usize, usize, usize, Duration) {
         let (ring_kb, min_kb, max_kb, idle_ms) = self.profile.preset_values().unwrap_or((
@@ -140,9 +161,9 @@ impl TunBufferConfig {
     }
 
     /// Worst-case Tier-1 ring memory (RX + TX) across `max_flows` concurrent TCP flows.
-    pub fn estimate_peak_ring_bytes(&self, max_flows: u32) -> u64 {
+    pub fn estimate_peak_ring_bytes(&self, max_flows: u32, mtu: u16) -> u64 {
         let flows = u64::from(max_flows.min(crate::protection::TUN_FLOW_CAP));
-        let per_flow = (self.effective_ring_bytes() as u64) * 2;
+        let per_flow = (self.effective_params_at(mtu).0 as u64) * 2;
         flows.saturating_mul(per_flow)
     }
 
@@ -179,7 +200,7 @@ mod tests {
         assert!(default_cfg.tcp_nodelay);
         assert_eq!(default_cfg.effective_ring_bytes(), 16 * 1024);
         assert_eq!(
-            default_cfg.estimate_peak_ring_bytes(4096),
+            default_cfg.estimate_peak_ring_bytes(4096, 1500),
             128 * 1024 * 1024
         );
         assert_eq!(
@@ -187,15 +208,24 @@ mod tests {
             512 * 1024 * 1024
         );
 
+        // Jumbo frames get rings that hold several segments; other profiles keep theirs.
+        assert_eq!(default_cfg.effective_params_at(9000).0, 64 * 1024);
+        assert_eq!(default_cfg.effective_params_at(1500).0, 16 * 1024);
+        assert_eq!(
+            default_cfg.estimate_peak_ring_bytes(4096, 9000),
+            512 * 1024 * 1024
+        );
+
         let low = default_cfg.clone().with_profile(TunStackProfile::LowMemory);
         assert_eq!(low.effective_ring_bytes(), 8 * 1024);
-        assert_eq!(low.estimate_peak_ring_bytes(4096), 64 * 1024 * 1024);
+        assert_eq!(low.effective_params_at(9000).0, 8 * 1024);
+        assert_eq!(low.estimate_peak_ring_bytes(4096, 1500), 64 * 1024 * 1024);
 
         let high = default_cfg
             .clone()
             .with_profile(TunStackProfile::HighThroughput);
         assert_eq!(high.effective_ring_bytes(), 64 * 1024);
-        assert_eq!(high.estimate_peak_ring_bytes(4096), 512 * 1024 * 1024);
+        assert_eq!(high.estimate_peak_ring_bytes(4096, 1500), 512 * 1024 * 1024);
     }
 
     #[test]

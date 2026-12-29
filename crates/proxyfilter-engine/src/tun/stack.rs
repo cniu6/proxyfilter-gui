@@ -516,7 +516,7 @@ impl TunStack {
             udp_reply_tx,
             udp_reply_rx,
             guard: cfg.outbound_guard,
-            buffer_cfg: ResolvedTunBuffer::from(&cfg.buffer),
+            buffer_cfg: ResolvedTunBuffer::new(&cfg.buffer, cfg.mtu),
             rx_scratch: vec![0u8; RX_SCRATCH_MAX],
             closed_grow_events: 0,
             closed_shrink_events: 0,
@@ -647,7 +647,10 @@ impl TunStack {
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) -> usize {
-        self.buffer_cfg = ResolvedTunBuffer::from(&ctx.protection.load().tun_buffer);
+        self.buffer_cfg = ResolvedTunBuffer::new(
+            &ctx.protection.load().tun_buffer,
+            self.phy.mtu.try_into().unwrap_or(u16::MAX),
+        );
         let mut processed = self.take_owner_answers(ctx, rt);
         // 1. Pull up to 256 inbound IP packets from the TUN device so large windows drain in one step.
         for _ in 0..256 {

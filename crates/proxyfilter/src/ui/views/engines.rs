@@ -276,7 +276,7 @@ fn ipv6_control(app: &ProxyFilterApp, view: View, cx: &Context<ProxyFilterApp>) 
             cfg.tun_name.clone(),
             cfg.tun_mtu,
             buf.profile,
-            buf.estimate_peak_ring_bytes(flows),
+            buf.estimate_peak_ring_bytes(flows, cfg.tun_mtu),
         )
     };
     let peak_mib = format!("{:.0} MiB", peak_bytes as f64 / (1024.0 * 1024.0));

@@ -13,6 +13,7 @@ pub const DEFAULT_PORT: u16 = 8765;
 pub const PORT_RANGE: RangeInclusive<u16> = 8761..=8770;
 /// The default main listener written by schema 5 and older.
 const OLD_DEFAULT_LISTENER: &str = "127.0.0.1:17890";
+const OLD_DEFAULT_TUN_MTU: u16 = 1500;
 
 /// User name and password a client has to send to a Mixed port.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +122,14 @@ impl AppConfig {
         }
     }
 
+    /// Move a file that still has the old default TUN MTU to the new one.
+    /// Choosing 1500 again afterwards is kept.
+    pub(super) fn adopt_default_mtu(&mut self) {
+        if self.schema_version < 7 && self.tun_mtu == OLD_DEFAULT_TUN_MTU {
+            self.tun_mtu = crate::tun_tuning::DEFAULT_TUN_MTU;
+        }
+    }
+
     /// Move a file that still has the old default listener to the new one,
     /// unless something in it already uses that port.
     pub(super) fn adopt_default_port(&mut self) {
@@ -218,6 +227,17 @@ mod tests {
         assert_eq!(chosen.mixed_listen_addr, "127.0.0.1:17890");
         let off = load("schema_version = 6\nstacked_engines = []\n");
         assert!(off.companions().is_empty());
+    }
+
+    #[test]
+    fn only_the_old_default_mtu_moves_to_the_new_one() {
+        let load = |text: &str| super::super::native::decode_toml(text).unwrap();
+        let new = crate::tun_tuning::DEFAULT_TUN_MTU;
+        assert_eq!(load("schema_version = 6\ntun_mtu = 1500\n").tun_mtu, new);
+        assert_eq!(load("schema_version = 6\ntun_mtu = 1400\n").tun_mtu, 1400);
+        // Someone who set 1500 again after the change keeps it.
+        assert_eq!(load("schema_version = 7\ntun_mtu = 1500\n").tun_mtu, 1500);
+        assert_eq!(load("schema_version = 7\n").tun_mtu, new);
     }
 
     #[test]

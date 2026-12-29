@@ -1,7 +1,7 @@
 //! Two-tier adaptive TCP staging buffer for the `smoltcp` TUN bridge.
 //!
 //! - Tier 1 lives inside `smoltcp::socket::tcp::Socket` as compact, fixed-size
-//!   ring buffers (default 16 KiB/direction in `Adaptive`, 8 KiB in `LowMemory`).
+//!   ring buffers (default 16 KiB/direction in `Adaptive`, 64 KiB with jumbo frames, 8 KiB in `LowMemory`).
 //! - Tier 2 ([`AdaptiveStagingBuffer`]) starts at 0 bytes, doubles smoothly up
 //!   to `max_bytes` under sustained throughput (never dropping a byte; TCP
 //!   backpressure kicks in once `max_bytes` is reached), and halves/releases
@@ -20,9 +20,10 @@ pub struct ResolvedTunBuffer {
     pub tcp_nodelay: bool,
 }
 
-impl From<&TunBufferConfig> for ResolvedTunBuffer {
-    fn from(cfg: &TunBufferConfig) -> Self {
-        let (ring_bytes, min_bytes, max_bytes, idle_shrink) = cfg.effective_params();
+impl ResolvedTunBuffer {
+    /// The bounds `cfg` gives on an adapter with this MTU.
+    pub fn new(cfg: &TunBufferConfig, mtu: u16) -> Self {
+        let (ring_bytes, min_bytes, max_bytes, idle_shrink) = cfg.effective_params_at(mtu);
         Self {
             ring_bytes,
             min_bytes,
@@ -35,7 +36,7 @@ impl From<&TunBufferConfig> for ResolvedTunBuffer {
 
 impl Default for ResolvedTunBuffer {
     fn default() -> Self {
-        Self::from(&TunBufferConfig::default())
+        Self::new(&TunBufferConfig::default(), 1500)
     }
 }
 
