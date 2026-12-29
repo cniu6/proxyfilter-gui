@@ -1,11 +1,15 @@
 //! Pure Sankey model for the overview topology: applications on the left,
 //! the route each flow took in the middle and the internet on the right.
+//! Applications no rule routes fold into one node until it is opened.
 //! Blocked flows stop at their route. Kept free of GPUI so the aggregation
 //! and the vertical layout are testable.
+use super::super::featured::{self, Candidate};
 use std::collections::HashMap;
 
 /// Most applications and routes drawn; the rest fold into one "other" node.
 pub(super) const MAX_APPS: usize = 7;
+/// Most applications drawn once "other applications" is opened.
+pub(super) const MAX_APPS_OPEN: usize = 20;
 pub(super) const MAX_ROUTES: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,6 +33,8 @@ pub(super) struct FlowIn {
     pub route_key: String,
     pub route_label: String,
     pub route: Kind,
+    /// A rule sent this flow somewhere other than straight out.
+    pub ruled: bool,
     pub bytes: u64,
     /// Bytes per second over the last sample, both directions.
     pub rate: f64,
@@ -48,6 +54,10 @@ pub(super) struct Node {
     pub active: u32,
     /// The folded "other applications / other routes" bucket.
     pub other: bool,
+    /// The names inside the folded applications bucket.
+    pub members: Vec<String>,
+    /// An application a rule routes.
+    pub ruled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -65,14 +75,18 @@ pub(super) struct Graph {
     pub left: Vec<Link>,
     pub right: Vec<Link>,
     pub bytes: u64,
+    /// Applications seen, named or folded.
+    pub app_count: usize,
 }
 
-/// Fold flows into at most `MAX_APPS` + `MAX_ROUTES` nodes. Width follows
-/// bytes; before any byte is counted it follows connection counts instead,
-/// so a fresh session still draws a readable picture.
+/// Fold flows into a few application and route nodes. Width follows bytes;
+/// before any byte is counted it follows connection counts instead, so a
+/// fresh session still draws a readable picture. `open` draws the folded
+/// applications by name too; `other_apps` labels the bucket from their count.
 pub(super) fn build(
     flows: &[FlowIn],
-    other_apps: &str,
+    open: bool,
+    other_apps: impl Fn(usize) -> String,
     other_routes: &str,
     internet: &str,
 ) -> Graph {
@@ -84,11 +98,21 @@ pub(super) fn build(
             f.conns as f64
         }
     };
-    let app_of = rank(flows, |f| f.app_key.as_str(), weight, MAX_APPS);
+    let apps = candidates(flows, weight);
+    let app_count = apps.len();
+    let most = if open { MAX_APPS_OPEN } else { MAX_APPS };
+    // The bucket needs a place of its own once anything is left out.
+    let mut kept = choose(apps, open, most);
+    if kept.len() < app_count && kept.len() == most {
+        kept.pop();
+    }
+    let folded = app_count - kept.len();
+    let app_of = |k: &str| kept.iter().position(|x| x == k);
     let route_of = rank(flows, |f| f.route_key.as_str(), weight, MAX_ROUTES);
 
     let mut graph = Graph {
         bytes,
+        app_count,
         ..Graph::default()
     };
     let mut app_ix: HashMap<Option<usize>, usize> = HashMap::new();
@@ -98,15 +122,12 @@ pub(super) fn build(
         let w = weight(flow);
         let a_slot = app_of(flow.app_key.as_str());
         let a = *app_ix.entry(a_slot).or_insert_with(|| {
-            let mut n = node(
-                if a_slot.is_some() {
-                    &flow.app_label
-                } else {
-                    other_apps
-                },
-                Kind::App,
-                a_slot.map(|_| flow.app_icon.clone()),
-            );
+            let label = if a_slot.is_some() {
+                flow.app_label.clone()
+            } else {
+                other_apps(folded)
+            };
+            let mut n = node(&label, Kind::App, a_slot.map(|_| flow.app_icon.clone()));
             n.other = a_slot.is_none();
             graph.apps.push(n);
             graph.apps.len() - 1
@@ -141,6 +162,14 @@ pub(super) fn build(
             n.rate += flow.rate;
             n.conns += flow.conns;
             n.active += flow.active;
+        }
+        let app = &mut graph.apps[a];
+        if app.other {
+            if !app.members.contains(&flow.app_label) {
+                app.members.push(flow.app_label.clone());
+            }
+        } else {
+            app.ruled |= flow.ruled;
         }
         *left.entry((a, r)).or_default() += w;
     }
@@ -179,6 +208,36 @@ fn node(label: &str, kind: Kind, icon: Option<(String, String)>) -> Node {
         conns: 0,
         active: 0,
         other: false,
+        members: Vec::new(),
+        ruled: false,
+    }
+}
+
+/// Each application once, with its weight and whether a rule routes it.
+fn candidates(flows: &[FlowIn], weight: impl Fn(&FlowIn) -> f64) -> Vec<Candidate<String>> {
+    let mut apps: Vec<Candidate<String>> = Vec::new();
+    for f in flows {
+        match apps.iter_mut().find(|app| app.key == f.app_key) {
+            Some(app) => {
+                app.weight += weight(f);
+                app.ruled |= f.ruled;
+            }
+            None => apps.push(Candidate {
+                key: f.app_key.clone(),
+                weight: weight(f),
+                ruled: f.ruled,
+            }),
+        }
+    }
+    apps
+}
+
+/// The applications drawn by name, at most `most`.
+fn choose(apps: Vec<Candidate<String>>, open: bool, most: usize) -> Vec<String> {
+    if open {
+        featured::all(apps, most)
+    } else {
+        featured::named(apps, most)
     }
 }
 
@@ -211,13 +270,15 @@ fn rank<'a>(
     move |k| kept.iter().position(|x| x == k)
 }
 
-/// Heaviest first (the "other" bucket always last), remapping link ends.
+/// Ruled applications first, then heaviest (the "other" bucket always last),
+/// remapping link ends.
 fn sort_nodes(nodes: &mut Vec<Node>, links: &mut HashMap<(usize, usize), f64>, from_side: bool) {
     let mut order: Vec<usize> = (0..nodes.len()).collect();
     order.sort_by(|&a, &b| {
         nodes[a]
             .other
             .cmp(&nodes[b].other)
+            .then(nodes[b].ruled.cmp(&nodes[a].ruled))
             .then(nodes[b].value.total_cmp(&nodes[a].value))
     });
     let mut new_of = vec![0; nodes.len()];

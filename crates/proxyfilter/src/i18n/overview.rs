@@ -30,6 +30,11 @@ crate::i18n::catalog! {
     nodes;
     no_node_usage;
     ranking(limit);
+    ranking_routed;
+    ranking_traffic;
+    show_other_apps;
+    hide_other_apps;
+    other_apps_count(count);
     total_label(label, total);
     proxy_share;
     proxy_share_sub(proxy, total);

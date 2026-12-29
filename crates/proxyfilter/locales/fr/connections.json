@@ -1,6 +1,8 @@
 {
   "totals": "Actives {active} · Fermées {closed} · Bloquées {blocked} · Échecs {failed}",
   "snapshot": "Affichage : {shown} sur {count}",
+  "targets": "{count} cibles",
+  "mixed_rules": "Plusieurs règles",
   "private_direct": "Les nouvelles connexions directes ne comptent que dans les totaux. Ni détails ni utilisation par app ne sont enregistrés.",
   "logs": "Journal texte",
   "log_limit": "{count} premiers résultats · heure locale",

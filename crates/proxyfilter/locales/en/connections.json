@@ -1,6 +1,8 @@
 {
   "totals": "Active {active} · Closed {closed} · Blocked {blocked} · Failed {failed}",
   "snapshot": "Showing {shown} of {count}",
+  "targets": "{count} targets",
+  "mixed_rules": "Several rules",
   "private_direct": "New direct connections count toward totals only. No details or app usage are recorded.",
   "logs": "Text log",
   "log_limit": "First {count} matches · local time",

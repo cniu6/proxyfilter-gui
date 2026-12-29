@@ -1,6 +1,8 @@
 {
   "totals": "Aktiv {active} · Geschlossen {closed} · Blockiert {blocked} · Fehler {failed}",
   "snapshot": "{shown} von {count} angezeigt",
+  "targets": "{count} Ziele",
+  "mixed_rules": "Mehrere Regeln",
   "private_direct": "Neue direkte Verbindungen zählen nur zu den Summen. Details oder App-Nutzung werden nicht erfasst.",
   "logs": "Textprotokoll",
   "log_limit": "Erste {count} Treffer · Ortszeit",

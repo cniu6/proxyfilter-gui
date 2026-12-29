@@ -8,6 +8,7 @@ use crate::ui::widgets::prose::prose;
 mod graph;
 pub(in crate::ui) mod rates;
 
+use super::featured;
 use super::tr;
 use super::usage::app_label;
 use crate::format::{format_bps, format_bytes};
@@ -17,7 +18,13 @@ use crate::ui::palette;
 use crate::ui::tokens::{CAPTION, SUBCARD_RADIUS, TABLE_TEXT};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{h_flex, theme::ActiveTheme, tooltip::Tooltip, Icon, Sizable};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    theme::ActiveTheme,
+    tooltip::Tooltip,
+    Icon, Sizable,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use graph::{Band, FlowIn, Kind, Node};
@@ -37,6 +44,8 @@ const RIBBON_W: f32 = 28.;
 const CARD_CHROME: f32 = 48.;
 /// Below this a box drops its figure so the name stays readable.
 const FIGURE_FROM_W: f32 = 150.;
+/// Names a folded node's tooltip lists before trailing off.
+const TIP_NAMES: usize = 12;
 
 /// The three column widths in `room` logical pixels: full size when it fits,
 /// otherwise all shrink together so the last column is never cut off.
@@ -52,7 +61,7 @@ fn widths(room: f32) -> [f32; 3] {
     full.map(|w| (w * scale).floor())
 }
 
-pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
+pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     let flows = inputs(app, &app.snapshot.route_flows);
     let header = |summary: Option<AnyElement>| {
         section_header(tr::topology_title(), tr::topology_subtitle(), summary, cx)
@@ -60,9 +69,11 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
     if flows.is_empty() {
         return card(cx).gap_2().child(header(None)).child(empty(cx));
     }
+    let open = app.overview_others_open;
     let g = graph::build(
         &flows,
-        tr::other_apps(),
+        open,
+        tr::other_apps_count,
         tr::topology_other_routes(),
         tr::topology_internet(),
     );
@@ -102,14 +113,32 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
         .iter()
         .map(|l| paint(g.routes[l.from].kind, l.value))
         .collect();
-    let summary = div()
-        .text_size(CAPTION)
-        .text_color(cx.theme().muted_foreground)
-        .child(prose(tr::topology_summary(
-            g.apps.len(),
-            g.routes.len(),
-            format_bytes(g.bytes),
-        )))
+    let summary = h_flex()
+        .gap_2()
+        .items_center()
+        .child(
+            div()
+                .text_size(CAPTION)
+                .text_color(cx.theme().muted_foreground)
+                .child(prose(tr::topology_summary(
+                    g.app_count,
+                    g.routes.len(),
+                    format_bytes(g.bytes),
+                ))),
+        )
+        .when(open || g.apps.iter().any(|n| n.other), |row| {
+            row.child(
+                Button::new("topology-others")
+                    .xsmall()
+                    .ghost()
+                    .label(if open {
+                        tr::hide_other_apps()
+                    } else {
+                        tr::show_other_apps()
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_other_apps(cx))),
+            )
+        })
         .into_any_element();
     let [app_w, route_w, sink_w] = widths(f32::from(app.content_w) - CARD_CHROME);
     card(cx).gap_3().child(header(Some(summary))).child(
@@ -172,6 +201,7 @@ fn inputs(app: &ProxyFilterApp, flows: &[RouteFlowSummary]) -> Vec<FlowIn> {
                 route_key: format!("{}\u{0}{}", flow.route_kind, flow.route_target),
                 route_label: label,
                 route,
+                ruled: featured::by_rule(flow),
                 bytes: flow.up_bytes.saturating_add(flow.down_bytes),
                 // Shared keys carry their summed speed once.
                 rate: rates.remove(&flow_key(flow)).unwrap_or(0.0),
@@ -218,7 +248,13 @@ fn icon(kind: Kind) -> AssetIcon {
 }
 
 /// One column of nodes, absolutely placed at their stacked slots.
-fn column(key: &'static str, nodes: &[Node], slots: &[(f32, f32)], width: f32, cx: &App) -> Div {
+fn column(
+    key: &'static str,
+    nodes: &[Node],
+    slots: &[(f32, f32)],
+    width: f32,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
     let theme = cx.theme();
     let boxes = nodes
         .iter()
@@ -227,11 +263,20 @@ fn column(key: &'static str, nodes: &[Node], slots: &[(f32, f32)], width: f32, c
         .map(|(i, (n, (top, h)))| {
             let accent = color(n.kind, cx);
             // Built once on hover, so no live speed here: the box shows it.
-            let tip = if n.kind == Kind::Block {
+            let mut tip = if n.kind == Kind::Block {
                 tr::topology_tip_blocked(n.label.clone(), n.conns)
             } else {
                 tr::topology_tip(n.label.clone(), format_bytes(n.bytes), n.conns)
             };
+            for name in n.members.iter().take(TIP_NAMES) {
+                tip.push('\n');
+                tip.push_str(name);
+            }
+            if n.members.len() > TIP_NAMES {
+                tip.push_str("\n…");
+            }
+            // The folded applications open on a click.
+            let opens = n.other && n.kind == Kind::App;
             let lead = match (&n.icon, n.kind) {
                 (Some((path, name)), _) => {
                     app_icons::app_icon(path, name, 15., cx).into_any_element()
@@ -262,6 +307,10 @@ fn column(key: &'static str, nodes: &[Node], slots: &[(f32, f32)], width: f32, c
                 .bg(accent.opacity(if n.kind == Kind::App { 0.08 } else { 0.14 }))
                 .text_size(TABLE_TEXT)
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .when(opens, |b| {
+                    b.cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_other_apps(cx)))
+                })
                 .child(div().flex_shrink_0().child(lead))
                 .child(div().flex_1().min_w_0().truncate().child(n.label.clone()))
                 .when(n.active > 0, |b| {

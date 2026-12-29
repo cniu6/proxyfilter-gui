@@ -6,6 +6,8 @@ crate::i18n::catalog! {
     namespace = "connections";
     totals(active, closed, blocked, failed);
     snapshot(shown, count);
+    targets(count);
+    mixed_rules;
     private_direct;
     logs;
     log_limit(count);

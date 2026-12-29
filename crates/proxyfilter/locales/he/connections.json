@@ -1,6 +1,8 @@
 {
   "totals": "פעילים: {active} · נסגרו: {closed} · נחסמו: {blocked} · נכשלו: {failed}",
   "snapshot": "מוצגים {shown} מתוך {count}",
+  "targets": "{count} יעדים",
+  "mixed_rules": "כמה כללים",
   "private_direct": "חיבורים ישירים חדשים נספרים בסיכומים בלבד. לא נרשמים פרטים או שימוש לפי יישום.",
   "logs": "יומן טקסט",
   "log_limit": "התאמות ראשונות: {count} · שעה מקומית",
