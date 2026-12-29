@@ -382,6 +382,8 @@ pub struct ProxyFilterApp {
     settings_tab: SettingsTab,
     settings_page: views::settings::Screen,
     about_notice: Option<views::settings::AboutNotice>,
+    /// The component whose license the notices list is showing.
+    notice_component: Option<usize>,
     updates: updates::Updates,
     update_proxy: Field,
     mem_log_search: Field,
@@ -767,6 +769,7 @@ impl ProxyFilterApp {
             settings_tab: SettingsTab::default(),
             settings_page: views::settings::Screen::new(window, cx),
             about_notice: None,
+            notice_component: None,
             updates: updates::Updates::default(),
             update_proxy: Field::new("", crate::i18n::update::proxy_placeholder, window, cx),
             mem_log_search,

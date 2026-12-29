@@ -1,0 +1,99 @@
+# Parts of ProxyFilterGUI's programs and packages that are not Rust crates.
+# scripts/gen-third-party-notices.py puts these, then every crate the programs
+# link in, into THIRD-PARTY-NOTICES.txt. Run it after changing this file.
+#
+# name     shown in the list; unique
+# version  as shipped, "" when there is none
+# license  SPDX expression, or the license's own name
+# url      where the component and its source come from
+# note     one line: where it ships and what to know about it
+# text     file with the copyright and license text, relative to the repository;
+#          "" when the text ships beside the program instead
+
+[[component]]
+name = "Windows Packet Filter (WinpkFilter)"
+version = "3.6.2"
+license = "Proprietary, non-commercial use only"
+url = "https://www.ntkernel.com/windows-packet-filter/"
+note = "Windows. NT KERNEL's driver, not open source and not covered by ProxyFilterGUI's MIT license."
+text = "installer/WinpkFilter-NOTICE.txt"
+
+[[component]]
+name = "Wintun"
+version = "0.14.1"
+license = "Prebuilt Binaries License (WireGuard LLC)"
+url = "https://www.wintun.net/"
+note = "Windows. Signed wintun.dll from WireGuard LLC, not open source. Full terms: Wintun-LICENSE.txt in the Windows packages."
+text = ""
+
+[[component]]
+name = "WinDivert"
+version = "2.2.2"
+license = "LGPL-3.0-only OR GPL-2.0-only"
+url = "https://github.com/basil00/Divert"
+note = "Windows x64 and x86. Used unmodified under the LGPL version 3; its source is at the address above."
+text = "third-party/texts/windivert.txt"
+
+[[component]]
+name = "MinHook and Hacker Disassembler Engine"
+version = ""
+license = "BSD-2-Clause"
+url = "https://github.com/TsudaKageyu/minhook"
+note = "Windows x64. Compiled into the process injection library."
+text = "third-party/texts/minhook.txt"
+
+[[component]]
+name = "Lucide icons (some derived from Feather)"
+version = ""
+license = "ISC AND MIT"
+url = "https://lucide.dev/"
+note = "The interface icons."
+text = "third-party/texts/lucide.txt"
+
+[[component]]
+name = "country-flag-icons"
+version = ""
+license = "MIT"
+url = "https://gitlab.com/catamphetamine/country-flag-icons"
+note = "The country flags."
+text = "crates/proxyfilter/resources/flags/LICENSE"
+
+[[component]]
+name = "Unicode CLDR region names"
+version = ""
+license = "Unicode-3.0"
+url = "https://cldr.unicode.org/"
+note = "The country and region names."
+text = "third-party/texts/unicode-cldr.txt"
+
+[[component]]
+name = "Rust standard library"
+version = ""
+license = "MIT OR Apache-2.0"
+url = "https://github.com/rust-lang/rust"
+note = "Every program."
+text = "third-party/texts/rust-std.txt"
+
+[[component]]
+name = "mingw-w64 runtime and winpthreads"
+version = "11"
+license = "ZPL-2.1 and others"
+url = "https://www.mingw-w64.org/"
+note = "The Windows 7/8 programs."
+text = "third-party/texts/mingw-w64.txt"
+
+[[component]]
+name = "NSIS"
+version = "3"
+license = "Zlib (LZMA module: CPL-1.0 with exception)"
+url = "https://nsis.sourceforge.io/"
+note = "The Windows installer."
+text = "third-party/texts/nsis.txt"
+
+[[component]]
+name = "AppImage type2-runtime (with musl, libfuse, squashfuse, zstd, zlib)"
+version = "20251108"
+license = "MIT; LGPL-2.1 (libfuse); BSD; Zlib"
+url = "https://github.com/AppImage/type2-runtime"
+note = "The Linux AppImage. The runtime's source and build scripts, libfuse's included, are at the address above."
+text = "third-party/texts/appimage-runtime.txt"

@@ -7,6 +7,7 @@ mod cli;
 mod encryption;
 mod logs;
 pub(in crate::ui) mod migrate;
+mod notices;
 mod rail;
 mod scale;
 mod service;

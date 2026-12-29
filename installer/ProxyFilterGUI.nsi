@@ -581,6 +581,7 @@ FunctionEnd
   Delete "$INSTDIR\Wintun-LICENSE.txt"
   Delete "$INSTDIR\WinDivert-LICENSE.txt"
   Delete "$INSTDIR\WinpkFilter-NOTICE.txt"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.txt"
 !macroend
 
 ; The NDIS driver this program installed, if it did: one installed by anything

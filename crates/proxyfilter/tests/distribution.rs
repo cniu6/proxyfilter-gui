@@ -32,6 +32,20 @@ fn version_and_help_flags_do_not_create_a_data_directory_or_start_a_listener() {
 }
 
 #[test]
+fn every_package_carries_the_third_party_notices() {
+    let name = "THIRD-PARTY-NOTICES.txt";
+    for script in [
+        include_str!("../../../installer/build.ps1"),
+        include_str!("../../../installer/build-win7.sh"),
+        include_str!("../../../installer/build-unix.sh"),
+        include_str!("../../../installer/unix/rpm/proxyfiltergui.spec"),
+        include_str!("../../../installer/ProxyFilterGUI.nsi"),
+    ] {
+        assert!(script.contains(name));
+    }
+}
+
+#[test]
 fn windows_packaging_ships_the_guide_and_removes_only_its_own_copy() {
     let setup = include_str!("../../../installer/ProxyFilterGUI.nsi");
     // The guide arrives with whichever payload is installed; both builds stage it.
