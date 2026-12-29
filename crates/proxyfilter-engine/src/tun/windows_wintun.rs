@@ -421,7 +421,11 @@ fn configure_interface_mtu(luid: NET_LUID_LH, family: ADDRESS_FAMILY, mtu: u16) 
     row.InterfaceLuid = luid;
     let rc = unsafe { GetIpInterfaceEntry(&mut row) };
     if rc != ERROR_SUCCESS {
-        tracing::warn!(code = rc.0, ?family, "GetIpInterfaceEntry failed for Wintun MTU");
+        tracing::warn!(
+            code = rc.0,
+            ?family,
+            "GetIpInterfaceEntry failed for Wintun MTU"
+        );
         return;
     }
     row.SitePrefixLength = 0;

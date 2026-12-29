@@ -12,8 +12,7 @@
 use super::device::{OutboundGuard, TunConfig, TunDevice, Waker};
 use super::fragments::{self, Reassembler};
 use super::nat_table::{
-    peer_ipv4, peer_ipv6, rewrite_tcp_leg1, rewrite_tcp_leg2, NatSlot, SharedNatMap,
-    SystemNatTable,
+    peer_ipv4, peer_ipv6, rewrite_tcp_leg1, rewrite_tcp_leg2, NatSlot, SharedNatMap, SystemNatTable,
 };
 use super::stack::{
     build_port_unreachable, build_tcp_reset, decide_tcp, hello_cut_short, is_valid_tcp_syn,
@@ -108,8 +107,8 @@ impl SystemTcpRelay {
         };
 
         // Admit relay ports before Windows Firewall drops rewritten inbound packets.
-        let admit = WfpSession::admit_relay_ports(&ports)
-            .context("为系统协议栈安装 WFP 放行规则失败")?;
+        let admit =
+            WfpSession::admit_relay_ports(&ports).context("为系统协议栈安装 WFP 放行规则失败")?;
 
         for &addr in &registered {
             loop_guard.register_listener(addr);
@@ -426,7 +425,11 @@ fn handle_packet(
                 };
                 (IpAddr::V6(cfg.ipv6_addr), IpAddr::V6(peer), port)
             } else {
-                (IpAddr::V4(cfg.ipv4_addr), IpAddr::V4(peer_v4), relay_port_v4)
+                (
+                    IpAddr::V4(cfg.ipv4_addr),
+                    IpAddr::V4(peer_v4),
+                    relay_port_v4,
+                )
             };
 
             // Leg 2: reply emitted by our local TCP relay listener back toward peer_ip.
@@ -455,7 +458,9 @@ fn handle_packet(
                 }
                 let dns_svc = crate::dns::current();
                 let is_dns_gateway = meta.dst.port() == 53
-                    && dns_svc.as_ref().is_some_and(|s| s.is_gateway(meta.dst.ip()));
+                    && dns_svc
+                        .as_ref()
+                        .is_some_and(|s| s.is_gateway(meta.dst.ip()));
                 if !is_dns_gateway
                     && matches!(
                         crate::dns::restore(dns_svc.as_deref(), meta.dst.ip()),
@@ -468,7 +473,8 @@ fn handle_packet(
                     return;
                 }
                 let limit = crate::limits::tun_tcp_limit(ctx);
-                let Some(port) = nat.lookup_or_allocate_syn(meta.is_ipv6, meta.src, meta.dst, limit)
+                let Some(port) =
+                    nat.lookup_or_allocate_syn(meta.is_ipv6, meta.src, meta.dst, limit)
                 else {
                     crate::limits::note_limit_reached(ctx, "TUN", limit);
                     if let Some(rst) = build_tcp_reset(pkt) {
@@ -686,7 +692,10 @@ pub(super) fn run_system_loop(
         return None;
     };
     let relay_port_v4 = addr4.port();
-    let relay_port_v6 = tcp6.as_ref().and_then(|l| l.local_addr().ok()).map(|a| a.port());
+    let relay_port_v6 = tcp6
+        .as_ref()
+        .and_then(|l| l.local_addr().ok())
+        .map(|a| a.port());
 
     let mut nat = SystemNatTable::new();
     let shared = nat.shared();

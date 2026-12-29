@@ -363,12 +363,7 @@ impl PacketIo for WinDivertHandle {
             // Fall back to one packet at a time so one rejected packet costs only itself.
             let mut at = 0;
             for (&(len, recalc), addr) in out.parts.iter().zip(&mut out.addrs) {
-                let _ = WinDivertHandle::send(
-                    self,
-                    &mut out.bytes[at..at + len],
-                    addr,
-                    recalc,
-                );
+                let _ = WinDivertHandle::send(self, &mut out.bytes[at..at + len], addr, recalc);
                 at += len;
             }
         }

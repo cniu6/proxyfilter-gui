@@ -355,7 +355,9 @@ impl DivertedFlowTable {
             }
             match entry.closed_at {
                 Some(closed_at) => closed_at.elapsed() < closed_grace,
-                None => now_ms.saturating_sub(entry.last_active_ms.load(Ordering::Relaxed)) < idle_ms,
+                None => {
+                    now_ms.saturating_sub(entry.last_active_ms.load(Ordering::Relaxed)) < idle_ms
+                }
             }
         });
     }

@@ -2,6 +2,24 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## Windows 分流性能与切换生命周期（2026-12-30）
+
+分支 `fix/windows-engine-perf`（PR #137，草稿，基于 `main` `c1335e36`），Windows 11，rustc 1.100.1。内容：Windows TUN 默认改由内核 System Stack 终止 TCP（`tun/system_stack.rs` + `tun/nat_table.rs`，失败回退修复后的 `smoltcp`）、Wintun 8 MiB 环零拷贝与 `NlMtu` 同步、事件唤醒门控、默认 MTU 9000 与缓冲预设调整；WinDivert 批量收发、回环过滤、RFC 1624 增量校验和、读锁原地址查询与多线程中继；独占抓包引擎切换先停旧再启新（失败回滚重启旧引擎）、WFP 动态子层唯一 GUID、`OutboundScope` 代次保护、驱动库进程缓存与退出卸载、NDIS 句柄与缓冲复用；`before_dial` 快速路径、`PID_CACHE` TTL、UDP 批量归属查询与上游流拆分去 `BiLock`。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy --workspace --all-targets -- -D warnings`、`cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings` | 通过（0 告警） |
+| `cargo check --locked -p proxyfilter-engine --no-default-features`、`--all-targets --all-features` | 通过 |
+| `cargo test -p proxyfilter-core` | 237 通过，0 失败 |
+| `cargo test -p proxyfilter-engine` | 390 单元（2 忽略）+ 56 集成通过，0 失败 |
+| `cargo test -p proxyfilter --no-default-features` | 203 单元 + 15 集成通过，0 失败 |
+| `cargo test --locked --workspace --no-default-features`、`cargo test --doc --locked --workspace --no-default-features` | 通过（本地未装 `cargo-nextest`，用 `cargo test` 等价运行） |
+| `node --test site/test/*.test.js` 与 `site/build.sh` | 23 通过，0 失败；站点构建成功 |
+| `installer/unix/check.sh` | 前 33 行 `bash -n` 语法与版本 preflight 检查通过；内部 Python 用 `['bash', ...]` 子进程在 Windows 上固定命中 `System32\bash.exe`（WSL）而非 MSYS bash 返回 127（Windows 环境限制，CI Ubuntu 由 PR 检查实跑） |
+
+- **未覆盖**：管理员权限下的真实 Wintun/WinDivert/NDIS 驱动加载、端到端吞吐与连接建立延迟对比 mihomo 基准（宿主改路由/装驱动的测试在本地按设计 `#[ignore]`）；TUN 设置模态框的新文案未做实窗截图验收；Linux/macOS 平台未在本机交叉编译验证。
+
 ## Windows 便携版进发布文件（2026-12-29）
 
 分支 `feat/windows-portable-downloads`。发布文件从 19 个增到 27 个：x64、ARM64、Windows 7 x64/x86 的便携 `.zip` 和单文件 `.exe`。便携副本应用内更新改回下载单文件版，Windows 7 版只下载自己的 `windows7-*-web-portable.exe`。

@@ -344,7 +344,10 @@ mod tests {
     fn peer_addresses_stay_in_subnet_and_differ_from_tun() {
         let tun4 = Ipv4Addr::new(172, 31, 255, 253);
         assert_eq!(peer_ipv4(tun4), Ipv4Addr::new(172, 31, 255, 254));
-        assert_eq!(peer_ipv4(Ipv4Addr::new(10, 0, 0, 2)), Ipv4Addr::new(10, 0, 0, 1));
+        assert_eq!(
+            peer_ipv4(Ipv4Addr::new(10, 0, 0, 2)),
+            Ipv4Addr::new(10, 0, 0, 1)
+        );
         let tun6 = Ipv6Addr::new(0xfd00, 0x0198, 0x0018, 0, 0, 0, 0, 1);
         assert_eq!(
             peer_ipv6(tun6),
@@ -399,7 +402,13 @@ mod tests {
             assert!(recalc_checksums(&mut pkt));
 
             let mut inc = pkt.clone();
-            assert!(rewrite_tcp_leg1(&mut inc, peer4.into(), tun4.into(), 10001, 45000));
+            assert!(rewrite_tcp_leg1(
+                &mut inc,
+                peer4.into(),
+                tun4.into(),
+                10001,
+                45000
+            ));
             let mut full = inc.clone();
             assert!(recalc_checksums(&mut full));
             assert_eq!(inc, full, "v4 leg1 len={len}");
@@ -433,7 +442,13 @@ mod tests {
         assert!(recalc_checksums(&mut pkt6));
 
         let mut inc6 = pkt6.clone();
-        assert!(rewrite_tcp_leg1(&mut inc6, peer6.into(), tun6.into(), 10002, 46000));
+        assert!(rewrite_tcp_leg1(
+            &mut inc6,
+            peer6.into(),
+            tun6.into(),
+            10002,
+            46000
+        ));
         let mut full6 = inc6.clone();
         assert!(recalc_checksums(&mut full6));
         assert_eq!(inc6, full6, "v6 leg1");

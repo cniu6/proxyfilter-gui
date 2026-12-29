@@ -1724,7 +1724,9 @@ pub(crate) fn udp_policy_rejects(
 }
 
 /// Unpack an owner for records and rules; an unknown app has pid 0 and no name.
-pub(super) fn owner_fields(owner: Option<crate::process::RunningProcessInfo>) -> (u32, String, String) {
+pub(super) fn owner_fields(
+    owner: Option<crate::process::RunningProcessInfo>,
+) -> (u32, String, String) {
     match owner {
         Some(p) => (p.pid, p.name, p.path),
         None => (0, String::new(), String::new()),
@@ -2522,14 +2524,22 @@ mod tests {
         assert_eq!(snap.total_connections, 2, "one decision per flow");
         assert_eq!(snap.blocked_connections, 2);
         assert_reset(&mock.take_to_host().expect("a refused SYN is reset"), &syn);
-        assert_unreachable(&mock.take_to_host().expect("a refused UDP flow gets unreachable"));
+        assert_unreachable(
+            &mock
+                .take_to_host()
+                .expect("a refused UDP flow gets unreachable"),
+        );
         assert!(mock.take_to_host().is_none());
 
         // Later datagrams of the refused UDP flow are dropped without a new decision.
         mock.inject_from_host(build_udp_packet(src, dst, b"c").unwrap());
         stack.step(&mock, &ctx, &handle);
         assert!(!stack.has_pending());
-        assert_unreachable(&mock.take_to_host().expect("later refused UDP datagram gets unreachable"));
+        assert_unreachable(
+            &mock
+                .take_to_host()
+                .expect("later refused UDP datagram gets unreachable"),
+        );
         assert_eq!(ctx.telemetry.snapshot(5).total_connections, 2);
     }
 

@@ -327,9 +327,7 @@ fn exclusive_capture_switch_stops_old_before_starting_new_and_recovers_on_failur
         stacked_engines: Vec::new(),
         ..Default::default()
     };
-    PersistenceStore::new(dir.path())
-        .save_config(&cfg)
-        .unwrap();
+    PersistenceStore::new(dir.path()).save_config(&cfg).unwrap();
     let events = Arc::new(Mutex::new(Vec::new()));
     let mut registry = EngineRegistry::empty();
     let e_tun = Arc::clone(&events);
@@ -365,10 +363,7 @@ fn exclusive_capture_switch_stops_old_before_starting_new_and_recovers_on_failur
     core.switch_engine(EngineMode::WinDivert).unwrap();
     assert_eq!(
         *events.lock(),
-        vec![
-            ("stop", EngineMode::Tun),
-            ("start", EngineMode::WinDivert),
-        ]
+        vec![("stop", EngineMode::Tun), ("start", EngineMode::WinDivert),]
     );
     assert_eq!(core.config.read().active_engine, EngineMode::WinDivert);
     assert_eq!(core.engine_status(), EngineStatus::Running);
@@ -398,9 +393,7 @@ fn switching_between_mixed_and_capture_preserves_order() {
         stacked_engines: vec![EngineMode::MixedInbound],
         ..Default::default()
     };
-    PersistenceStore::new(dir.path())
-        .save_config(&cfg)
-        .unwrap();
+    PersistenceStore::new(dir.path()).save_config(&cfg).unwrap();
     let events = Arc::new(Mutex::new(Vec::new()));
     let mut registry = EngineRegistry::empty();
     let e_mixed = Arc::clone(&events);
