@@ -328,7 +328,9 @@ impl PacketIo for WinDivertHandle {
 
     /// Take whatever is already queued, up to 255 packets, in one call.
     fn recv_batch(&self, buf: &mut [u8], addrs: &mut Vec<WinDivertAddress>) -> Result<usize> {
-        let max = if std::env::var_os("PF_BENCH_WD_SINGLE").is_some() {
+        let max = if std::env::var_os("PF_BENCH_WD_SINGLE").is_some()
+            || std::env::var_os("PF_WD_ALL").is_some()
+        {
             1
         } else {
             WINDIVERT_BATCH_MAX
@@ -366,7 +368,7 @@ impl PacketIo for WinDivertHandle {
         if out.parts.is_empty() {
             return;
         }
-        if !self.send_batch_inplace(&out.bytes, &out.addrs) {
+        if out.parts.iter().any(|part| part.1) || !self.send_batch_inplace(&out.bytes, &out.addrs) {
             // Fall back to one packet at a time so one rejected packet costs only itself.
             let mut at = 0;
             for (&(len, recalc), addr) in out.parts.iter().zip(&mut out.addrs) {

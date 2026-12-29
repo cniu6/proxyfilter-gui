@@ -381,12 +381,19 @@ pub fn relay_peer_matches(peer_ip: IpAddr, orig_src_ip: IpAddr) -> bool {
 /// WinDivert's `tcp.*`/`udp.*` port fields apply to both IPv4 and IPv6 packets,
 /// so the filter needs no family qualifier for the dual-stack relays.
 pub fn build_divert_filter(tcp_relay_port: u16, udp_relay_port: u16) -> String {
+    let pf_loop = if std::env::var_os("PF_WD_OLDFILTER").is_some()
+        || std::env::var_os("PF_WD_ALL").is_some()
+    {
+        ""
+    } else {
+        " and (ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255 or ipv6.DstAddr != ::1)"
+    };
     format!(
         "not impostor and outbound and (\
          (tcp and (tcp.DstPort != 0 or tcp.SrcPort == {tcp_relay_port})) or \
          (udp and udp.DstPort != 67 and udp.DstPort != 68 and udp.DstPort != 546 and udp.DstPort != 547 \
           and (udp.DstPort != 0 or udp.SrcPort == {udp_relay_port}))\
-        ) and (ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255 or ipv6.DstAddr != ::1)"
+        ){pf_loop}"
     )
 }
 

@@ -1295,13 +1295,16 @@ mod win_worker {
         mut udp_rx: mpsc::Receiver<DivertedUdpDatagram<H::Addr>>,
         mut rx: watch::Receiver<bool>,
     ) {
-        let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(relay_workers())
-            .thread_name("windivert-relay")
-            .enable_all()
-            .max_blocking_threads(16)
-            .build()
-        else {
+        let Ok(rt) = (if pf_off("PF_WD_ST") {
+            tokio::runtime::Builder::new_current_thread()
+        } else {
+            tokio::runtime::Builder::new_multi_thread()
+        })
+        .worker_threads(relay_workers())
+        .thread_name("windivert-relay")
+        .enable_all()
+        .max_blocking_threads(16)
+        .build() else {
             return;
         };
         rt.block_on(async move {
