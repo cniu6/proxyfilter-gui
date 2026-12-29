@@ -96,6 +96,8 @@ pub(in crate::ui) enum Fix {
     Packages,
     /// The signed Windows drivers, downloaded from their makers.
     Drivers,
+    /// The NDIS driver's installer, run before switching to that mode.
+    Ndis,
 }
 
 pub(super) fn fix(desc: &EngineDescriptor, env: &HostEnvironment) -> Option<Fix> {
@@ -136,6 +138,7 @@ pub(super) fn install_button(
     let busy = match fix {
         Fix::Packages => app.deps_installing,
         Fix::Drivers => app.drivers_downloading,
+        Fix::Ndis => app.ndis_installing,
     };
     Button::new(id)
         .dense()
@@ -153,6 +156,7 @@ pub(super) fn install_button(
                     app.host_env.is_elevated,
                 )),
                 Fix::Drivers => Confirm::InstallDrivers,
+                Fix::Ndis => Confirm::InstallNdis,
             });
             cx.notify();
         }))

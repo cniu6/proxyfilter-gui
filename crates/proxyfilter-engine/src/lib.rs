@@ -3,6 +3,7 @@ pub mod chain;
 pub mod connections;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dns;
+pub mod driver_policy;
 #[cfg(windows)]
 mod embedded_drivers;
 #[cfg(not(target_arch = "wasm32"))]
@@ -24,7 +25,7 @@ pub mod loop_guard;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mixed;
 pub(crate) mod ndis_engine;
-pub use ndis_engine::remove_bundled_driver;
+pub use ndis_engine::{install_ndis_driver, ndis_driver_missing, remove_bundled_driver, NdisStage};
 pub mod nic;
 pub mod os_compat;
 pub mod platform;

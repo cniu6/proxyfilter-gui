@@ -19,6 +19,8 @@
   "cleanup": "Impossible de libérer l’écouteur en attente. Vérifiez le port avant de réessayer.",
   "start": "Impossible de démarrer l’écouteur. Vérifiez l’adresse et si le port est déjà utilisé.",
   "engine_start": "Le moteur n’a pas pu démarrer. Vérifiez ses prérequis sur la page « Moteurs proxy » ou choisissez-en un autre.",
+  "driver_unsigned": "Windows a refusé la signature du pilote WinDivert (erreur 577). Appuyez sur « Pourquoi ? » dans la page des moteurs, ou utilisez TUN ou NDIS.",
+  "driver_blocked": "Windows a bloqué le pilote WinDivert (erreur 1275). Appuyez sur « Pourquoi ? » dans la page des moteurs, ou utilisez TUN ou NDIS.",
   "stack_port": "Le port local n’a pas démarré ; vérifiez qu’il est libre. Le moteur de routage continue de fonctionner.",
   "stack_guard": "Les règles de pare-feu superposées à ce moteur n’ont pas démarré, le moteur a donc été arrêté.",
   "strict_needs_admin": "Le mode strict est activé et le réseau reste bloqué. Relancez ProxyFilterGUI en tant qu’administrateur pour router le trafic ou désactiver le mode strict.",

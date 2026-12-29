@@ -464,7 +464,7 @@ impl TrafficEngine for WinDivertEngine {
                 // The driver has no port filter to set: it hands over every
                 // outbound frame and the shared decisions sort them out.
                 Capture::Ndis => {
-                    crate::ndis_engine::install::ensure_driver()?;
+                    crate::ndis_engine::install::ensure_driver(&|_| {})?;
                     launch(ctx, |_, _| crate::ndis_engine::driver::NdisHandle::open())?
                 }
             });

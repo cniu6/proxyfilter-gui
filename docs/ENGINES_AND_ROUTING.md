@@ -78,7 +78,7 @@
 **NDIS 过滤驱动**（[ndis_engine](../crates/proxyfilter-engine/src/ndis_engine/mod.rs)）经 [WinpkFilter](https://www.ntkernel.com/windows-packet-filter/) 驱动在 IP 协议栈下面截取本机发出的以太网帧，复用 WinDivert 引擎的改包和路由判定。驱动截不到本机发给自己的包，所以转给本机中转的 TCP 会交换源和目的地址，让中转的回包从网卡发出；发出方向的校验和本来由网卡补，截下后由引擎自己算。
 
 - Windows 安装包和便携包自带驱动：NT KERNEL 官方的 3.6.2 签名安装包，原样附带（下载地址和 SHA-256 固定在 [fetch_drivers.ps1](../installer/fetch_drivers.ps1)）。驱动不是开源软件，不适用本项目的 MIT 许可证，仅限非商业使用，见 [WinpkFilter-NOTICE.txt](../installer/WinpkFilter-NOTICE.txt)。
-- 电脑上没有该驱动时，第一次启动本模式会静默安装，安装包会把作者的代码签名证书加入“受信任的发布者”。已经装过的直接使用，不升级也不卸载。
+- 电脑上没有该驱动时，切到本模式会先弹确认框，安装过程单独显示（`msiexec` 超过 3 分钟结束并报错），装好后自动切换。从开机自启或命令行启动时仍直接静默安装，安装包会把作者的代码签名证书加入“受信任的发布者”。已经装过的直接使用，不升级也不卸载。
 - 卸载本软件时只移除本软件装的那份；便携版在“应用和功能”里卸载 Windows Packet Filter。
 - Win7 需要系统支持 SHA-2 驱动签名（KB4474419、KB3033929）。
 - 只接管已启动时和之后出现的 TCP/IP 网卡的发出方向；IP 分片和超过一个以太网帧的 UDP 回包不处理。
@@ -126,6 +126,18 @@
 - 引擎页和规则页快捷菜单共用[系统支持范围](../crates/proxyfilter/src/ui/views/engines/platform.rs)。Linux 和 macOS 分别提示所需的设备、系统工具或扩展。就绪标签只反映检测到的条件，实际运行以启动结果为准。停止和切换系统级引擎共用二次确认，后台处理启停。一次选一种主引擎，能叠加的随它一起运行。选择 TUN 时可在停止状态调整 IPv6 接管。
 - 代理端口页独立管理各 Mixed 入口。系统代理只能指向运行中的回环地址。若端口被停用、删除或改为局域网入口，应用尝试恢复原系统代理。只想按应用设置时，在对应客户端填写本地端口即可。
 - 主端口的出口测试经本地规则发明文 HTTP 请求：先问 `api.ipify.org:80`，它失败或 3 秒没回应时再同时问 `ipv4.icanhazip.com` 和 `checkip.amazonaws.com`，整次最长 12 秒。结果下面写明命中的规则和走向，引擎能判断原因时一并写出。新工具页可通过 HTTPS 分别查询两种地址族的本机和节点出口。见 [IP 信息](IP_INFO.md)。
+
+## 驱动被系统拦截
+
+WinDivert 被系统拒绝时（错误 577 或 1275）报 PF1054 或 PF1055，不再只报引擎启动失败。引擎页 WinDivert 那一行的“查看原因”按 [driver_policy.rs](../crates/proxyfilter-engine/src/driver_policy.rs) 的检测结果说明：
+
+| 检测到 | 软件做什么 |
+| --- | --- |
+| Windows 驱动程序策略处于强制模式（`CiTool -lp -json`） | 只说明。移除它要删启动分区里的策略文件，无法在系统里恢复，本软件不做 |
+| 内存完整性开着 | 确认后把 `HypervisorEnforcedCodeIntegrity\Enabled` 设为 0，重启生效；引擎页提供“恢复内存完整性” |
+| 内存完整性由组策略或设备管理下发，或带 UEFI 锁 | 只说明，不修改 |
+
+“内存完整性开着”只说明它可能是原因。WinDivert 2.2.2 驱动带微软的硬件兼容发布者签名，拦截原因要以那台电脑的错误码和“代码完整性”事件日志为准。
 
 ## 内置 DNS 与 FakeIP
 

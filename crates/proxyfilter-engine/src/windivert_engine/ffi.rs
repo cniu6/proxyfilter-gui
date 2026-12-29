@@ -162,6 +162,10 @@ impl WinDivertHandle {
         let handle = unsafe { (api.open)(c_filter.as_ptr(), WINDIVERT_LAYER_NETWORK, priority, 0) };
         if handle == INVALID_HANDLE_VALUE || handle.is_invalid() {
             let err = unsafe { GetLastError().0 };
+            // Typed, so the page can say why and offer what can be done.
+            if let Some(refused) = crate::driver_policy::DriverRefused::from_code(err) {
+                return Err(anyhow::Error::new(refused).context(describe_open_error(err)));
+            }
             bail!("{}", describe_open_error(err));
         }
 

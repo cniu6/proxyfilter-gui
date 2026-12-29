@@ -244,6 +244,7 @@ impl ProxyFilterApp {
             || self.ports.editing()
             || self.system_port_pending
             || self.drivers_downloading
+            || self.ndis_installing
             || self.deps_installing
             || self.rule.as_ref().is_some_and(|d| d.is_dirty(cx))
             || self.node.as_ref().is_some_and(|d| d.is_dirty(cx))

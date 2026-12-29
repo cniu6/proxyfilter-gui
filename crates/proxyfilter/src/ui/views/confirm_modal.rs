@@ -23,6 +23,8 @@ use gpui_kit::component::{
     v_flex, Disableable, Icon, IconName, Sizable, StyledExt,
 };
 use gpui_kit::*;
+use proxyfilter_core::EngineMode;
+use proxyfilter_engine::driver_policy::{DriverBlocks, MemoryIntegrity};
 
 #[derive(Clone, Copy)]
 enum Tone {
@@ -679,6 +681,74 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             cx,
         )),
         Some(Confirm::InstallDependencies(request)) => Some(install_question(app, request, cx)),
+        Some(Confirm::InstallNdis) => Some(modal_frame(
+            app,
+            "confirm-install-ndis-modal",
+            Tone::Warning,
+            eng_tr::ndis_title(),
+            eng_tr::ndis_confirm().to_owned(),
+            h_flex()
+                .justify_end()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    Button::new("install-ndis-cancel")
+                        .text_label(common::cancel())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("install-ndis-run")
+                        .primary()
+                        .text_label(eng_tr::ndis_install_switch())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.confirm = None;
+                            this.install_ndis(window, cx);
+                        })),
+                ),
+            dismiss_backdrop(cx),
+            cx,
+        )),
+        Some(Confirm::DriverPolicy(blocks)) => Some(driver_policy_modal(app, *blocks, cx)),
+        Some(Confirm::RestartWindows {
+            memory_integrity_on,
+        }) => Some(modal_frame(
+            app,
+            "confirm-restart-windows-modal",
+            Tone::Warning,
+            eng_tr::restart_title(),
+            if *memory_integrity_on {
+                eng_tr::restart_on()
+            } else {
+                eng_tr::restart_off()
+            }
+            .to_owned(),
+            h_flex()
+                .justify_end()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    Button::new("restart-windows-later")
+                        .text_label(eng_tr::restart_later())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("restart-windows-now")
+                        .primary()
+                        .text_label(eng_tr::restart_now())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            this.restart_windows(cx);
+                        })),
+                ),
+            dismiss_backdrop(cx),
+            cx,
+        )),
         Some(Confirm::InstallConsole) => app
             .install_console
             .as_ref()
@@ -782,6 +852,70 @@ fn install_question(
     )
 }
 
+/// Says what may be keeping the driver out. Only memory integrity has a
+/// button, because it is the one setting that can be put back from here.
+fn driver_policy_modal(
+    app: &ProxyFilterApp,
+    blocks: DriverBlocks,
+    cx: &Context<ProxyFilterApp>,
+) -> Stateful<Div> {
+    let turn_off = !blocks.driver_policy && blocks.memory_integrity == MemoryIntegrity::On;
+    let text = if blocks.driver_policy {
+        eng_tr::policy_driver_policy()
+    } else {
+        match blocks.memory_integrity {
+            MemoryIntegrity::On => eng_tr::policy_hvci(),
+            MemoryIntegrity::Locked => eng_tr::policy_locked(),
+            MemoryIntegrity::Managed => eng_tr::policy_managed(),
+            MemoryIntegrity::Off => eng_tr::policy_unknown(),
+        }
+    };
+    let switch = crate::ui::views::engines::quick_action(app, cx);
+    let mut actions = h_flex().justify_end().gap_2().flex_wrap().child(
+        Button::new("driver-policy-close")
+            .text_label(common::cancel())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm = None;
+                cx.notify();
+            })),
+    );
+    if turn_off {
+        let elevated = app.host_env.is_elevated;
+        actions = actions.child(
+            Button::new("driver-policy-turn-off")
+                .danger()
+                .text_label(eng_tr::policy_turn_off())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.confirm = None;
+                    if elevated {
+                        this.set_memory_integrity(false, cx);
+                    } else {
+                        this.open_elevation_modal(
+                            crate::elevation::ElevationTarget::ElevateOnly,
+                            cx,
+                        );
+                    }
+                })),
+        );
+    }
+    actions = actions.child(
+        Button::new("driver-policy-use-tun")
+            .primary()
+            .text_label(eng_tr::policy_use_tun())
+            .on_click(move |_, window, cx| switch(Some(EngineMode::Tun), window, cx)),
+    );
+    modal_frame(
+        app,
+        "confirm-driver-policy-modal",
+        Tone::Warning,
+        eng_tr::policy_title(),
+        text.to_owned(),
+        actions,
+        dismiss_backdrop(cx),
+        cx,
+    )
+}
+
 /// The running or finished install. Closing it leaves the install running.
 fn install_progress(
     app: &ProxyFilterApp,
@@ -812,6 +946,7 @@ fn install_progress(
                             this.host_env.is_elevated,
                         )),
                         Fix::Drivers => Confirm::InstallDrivers,
+                        Fix::Ndis => Confirm::InstallNdis,
                     });
                     cx.notify();
                 })),

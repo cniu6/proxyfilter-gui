@@ -9,6 +9,19 @@
 - **检查方式。** 本机只跑了 `cargo fmt --all -- --check` 和网页测试；编译、单元测试以 PR 上的检查为准，打包与文件清单以本分支手动 `build` 运行为准。
 - **未覆盖。** 单文件版没有在真实的 Windows 上运行过；便携副本的应用内更新只有单元测试。
 
+## 驱动拦截说明与 NDIS 先装后切（2026-12-29）
+
+分支 `feat/policy-ndis-spinner`。Ubuntu 24.04，rustc 1.100.1。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`（默认特性与 `--no-default-features`） | 通过 |
+| `cargo test --locked --workspace`（默认特性与 `--no-default-features`） | 1531 / 963 通过，0 失败 |
+| `cargo check --locked --target wasm32-unknown-unknown -p proxyfilter-web`、Windows 交叉 Clippy（`x86_64-pc-windows-gnu`） | 通过，只证明能编译 |
+
+- **界面（Linux，Xvfb，临时改代码假装 Windows，未提交）。** 看过原因弹窗、NDIS 安装确认框、安装过程和切换时的旋转图标。
+- **未覆盖。** 提交时没有任何一台 Windows 实机跑过这些改动；PF1037 在用户电脑上的实际原因还没有拿到错误码；内存完整性关闭后重启的效果没有验证。
+
 ## 安装终端与发行版支持（2026-12-29）
 
 分支 `feat/install-console`（PR #125）。Ubuntu 24.04，rustc 1.100.1。

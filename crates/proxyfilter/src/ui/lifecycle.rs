@@ -1,7 +1,7 @@
 //! Desktop lifecycle: Windows tray icon integration, minimize-to-tray memory
 //! reclaim, live appearance/backdrop switches, always-on-top pin and SCM actions.
 use super::views::engines::console::{InstallConsole, Outcome};
-use super::views::engines::Fix;
+use super::views::engines::{switch_after_install, Fix};
 use super::{
     appearance, prefs, prefs::AccentChoice, prefs::BackdropChoice, zoom, Confirm, NavTab,
     ProxyFilterApp, ToolTab,
@@ -14,7 +14,7 @@ use crate::problem::Problem;
 use crate::service::{BootStart, ServiceState};
 use crate::tray::{TrayEvent, TrayHandle, TrayLabels, TrayStatus};
 use gpui_kit::*;
-use proxyfilter_engine::EngineStatus;
+use proxyfilter_engine::{EngineStatus, NdisStage};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -23,6 +23,15 @@ const INSTALL_POLL: Duration = Duration::from_millis(200);
 
 fn lock(output: &Mutex<Vec<u8>>) -> MutexGuard<'_, Vec<u8>> {
     output.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn stage_words(stage: NdisStage) -> &'static str {
+    match stage {
+        NdisStage::Verifying => eng_tr::ndis_stage_verify(),
+        NdisStage::Installing => eng_tr::ndis_stage_install(),
+        NdisStage::Network => eng_tr::ndis_stage_network(),
+        NdisStage::Starting => eng_tr::ndis_stage_start(),
+    }
 }
 
 /// Keep a manual service refresh visible long enough to show the spin even
@@ -904,6 +913,102 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
+    /// Install the NDIS driver in the install view, then switch to its mode.
+    pub(in crate::ui) fn install_ndis(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ndis_installing {
+            return;
+        }
+        self.ndis_installing = true;
+        self.open_install_console(Fix::Ndis);
+        let stages = Arc::new(Mutex::new(Vec::new()));
+        let reached = Arc::clone(&stages);
+        let task = cx.background_executor().spawn(async move {
+            proxyfilter_engine::install_ndis_driver(&|stage| {
+                lock(&reached).extend_from_slice(format!("{}\n", stage_words(stage)).as_bytes());
+            })
+        });
+        let shown = Arc::clone(&stages);
+        cx.spawn(async move |weak, cx| loop {
+            cx.background_executor().timer(INSTALL_POLL).await;
+            let running = weak.update(cx, |app, cx| {
+                if app.ndis_installing {
+                    app.show_install_output(Fix::Ndis, &String::from_utf8_lossy(&lock(&shown)));
+                    cx.notify();
+                }
+                app.ndis_installing
+            });
+            if !running.unwrap_or(false) {
+                break;
+            }
+        })
+        .detach();
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update_in(cx, |app, window, cx| {
+                app.ndis_installing = false;
+                app.refresh_host_env();
+                app.show_install_output(Fix::Ndis, &String::from_utf8_lossy(&lock(&stages)));
+                match result {
+                    Ok(()) => {
+                        app.finish_install(Fix::Ndis, Outcome::Done);
+                        if matches!(app.confirm, Some(Confirm::InstallConsole)) {
+                            app.confirm = None;
+                        }
+                        switch_after_install(app, window, cx);
+                    }
+                    Err(err) => {
+                        let reason = err.to_string();
+                        app.finish_install(Fix::Ndis, Outcome::Failed(reason.clone()));
+                        app.error(eng_tr::ndis_failed(&reason));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Find out what keeps drivers out, then explain it in a dialog.
+    pub(in crate::ui) fn open_driver_policy(&mut self, cx: &mut Context<Self>) {
+        let task = cx
+            .background_executor()
+            .spawn(async move { proxyfilter_engine::driver_policy::driver_blocks() });
+        cx.spawn(async move |weak, cx| {
+            let blocks = task.await;
+            let _ = weak.update(cx, |app, cx| {
+                app.confirm = Some(Confirm::DriverPolicy(blocks));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The person asked for this in a dialog; it takes effect after a restart.
+    pub(in crate::ui) fn set_memory_integrity(&mut self, on: bool, cx: &mut Context<Self>) {
+        match proxyfilter_engine::driver_policy::set_memory_integrity(on) {
+            Ok(()) => {
+                self.refresh_host_env();
+                self.confirm = Some(Confirm::RestartWindows {
+                    memory_integrity_on: on,
+                });
+            }
+            Err(err) => self.error(eng_tr::policy_failed(err.to_string())),
+        }
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn restart_windows(&mut self, cx: &mut Context<Self>) {
+        if let Err(err) = proxyfilter_engine::driver_policy::restart_windows() {
+            self.error(eng_tr::policy_failed(err.to_string()));
+        }
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn note_driver_refusal(&mut self, error: &anyhow::Error) {
+        self.driver_refused = matches!(Problem::from_error(error).code(), "PF1054" | "PF1055");
+    }
+
     /// Install the Linux tools the engines are missing, then detect again.
     pub(in crate::ui) fn install_dependencies(&mut self, script: String, cx: &mut Context<Self>) {
         if self.deps_installing {
@@ -982,6 +1087,19 @@ impl ProxyFilterApp {
     ) {
         self.refresh_host_env();
         if !self.elevated {
+            return;
+        }
+        let ndis = match target {
+            ElevationTarget::Engine(mode) => mode == proxyfilter_core::EngineMode::NdisFilter,
+            ElevationTarget::StartActiveEngine => {
+                self.core.config.read().active_engine == proxyfilter_core::EngineMode::NdisFilter
+            }
+            ElevationTarget::ElevateOnly => false,
+        };
+        if ndis && proxyfilter_engine::ndis_driver_missing() {
+            self.active_tab = NavTab::Engines;
+            self.confirm = Some(Confirm::InstallNdis);
+            cx.notify();
             return;
         }
         match target {

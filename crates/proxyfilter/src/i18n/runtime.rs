@@ -24,6 +24,8 @@ crate::i18n::catalog! {
     cleanup;
     start;
     engine_start;
+    driver_unsigned;
+    driver_blocked;
     stack_port;
     stack_guard;
     strict_needs_admin;
