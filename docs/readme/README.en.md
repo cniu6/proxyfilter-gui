@@ -64,7 +64,7 @@ Send the browser through Hong Kong, the music app through Tokyo, keep the office
 
 ### 1. Build it
 
-A **test prerelease** [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1) (not a formal release; asset version `0.01`) is available on GitHub Releases. See [Download and install](../INSTALL.md) for which file to take and SHA-256 verification. You can also build from source:
+A **test prerelease** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) (not a formal release; asset version `0.01`) is available on GitHub Releases. See [Download and install](../INSTALL.md) for which file to take and SHA-256 verification. You can also build from source:
 
 Install the latest stable Rust (`rustup update stable`). Windows needs the MSVC build tools, macOS needs Xcode.
 

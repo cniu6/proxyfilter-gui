@@ -66,7 +66,7 @@
 
 ### 1. בנייה
 
-זמינה **גרסת טרום-שחרור לבדיקה** [`v0.0.1-test1`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test1) (לא גרסה רשמית; גרסת קבצים `0.01`, לא חתומה). [הורדה והתקנה](../INSTALL.md) מסביר איזה קובץ לבחור ואיך לאמת אותו. אפשר גם לבנות מקוד המקור:
+זמינה **גרסת טרום-שחרור לבדיקה** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) (לא גרסה רשמית; גרסת קבצים `0.01`, לא חתומה). [הורדה והתקנה](../INSTALL.md) מסביר איזה קובץ לבחור ואיך לאמת אותו. אפשר גם לבנות מקוד המקור:
 
 התקינו Rust stable עדכני (`rustup update stable`). ב-Windows נדרשים כלי MSVC, ב-macOS נדרש Xcode.
 

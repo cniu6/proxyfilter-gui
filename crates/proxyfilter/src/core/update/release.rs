@@ -26,15 +26,17 @@ impl Target {
         let arch = match self.arch {
             "x86_64" => "x64",
             "aarch64" => "arm64",
+            "x86" if self.os == "windows7" => "x86",
             _ => return None,
         };
         let base = format!("ProxyFilterGUI-{version}-{}-{arch}", self.os);
         Some(match (self.os, self.kind) {
             // One Windows installer serves every system and architecture.
-            ("windows", Kind::Installer) => {
+            ("windows" | "windows7", Kind::Installer) => {
                 format!("ProxyFilterGUI-{version}-windows-setup.exe")
             }
             ("windows", Kind::Portable) => format!("{base}-portable.exe"),
+            ("windows7", Kind::Portable) => format!("{base}-web-portable.exe"),
             ("linux", Kind::Installer) if self.rpm => format!("{base}.rpm"),
             ("linux", Kind::Installer) => format!("{base}.deb"),
             ("macos", Kind::Installer) => format!("{base}.pkg"),
