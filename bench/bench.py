@@ -190,20 +190,11 @@ if __name__ == "__main__":
     for rep in range(REPS):
         steps += [
             lambda: mihomo("mihomo tun", True),
-            lambda: ours("base tun", "base.exe", "Tun", cleanup="stop"),
             lambda: ours("new tun", "fix.exe", "Tun", cleanup="kill"),
             lambda: ours("new tun smoltcp", "fix.exe", "Tun", env={"PF_BENCH_SMOLTCP": "1"}),
             lambda: ours("base windivert", "base.exe", "WinDivert", cleanup="stop"),
             lambda: ours("new windivert", "fix.exe", "WinDivert", cleanup="kill"),
             lambda: ours("new windivert single", "fix.exe", "WinDivert", env={"PF_BENCH_WD_SINGLE": "1"}),
-            lambda: mihomo("mihomo mixed", False),
-            lambda: ours("base mixed", "base.exe", "MixedInbound"),
-            lambda: ours("new mixed", "fix.exe", "MixedInbound"),
-        ]
-    for rep in range(2):
-        steps += [
-            lambda: mihomo("mihomo tun chain", True, chain=True),
-            lambda: ours("new tun chain", "fix.exe", "Tun", chain=True),
         ]
     started = time.monotonic()
 

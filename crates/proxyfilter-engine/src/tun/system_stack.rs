@@ -558,6 +558,12 @@ fn spawn_accept_loop(
                 continue;
             };
             slot.mark_accepted();
+            pf_mix(
+                "sys_accept",
+                Duration::from_millis(
+                    (accept.epoch.elapsed().as_millis() as u64).saturating_sub(slot.pf_born_ms()),
+                ),
+            );
             let _ = client.set_nodelay(true);
             let ctx = accept.ctx_swap.load_full();
             let guard = accept.guard;
@@ -592,8 +598,10 @@ async fn relay_tcp_connection(
     orig_dst: SocketAddr,
     guard: OutboundGuard,
 ) {
+    let pf_start = Instant::now();
     let owner =
         crate::process::resolver::resolve((TransportProtocol::Tcp, orig_src, orig_dst)).await;
+    pf_mix("sys_owner", pf_start.elapsed());
     let announced = if known_only_by_address(orig_dst)
         && crate::sniff::wants_host(
             &ctx,
@@ -648,6 +656,8 @@ async fn relay_tcp_connection(
                     return;
                 }
             };
+            pf_mix("sys_dial", start.elapsed());
+            pf_mix("sys_total", pf_start.elapsed());
             req.flow
                 .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
             let (client_in, client_out) = client.split();
@@ -817,4 +827,12 @@ pub(super) fn run_system_loop(
     drop(_listeners);
     drop(_admit);
     fault
+}
+
+/// Temporary: stage timings for the benchmark.
+fn pf_mix(stage: &str, took: Duration) {
+    static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 41 < 4 {
+        eprintln!("PFMIX {stage}_us={}", took.as_micros());
+    }
 }

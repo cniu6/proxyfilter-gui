@@ -123,6 +123,29 @@ def checks(mode, data, reference):
             return False
         attempt(f"{mode}: unrelayable UDP is refused at once (ICMP)", refused)
     attempt(f"{mode}: 300 connections at once", lambda: parallel(mixed))
+    if mode == "Tun":
+        run(["netsh", "advfirewall", "set", "allprofiles", "state", "off"])
+        time.sleep(2)
+        attempt(f"{mode} firewall OFF: DNS through a node without UDP", lambda: udp("198.51.103.53", 53, dns_query(8), False)[:2] == b"\x00\x08")
+        def refused_again():
+            try:
+                udp("198.51.103.8", 443, b"x", False)
+            except ConnectionResetError:
+                return True
+            return False
+        attempt(f"{mode} firewall OFF: unrelayable UDP refused", refused_again)
+        run(["netsh", "advfirewall", "set", "allprofiles", "state", "on"])
+        _, seen = run([APP, "--data-dir", str(data), "connections", "--limit", "200"])
+        try:
+            rows = [r for r in json.loads(seen).get("connections", []) if "198.51.103" in json.dumps(r)]
+            for r in rows[:3]:
+                lines.append("CONN " + json.dumps({k: r[k] for k in ("protocol", "dst_ip", "dst_port", "rule_name", "action_label", "state", "failure") if k in r}))
+            lines.append(f"CONN rows for 198.51.103: {len(rows)}")
+        except Exception:
+            lines.append("CONN raw " + seen[:600])
+        _, logs = run([APP, "--data-dir", str(data), "logs", "--limit", "400"])
+        hits = [l for l in logs.split("},{") if "103." in l or "Warn" in l or "Error" in l]
+        lines.extend("APPLOG " + h[-260:] for h in hits[-6:])
 
 def status(data):
     _, out = run([APP, "--data-dir", str(data), "status"])
@@ -175,7 +198,7 @@ hops = ["node", "exit"]
         time.sleep(4)
         run([APP, "--data-dir", str(data), "engine", "start"])
         time.sleep(3)
-        for mode in ("Tun", "WinDivert", "MixedInbound", "Tun", "NdisFilter", "Tun"):
+        for mode in ("Tun", "WinDivert", "MixedInbound", "Tun", "NdisFilter"):
             if '"engine":"%s"' % mode not in status(data) or '"running":true' not in status(data):
                 code, out = run([APP, "--data-dir", str(data), "engine", "mode", mode], timeout=120)
                 time.sleep(4)
@@ -194,6 +217,17 @@ hops = ["node", "exit"]
         proc.kill()
         time.sleep(6)
         diff("after killing the process", before)
+        proc = subprocess.Popen([APP, "--headless", "--data-dir", str(data)], stdout=log, stderr=log,
+                                env={**os.environ, "PF_BENCH_SMOLTCP": "1"})
+        time.sleep(4)
+        run([APP, "--data-dir", str(data), "engine", "mode", "Tun"])
+        run([APP, "--data-dir", str(data), "engine", "start"])
+        time.sleep(3)
+        lines.append("--- smoltcp fallback stack ---")
+        checks("Tun", data, reference)
+        proc.kill()
+        time.sleep(6)
+        diff("smoltcp: after killing the process", before)
     finally:
         if proc.poll() is None:
             proc.kill()

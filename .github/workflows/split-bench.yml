@@ -1,7 +1,7 @@
 name: split bench (temporary)
 on:
   push:
-    branches: [fix/windows-engine-perf]
+    branches: [perf/split-speed]
 permissions:
   contents: read
 jobs:
