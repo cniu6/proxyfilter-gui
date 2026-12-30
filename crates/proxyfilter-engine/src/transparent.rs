@@ -244,10 +244,11 @@ impl Relay {
                 }
                 let proxied = matches!(req.action, RuleAction::Proxy(_));
                 req.flow.fail_with(crate::failure::classify(&err, proxied));
-                ctx.telemetry.mem_logs().push(
-                    MemLogLevel::Error,
-                    MemLogCategory::Error,
+                crate::failure::log_dial_failure(
+                    ctx.telemetry.mem_logs(),
                     &decision.label,
+                    req.dst,
+                    proxied,
                     format!(
                         "{} TCP dial failed -> {}: {err}",
                         self.mode.short_name(),

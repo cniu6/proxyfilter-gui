@@ -276,6 +276,7 @@ struct OrderedMockEngine {
     running: std::sync::atomic::AtomicBool,
     events: Arc<Mutex<Vec<(&'static str, EngineMode)>>>,
     fail_start: bool,
+    fail_prepare: bool,
 }
 
 impl TrafficEngine for OrderedMockEngine {
@@ -297,6 +298,12 @@ impl TrafficEngine for OrderedMockEngine {
         } else {
             EngineStatus::Stopped
         }
+    }
+    fn prepare(&self, _: Arc<EngineContext>) -> Result<()> {
+        if self.fail_prepare {
+            anyhow::bail!("driver not installed");
+        }
+        Ok(())
     }
     fn start(&self, _: Arc<EngineContext>) -> Result<()> {
         self.events.lock().push(("start", self.mode));
@@ -337,6 +344,7 @@ fn exclusive_capture_switch_stops_old_before_starting_new_and_recovers_on_failur
             running: std::sync::atomic::AtomicBool::new(false),
             events: Arc::clone(&e_tun),
             fail_start: false,
+            fail_prepare: false,
         })
     });
     let e_wd = Arc::clone(&events);
@@ -346,6 +354,7 @@ fn exclusive_capture_switch_stops_old_before_starting_new_and_recovers_on_failur
             running: std::sync::atomic::AtomicBool::new(false),
             events: Arc::clone(&e_wd),
             fail_start: false,
+            fail_prepare: false,
         })
     });
     let e_ndis = Arc::clone(&events);
@@ -355,6 +364,7 @@ fn exclusive_capture_switch_stops_old_before_starting_new_and_recovers_on_failur
             running: std::sync::atomic::AtomicBool::new(false),
             events: Arc::clone(&e_ndis),
             fail_start: true,
+            fail_prepare: false,
         })
     });
 
@@ -403,6 +413,7 @@ fn switching_between_mixed_and_capture_preserves_order() {
             running: std::sync::atomic::AtomicBool::new(false),
             events: Arc::clone(&e_mixed),
             fail_start: false,
+            fail_prepare: false,
         })
     });
     let e_tun = Arc::clone(&events);
@@ -412,6 +423,7 @@ fn switching_between_mixed_and_capture_preserves_order() {
             running: std::sync::atomic::AtomicBool::new(false),
             events: Arc::clone(&e_tun),
             fail_start: false,
+            fail_prepare: false,
         })
     });
 
@@ -441,4 +453,38 @@ fn switching_between_mixed_and_capture_preserves_order() {
     );
     assert_eq!(core.config.read().active_engine, EngineMode::MixedInbound);
     assert_eq!(core.engine_status(), EngineStatus::Running);
+}
+
+/// An engine that is not ready, such as one whose driver is missing, must not
+/// be reported as a listener port that could not be reserved.
+#[test]
+fn an_engine_that_is_not_ready_is_not_reported_as_a_port_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig {
+        active_engine: EngineMode::MixedInbound,
+        mixed_listen_addr: free_addr().to_string(),
+        stacked_engines: Vec::new(),
+        ..Default::default()
+    };
+    PersistenceStore::new(dir.path()).save_config(&cfg).unwrap();
+    let mut registry = EngineRegistry::empty();
+    for (mode, fail_prepare) in [
+        (EngineMode::MixedInbound, false),
+        (EngineMode::NdisFilter, true),
+    ] {
+        registry.register(mode, move || {
+            Arc::new(OrderedMockEngine {
+                mode,
+                running: std::sync::atomic::AtomicBool::new(false),
+                events: Arc::default(),
+                fail_start: false,
+                fail_prepare,
+            })
+        });
+    }
+    let core = UnifiedCore::boot_with(dir.path().to_owned(), registry).unwrap();
+    let error = core.switch_engine(EngineMode::NdisFilter).unwrap_err();
+    assert_eq!(Problem::from_error(&error).code(), "PF1052");
+    assert_eq!(core.config.read().active_engine, EngineMode::MixedInbound);
+    core.shutdown().unwrap();
 }

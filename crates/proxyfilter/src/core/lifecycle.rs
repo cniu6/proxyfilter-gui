@@ -256,7 +256,13 @@ impl Lifecycle {
         }
         if reserve {
             if let Err(error) = next.prepare(Arc::clone(&candidate)) {
-                let error = notices::classify(error, notices::RESERVE);
+                // Only the proxy port reserves a port; another engine that is
+                // not ready says it could not start.
+                let error = match cfg.active_engine {
+                    EngineMode::MixedInbound => notices::classify(error, notices::RESERVE),
+                    mode if mode == old.active_engine => say_why(error, notices::ACTIVATE),
+                    _ => say_why(error, notices::MODE_START),
+                };
                 let error = cleanup(&*next, error);
                 restore_pre_activate();
                 return Err(error);
