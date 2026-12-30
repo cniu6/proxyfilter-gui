@@ -722,6 +722,10 @@ fn run(
             value(found.map_err(Fault::wire))
         }),
 
+        "close_connections" => {
+            arg::<Vec<u64>>(params, 0).and_then(|ids| value(core.telemetry.close_connections(&ids)))
+        }
+
         // Questions about this computer.
         "connections" => proxyfilter_engine::list_system_connections().and_then(value),
         "running_processes" => value(proxyfilter_engine::list_running_processes()),

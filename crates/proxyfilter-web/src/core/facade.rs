@@ -86,9 +86,9 @@ impl Telemetry {
         &self.conn_history
     }
 
-    /// The server does not expose remote flow termination yet.
-    pub fn close_connections(&self, _ids: &[u64]) -> usize {
-        0
+    /// Ask the server to disconnect these live flows; returns how many it did.
+    pub fn close_connections(&self, ids: &[u64]) -> usize {
+        remote::call("close_connections", json!([ids])).unwrap_or(0)
     }
 
     /// The server does not expose remote process flow termination yet.
