@@ -2,7 +2,8 @@
 * text=auto eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
-# Vendored driver payloads are binary; never let Git rewrite them.
+# Vendored driver payloads and their licences are checked by SHA-256; never let Git rewrite them.
 installer/drivers/**/*.dll binary
 installer/drivers/**/*.sys binary
 installer/drivers/**/*.msi binary
+installer/drivers/**/*.txt -text
