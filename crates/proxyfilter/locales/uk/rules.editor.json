@@ -47,7 +47,6 @@
   "proxy_nodes": "Проксі-вузли",
   "udp_upstream_nodes": "Вузли для UDP / QUIC",
   "udp_node_hint": "UDP проксіюють лише SOCKS5 і Shadowsocks; HTTP, SOCKS4a і ланцюги передають лише TCP. Вузли з позначкою «UDP вимкнено» можна вибрати.",
-  "unprobed": "Не перевірено",
   "egress_nic": "Вихідний адаптер",
   "select_nic": "Вибрати адаптер",
   "system_default": "Системний",

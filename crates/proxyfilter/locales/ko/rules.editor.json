@@ -47,7 +47,6 @@
   "proxy_nodes": "프록시 노드",
   "udp_upstream_nodes": "UDP / QUIC 업스트림 노드",
   "udp_node_hint": "UDP는 SOCKS5와 Shadowsocks만 프록시할 수 있습니다. HTTP, SOCKS4a, 프록시 체인은 TCP만 전달합니다. ‘UDP 꺼짐’ 표시 노드도 선택할 수 있습니다.",
-  "unprobed": "미검사",
   "egress_nic": "출구 어댑터",
   "select_nic": "어댑터 선택",
   "system_default": "시스템 기본값",

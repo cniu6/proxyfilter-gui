@@ -47,7 +47,6 @@
   "proxy_nodes": "Nœuds proxy",
   "udp_upstream_nodes": "Nœuds amont UDP / QUIC",
   "udp_node_hint": "Seuls SOCKS5 et Shadowsocks peuvent relayer UDP ; HTTP, SOCKS4a et les chaînes de proxys ne portent que TCP. Les nœuds marqués « UDP désactivé » peuvent être choisis.",
-  "unprobed": "Non testé",
   "egress_nic": "Carte de sortie",
   "select_nic": "Choisir la carte",
   "system_default": "Par défaut du système",

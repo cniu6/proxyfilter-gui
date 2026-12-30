@@ -47,7 +47,6 @@
   "proxy_nodes": "צומתי פרוקסי",
   "udp_upstream_nodes": "צומתי upstream ל-UDP / QUIC",
   "udp_node_hint": "רק SOCKS5 ו-Shadowsocks יכולים להעביר UDP בפרוקסי; HTTP, ‏SOCKS4a ושרשראות פרוקסי מעבירים TCP בלבד. אפשר לבחור צמתים המסומנים „UDP כבוי”.",
-  "unprobed": "לא נבדק",
   "egress_nic": "מתאם יציאה",
   "select_nic": "בחירת מתאם",
   "system_default": "ברירת המחדל של המערכת",
