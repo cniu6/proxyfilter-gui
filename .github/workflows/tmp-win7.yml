@@ -5,96 +5,11 @@ name: tmp win7 browser
 permissions:
   contents: read
   actions: read
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: '0'
 jobs:
-  release-windows7:
-    name: Package Windows 7 ${{ matrix.arch }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            drivers: amd64
-          - arch: x86
-            drivers: x86
-    env:
-      PROXYFILTER_WIN7_TOOLCHAIN: nightly-2026-09-01
-      PF_WEB_BUNDLE: ${{ github.workspace }}/web-bundle
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: web-bundle
-          path: web-bundle
-          run-id: 52673904309
-          github-token: ${{ github.token }}
-      - name: Install MinGW and the pinned nightly
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mingw-w64 zip
-          rustup toolchain install "$PROXYFILTER_WIN7_TOOLCHAIN" --profile minimal -c rust-src
-      - name: Fetch the verified drivers
-        shell: pwsh
-        run: ./installer/fetch_drivers.ps1 -OutDir "$PWD/dist/drivers" -Arch ${{ matrix.drivers }}
-      - name: Package Windows 7 ${{ matrix.arch }} portable copy
-        run: bash installer/build-win7.sh --arch ${{ matrix.arch }} --drivers dist/drivers
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          # Input for the Windows installer job, removed once it has copied
-          # the portable files out.
-          name: windows-part-win7-${{ matrix.arch }}
-          path: |
-            dist/ProxyFilterGUI-*-windows7-${{ matrix.arch }}-web-portable.zip
-            dist/ProxyFilterGUI-*-windows7-${{ matrix.arch }}-web-portable.exe
-            LICENSE
-          if-no-files-found: error
-          overwrite: true
-
-  release-windows7-setup:
-    name: Package the Windows 7 installers with a browser
-    needs: [release-windows7]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: payloads
-          pattern: windows-part-win7-*
-          merge-multiple: true
-      - name: Build the installers
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nsis unzip
-          for arch in x86 x64; do
-            bash installer/build-win7-setup.sh --arch "$arch" --packages payloads --out dist
-          done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          # Listed on the run page by the last job, then removed.
-          name: part-windows7-setup
-          path: dist/ProxyFilterGUI-*
-          compression-level: 0
-          if-no-files-found: error
-          overwrite: true
-
-  check-windows7-setup:
-    name: Check the Windows 7 ${{ matrix.arch }} installer
-    needs: [release-windows7-setup]
+  check:
+    name: Trace x64
     runs-on: windows-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [x86, x64]
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,9 +18,9 @@ jobs:
         with:
           name: part-windows7-setup
           path: setup
-      - name: Install, open, pass traffic and uninstall
-        shell: pwsh
+          run-id: 52682196452
+          github-token: ${{ github.token }}
+      - shell: pwsh
         run: |
-          $setup = (Get-ChildItem setup -Filter '*-windows7-${{ matrix.arch }}-setup.exe').FullName
+          $setup = (Get-ChildItem setup -Filter '*-windows7-x64-setup.exe').FullName
           ./installer/check-win7-browser.ps1 -Setup $setup
-
