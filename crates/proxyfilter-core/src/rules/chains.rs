@@ -115,10 +115,9 @@ pub fn preview_chain_route(
     let groups = groups.iter().map(|g| (g.id.clone(), g.clone())).collect();
     let (nodes, entry_nic) = hop_nodes(chain, &proxies, &groups)?;
     let mut via: Vec<ProxyNode> = nodes.into_iter().cloned().collect();
-    let exit = via.pop()?;
-    if let Some(entry) = via.first_mut() {
-        entry.bind_nic_id = entry_nic;
-    }
+    let mut exit = via.pop()?;
+    // A path of one hop is its own entry.
+    via.first_mut().unwrap_or(&mut exit).bind_nic_id = entry_nic;
     Some(UpstreamRoute { via, exit })
 }
 

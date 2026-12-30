@@ -207,3 +207,75 @@ fn a_chain_is_timed_through_every_hop() {
     );
     assert!(core.config.read().proxy_chains[0].healthy);
 }
+
+#[cfg(feature = "desktop")]
+/// Waits for the editor's layered test of `hops` to stop testing.
+fn layers(core: &UnifiedCore, hops: &[String]) -> Vec<crate::core::Layer> {
+    use crate::core::Layer;
+    for _ in 0..500 {
+        let layers = core.chain_trial(hops);
+        if !layers.iter().any(|l| matches!(l, Layer::Testing)) {
+            return layers;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("layers never finished");
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn unsaved_hops_are_timed_layer_by_layer_and_show_where_they_stop() {
+    use crate::core::Layer;
+    let (_dir, core, _) = fixture();
+    // The entry answers for one hop, or passes on a second one and then answers.
+    let entry_alone = fake_proxy(1, false);
+    let through = fake_proxy(2, false);
+    let second = fake_proxy(1, false);
+    let refusing = fake_proxy(2, true);
+    let mut cfg = core.config.read().clone();
+    cfg.latency_test_url = Some(URL.into());
+    cfg.proxies = vec![
+        node("alone", entry_alone.addr),
+        node("front", through.addr),
+        node("exit", second.addr),
+        node("bad", refusing.addr),
+    ];
+    core.apply_config(cfg).unwrap();
+
+    let hops = vec!["front".to_owned(), "exit".to_owned()];
+    assert!(matches!(
+        core.chain_trial(&hops)[..],
+        [Layer::Untested, Layer::Untested]
+    ));
+    core.trial_chain(&hops, Some(2)).unwrap();
+    let seen = layers(&core, &hops);
+    assert!(
+        matches!(seen[..], [Layer::Untested, Layer::Passed(_)]),
+        "{seen:?}"
+    );
+    assert_eq!(
+        *through.targets.lock().unwrap(),
+        [format!("{}", second.addr), "latency.invalid:80".to_owned()]
+    );
+    // Nothing was saved, and the profile still has no chain.
+    assert!(core.config.read().proxy_chains.is_empty());
+
+    // A refusing first hop stops both layers, and the one hop is timed alone.
+    let broken = vec!["bad".to_owned(), "exit".to_owned()];
+    core.trial_chain(&broken, None).unwrap();
+    let seen = layers(&core, &broken);
+    assert!(
+        matches!(seen[..], [Layer::Failed(_), Layer::Failed(_)]),
+        "{seen:?}"
+    );
+    let single = vec!["alone".to_owned()];
+    core.trial_chain(&single, None).unwrap();
+    assert!(matches!(layers(&core, &single)[..], [Layer::Passed(_)]));
+
+    // A layer keeps its result while its own hops are unchanged.
+    let longer = vec!["alone".to_owned(), "exit".to_owned()];
+    assert!(matches!(
+        core.chain_trial(&longer)[..],
+        [Layer::Passed(_), Layer::Untested]
+    ));
+}

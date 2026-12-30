@@ -127,32 +127,7 @@ impl UnifiedCore {
             let Some(route) = route_to(&cfg, id) else {
                 continue;
             };
-            let path = path(route.as_ref());
-            if let Some(slot) = inner.nodes.get_mut(id) {
-                let waiting = slot.running.is_some() || slot.cached.is_none();
-                if waiting && slot.path == path {
-                    continue;
-                }
-                // The chain goes another way now: the old question is moot.
-                if let Some(handle) = slot.running.take() {
-                    handle.abort();
-                }
-                inner.pending.retain(|job| job.id != id);
-            }
-            inner.nodes.insert(
-                id.to_owned(),
-                NodeSlot {
-                    path,
-                    epoch: cache.next_generation(),
-                    running: None,
-                    cached: None,
-                },
-            );
-            inner.pending.push_back(Job {
-                id: id.to_owned(),
-                route,
-            });
-            queued += 1;
+            queued += usize::from(cache.enqueue(&mut inner, id, route));
         }
         drop(inner);
         drop(cfg);
@@ -188,6 +163,39 @@ impl UnifiedCore {
         Ok(())
     }
 
+    /// Ask for the exit of hops that need not be saved. The answer is also kept
+    /// for those endpoints, so the chain shows it once saved.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn refresh_draft_exit(&self, hops: &[String]) -> Result<()> {
+        let cache = &self.lifecycle.ip_info;
+        let _gate = self.probe_gate()?;
+        cache
+            .worker
+            .get_or_init(|| (self.runtime().handle().clone(), self.loop_guard.clone()));
+        let route = crate::core::probes::draft_route(hops, &self.config.read());
+        let mut inner = cache.inner.lock();
+        cache.enqueue(&mut inner, DRAFT_EXIT, route);
+        drop(inner);
+        cache.pump();
+        Ok(())
+    }
+
+    /// What is known about the exit of `hops` as they would be dialed now, and
+    /// why the last question failed.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn draft_exit(&self, hops: &[String]) -> (NodeIps, Option<Problem>) {
+        let route = crate::core::probes::draft_route(hops, &self.config.read_recursive());
+        let ips = self
+            .lifecycle
+            .ip_info
+            .node_state(DRAFT_EXIT, Some(&path(route.as_ref())));
+        let problem = ips
+            .failed
+            .then(|| self.cached_problem(DRAFT_EXIT))
+            .flatten();
+        (ips, problem)
+    }
+
     /// The exit of a node or chain.
     pub(crate) fn node_ips(&self, id: &str) -> NodeIps {
         // Views hold the profile's read lock while they build rows.
@@ -204,6 +212,10 @@ impl UnifiedCore {
         if !self.node_ips(id).failed {
             return None;
         }
+        self.cached_problem(id)
+    }
+
+    fn cached_problem(&self, id: &str) -> Option<Problem> {
         let inner = self.lifecycle.ip_info.inner.lock();
         match &inner.nodes.get(id)?.cached.as_ref()?.exit {
             CachedExit::Failed(problem) => Some(*problem),

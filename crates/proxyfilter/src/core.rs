@@ -61,6 +61,8 @@ pub(crate) use exit_ip::{ExitCheck, ExitRoute};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use policy::LiveRules;
 use preferences::LocalSettings;
+#[cfg(feature = "desktop")]
+pub(crate) use probes::Layer;
 use probes::Probes;
 pub use profiles::SwitchReport;
 use proxyfilter_core::{AppConfig, PersistenceStore, ProfileLibrary, TelemetryStore};

@@ -62,7 +62,7 @@ pub(super) fn is_local(ip: IpAddr) -> bool {
 }
 
 /// What to call an address that is never looked up.
-pub(super) fn local_place(ip: IpAddr) -> Option<Place> {
+pub(crate) fn local_place(ip: IpAddr) -> Option<Place> {
     if is_public(ip) {
         return None;
     }

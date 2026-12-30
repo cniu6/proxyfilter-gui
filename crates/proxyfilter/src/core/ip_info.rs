@@ -21,9 +21,10 @@ use model::{
     path, route_to, Cached, CachedExit, Endpoint, Job, ManualState, NodeSlot, Path, ProviderState,
 };
 use node::exit_through;
+pub(crate) use providers::local_place;
 #[cfg(test)]
 use providers::GeoPayload;
-use providers::{fetch_echo, is_local, local_place, lookup_attribution};
+use providers::{fetch_echo, is_local, lookup_attribution};
 
 use super::{notices, UnifiedCore};
 use crate::{i18n::ip_info as tr, problem::Problem};
@@ -48,6 +49,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const PROVIDER_COOLDOWN: Duration = Duration::from_secs(60);
 /// Maximum concurrent node exit lookups; the rest wait in a FIFO.
 const MAX_CONCURRENT_NODE_LOOKUPS: usize = 4;
+/// The cache slot for hops under test in the chain editor. No node or chain id
+/// can be this: it is never written to a profile.
+#[cfg(feature = "desktop")]
+const DRAFT_EXIT: &str = "chain-draft";
 /// Keep result and input memory bounded in long sessions.
 const MAX_INPUT: usize = 128;
 const MAX_BODY: usize = 64 * 1024;
