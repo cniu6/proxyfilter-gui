@@ -68,6 +68,9 @@ if [ -n "$stale" ]; then
 fi
 
 echo "== the boot service moves to the new program"
+# Hosted runner images leave /opt writable by everyone. No real system does, and
+# the program rightly refuses to run a service from there.
+[ -n "$copy" ] || sudo chmod go-w /opt
 install_package "$old"
 sudo "$exe" --install-boot-service "$svc_data"
 sleep 5
