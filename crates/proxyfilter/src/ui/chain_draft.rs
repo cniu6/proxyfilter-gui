@@ -65,6 +65,13 @@ impl ChainDraft {
         }
     }
 
+    /// Add a hop at the entry end.
+    pub(in crate::ui) fn add_front(&mut self, id: &str) {
+        if self.hops.len() < MAX_CHAIN_HOPS && !self.hops.iter().any(|h| h == id) {
+            self.hops.insert(0, id.to_owned());
+        }
+    }
+
     /// Drag-and-drop: move the hop at `from` into the slot at `to`.
     pub(in crate::ui) fn move_hop(&mut self, from: usize, to: usize) {
         crate::ui::widgets::reorder::move_item(&mut self.hops, from, to);
