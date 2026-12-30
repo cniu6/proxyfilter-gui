@@ -10,7 +10,7 @@ $dir = Join-Path $env:LOCALAPPDATA 'Programs\ProxyFilterGUI'
 $exe = Join-Path $dir 'proxyfilter.exe'
 $browser = Join-Path $dir 'browser\chrome.exe'
 
-function Cli {
+function Invoke-App {
     # Piping makes PowerShell wait for a program built for the desktop.
     $output = & $exe @args | Out-String
     if ($LASTEXITCODE -ne 0) { throw "proxyfilter $args failed: $output" }
@@ -44,7 +44,7 @@ foreach ($needed in '--no-proxy-server', '--enable-unsafe-swiftshader') {
 }
 if (-not ($switches -like '--host-resolver-rules=*')) { throw 'the window can reach other computers' }
 
-$link = (Cli web url | ConvertFrom-Json).url
+$link = (Invoke-App web url | ConvertFrom-Json).url
 node --experimental-websocket (Join-Path $here 'check-win7-browser.mjs') $browser $link @switches
 if ($LASTEXITCODE -ne 0) { throw 'the page check failed' }
 
@@ -61,9 +61,9 @@ $server = Start-Job {
     }
 }
 Start-Sleep -Seconds 3
-"ports add: $(Cli ports add --name check --listen 127.0.0.1:18222)"
+"ports add: $(Invoke-App ports add --name check --listen 127.0.0.1:18222)"
 Start-Sleep -Seconds 5
-"status: $(Cli status)"
+"status: $(Invoke-App status)"
 foreach ($proxy in 'http://127.0.0.1:18222', 'socks5h://127.0.0.1:18222') {
     $answer = curl.exe -s -S --max-time 20 --noproxy '' -x $proxy http://127.0.0.1:18111/
     "$proxy -> $answer"
