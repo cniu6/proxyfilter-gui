@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86, x64]
+        arch: [x64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,8 +46,11 @@ jobs:
             Get-Content "$p.out" -ErrorAction SilentlyContinue | Select-Object -First 3
             Get-Content $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'ERROR|FATAL|sandbox' } | Select-Object -First 12
           }
-          Try-Page plain @()
-          Try-Page nosandbox @('--no-sandbox')
-          Try-Page oldheadless @('--headless=old')
+          Try-Page codeintegrity @('--disable-features=RendererCodeIntegrity')
+          Try-Page appcontainer @('--disable-features=RendererAppContainer,NetworkServiceSandbox,LPACForGpu')
+          Try-Page allow3p @('--allow-third-party-modules')
+          Try-Page nogpusandbox @('--disable-gpu-sandbox')
+          Try-Page win32k @('--disable-features=WinSboxAllowSystemFonts,Win32kLockDown,RendererWin32kLockDown')
+          "os: $([Environment]::OSVersion.Version)"
           "events:"
           Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000 } -MaxEvents 5 -ErrorAction SilentlyContinue | ForEach-Object { ($_.Message -split "`n" | Select-Object -First 5) -join ' | ' }
