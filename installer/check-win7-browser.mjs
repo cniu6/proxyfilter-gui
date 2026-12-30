@@ -22,6 +22,8 @@ const browser = spawn(
     "--no-first-run",
     "--window-size=1200,800",
     `--user-data-dir=${profile}`,
+    "--enable-logging",
+    `--log-file=${join(profile, "browser.log")}`,
     "about:blank",
   ],
   { stdio: "ignore" },
@@ -165,7 +167,8 @@ try {
 
   await call("Page.navigate", { url: link });
   step("page opened");
-  for (let i = 0; i < 45 && !crashed; i++) await sleep(1000);
+  const wait = Number(process.env.PF_WAIT ?? 45);
+  for (let i = 0; i < wait && !crashed; i++) await sleep(1000);
   if (crashed) throw new Error("the page crashed while drawing");
   const page = await call("Runtime.evaluate", {
     returnByValue: true,
@@ -187,6 +190,15 @@ try {
   if (state.canvases === 0 || count < 50) throw new Error("the interface was not drawn");
   console.log("the interface is drawn");
   socket.close();
+} catch (error) {
+  // Why the browser gave up, where it says.
+  try {
+    const lines = readFileSync(join(profile, "browser.log"), "utf8").split("\n");
+    for (const line of lines.filter((l) => /FATAL|Check failed|ERROR/.test(l)).slice(-12)) {
+      console.log(`browser log: ${line.slice(0, 400)}`);
+    }
+  } catch {}
+  throw error;
 } finally {
   browser.kill();
   await sleep(2000);
