@@ -340,11 +340,16 @@ fn bundled_browser() -> Option<PathBuf> {
     browser.is_file().then_some(browser)
 }
 
-/// The bundled browser gets no upstream guarantees on old systems, so it can
-/// reach this computer and nothing else: no proxy, no other host name or
-/// address, no updates or reports of its own. It draws with the processor where
-/// there is no usable graphics card, as in most virtual machines.
-const LOCAL_ONLY: [&str; 9] = [
+/// The bundled browser only ever shows this program's own page: it can reach
+/// this computer and nothing else (no proxy, no other host name or address, no
+/// updates or reports of its own). It draws with the processor where there is
+/// no usable graphics card, as in most virtual machines.
+///
+/// Its sandbox is off. With it on, pages never load on newer Windows, and since
+/// the only page is our own there is no stranger's content to contain.
+/// `--test-type` keeps the browser from putting a warning bar about that over
+/// the window.
+const LOCAL_ONLY: [&str; 11] = [
     "--no-proxy-server",
     "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
     "--disable-background-networking",
@@ -354,6 +359,8 @@ const LOCAL_ONLY: [&str; 9] = [
     "--no-pings",
     "--ignore-gpu-blocklist",
     "--enable-unsafe-swiftshader",
+    "--no-sandbox",
+    "--test-type",
 ];
 
 /// Show `link` in a browser window of its own.
