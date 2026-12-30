@@ -7,13 +7,14 @@ permissions:
   actions: read
 jobs:
   check:
-    name: Repeat ${{ matrix.arch }}
+    name: Repeat ${{ matrix.arch }} ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         arch: [x64, x86]
-    runs-on: windows-latest
-    timeout-minutes: 18
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +27,7 @@ jobs:
           github-token: ${{ github.token }}
       - shell: pwsh
         env:
-          PF_WAIT: '12'
+          PF_WAIT: '8'
         run: |
           $setup = (Get-ChildItem setup -Filter '*-windows7-${{ matrix.arch }}-setup.exe').FullName
           Start-Process $setup '/S' -Wait
@@ -34,11 +35,23 @@ jobs:
           Start-Process "$dir\proxyfilter.exe"
           Start-Sleep 30
           $base = @('--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-breakpad', '--no-pings', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--no-sandbox', '--test-type', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-mode')
-          foreach ($extra in '--disable-blink-features=WebGPU', '--disable-features=none') {
-            foreach ($run in 1..12) {
+          $plain = $base | Where-Object { $_ -notin '--no-sandbox', '--use-angle=swiftshader' }
+          $cases = [ordered]@{
+            'sandbox-off swiftshader'      = @($plain) + '--no-sandbox', '--use-angle=swiftshader'
+            'sandbox-off default-gpu'      = @($plain) + '--no-sandbox'
+            'sandbox-on  default-gpu'      = @($plain)
+            'sandbox-off liftoff-only'     = @($plain) + '--no-sandbox', '--use-angle=swiftshader', '--js-flags=--liftoff-only'
+            'sandbox-off no-cet'           = @($plain) + '--no-sandbox', '--use-angle=swiftshader', '--disable-features=CetCompatible,RendererCetStrict,CetShadowStack'
+          }
+          "os $([Environment]::OSVersion.Version)"
+          foreach ($name in $cases.Keys) {
+            $tally = @()
+            foreach ($run in 1..8) {
               $link = ((& "$dir\proxyfilter.exe" web url | Out-String) | ConvertFrom-Json).url
-              $out = node --experimental-websocket installer/check-win7-browser.mjs "$dir\browser\chrome.exe" $link @base $extra 2>&1 | Out-String
-              $result = if ($out -match 'the interface is drawn') { 'drawn' } elseif ($out -match 'the page crashed') { 'CRASH' } else { 'other' }
-              "$extra run $run : $result"
+              $flags = @($cases[$name])
+              $out = node --experimental-websocket installer/check-win7-browser.mjs "$dir\browser\chrome.exe" $link @flags 2>&1 | Out-String
+              $tally += if ($out -match 'the interface is drawn') { 'ok' } elseif ($out -match 'the page crashed') { 'CRASH' } else { 'hang' }
+              if ($tally[-1] -eq 'hang' -and $tally.Count -ge 2 -and $tally[-2] -eq 'hang') { break }
             }
+            "RESULT $name : $($tally -join ' ')"
           }
