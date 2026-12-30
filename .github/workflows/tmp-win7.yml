@@ -11,8 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [x64, x86]
-        os: [windows-2022, windows-latest]
+        arch: [x64]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -37,16 +37,12 @@ jobs:
           $base = @('--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-breakpad', '--no-pings', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--no-sandbox', '--test-type', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-mode')
           $plain = $base | Where-Object { $_ -notin '--no-sandbox', '--use-angle=swiftshader' }
           $cases = [ordered]@{
-            'sandbox-off swiftshader'      = @($plain) + '--no-sandbox', '--use-angle=swiftshader'
-            'sandbox-off default-gpu'      = @($plain) + '--no-sandbox'
-            'sandbox-on  default-gpu'      = @($plain)
-            'sandbox-off liftoff-only'     = @($plain) + '--no-sandbox', '--use-angle=swiftshader', '--js-flags=--liftoff-only'
-            'sandbox-off no-cet'           = @($plain) + '--no-sandbox', '--use-angle=swiftshader', '--disable-features=CetCompatible,RendererCetStrict,CetShadowStack'
+            'final x64 flags' = @($plain) + '--no-sandbox', '--js-flags=--liftoff-only'
           }
           "os $([Environment]::OSVersion.Version)"
           foreach ($name in $cases.Keys) {
             $tally = @()
-            foreach ($run in 1..8) {
+            foreach ($run in 1..30) {
               $link = ((& "$dir\proxyfilter.exe" web url | Out-String) | ConvertFrom-Json).url
               $flags = @($cases[$name])
               $out = node --experimental-websocket installer/check-win7-browser.mjs "$dir\browser\chrome.exe" $link @flags 2>&1 | Out-String
