@@ -292,11 +292,20 @@ for t in $targets; do
     cp -- "$license" "$pkg/usr/share/doc/proxyfiltergui/copyright"
     # A relative link puts the command on PATH without a second copy.
     ln -s ../../opt/proxyfiltergui/proxyfilter "$pkg/usr/bin/proxyfilter"
+    # What runs around install, upgrade and removal (see linux/package.sh).
+    deb_script() { # name line
+      { printf '#!/bin/sh\nset -e\n'; cat -- "$here/unix/linux/package.sh"; printf '%s\n' "$2"; } \
+        > "$pkg/DEBIAN/$1"
+    }
+    deb_script preinst 'pf_stop_app'
+    deb_script postinst 'if [ "$1" = configure ]; then pf_refresh_service; fi'
+    deb_script prerm 'if [ "$1" = remove ]; then pf_stop_app; pf_remove_service; fi'
     cp -- "$here/unix/linux/ProxyFilterGUI.desktop" "$pkg/usr/share/applications/proxyfiltergui.desktop"
     proxyfilter_linux_icons "$root" "$pkg/usr/share/icons/hicolor" || die "icon set incomplete"
     find "$pkg" -type f -exec chmod 0644 {} +
     (cd -- "$pkg" && find opt usr -type f -print | LC_ALL=C sort | xargs md5sum) > "$pkg/DEBIAN/md5sums"
-    chmod 0755 "$pkg/opt/proxyfiltergui/proxyfilter"
+    chmod 0755 "$pkg/opt/proxyfiltergui/proxyfilter" \
+      "$pkg/DEBIAN/preinst" "$pkg/DEBIAN/postinst" "$pkg/DEBIAN/prerm"
     dpkg-deb --root-owner-group --build "$pkg" "$out/$app-$version-linux-$arch.deb"
 
     # The same files as an RPM for Fedora, openSUSE and other RPM systems.
@@ -306,6 +315,7 @@ for t in $targets; do
     rpm_glibc=
     if [ -n "$glibc" ]; then rpm_glibc="Requires: glibc >= ${glibc#GLIBC_}"; fi
     fill "$here/unix/rpm/proxyfiltergui.spec" | sed -e "s|__GLIBC_REQUIRES__|$rpm_glibc|" \
+      -e "/^__PACKAGE_FUNCTIONS__$/{" -e "r $here/unix/linux/package.sh" -e "d" -e "}" \
       > "$rpmtop/SPECS/proxyfiltergui.spec"
     rpmbuild --quiet -bb --target "$rpm_arch" \
       --define "_topdir $rpmtop" --define "_build_id_links none" \
@@ -355,7 +365,14 @@ for t in $targets; do
     if [ -n "$installer_identity" ]; then pkg_sign=(--sign "$installer_identity"); fi
     pkgfile="$out/$app-$version-macos-$arch.pkg"
     dmgfile="$out/$app-$version-macos-$arch.dmg"
+    pkgscripts="$work/pkgscripts-$t"
+    mkdir -p -- "$pkgscripts"
+    for script in preinstall postinstall; do
+      fill "$here/unix/macos/$script" > "$pkgscripts/$script"
+      chmod 0755 "$pkgscripts/$script"
+    done
     pkgbuild --root "$payload" --identifier "$PF_BUNDLE_ID" \
+      --component-plist "$here/unix/macos/component.plist" --scripts "$pkgscripts" \
       --version "$version" --install-location /Applications \
       ${pkg_sign[@]+"${pkg_sign[@]}"} "$pkgfile"
     # Drag-to-install disk image: the app beside a link to /Applications.

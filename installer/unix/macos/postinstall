@@ -1,0 +1,11 @@
+#!/bin/sh
+# After the .pkg has written: a boot service runs its own copy of the program,
+# so replace that too. It stays stopped if it was stopped, and nothing happens
+# when no service is installed.
+# $2 is the folder installed into, $3 the volume.
+[ "$3" = / ] || exit 0
+[ -f /Library/LaunchDaemons/com.proxyfiltergui.daemon.plist ] || exit 0
+exe="$2/ProxyFilterGUI.app/Contents/MacOS/proxyfilter"
+"$exe" --refresh-boot-service ||
+    echo "ProxyFilterGUI: the background service was not updated; run: sudo '$exe' --refresh-boot-service" >&2
+exit 0

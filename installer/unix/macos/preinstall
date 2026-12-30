@@ -1,0 +1,37 @@
+#!/bin/sh
+# Before the .pkg writes: close the installed app, then remove the old bundle so
+# nothing of an earlier version is left in it. Settings, profiles and logs are
+# in the users' Library folders and are not touched.
+# $2 is the folder being installed into.
+app="$2/ProxyFilterGUI.app"
+exe="$app/Contents/MacOS/proxyfilter"
+[ -d "$app" ] || exit 0
+
+# On SIGTERM the program restores the system settings it changed. The boot
+# service belongs to launchd, and `proxyfilter run` wraps the user's program.
+pids=$(ps -axo pid=,command= | while read -r pid command; do
+    case $command in
+        "$exe" | "$exe "*) ;;
+        *) continue ;;
+    esac
+    case " ${command#"$exe"} " in
+        " run "* | *" --service "* | *" --cleanup-guard "* | *" --cleanup-guard-launch "*) continue ;;
+    esac
+    echo "$pid"
+done)
+for pid in $pids; do
+    kill -TERM "$pid" 2>/dev/null
+done
+waited=0
+for pid in $pids; do
+    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 20 ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+done
+
+# Only our own app: another program may carry the name.
+if grep -q '<string>__APP_ID__</string>' "$app/Contents/Info.plist" 2>/dev/null; then
+    rm -rf "$app"
+fi
+exit 0
