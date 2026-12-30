@@ -77,8 +77,19 @@ sleep 5
 service_running || fail "the old service did not start"
 before=$(service_pid)
 install_package "$new"
-sleep 5
-service_running || fail "the service is not running after the upgrade"
+for _ in $(seq 30); do
+  if service_running; then break; fi
+  sleep 1
+done
+if ! service_running; then
+  if [ -n "$copy" ]; then
+    sudo grep -i proxyfilter /var/log/install.log | tail -n 20 || true
+    sudo launchctl print system/com.proxyfiltergui.daemon || true
+  else
+    systemctl status proxyfilter --no-pager || true
+  fi
+  fail "the service is not running after the upgrade"
+fi
 [ "$(service_pid)" != "$before" ] || fail "the service was not restarted"
 if [ -n "$copy" ]; then
   [ "$(digest "$copy")" = "$(digest "$exe")" ] || fail "the service still has the old copy"

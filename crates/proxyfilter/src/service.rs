@@ -1584,9 +1584,30 @@ mod imp {
 
     pub(crate) fn install_and_start(data_dir: &Path) -> Result<(), ServiceError> {
         install(data_dir)?;
+        unload()?;
+        start()
+    }
+
+    /// Take the job out of launchd and wait until it is gone. `bootout` can
+    /// return, or outlast our patience, while the program is still leaving, and
+    /// a `bootstrap` made meanwhile fails.
+    fn unload() -> Result<(), ServiceError> {
         let target = service_target();
         let _ = launchctl(&["bootout", &target], ACTION_TIMEOUT, false);
-        start()
+        // launchd kills what has not left after 20 seconds.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while launchctl(&["print", &target], QUERY_TIMEOUT, false)
+            .is_ok_and(|(status, _)| status.success())
+        {
+            if std::time::Instant::now() >= deadline {
+                return Err(ServiceError::Io(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "timed out waiting for the service to stop",
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        Ok(())
     }
 
     /// Whether the installed LaunchDaemon starts `program`.
@@ -1600,9 +1621,7 @@ mod imp {
 
     pub(super) fn stop_for_update() -> Result<(), ServiceError> {
         require_root()?;
-        let target = service_target();
-        launchctl(&["bootout", &target], ACTION_TIMEOUT, false).map_err(ServiceError::Io)?;
-        Ok(())
+        unload()
     }
 
     pub(super) fn start() -> Result<(), ServiceError> {
