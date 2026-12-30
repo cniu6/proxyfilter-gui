@@ -21,9 +21,10 @@ function Digest($path) { (Get-FileHash -LiteralPath $path).Hash }
 '== a running program is closed, old files go, data stays'
 Invoke-Setup $Old
 if (-not (Test-Path $exe)) { throw 'the old release did not install' }
-$app = Start-Process $exe '--headless' -PassThru
+$log = Join-Path $env:RUNNER_TEMP 'old-app.log'
+$app = Start-Process $exe '--headless' -PassThru -RedirectStandardError $log
 Start-Sleep -Seconds 10
-if ($app.HasExited) { throw "the old program did not stay running: $($app.ExitCode)" }
+if ($app.HasExited) { Get-Content $log; throw "the old program did not stay running: $($app.ExitCode)" }
 New-Item -ItemType Directory -Force $data | Out-Null
 Set-Content (Join-Path $data 'my-file') 'mine'
 Set-Content (Join-Path $dir 'my-note.txt') 'not a program file'

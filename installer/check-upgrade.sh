@@ -48,15 +48,16 @@ esac
 echo "== a running program is closed, its data stays"
 install_package "$old"
 [ -x "$exe" ] || fail "the old release did not install"
-"$exe" --headless --data-dir "$app_data" >"$work/app.log" 2>&1 &
-app=$!
+# With rights, as its default engine needs them on a fresh machine.
+app_running() { pgrep -f -- "--headless --data-dir $app_data" >/dev/null; }
+sudo "$exe" --headless --data-dir "$app_data" >"$work/app.log" 2>&1 &
 sleep 8
-kill -0 "$app" 2>/dev/null || { cat "$work/app.log"; fail "the old program did not stay running"; }
+app_running || { cat "$work/app.log"; fail "the old program did not stay running"; }
 echo mine >"$app_data/my-file"
 [ -z "$stale" ] || echo old | sudo tee "$stale" >/dev/null
 install_package "$new"
 sleep 2
-! kill -0 "$app" 2>/dev/null || fail "the old program is still running after the upgrade"
+! app_running || fail "the old program is still running after the upgrade"
 ok "the running program was closed"
 [ "$(cat "$app_data/my-file")" = mine ] || fail "user data changed"
 ls "$app_data"

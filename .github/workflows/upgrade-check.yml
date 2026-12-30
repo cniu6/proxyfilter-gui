@@ -96,6 +96,8 @@ jobs:
           $pay = New-Item -ItemType Directory -Force payload
           Copy-Item target\release\proxyfilter.exe, agent-readme.md, THIRD-PARTY-NOTICES.txt $pay
           Copy-Item LICENSE "$pay\LICENSE.txt"
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           & $makensis /INPUTCHARSET UTF8 /DVERSION=0.02 /DNUMERIC_VERSION=0.0.2 "/DGUI_X64=$($pay.FullName)" "/DOUT_FILE=$PWD\new-setup.exe" installer\ProxyFilterGUI.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
