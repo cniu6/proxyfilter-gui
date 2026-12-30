@@ -186,25 +186,17 @@ rules:
 if __name__ == "__main__":
     server = subprocess.Popen([str(BIN / "split_server.exe")])
     time.sleep(1)
-    REPS = 2
+    REPS = 1
     steps = [lambda: load("ceiling", "socks=127.0.0.1:18080", 0)]
     for rep in range(REPS):
         off = {"PF_RCVBUF": "0"}
-        four = {"PF_RCVBUF": "4194304"}
-        both = {"PF_SNDBUF": "1048576"}
-        steps += [
-            lambda: mihomo("mihomo tun", True),
-            lambda: ours("tun old", "fix.exe", "Tun", env=off),
-            lambda: ours("tun 1m", "fix.exe", "Tun", cleanup="kill"),
-            lambda: ours("tun 1m+snd", "fix.exe", "Tun", env=both),
-            lambda: ours("tun 4m", "fix.exe", "Tun", env=four),
-            lambda: mihomo("mihomo mixed", False),
-            lambda: ours("mixed old", "fix.exe", "MixedInbound", env=off),
-            lambda: ours("mixed 1m", "fix.exe", "MixedInbound"),
-            lambda: ours("mixed 1m+snd", "fix.exe", "MixedInbound", env=both),
-            lambda: ours("windivert old", "fix.exe", "WinDivert", env=off),
-            lambda: ours("windivert 1m", "fix.exe", "WinDivert", cleanup="kill"),
-        ]
+        # ABBA, with the connection table drained in between, so that the order
+        # of the runs cannot pass for an effect of the buffer.
+        for name, env in (("old", off), ("1m", None), ("1m", None), ("old", off)):
+            steps += [
+                lambda: time.sleep(130),
+                lambda name=name, env=env: ours(f"mixed {name}", "fix.exe", "MixedInbound", env=env),
+            ]
     started = time.monotonic()
 
     def medians():
