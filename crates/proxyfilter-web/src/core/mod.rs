@@ -13,7 +13,7 @@ mod rules;
 pub(crate) use facade::UnifiedCore;
 pub(crate) use shared::HostFacts;
 pub use shared::{AppCommand, CommandState};
-pub(crate) use shared::{ExitCheck, ExitRoute};
+pub(crate) use shared::{ExitCheck, ExitRoute, Layer};
 
 /// The computer the program runs on, as last seen.
 pub(crate) fn host() -> HostFacts {
@@ -67,7 +67,8 @@ pub(crate) mod net_check {
 }
 pub(crate) mod ip_info {
     pub(crate) use super::shared::{
-        short_name, Attribution, Carrier, CountryCode, LookupState, NodeIps, OwnIps, Place,
+        local_place, short_name, Attribution, Carrier, CountryCode, LookupState, NodeIps, OwnIps,
+        Place,
     };
 }
 pub(crate) mod cli {

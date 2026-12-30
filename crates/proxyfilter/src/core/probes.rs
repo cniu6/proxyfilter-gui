@@ -4,10 +4,8 @@
 //! checked: no handshake, credentials or payload (see `chain` for chains).
 
 mod chain;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 mod trial;
-#[cfg(feature = "desktop")]
-pub(crate) use trial::Layer;
 
 use super::{lifecycle::listener, notices, policy::LiveRules, CommandState, Session, UnifiedCore};
 use crate::{i18n::runtime as tr, problem::Problem};
@@ -123,7 +121,7 @@ pub(super) struct Probes {
     /// so a single request still fails immediately when all slots are busy.
     permits: Arc<Semaphore>,
     /// Unsaved hops under test in the chain editor.
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     trial: Mutex<trial::Trial>,
 }
 
@@ -140,7 +138,7 @@ impl Default for Probes {
         Self {
             states: RwLock::new(HashMap::new()),
             permits: Arc::new(Semaphore::new(MAX_PROBES)),
-            #[cfg(feature = "desktop")]
+            #[cfg(feature = "console")]
             trial: Mutex::default(),
         }
     }
@@ -206,7 +204,7 @@ impl UnifiedCore {
 }
 
 /// The path a list of hops would be dialed with right now, saved or not.
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 pub(super) fn draft_route(hops: &[String], cfg: &AppConfig) -> Option<UpstreamRoute> {
     const DRAFT: &str = "chain-draft";
     let chain = proxyfilter_core::ProxyChain {
@@ -477,7 +475,7 @@ impl Probes {
 
     pub(super) fn cancel_all(&self) {
         self.retain(&HashSet::new());
-        #[cfg(feature = "desktop")]
+        #[cfg(feature = "console")]
         self.trial.lock().clear();
     }
 
