@@ -24,7 +24,8 @@ use crate::ui::widgets::upstream_picker::{self, collect_rows, Panel};
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp, ProxyKindFilter};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
-    h_flex, theme::ActiveTheme, tooltip::Tooltip, Disableable, Icon, IconName, Sizable, StyledExt,
+    button::Button, h_flex, theme::ActiveTheme, tooltip::Tooltip, Disableable, Icon, IconName,
+    Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
