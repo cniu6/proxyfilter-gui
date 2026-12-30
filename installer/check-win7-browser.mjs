@@ -114,6 +114,7 @@ try {
   // What the page does, for a run that fails. The first part of each path is
   // the console's secret entry, so it is left out.
   const paths = new Map();
+  let crashed = false;
   const short = (url) => new URL(url).pathname.replace(/^\/[^/]+/, "");
   const at = () => `${(process.uptime() | 0)}s`;
   const trace = ({ method, params }) => {
@@ -127,7 +128,10 @@ try {
       console.log(`${at()} console ${params.type}: ${params.args.map((a) => a.value ?? a.description).join(" ").slice(0, 300)}`);
     }
     if (method === "Page.javascriptDialogOpening") console.log(`${at()} dialog: ${params.message}`);
-    if (method === "Inspector.targetCrashed") console.log(`${at()} the page crashed`);
+    if (method === "Inspector.targetCrashed") {
+      crashed = true;
+      console.log(`${at()} the page crashed`);
+    }
     if (method === "Log.entryAdded") console.log(`${at()} log ${params.entry.level}: ${params.entry.text.slice(0, 300)}`);
   };
   socket.onmessage = (event) => {
@@ -161,7 +165,8 @@ try {
 
   await call("Page.navigate", { url: link });
   step("page opened");
-  await sleep(45000);
+  for (let i = 0; i < 45 && !crashed; i++) await sleep(1000);
+  if (crashed) throw new Error("the page crashed while drawing");
   const page = await call("Runtime.evaluate", {
     returnByValue: true,
     expression: `JSON.stringify({
