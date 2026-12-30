@@ -22,7 +22,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::theme::ActiveTheme;
-use gpui_kit::component::{Icon, IconName, Sizable};
+use gpui_kit::component::{h_flex, Icon, IconName, Sizable};
 use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -155,7 +155,7 @@ pub(crate) fn picker(id: impl Into<ElementId>) -> Button {
 }
 
 /// One dropdown item: [`MENU_ITEM_H`] high, body text. Chain `.checked()`,
-/// `.disabled()`, `.icon()` and `.on_click()` as on a kit item.
+/// `.disabled()` and `.on_click()` as on a kit item.
 pub(crate) fn menu_item(label: impl Into<SharedString>) -> PopupMenuItem {
     let label: SharedString = label.into();
     PopupMenuItem::element(move |_, _| {
@@ -165,6 +165,49 @@ pub(crate) fn menu_item(label: impl Into<SharedString>) -> PopupMenuItem {
             .items_center()
             .min_w_0()
             .child(super::label::label(label.clone()).text_size(BODY))
+    })
+}
+
+/// One dropdown item with a leading icon aligned inside the row so any check
+/// mark keeps its own column.
+pub(crate) fn menu_item_icon(
+    icon: impl Into<Icon>,
+    label: impl Into<SharedString>,
+) -> PopupMenuItem {
+    let icon: Icon = icon.into();
+    let label: SharedString = label.into();
+    PopupMenuItem::element(move |_, cx| {
+        let muted = cx.theme().muted_foreground;
+        h_flex()
+            .h(MENU_ITEM_H)
+            .min_w_0()
+            .items_center()
+            .gap_2()
+            .child(icon.clone().with_size(px(14.)).text_color(muted))
+            .child(super::label::label(label.clone()).text_size(BODY))
+    })
+}
+
+/// Destructive dropdown item with danger-tinted icon and label.
+pub(crate) fn menu_item_danger(
+    icon: impl Into<Icon>,
+    label: impl Into<SharedString>,
+) -> PopupMenuItem {
+    let icon: Icon = icon.into();
+    let label: SharedString = label.into();
+    PopupMenuItem::element(move |_, cx| {
+        let danger = cx.theme().danger;
+        h_flex()
+            .h(MENU_ITEM_H)
+            .min_w_0()
+            .items_center()
+            .gap_2()
+            .child(icon.clone().with_size(px(14.)).text_color(danger))
+            .child(
+                super::label::label(label.clone())
+                    .text_size(BODY)
+                    .text_color(danger),
+            )
     })
 }
 
@@ -180,11 +223,20 @@ pub(crate) struct ManagedInput {
     secret: bool,
     /// Key that focuses the field, shown at its end while it is empty.
     key: Option<SharedString>,
+    /// Keep focus when a press lands inside an attached floating popup.
+    keep_open_bounds: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
 }
 
 impl ManagedInput {
     pub(crate) fn key_hint(mut self, key: impl Into<SharedString>) -> Self {
         self.key = Some(key.into());
+        self
+    }
+
+    /// Keep focus when a mouse-down lands inside an attached floating popup
+    /// (such as an autocomplete list).
+    pub(crate) fn keep_open_in(mut self, bounds: Rc<Cell<Option<Bounds<Pixels>>>>) -> Self {
+        self.keep_open_bounds = Some(bounds);
         self
     }
 }
@@ -262,6 +314,7 @@ impl RenderOnce for ManagedInput {
         let click_state = self.state.clone();
         let blur_scope = scope.clone();
         let blur_state = self.state.clone();
+        let keep_open = self.keep_open_bounds;
         div()
             .id(("managed-input", id))
             .w_full()
@@ -284,7 +337,14 @@ impl RenderOnce for ManagedInput {
                     });
                 }
             })
-            .on_mouse_down_out(move |_, window, cx| {
+            .on_mouse_down_out(move |event: &MouseDownEvent, window, cx| {
+                if keep_open
+                    .as_ref()
+                    .and_then(|slot| slot.get())
+                    .is_some_and(|rect| rect.contains(&event.position))
+                {
+                    return;
+                }
                 if blur_scope.contains_focused(window, cx)
                     || blur_state.read(cx).focus_handle(cx).is_focused(window)
                 {
@@ -311,6 +371,7 @@ pub(crate) fn input(state: &Entity<InputState>, label: impl Into<SharedString>) 
         search: false,
         secret: false,
         key: None,
+        keep_open_bounds: None,
     }
 }
 
@@ -325,6 +386,7 @@ pub(crate) fn secret_input(
         search: false,
         secret: true,
         key: None,
+        keep_open_bounds: None,
     }
 }
 
@@ -340,6 +402,7 @@ pub(crate) fn search_input(
         search: true,
         secret: false,
         key: None,
+        keep_open_bounds: None,
     }
 }
 

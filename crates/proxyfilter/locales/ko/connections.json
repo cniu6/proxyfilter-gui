@@ -69,5 +69,18 @@
   "batch_select_all": "필터된 항목 모두 선택",
   "batch_clear_selected": "선택 해제",
   "batch_copy": "요약 복사",
-  "batch_copied": "연결 {count}개의 요약을 복사했습니다"
+  "batch_copied": "연결 {count}개의 요약을 복사했습니다",
+  "auto_clean_hint": "종료된 연결은 3초 후 자동 정리됩니다",
+  "history": "기록",
+  "history_ram_only": "메모리 전용",
+  "history_record": "기록 저장",
+  "history_enable": "기록 시작",
+  "history_ttl_minutes": "{n}분 보관",
+  "history_ttl_hint": "보관 시간 또는 메모리 한도 초과 시 오래된 항목을 자동 삭제합니다",
+  "history_summary": "메모리 {used} / {max} · {count}개",
+  "history_evicted": "정리됨 {count}",
+  "history_clear": "비우기",
+  "history_search_hint": "상단 검색창으로 필터링 (| 로 여러 단어 구분)",
+  "history_off_empty": "기록이 꺼져 있습니다. 켜면 종료된 연결을 메모리에만 임시 저장합니다.",
+  "history_waiting": "기록 중입니다. 연결 종료를 기다리는 중…"
 }

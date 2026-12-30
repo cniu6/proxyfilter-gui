@@ -1,9 +1,11 @@
 //! Window-local draft, persistence, and test-run state for Startup scripts.
 use crate::core::startup_scripts::{
-    self, clamp_script, new_script_id, run_script_blocking, save_config, validate_script,
-    ScriptRunResult, ScriptShell, StartupScript, StartupScriptsConfig, DEFAULT_TIMEOUT_SECS,
-    MAX_DELAY_SECS, MAX_SCRIPTS, MAX_SCRIPT_CONTENT_BYTES, MAX_TIMEOUT_SECS, MIN_TIMEOUT_SECS,
+    self, clamp_script, new_script_id, validate_script, ScriptRunResult, ScriptShell,
+    StartupScript, StartupScriptsConfig, DEFAULT_TIMEOUT_SECS, MAX_DELAY_SECS, MAX_SCRIPTS,
+    MAX_SCRIPT_CONTENT_BYTES, MAX_TIMEOUT_SECS, MIN_TIMEOUT_SECS,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::core::startup_scripts::{run_script_blocking, save_config};
 use crate::i18n::startup_scripts as tr;
 use crate::ui::{fields::Field, ProxyFilterApp};
 use gpui_kit::component::input::EditorState;
@@ -45,15 +47,17 @@ impl Draft {
                 window,
                 cx,
             ),
-            delay: Field::new(
+            delay: Field::new_uint(
                 script.delay_secs.to_string(),
                 tr::field_delay_placeholder,
+                5,
                 window,
                 cx,
             ),
-            timeout: Field::new(
+            timeout: Field::new_uint(
                 script.timeout_secs.to_string(),
                 tr::field_timeout_placeholder,
+                5,
                 window,
                 cx,
             ),
@@ -212,58 +216,118 @@ impl ProxyFilterApp {
         self.startup_scripts.loading = true;
         self.startup_scripts.load_epoch = self.startup_scripts.load_epoch.wrapping_add(1).max(1);
         let epoch = self.startup_scripts.load_epoch;
-        let dir = self.core.data_dir.clone();
-        let task = cx.background_executor().spawn(async move {
-            let loaded = startup_scripts::load_config(&dir).map_err(|err| err.to_string());
-            let boot_on = crate::service::is_boot_service_enabled();
-            let pending = boot_on && crate::service::pending_changes(&dir);
-            (loaded, boot_on, pending)
-        });
-        cx.spawn(async move |weak, cx| {
-            let (loaded, boot_on, pending) = task.await;
-            let _ = weak.update(cx, |app, cx| {
-                if app.startup_scripts.load_epoch == epoch {
-                    app.startup_scripts.loading = false;
-                }
-                app.startup_scripts.boot_enabled = boot_on;
-                app.startup_scripts.boot_pending_changes = pending;
-                if !app.startup_scripts.saving && app.startup_scripts.load_epoch == epoch {
-                    match loaded {
-                        Ok(cfg) => {
-                            app.startup_scripts.config = cfg;
-                            app.startup_scripts.load_error = None;
-                        }
-                        Err(err) => {
-                            app.startup_scripts.load_error = Some(err.clone());
-                            if toast_on_error {
-                                app.error(err);
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |weak, cx| {
+                let loaded = startup_scripts::load_config_async()
+                    .await
+                    .map_err(|err| err.to_string());
+                let boot_on = crate::service::is_boot_service_enabled_async().await;
+                let pending = if boot_on {
+                    crate::service::pending_changes_async().await
+                } else {
+                    false
+                };
+                let _ = weak.update(cx, |app, cx| {
+                    if app.startup_scripts.load_epoch == epoch {
+                        app.startup_scripts.loading = false;
+                    }
+                    app.startup_scripts.boot_enabled = boot_on;
+                    app.startup_scripts.boot_pending_changes = pending;
+                    if !app.startup_scripts.saving && app.startup_scripts.load_epoch == epoch {
+                        match loaded {
+                            Ok(cfg) => {
+                                app.startup_scripts.config = cfg;
+                                app.startup_scripts.load_error = None;
+                            }
+                            Err(err) => {
+                                app.startup_scripts.load_error = Some(err.clone());
+                                if toast_on_error {
+                                    app.error(err);
+                                }
                             }
                         }
                     }
-                }
-                cx.notify();
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = self.core.data_dir.clone();
+            let task = cx.background_executor().spawn(async move {
+                let loaded = startup_scripts::load_config(&dir).map_err(|err| err.to_string());
+                let boot_on = crate::service::is_boot_service_enabled();
+                let pending = boot_on && crate::service::pending_changes(&dir);
+                (loaded, boot_on, pending)
             });
-        })
-        .detach();
+            cx.spawn(async move |weak, cx| {
+                let (loaded, boot_on, pending) = task.await;
+                let _ = weak.update(cx, |app, cx| {
+                    if app.startup_scripts.load_epoch == epoch {
+                        app.startup_scripts.loading = false;
+                    }
+                    app.startup_scripts.boot_enabled = boot_on;
+                    app.startup_scripts.boot_pending_changes = pending;
+                    if !app.startup_scripts.saving && app.startup_scripts.load_epoch == epoch {
+                        match loaded {
+                            Ok(cfg) => {
+                                app.startup_scripts.config = cfg;
+                                app.startup_scripts.load_error = None;
+                            }
+                            Err(err) => {
+                                app.startup_scripts.load_error = Some(err.clone());
+                                if toast_on_error {
+                                    app.error(err);
+                                }
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         cx.notify();
     }
 
     pub(in crate::ui) fn refresh_startup_boot_status(&mut self, cx: &mut Context<Self>) {
-        let dir = self.core.data_dir.clone();
-        let task = cx.background_executor().spawn(async move {
-            let boot_on = crate::service::is_boot_service_enabled();
-            let pending = boot_on && crate::service::pending_changes(&dir);
-            (boot_on, pending)
-        });
-        cx.spawn(async move |weak, cx| {
-            let (boot_on, pending) = task.await;
-            let _ = weak.update(cx, |app, cx| {
-                app.startup_scripts.boot_enabled = boot_on;
-                app.startup_scripts.boot_pending_changes = pending;
-                cx.notify();
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |weak, cx| {
+                let boot_on = crate::service::is_boot_service_enabled_async().await;
+                let pending = if boot_on {
+                    crate::service::pending_changes_async().await
+                } else {
+                    false
+                };
+                let _ = weak.update(cx, |app, cx| {
+                    app.startup_scripts.boot_enabled = boot_on;
+                    app.startup_scripts.boot_pending_changes = pending;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = self.core.data_dir.clone();
+            let task = cx.background_executor().spawn(async move {
+                let boot_on = crate::service::is_boot_service_enabled();
+                let pending = boot_on && crate::service::pending_changes(&dir);
+                (boot_on, pending)
             });
-        })
-        .detach();
+            cx.spawn(async move |weak, cx| {
+                let (boot_on, pending) = task.await;
+                let _ = weak.update(cx, |app, cx| {
+                    app.startup_scripts.boot_enabled = boot_on;
+                    app.startup_scripts.boot_pending_changes = pending;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     pub(super) fn reload_startup_scripts(&mut self, cx: &mut Context<Self>) {
@@ -282,44 +346,86 @@ impl ProxyFilterApp {
         }
         self.startup_scripts.saving = true;
         self.startup_scripts.load_epoch = self.startup_scripts.load_epoch.wrapping_add(1).max(1);
-        let data_dir = self.core.data_dir.clone();
         let saved_cfg = next.clone();
-        let task = cx.background_executor().spawn(async move {
-            let res = save_config(&data_dir, &next);
-            let boot_on = crate::service::is_boot_service_enabled();
-            let pending = boot_on && crate::service::pending_changes(&data_dir);
-            (res, boot_on, pending)
-        });
-        cx.spawn(async move |weak, cx| {
-            let (outcome, boot_on, pending) = task.await;
-            let _ = weak.update(cx, |app, cx| {
-                app.startup_scripts.saving = false;
-                app.startup_scripts.loading = false;
-                app.startup_scripts.boot_enabled = boot_on;
-                app.startup_scripts.boot_pending_changes = pending;
-                match outcome {
-                    Ok(()) => {
-                        app.startup_scripts.config = saved_cfg;
-                        app.startup_scripts.load_error = None;
-                        if close_draft {
-                            app.startup_scripts.draft = None;
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |weak, cx| {
+                let outcome = startup_scripts::save_config_async(next).await;
+                let boot_on = crate::service::is_boot_service_enabled_async().await;
+                let pending = if boot_on {
+                    crate::service::pending_changes_async().await
+                } else {
+                    false
+                };
+                let _ = weak.update(cx, |app, cx| {
+                    app.startup_scripts.saving = false;
+                    app.startup_scripts.loading = false;
+                    app.startup_scripts.boot_enabled = boot_on;
+                    app.startup_scripts.boot_pending_changes = pending;
+                    match outcome {
+                        Ok(()) => {
+                            app.startup_scripts.config = saved_cfg;
+                            app.startup_scripts.load_error = None;
+                            if close_draft {
+                                app.startup_scripts.draft = None;
+                            }
+                            if let Some(msg) = toast {
+                                app.success(msg);
+                            }
                         }
-                        if let Some(msg) = toast {
-                            app.success(msg);
+                        Err(err) => {
+                            let msg = err.to_string();
+                            if let Some(draft) = &mut app.startup_scripts.draft {
+                                draft.error = Some(msg.clone());
+                            }
+                            app.error(msg);
                         }
                     }
-                    Err(err) => {
-                        let msg = err.to_string();
-                        if let Some(draft) = &mut app.startup_scripts.draft {
-                            draft.error = Some(msg.clone());
-                        }
-                        app.error(msg);
-                    }
-                }
-                cx.notify();
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let data_dir = self.core.data_dir.clone();
+            let task = cx.background_executor().spawn(async move {
+                let res = save_config(&data_dir, &next);
+                let boot_on = crate::service::is_boot_service_enabled();
+                let pending = boot_on && crate::service::pending_changes(&data_dir);
+                (res, boot_on, pending)
             });
-        })
-        .detach();
+            cx.spawn(async move |weak, cx| {
+                let (outcome, boot_on, pending) = task.await;
+                let _ = weak.update(cx, |app, cx| {
+                    app.startup_scripts.saving = false;
+                    app.startup_scripts.loading = false;
+                    app.startup_scripts.boot_enabled = boot_on;
+                    app.startup_scripts.boot_pending_changes = pending;
+                    match outcome {
+                        Ok(()) => {
+                            app.startup_scripts.config = saved_cfg;
+                            app.startup_scripts.load_error = None;
+                            if close_draft {
+                                app.startup_scripts.draft = None;
+                            }
+                            if let Some(msg) = toast {
+                                app.success(msg);
+                            }
+                        }
+                        Err(err) => {
+                            let msg = err.to_string();
+                            if let Some(draft) = &mut app.startup_scripts.draft {
+                                draft.error = Some(msg.clone());
+                            }
+                            app.error(msg);
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         cx.notify();
     }
 
@@ -514,23 +620,43 @@ impl ProxyFilterApp {
             result: None,
             epoch,
         });
-        let task = cx
-            .background_executor()
-            .spawn(async move { run_script_blocking(&script) });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await;
-            let _ = weak.update(cx, |app, cx| {
-                startup_scripts::record_result(result.clone());
-                if let Some(run) = &mut app.startup_scripts.test_run {
-                    if run.epoch == epoch && run.script_id == script_id {
-                        run.running = false;
-                        run.result = Some(result);
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |weak, cx| {
+                let result = startup_scripts::run_script_async(script).await;
+                let _ = weak.update(cx, |app, cx| {
+                    startup_scripts::record_result(result.clone());
+                    if let Some(run) = &mut app.startup_scripts.test_run {
+                        if run.epoch == epoch && run.script_id == script_id {
+                            run.running = false;
+                            run.result = Some(result);
+                        }
                     }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let task = cx
+                .background_executor()
+                .spawn(async move { run_script_blocking(&script) });
+            cx.spawn(async move |weak, cx| {
+                let result = task.await;
+                let _ = weak.update(cx, |app, cx| {
+                    startup_scripts::record_result(result.clone());
+                    if let Some(run) = &mut app.startup_scripts.test_run {
+                        if run.epoch == epoch && run.script_id == script_id {
+                            run.running = false;
+                            run.result = Some(result);
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         cx.notify();
     }
 

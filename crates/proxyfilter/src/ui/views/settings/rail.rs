@@ -267,10 +267,7 @@ pub(super) fn page(
     body: AnyElement,
     cx: &mut Context<ProxyFilterApp>,
 ) -> Div {
-    let titles = super::sections(app, cx)
-        .iter()
-        .map(|s| (s.icon, s.title))
-        .collect();
+    let titles = super::section_titles();
     let column = scrolled(
         app,
         vec![div().flex_shrink_0().w_full().max_w(COLUMN).child(body)],

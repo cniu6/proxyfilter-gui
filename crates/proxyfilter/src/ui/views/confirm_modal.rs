@@ -447,6 +447,88 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 cx,
             ))
         }
+        Some(Confirm::StopProcess { pid, name, path }) => {
+            let (pid, name, path) = (*pid, name.clone(), path.clone());
+            Some(modal_frame(
+                app,
+                "confirm-stop-process-modal",
+                Tone::Danger,
+                crate::i18n::desk::stop_process(),
+                crate::i18n::desk::stop_process_warning(&name, pid),
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("confirm-stop-process-cancel")
+                            .text_label(common::cancel())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("confirm-stop-process-yes")
+                            .danger()
+                            .icon(gpui_kit::assets::IconName::Power)
+                            .text_label(crate::i18n::desk::stop_process())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.confirm = None;
+                                super::connections::picks::perform_process_action(
+                                    this,
+                                    pid,
+                                    name.clone(),
+                                    path.clone(),
+                                    false,
+                                    cx,
+                                );
+                                cx.notify();
+                            })),
+                    ),
+                dismiss_backdrop(cx),
+                cx,
+            ))
+        }
+        Some(Confirm::RestartProcess { pid, name, path }) => {
+            let (pid, name, path) = (*pid, name.clone(), path.clone());
+            Some(modal_frame(
+                app,
+                "confirm-restart-process-modal",
+                Tone::Warning,
+                crate::i18n::desk::restart_process(),
+                crate::i18n::desk::restart_process_warning(&name, pid),
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("confirm-restart-process-cancel")
+                            .text_label(common::cancel())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("confirm-restart-process-yes")
+                            .primary()
+                            .icon(gpui_kit::assets::IconName::RefreshCw)
+                            .text_label(crate::i18n::desk::restart_process())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.confirm = None;
+                                super::connections::picks::perform_process_action(
+                                    this,
+                                    pid,
+                                    name.clone(),
+                                    path.clone(),
+                                    true,
+                                    cx,
+                                );
+                                cx.notify();
+                            })),
+                    ),
+                dismiss_backdrop(cx),
+                cx,
+            ))
+        }
         Some(Confirm::ClearLogs) => Some(modal_frame(
             app,
             "confirm-clear-logs-modal",

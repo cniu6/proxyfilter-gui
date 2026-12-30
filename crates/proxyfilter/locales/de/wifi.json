@@ -30,7 +30,7 @@
   "open_privacy_settings": "Datenschutzeinstellungen öffnen",
   "privacy_settings_failed": "Die Datenschutzeinstellungen des Systems konnten nicht geöffnet werden.",
   "priority": "Priorität",
-  "priority_hint": "Auto einschalten zum Aufnehmen; mit ↑/↓ oder Ziehen sortieren.",
+  "priority_hint": "Auto einschalten zum Aufnehmen; ⋮⋮ ziehen oder Strg+↑/↓ zum Sortieren.",
   "signal": "Signal",
   "connect": "Verbinden",
   "disconnect": "Trennen",
@@ -76,7 +76,5 @@
   "col_auto": "Auto",
   "col_name": "Netzwerk",
   "col_action": "Aktion",
-  "move_up": "Nach oben",
-  "move_down": "Nach unten",
   "disconnecting": "Trenne…"
 }

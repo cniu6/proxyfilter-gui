@@ -97,5 +97,19 @@
   "set_refresh_hint": "画面の更新間隔です。振り分けには影響しません。ステータスバーでも変更できます。",
   "seconds_n": "{n} 秒",
   "set_details": "詳細パネル",
-  "set_details_hint": "ルールや接続を選ぶと詳細を表示。左端をドラッグで幅変更、ダブルクリックで元に戻します。"
+  "set_details_hint": "ルールや接続を選ぶと詳細を表示。左端をドラッグで幅変更、ダブルクリックで元に戻します。",
+  "disconnect_conn": "切断",
+  "disconnect_selected": "選択を切断",
+  "disconnected_n": "{n} 件の接続を切断しました",
+  "no_active_conn": "切断できるアクティブな接続がありません",
+  "stop_process": "プロセスを停止",
+  "restart_process": "プロセスを再起動",
+  "stop_process_warning": "「{name}」（PID {pid}）を強制終了します。未保存の内容が失われる可能性があります。続行しますか？",
+  "restart_process_warning": "「{name}」（PID {pid}）を終了してから実行ファイルを再起動します（元の起動引数は引き継がれず、未保存の内容が失われる可能性があります）。続行しますか？",
+  "process_stopped": "「{name}」（PID {pid}）を停止しました",
+  "process_restarted": "「{name}」を再起動しました",
+  "process_action_failed": "操作に失敗しました: {reason}",
+  "process_protected": "保護されたシステムプロセスまたは本アプリ自身のため操作できません",
+  "process_missing_exe": "実行ファイルのパスが不明なため再起動できません",
+  "process_unknown_pid": "プロセス ID を取得できません"
 }

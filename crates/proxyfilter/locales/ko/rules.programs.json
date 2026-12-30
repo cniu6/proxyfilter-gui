@@ -4,7 +4,7 @@
   "subtitle_draft": "이 규칙에 추가할 프로그램을 체크하세요. 모든 탭에서 체크한 항목이 합쳐집니다.",
   "tab_running": "실행 중({count})",
   "tab_window": "창으로 찾기",
-  "tab_connections": "연결({count})",
+  "tab_connections": "시스템 ({count})",
   "tab_folder": "폴더",
   "target_button": "창 위로 드래그",
   "target_tooltip": "누른 채 프로그램 창 위로 드래그한 후 놓으면 해당 프로그램과 도우미 프로세스를 선택합니다.",
@@ -66,5 +66,10 @@
   "snapshot_at": "읽은 시각: {time}",
   "make_rule": "체크한 프로그램으로 규칙 만들기…",
   "no_program_ticked": "체크한 연결 중 프로그램을 알 수 있는 항목이 없습니다.",
-  "open_picker": "프로그램 선택…"
+  "open_picker": "프로그램 선택…",
+  "subtitle_hosts": "연결을 선택하면 대상 호스트를 초안에 추가합니다(앱 이름·포트 선택 가능).",
+  "tab_recent": "최근 연결 ({count})",
+  "include_apps": "프로그램 이름 포함",
+  "include_hosts": "대상 호스트 포함",
+  "add_hosts_to_draft": "조건 {count}개 추가"
 }

@@ -100,15 +100,15 @@ pub(super) fn programs<'a>(
         program.routed |= by_rule(row);
         program.rows.push(row);
     }
-    // Unsorted, programs a rule routes come first, then those still talking,
+    // Unsorted, programs still talking come first, then those routed by a rule,
     // then by traffic. Amounts compare as the program's total; anything else
     // keeps the place of the program's first connection. A held order
     // overrides all of these.
     if sort == ConnSort::Default && !view.order_held() {
         out.sort_by_key(|p| {
             (
-                !p.routed,
                 p.active == 0,
+                !p.routed,
                 std::cmp::Reverse(p.down.saturating_add(p.up)),
             )
         });
@@ -226,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn unsorted_programs_put_ruled_then_live_then_busy_ones_first() {
+    fn unsorted_programs_put_live_then_ruled_then_busy_ones_first() {
         let view = View::new(&UiPrefs::default());
         let straight = |id, path, down, state| {
             let mut row = row(id, path, down);
@@ -234,13 +234,18 @@ mod tests {
             row.state = state;
             row
         };
-        let mut ruled = row(4, "/opt/browser", 1);
-        ruled.action_label = RuleAction::Proxy("node".into()).summary();
+        let mut ruled_closed = row(4, "/opt/browser", 1);
+        ruled_closed.action_label = RuleAction::Proxy("node".into()).summary();
+        ruled_closed.state = ConnectionState::Closed;
+        let mut ruled_live = row(5, "/opt/app", 1);
+        ruled_live.action_label = RuleAction::Proxy("node".into()).summary();
+        ruled_live.state = ConnectionState::Active;
         let records = [
             straight(1, "/opt/idle", 900, ConnectionState::Closed),
             straight(2, "/opt/small", 10, ConnectionState::Active),
             straight(3, "/opt/big", 500, ConnectionState::Active),
-            ruled,
+            ruled_closed,
+            ruled_live,
         ];
         let keys: Vec<String> = programs(
             records.iter().collect(),
@@ -254,7 +259,13 @@ mod tests {
         .collect();
         assert_eq!(
             keys,
-            ["/opt/browser", "/opt/big", "/opt/small", "/opt/idle"]
+            [
+                "/opt/app",
+                "/opt/big",
+                "/opt/small",
+                "/opt/browser",
+                "/opt/idle"
+            ]
         );
     }
 

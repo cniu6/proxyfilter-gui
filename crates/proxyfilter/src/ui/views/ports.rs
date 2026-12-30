@@ -5,6 +5,7 @@ mod account;
 mod auth;
 mod confirm;
 mod editor;
+mod forwards;
 mod kind;
 mod listens;
 mod main_port;
@@ -37,6 +38,9 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
     if let Some(draft) = &app.ports.draft {
         return editor::render(app, draft, &cfg, cx);
     }
+    if let Some(fwd_draft) = &app.ports.forward_draft {
+        return forwards::editor(app, fwd_draft, &cfg, cx);
+    }
     let nics = app.ports.nics.clone().unwrap_or_default();
     let mut page = v_flex()
         .flex_1()
@@ -52,7 +56,9 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
             .child(rows::render(app, &cfg, &nics, cx))
             .child(reorder_hint(tr::drag_reorder(), cx));
     }
-    page = page.child(list);
+    page = page
+        .child(list)
+        .child(forwards::section(app, &cfg, &nics, cx));
     page
 }
 
@@ -194,5 +200,7 @@ pub(in crate::ui) fn render_confirmation(
     app: &ProxyFilterApp,
     cx: &Context<ProxyFilterApp>,
 ) -> Option<Stateful<Div>> {
-    confirm::render_confirmation(app, cx).or_else(|| account::render(app, cx))
+    confirm::render_confirmation(app, cx)
+        .or_else(|| account::render(app, cx))
+        .or_else(|| forwards::render_confirm(app, cx))
 }

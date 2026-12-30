@@ -72,14 +72,14 @@ fn toolbar(app: &ProxyFilterApp, empty: bool, cx: &Context<ProxyFilterApp>) -> D
     let auto = refresh_button(
         "port-auto-spin",
         Button::new("port-auto-refresh")
-            .icon(AssetIcon::RefreshCcw)
+            .icon(AssetIcon::RefreshCw)
             .text_label(tr::auto_refresh())
             .when(lookup.auto_refresh, |b| b.primary()),
         cx.listener(|this, _, _, cx| {
             this.port_lookup.auto_refresh = !this.port_lookup.auto_refresh;
             cx.notify();
         }),
-        AssetIcon::RefreshCcw,
+        AssetIcon::RefreshCw,
         lookup.loading() && lookup.auto_refresh,
         cx,
     );
@@ -155,24 +155,48 @@ impl ProxyFilterApp {
             return;
         };
         cx.notify();
-        let task = cx.background_executor().spawn(async {
-            proxyfilter_engine::list_system_connections().map_err(|_| super::ReadError::Unavailable)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |app, cx| {
-                let hold_order = app.desk.hold_order;
-                let accepted = result.is_ok()
-                    && !app.port_lookup.effective_frozen(hold_order)
-                    && app.port_lookup.worker == Some(request);
-                app.port_lookup.finish(request, result, hold_order);
-                if accepted {
-                    app.load_port_icons(cx);
-                }
-                cx.notify();
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |this, cx| {
+                let result = proxyfilter_engine::list_system_connections_async()
+                    .await
+                    .map_err(|_| super::ReadError::Unavailable);
+                let _ = this.update(cx, |app, cx| {
+                    let hold_order = app.desk.hold_order;
+                    let accepted = result.is_ok()
+                        && !app.port_lookup.effective_frozen(hold_order)
+                        && app.port_lookup.worker == Some(request);
+                    app.port_lookup.finish(request, result, hold_order);
+                    if accepted {
+                        app.load_port_icons(cx);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let task = cx.background_executor().spawn(async {
+                proxyfilter_engine::list_system_connections()
+                    .map_err(|_| super::ReadError::Unavailable)
             });
-        })
-        .detach();
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                let _ = this.update(cx, |app, cx| {
+                    let hold_order = app.desk.hold_order;
+                    let accepted = result.is_ok()
+                        && !app.port_lookup.effective_frozen(hold_order)
+                        && app.port_lookup.worker == Some(request);
+                    app.port_lookup.finish(request, result, hold_order);
+                    if accepted {
+                        app.load_port_icons(cx);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     /// Resolve distinct known owners off the render thread. Kernel rows hold

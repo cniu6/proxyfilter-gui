@@ -29,6 +29,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{MemLogCategory, MemLogLevel};
+use std::rc::Rc;
 
 const RENDER_LIMIT: usize = 250;
 
@@ -104,7 +105,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .text_label(copy_tr::copy_all())
         .on_click(cx.listener(|this, _, _, cx| actions::copy(this, Which::All, cx)));
     let export = Button::new("export-logs")
-        .icon(AssetIcon::Upload)
+        .icon(AssetIcon::FileDown)
         .text_label(copy_tr::export())
         .on_click(cx.listener(|this, _, window, cx| actions::export(this, window, cx)));
 
@@ -188,22 +189,34 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             newest: snap.entries[0].seq,
             picked,
         };
-        let rows: Vec<AnyElement> = snap
-            .entries
-            .iter()
-            .map(|entry| {
-                let on = picked > 0 && app.log_pick.holds(entry.seq);
-                row::render(entry, on, listed, cx)
-            })
-            .collect();
+        let entries = Rc::new(snap.entries);
+        let count = entries.len();
+        let rows = uniform_list(
+            "mem-logs-list",
+            count,
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|ix| entries.get(ix))
+                    .map(|entry| {
+                        let on = picked > 0 && this.log_pick.holds(entry.seq);
+                        row::render(entry, on, listed, cx)
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&app.mem_log_scroll)
+        .size_full();
         card(cx).p_2().child(
-            v_flex()
+            div()
                 .id("mem-logs-scroll")
-                .max_h(px(460.))
-                .overflow_y_scrollbar()
+                .relative()
+                .w_full()
+                .h(px(460.))
                 .rounded(SUBCARD_RADIUS)
                 .bg(palette::track(cx))
-                .children(rows),
+                .overflow_hidden()
+                .child(rows)
+                .vertical_scrollbar(&app.mem_log_scroll),
         )
     };
 

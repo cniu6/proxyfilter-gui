@@ -73,6 +73,11 @@ fn access(settings: &WebSettings) -> auth::Access {
 pub(crate) trait Api: Send + Sync + 'static {
     /// `local` says the browser is on this computer.
     fn call(&self, method: &str, params: Value, local: bool) -> Option<Value>;
+
+    /// Pre-serialized JSON reply so hot paths can skip building a `Value` DOM.
+    fn call_json(&self, method: &str, params: Value, local: bool) -> Option<String> {
+        self.call(method, params, local).map(|v| v.to_string())
+    }
 }
 
 /// The open sockets and the signed-in browsers, owned by the core.
@@ -328,6 +333,28 @@ impl Api for CoreApi {
             }
             #[cfg(feature = "console")]
             _ => api::answer(&core, &self.page, method, &params, local),
+            #[cfg(not(feature = "console"))]
+            _ => None,
+        }
+    }
+
+    fn call_json(&self, method: &str, params: Value, local: bool) -> Option<String> {
+        let core = self.core.upgrade()?;
+        #[cfg(not(feature = "console"))]
+        let _ = local;
+        match method {
+            "ipc" => {
+                let request: Request = serde_json::from_value(params).ok()?;
+                if request == Request::Shutdown {
+                    return None;
+                }
+                let ignore: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+                let response =
+                    crate::ipc::handle(&core, self.since, RunMode::Headless, &ignore, request);
+                serde_json::to_string(&response).ok()
+            }
+            #[cfg(feature = "console")]
+            _ => api::answer_json(&core, &self.page, method, &params, local),
             #[cfg(not(feature = "console"))]
             _ => None,
         }

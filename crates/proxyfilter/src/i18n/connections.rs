@@ -75,6 +75,19 @@ crate::i18n::catalog! {
     batch_clear_selected;
     batch_copy;
     batch_copied(count);
+    auto_clean_hint;
+    history;
+    history_ram_only;
+    history_record;
+    history_enable;
+    history_ttl_minutes(n);
+    history_ttl_hint;
+    history_summary(used, max, count);
+    history_evicted(count);
+    history_clear;
+    history_search_hint;
+    history_off_empty;
+    history_waiting;
 }
 
 /// Re-render the decision in the selected language, without consulting current rules.

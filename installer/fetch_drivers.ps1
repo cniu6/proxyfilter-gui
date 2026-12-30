@@ -1,11 +1,16 @@
 <#
-  Download, SHA-256 verify, and extract official WHQL-signed Windows runtime
-  drivers for ProxyFilterGUI:
+  Stage, SHA-256 verify, and (only when needed) download official WHQL-signed
+  Windows runtime drivers for ProxyFilterGUI:
     - WireGuard Wintun 0.14.1  (wintun.dll)
     - WinDivert 2.2.2-A        (WinDivert.dll + WinDivert64.sys / WinDivert32.sys)
     - WinpkFilter 3.6.2        (NT KERNEL's installer, saved as WinpkFilter.msi;
                                 not open source, non-commercial use, see
                                 installer\WinpkFilter-NOTICE.txt)
+
+  The pinned, hash-verified payloads are vendored in installer\drivers\<arch>,
+  so a normal checkout never touches the network: matching files are copied and
+  verified in place. Downloading is only the fallback for architectures that
+  are not vendored or when a vendored file fails its checksum.
 
   Usage:
     pwsh -File installer\fetch_drivers.ps1
@@ -26,6 +31,8 @@ if ([string]::IsNullOrWhiteSpace($OutDir)) {
 }
 $archOut = Join-Path $OutDir $Arch
 New-Item -ItemType Directory -Force -Path $archOut | Out-Null
+# Vendored copies committed with the repository; the first source, no download.
+$vendored = Join-Path (Join-Path $root 'installer') 'drivers'
 
 # Pinned official upstream artifacts + verified SHA-256 checksums.
 $WintunUrl    = 'https://www.wintun.net/builds/wintun-0.14.1.zip'
@@ -74,12 +81,30 @@ function Assert-Sha256([string]$Path, [string]$Expected) {
 }
 
 # Only read the explicitly named archive members. A failed hash never replaces a prior copy.
+# Sources, in order: a verified copy already in the output directory, the
+# repository's vendored payload, then (last resort) a pinned download.
 function Copy-VerifiedMembers([string]$Archive, [string[]]$Urls, [string]$ExpectedSha, [array]$Members) {
     $missing = @($Members | Where-Object {
         if ($Force) { return $true }
         try { Assert-Sha256 (Join-Path $archOut $_.Name) $_.Hash; return $false } catch { return $true }
     })
     if (-not $missing.Count) { return }
+    # Vendored payload first: verify, then copy. A failed hash falls through to
+    # the pinned download below and never replaces a prior verified copy.
+    $stillMissing = @()
+    foreach ($member in $missing) {
+        $vendoredFile = Join-Path (Join-Path $vendored $Arch) $member.Name
+        if (-not $Force -and (Test-Path -LiteralPath $vendoredFile)) {
+            try {
+                Assert-Sha256 $vendoredFile $member.Hash
+                Copy-Item -LiteralPath $vendoredFile -Destination (Join-Path $archOut $member.Name) -Force
+                continue
+            } catch { }
+        }
+        $stillMissing += $member
+    }
+    if (-not $stillMissing.Count) { return }
+    $missing = $stillMissing
     $tempRoot = [IO.Path]::GetTempPath()
     $cached = Join-Path (Join-Path $tempRoot 'proxyfilter-driver-cache') $Archive
     $zip = $null
@@ -137,6 +162,16 @@ $ndis = $NdisMsi[$Arch]
 $msi = Join-Path $archOut 'WinpkFilter.msi'
 $have = $false
 if (-not $Force) { try { Assert-Sha256 $msi $ndis.Sha; $have = $true } catch { $have = $false } }
+if (-not $have) {
+    $vendoredMsi = Join-Path (Join-Path $vendored $Arch) 'WinpkFilter.msi'
+    if (-not $Force -and (Test-Path -LiteralPath $vendoredMsi)) {
+        try {
+            Assert-Sha256 $vendoredMsi $ndis.Sha
+            Copy-Item -LiteralPath $vendoredMsi -Destination $msi -Force
+            $have = $true
+        } catch { }
+    }
+}
 if (-not $have) {
     $part = "$msi.part"
     $url = "$NdisBase.$($ndis.Name).msi"

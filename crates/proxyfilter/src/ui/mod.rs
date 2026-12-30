@@ -172,6 +172,18 @@ enum Confirm {
     RestartWindows {
         memory_integrity_on: bool,
     },
+    /// Force-terminate a process from the Connections page after confirmation.
+    StopProcess {
+        pid: u32,
+        name: String,
+        path: String,
+    },
+    /// Terminate and relaunch an executable from the Connections page.
+    RestartProcess {
+        pid: u32,
+        name: String,
+        path: String,
+    },
 }
 
 pub(crate) fn initial_prefs(core: &UnifiedCore) -> prefs::UiPrefs {
@@ -394,6 +406,8 @@ pub struct ProxyFilterApp {
     custom_locale: Option<String>,
     crash_log_count: usize,
     pending_crash_scan: bool,
+    #[cfg(target_arch = "wasm32")]
+    pending_service_refresh: bool,
     settings_tab: SettingsTab,
     settings_page: views::settings::Screen,
     /// The license summary on the About page is unfolded.
@@ -404,6 +418,7 @@ pub struct ProxyFilterApp {
     mem_log_search: Field,
     _mem_log_search_sub: Subscription,
     mem_log_category: Option<MemLogCategory>,
+    mem_log_scroll: UniformListScrollHandle,
     log_pick: views::settings::logs::LogPick,
     last_tray_status: Option<crate::tray::TrayStatus>,
     tray: Option<crate::tray::TrayHandle>,
@@ -446,16 +461,40 @@ impl MainWindowState {
 
 impl Global for MainWindowState {}
 
-/// Effective web/background polling interval in seconds, matching the user's
-/// refresh setting. Returns `None` while paused, busy, hidden, or unmounted.
+/// Effective web polling spec `(interval_secs, want_connections)`. Returns
+/// `None` while paused, busy, hidden, or unmounted.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) fn poll_interval(cx: &App) -> Option<u8> {
+pub(crate) fn poll_spec(cx: &App) -> Option<(u8, bool)> {
     let entity = cx.try_global::<MainWindowState>()?.entity.as_ref()?;
     let app = entity.read(cx);
     if app.hidden_in_tray || app.minimized || app.desk.paused || app.busy().is_some() {
         return None;
     }
-    Some(app.desk.refresh_secs.max(1))
+    let want_connections =
+        matches!(app.active_tab, NavTab::Connections) || app.proc_modal.is_some();
+    Some((app.desk.refresh_secs.max(1), want_connections))
+}
+
+/// Apply the latest mirrored telemetry once per poll cycle so the web console
+/// performs a single redraw instead of two racing 1 Hz timers.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn on_mirror_updated(cx: &mut App) {
+    let Some(entity) = cx
+        .try_global::<MainWindowState>()
+        .and_then(|s| s.entity.clone())
+    else {
+        return;
+    };
+    entity.update(cx, |app, cx| {
+        if app.hidden_in_tray || app.minimized || app.busy().is_some() {
+            return;
+        }
+        app.take_snapshot();
+        if app.active_tab == NavTab::Connections {
+            app.retain_connections(cx);
+        }
+        cx.notify();
+    });
 }
 
 fn probe_readiness(
@@ -730,7 +769,7 @@ impl ProxyFilterApp {
             group: None,
             chain: None,
             tester: TestFlow::new(window, cx),
-            listener: Field::new(addr, common::listener_placeholder, window, cx),
+            listener: Field::new_no_space(addr, common::listener_placeholder, window, cx),
             listener_failure: None,
             exempt_procs_input: Field::new(
                 init_exempt_procs,
@@ -787,15 +826,23 @@ impl ProxyFilterApp {
             custom_locale,
             crash_log_count: 0,
             pending_crash_scan: false,
+            #[cfg(target_arch = "wasm32")]
+            pending_service_refresh: false,
             settings_tab: SettingsTab::default(),
             settings_page: views::settings::Screen::new(window, cx),
             license_open: false,
             notices: None,
             updates: updates::Updates::default(),
-            update_proxy: Field::new("", crate::i18n::update::proxy_placeholder, window, cx),
+            update_proxy: Field::new_no_space(
+                "",
+                crate::i18n::update::proxy_placeholder,
+                window,
+                cx,
+            ),
             mem_log_search,
             _mem_log_search_sub,
             mem_log_category: None,
+            mem_log_scroll: UniformListScrollHandle::new(),
             log_pick: Default::default(),
             last_tray_status: None,
             tray: None,
@@ -846,19 +893,35 @@ impl ProxyFilterApp {
     /// Pre-index running process paths off the UI thread so rule chips and
     /// connection rows show native executable icons immediately on startup.
     fn warm_running_app_icons(&self, cx: &mut Context<Self>) {
-        let task = cx
-            .background_executor()
-            .spawn(async move { proxyfilter_engine::list_running_processes() });
-        cx.spawn(async move |weak, cx| {
-            let processes = task.await;
-            for proc_info in &processes {
-                app_icons::warm_name_index(&proc_info.name, &proc_info.path);
-            }
-            if !processes.is_empty() {
-                let _ = weak.update(cx, |_, cx| cx.notify());
-            }
-        })
-        .detach();
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |weak, cx| {
+                let processes = proxyfilter_engine::list_running_processes_async().await;
+                for proc_info in &processes {
+                    app_icons::warm_name_index(&proc_info.name, &proc_info.path);
+                }
+                if !processes.is_empty() {
+                    let _ = weak.update(cx, |_, cx| cx.notify());
+                }
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let task = cx
+                .background_executor()
+                .spawn(async move { proxyfilter_engine::list_running_processes() });
+            cx.spawn(async move |weak, cx| {
+                let processes = task.await;
+                for proc_info in &processes {
+                    app_icons::warm_name_index(&proc_info.name, &proc_info.path);
+                }
+                if !processes.is_empty() {
+                    let _ = weak.update(cx, |_, cx| cx.notify());
+                }
+            })
+            .detach();
+        }
     }
 
     /// Trim only if the window is still in the background after `delay`.
@@ -907,22 +970,31 @@ impl ProxyFilterApp {
     /// fullscreen, persisting at a gentle cadence so any exit path keeps the
     /// last layout.
     pub(super) fn track_window_geometry(&mut self, window: &Window) {
-        let WindowBounds::Windowed(bounds) = window.window_bounds() else {
-            return;
-        };
-        let geometry = prefs::WindowGeometry {
-            x: f32::from(bounds.origin.x).round() as i32,
-            y: f32::from(bounds.origin.y).round() as i32,
-            width: f32::from(bounds.size.width).round().max(0.) as u32,
-            height: f32::from(bounds.size.height).round().max(0.) as u32,
-        };
-        if self.window_geometry == Some(geometry) {
+        // The browser owns its window frame and the server discards geometry from the page.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = window;
             return;
         }
-        self.window_geometry = Some(geometry);
-        if self.last_geometry_write.elapsed() >= Duration::from_secs(2) {
-            self.save_ui_prefs();
-            self.last_geometry_write = web_time::Instant::now();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let WindowBounds::Windowed(bounds) = window.window_bounds() else {
+                return;
+            };
+            let geometry = prefs::WindowGeometry {
+                x: f32::from(bounds.origin.x).round() as i32,
+                y: f32::from(bounds.origin.y).round() as i32,
+                width: f32::from(bounds.size.width).round().max(0.) as u32,
+                height: f32::from(bounds.size.height).round().max(0.) as u32,
+            };
+            if self.window_geometry == Some(geometry) {
+                return;
+            }
+            self.window_geometry = Some(geometry);
+            if self.last_geometry_write.elapsed() >= Duration::from_secs(2) {
+                self.save_ui_prefs();
+                self.last_geometry_write = web_time::Instant::now();
+            }
         }
     }
 
@@ -1034,10 +1106,21 @@ impl ProxyFilterApp {
                 }
             }
             if next == NavTab::Settings {
-                self.autostart = crate::system::autostart_enabled();
-                self.refresh_service_state();
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.autostart = crate::system::autostart_enabled();
+                    self.refresh_service_state();
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.pending_service_refresh = true;
+                }
                 crate::i18n::reload_external(Some(&self.core.data_dir));
                 self.pending_crash_scan = true;
+            }
+            #[cfg(target_arch = "wasm32")]
+            if next == NavTab::Connections {
+                self.core.request_poll();
             }
             if next == NavTab::Protection {
                 self.refresh_dns_stats();

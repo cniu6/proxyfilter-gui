@@ -155,7 +155,7 @@ Die macOS-Bilder stammen von einem macOS-Rechner bei GitHub, 2026-12-24. Weitere
 
 ## Engines
 
-Eine Haupt-Engine wählen; lokaler Proxyport und Windows-Firewallregeln können parallel laufen. Nur die Prozessinjektion lädt eine DLL in andere Programme; kein Modus nutzt einen Winsock LSP.
+Eine Haupt-Engine wählen; lokaler Proxyport und Windows-Firewallregeln können parallel laufen. Kein Modus lädt eine DLL in andere Programme oder nutzt einen Winsock LSP.
 
 | Modus | System | Voraussetzung |
 | :--- | :--- | :--- |
@@ -166,9 +166,7 @@ Eine Haupt-Engine wählen; lokaler Proxyport und Windows-Firewallregeln können 
 | eBPF-Umleitung | Linux | root, cgroup v2, Kernel 5.14+ |
 | pf-Umleitung | macOS | root, nur TCP |
 | Network Extension | macOS | Systemerweiterung selbst signieren und packen |
-| WFP-Kernelumleitung | Windows | Von Microsoft signierter Treiber, nicht enthalten |
 | Windows-Firewallregeln | Windows | Admin. Sperrt oder erlaubt, leitet nicht weiter |
-| Prozessinjektion | Windows · Linux | Keine erhöhten Rechte, nur TCP. Windows: in Regeln genannte Programme. Linux: mit `proxyfilter run` gestartete Programme |
 | NDIS-Filtertreiber | Windows | Admin; WinpkFilter-Treiber liegt bei (nur nichtkommerzielle Nutzung) |
 | LAN-Gateway | Linux | root, `nft` und `iproute2`. Nur andere Geräte, die diesen Rechner als Gateway nutzen; erst nach Auswahl aktiv |
 

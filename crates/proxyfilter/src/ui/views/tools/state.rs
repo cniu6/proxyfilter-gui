@@ -66,7 +66,7 @@ impl State {
         let mut subs = Vec::new();
         let mut field =
             |value, placeholder, on_event: fn(&mut ProxyFilterApp, bool, &mut Context<_>)| {
-                let field = Field::new(value, placeholder, window, cx);
+                let field = Field::new_no_space(value, placeholder, window, cx);
                 subs.push(cx.subscribe(&field.entity(), move |app, _, event, cx| {
                     match event {
                         InputEvent::Change => on_event(app, false, cx),

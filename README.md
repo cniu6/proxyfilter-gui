@@ -6,7 +6,7 @@
 
 ### 决定每个程序的流量从哪里出去
 
-按程序、域名、IP 分流的桌面代理客户端 · Windows / Linux / macOS · Rust 原生 · 默认不注入进程
+按程序、域名、IP 分流的桌面代理客户端 · Windows / Linux / macOS · Rust 原生 · 不注入进程
 
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](#)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
@@ -181,7 +181,7 @@ macOS 图来自 GitHub 的 macOS 机器，拍摄于 2026-12-24。更多 Linux �
 
 ## 引擎
 
-主引擎一次选一个，本地代理端口可以同时开。除「进程注入」外都不使用 DLL 注入，也都不使用 Winsock LSP。
+主引擎一次选一个，本地代理端口可以同时开。全部模式均不使用 DLL 注入，也不使用 Winsock LSP。
 
 | 模式 | 系统 | 需要什么 |
 | :--- | :--- | :--- |
@@ -192,12 +192,10 @@ macOS 图来自 GitHub 的 macOS 机器，拍摄于 2026-12-24。更多 Linux �
 | eBPF 连接重定向 | Linux | root，cgroup v2，内核 5.14+ |
 | pf 重定向 | macOS | root，仅 TCP |
 | Network Extension | macOS | 需要自己签名打包系统扩展 |
-| WFP 内核重定向 | Windows | 需要微软签名的驱动，项目不附带 |
-| 进程注入 | Windows · Linux | 无需提权，仅 TCP。Windows 管规则里点名的程序；Linux 管用 `proxyfilter run` 启动的程序 |
 | NDIS 过滤驱动 | Windows | 管理员，软件自带 WinpkFilter 驱动（仅限非商业使用） |
 | 局域网网关 | Linux | root，`nft` 和 `iproute2`。只处理把本机当网关的其他设备，选中才启用 |
 
-各模式的边界见 [引擎与分流](docs/ENGINES_AND_ROUTING.md)。
+已移除 **WFP 内核重定向** 与 **进程注入**（原因与边界记录见 [引擎清理记录](docs/ENGINE_CLEANUP_2026-12.md)）。各模式的边界见 [引擎与分流](docs/ENGINES_AND_ROUTING.md)。
 
 ## 命令行
 

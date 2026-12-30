@@ -13,7 +13,7 @@ pub(super) struct FakeIpInputs {
 impl FakeIpInputs {
     pub(super) fn new(cfg: &DnsServerConfig, window: &mut Window, cx: &mut App) -> Self {
         Self {
-            pool: Field::new(
+            pool: Field::new_no_space(
                 cfg.fake_ip_pool_v4.clone(),
                 crate::i18n::fakeip::pool_placeholder,
                 window,

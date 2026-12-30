@@ -30,7 +30,7 @@
   "open_privacy_settings": "פתיחת הגדרות הפרטיות",
   "privacy_settings_failed": "לא ניתן לפתוח את הגדרות הפרטיות של המערכת.",
   "priority": "עדיפות",
-  "priority_hint": "הפעל אוטומטי כדי לכלול; השתמש ב-↑/↓ או גרור לסידור.",
+  "priority_hint": "הפעל אוטומטי כדי לכלול; גרור ⋮⋮ או לחץ Ctrl+↑/↓ לסידור.",
   "signal": "אות",
   "connect": "חיבור",
   "disconnect": "ניתוק",
@@ -76,7 +76,5 @@
   "col_auto": "אוטו׳",
   "col_name": "רשת",
   "col_action": "פעולה",
-  "move_up": "העלה",
-  "move_down": "הורד",
   "disconnecting": "מתנתק…"
 }

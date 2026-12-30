@@ -480,9 +480,8 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
     let rows = listed(app, view).into_iter().enumerate().map(|(i, desc)| {
         let switch = layer_switch(desc.mode, desc.stage, view, &stack);
         let on = matches!(switch, LayerSwitch::Exclusive { on: true, .. });
-        let blocked = availability::blocker(desc, &app.host_env);
-        let fix = availability::fix(desc, &app.host_env)
-            .map(|fix| availability::install_button(("layer-fix", i), fix, app, cx));
+        let (blocked, fix) = availability::inspect(desc, &app.host_env, &app.missing_deps);
+        let fix = fix.map(|fix| availability::install_button(("layer-fix", i), fix, app, cx));
         // A blocked mode that is still on keeps its switch in full colour.
         let dim = blocked.is_some();
         let title = descriptor::title(desc.mode);

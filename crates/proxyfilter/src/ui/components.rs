@@ -350,16 +350,22 @@ pub fn engine_status_tag(status: EngineStatus, cx: &App) -> Div {
     status_tag(label, accent, cx)
 }
 
-/// Monospace-style recessed preview / log container.
-pub fn mono_box(lines: Vec<String>, empty_hint: &str, cx: &App) -> Div {
+/// Monospace-style recessed preview / log container with smooth scrolling.
+pub fn mono_box(lines: Vec<String>, empty_hint: &str, cx: &App) -> impl IntoElement {
+    use gpui_kit::component::scroll::ScrollableElement;
     let theme = cx.theme();
     let mut box_div = v_flex()
+        .id("mono-box-scroll")
+        .flex_1()
+        .min_h_0()
+        .w_full()
         .p_3()
         .rounded(ROW_RADIUS)
         .bg(palette::track(cx))
         .border_1()
         .border_color(theme.border)
-        .gap_0p5();
+        .gap_0p5()
+        .overflow_y_scrollbar();
     if lines.is_empty() {
         box_div = box_div.child(
             div()

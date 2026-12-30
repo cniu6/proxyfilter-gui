@@ -8,6 +8,7 @@ use proxyfilter_engine::wifi::WifiSnapshot;
 use proxyfilter_engine::LoopGuard;
 use serde_json::{json, Value};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
@@ -23,6 +24,7 @@ struct Seen {
 #[derive(Clone)]
 pub struct WifiController {
     seen: Arc<Mutex<Seen>>,
+    first_entry_sent: Arc<AtomicBool>,
 }
 
 fn nothing_yet() -> Look {
@@ -42,15 +44,38 @@ fn nothing_yet() -> Look {
 }
 
 impl WifiController {
+    /// Start non-blocking: populate from the server asynchronously and wake the UI on arrival.
     pub fn new(_: &Path, _: Arc<LoopGuard>) -> Self {
-        let look = remote::call("wifi.look", Value::Null).unwrap_or_else(|_| nothing_yet());
-        Self {
+        let controller = Self {
             seen: Arc::new(Mutex::new(Seen {
-                look,
+                look: nothing_yet(),
                 asked: Instant::now(),
                 waiting: false,
             })),
+            first_entry_sent: Arc::new(AtomicBool::new(false)),
+        };
+        controller.refresh_async();
+        controller
+    }
+
+    fn refresh_async(&self) {
+        let mut seen = self.seen.lock();
+        if seen.waiting {
+            return;
         }
+        seen.waiting = true;
+        seen.asked = Instant::now();
+        let kept = self.seen.clone();
+        drop(seen);
+        remote::then::<Look>("wifi.look", Value::Null, move |answer| {
+            let mut seen = kept.lock();
+            seen.waiting = false;
+            if let Ok(look) = answer {
+                seen.look = look;
+                drop(seen);
+                crate::core::wake_ui();
+            }
+        });
     }
 
     fn look(&self) -> Look {
@@ -66,6 +91,8 @@ impl WifiController {
                 seen.waiting = false;
                 if let Ok(look) = answer {
                     seen.look = look;
+                    drop(seen);
+                    crate::core::wake_ui();
                 }
             });
             return look;
@@ -85,18 +112,9 @@ impl WifiController {
         self.look().2
     }
 
-    /// Ask again at the next read.
-    fn stale(&self) {
-        let mut seen = self.seen.lock();
-        if let Ok(look) = remote::call("wifi.look", Value::Null) {
-            seen.look = look;
-        }
-        seen.asked = Instant::now();
-    }
-
     fn saved(&self, method: &str, params: Value) -> Result<(), SaveError> {
         let result = remote::call::<Result<(), SaveError>>(method, params);
-        self.stale();
+        self.refresh_async();
         result.unwrap_or(Err(SaveError::Io))
     }
 
@@ -128,12 +146,21 @@ impl WifiController {
         self.send("wifi.test_connectivity", Value::Null);
     }
 
+    /// Only forward ticks when Wi-Fi automation is enabled and no desktop window owns it.
     pub fn tick(&self) {
-        self.send("wifi.tick", Value::Null);
+        if crate::core::host().has_desktop_window {
+            return;
+        }
+        if self.seen.lock().look.0.enabled {
+            self.send("wifi.tick", Value::Null);
+        }
     }
 
+    /// Notify the server only once per controller lifetime instead of on every render.
     pub fn take_first_entry(&self) {
-        self.send("wifi.take_first_entry", Value::Null);
+        if !self.first_entry_sent.swap(true, Ordering::AcqRel) {
+            self.send("wifi.take_first_entry", Value::Null);
+        }
     }
 
     pub fn refresh(&self) {

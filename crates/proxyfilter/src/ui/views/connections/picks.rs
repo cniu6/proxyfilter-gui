@@ -43,7 +43,7 @@ pub(in crate::ui) fn step(
     extend: bool,
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    if app.conn_view.log {
+    if app.conn_view.log || app.conn_view.history {
         return;
     }
     let places: Vec<Focus> = lines(app, cx).iter().map(Line::focus).collect();
@@ -191,7 +191,7 @@ pub(in crate::ui) fn unfold(
     open: bool,
     cx: &mut Context<ProxyFilterApp>,
 ) -> bool {
-    if !app.conn_view.grouped || app.conn_view.log {
+    if !app.conn_view.grouped || app.conn_view.log || app.conn_view.history {
         return false;
     }
     let key = match app.conn_view.focus.clone() {
@@ -290,6 +290,146 @@ pub(super) fn copy_details(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilte
     cx.write_to_clipboard(ClipboardItem::new_string(text));
     app.message(desk::copied_details(count));
     cx.notify();
+}
+
+/// Disconnect every active picked connection (all ticked rows when `here` is
+/// false or the focused line is among the ticks; otherwise the focused row or
+/// program's active connections).
+pub(super) fn disconnect_picks(
+    app: &mut ProxyFilterApp,
+    here: bool,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    let ids: Vec<u64> = picked(app, here, cx)
+        .into_iter()
+        .filter(|row| row.state == proxyfilter_core::ConnectionState::Active)
+        .map(|row| row.id)
+        .collect();
+    disconnect_ids(app, &ids, cx);
+}
+
+pub(super) fn disconnect_one(app: &mut ProxyFilterApp, id: u64, cx: &mut Context<ProxyFilterApp>) {
+    disconnect_ids(app, &[id], cx);
+}
+
+pub(super) fn disconnect_program(
+    app: &mut ProxyFilterApp,
+    key: &str,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    let ids: Vec<u64> = visible(app, cx)
+        .into_iter()
+        .filter(|row| {
+            row.state == proxyfilter_core::ConnectionState::Active && program_key(row) == key
+        })
+        .map(|row| row.id)
+        .collect();
+    disconnect_ids(app, &ids, cx);
+}
+
+fn disconnect_ids(app: &mut ProxyFilterApp, ids: &[u64], cx: &mut Context<ProxyFilterApp>) {
+    let closed = app.core.telemetry.close_connections(ids);
+    if closed == 0 {
+        app.warn(desk::no_active_conn());
+    } else {
+        app.message(desk::disconnected_n(closed));
+    }
+    cx.notify();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn control_blocker_text(
+    block: proxyfilter_engine::process_control::ControlBlock,
+) -> &'static str {
+    use proxyfilter_engine::process_control::ControlBlock;
+    match block {
+        ControlBlock::UnknownPid => desk::process_unknown_pid(),
+        ControlBlock::SelfProcess | ControlBlock::ProtectedSystem => desk::process_protected(),
+        ControlBlock::MissingExecutable => desk::process_missing_exe(),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn request_process_action(
+    app: &mut ProxyFilterApp,
+    pid: u32,
+    name: String,
+    path: String,
+    restart: bool,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    let blocker = if restart {
+        proxyfilter_engine::process_control::restart_blocker(pid, &name, &path)
+    } else {
+        proxyfilter_engine::process_control::stop_blocker(pid, &name)
+    };
+    if let Some(block) = blocker {
+        app.warn(control_blocker_text(block));
+        cx.notify();
+        return;
+    }
+    let shown_name = if name.is_empty() {
+        format!("PID {pid}")
+    } else {
+        name
+    };
+    app.confirm = Some(if restart {
+        crate::ui::Confirm::RestartProcess {
+            pid,
+            name: shown_name,
+            path,
+        }
+    } else {
+        crate::ui::Confirm::StopProcess {
+            pid,
+            name: shown_name,
+            path,
+        }
+    });
+    cx.notify();
+}
+
+pub(in crate::ui) fn perform_process_action(
+    app: &mut ProxyFilterApp,
+    pid: u32,
+    name: String,
+    path: String,
+    restart: bool,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (app, pid, name, path, restart, cx);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = app.core.telemetry.close_process_connections(pid);
+        let target_name = name.clone();
+        let target_path = path.clone();
+        let task = cx.background_executor().spawn(async move {
+            if restart {
+                proxyfilter_engine::process_control::restart_process(
+                    pid,
+                    &target_name,
+                    &target_path,
+                )
+            } else {
+                proxyfilter_engine::process_control::stop_process(pid, &target_name, &target_path)
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            let _ = this.update(cx, |app, cx| {
+                match outcome {
+                    Ok(()) if restart => app.message(desk::process_restarted(&name)),
+                    Ok(()) => app.message(desk::process_stopped(&name, pid)),
+                    Err(err) => app.warn(desk::process_action_failed(err)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 #[cfg(test)]

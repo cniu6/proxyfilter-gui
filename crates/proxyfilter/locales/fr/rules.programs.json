@@ -4,7 +4,7 @@
   "subtitle_draft": "Cochez les programmes à ajouter à cette règle. Les coches de tous les onglets s’additionnent.",
   "tab_running": "En cours ({count})",
   "tab_window": "Par fenêtre",
-  "tab_connections": "Connexions ({count})",
+  "tab_connections": "Système ({count})",
   "tab_folder": "Dossier",
   "target_button": "Glisser sur une fenêtre",
   "target_tooltip": "Maintenez, glissez sur la fenêtre d’un programme et relâchez pour le choisir avec ses processus auxiliaires.",
@@ -66,5 +66,10 @@
   "snapshot_at": "Lu à {time}",
   "make_rule": "Règle depuis les programmes cochés…",
   "no_program_ticked": "Aucune des connexions cochées n’a de programme connu.",
-  "open_picker": "Choisir des programmes…"
+  "open_picker": "Choisir des programmes…",
+  "subtitle_hosts": "Cochez des connexions pour ajouter les hôtes cibles au brouillon (apps ou ports en option).",
+  "tab_recent": "Récentes ({count})",
+  "include_apps": "Inclure les programmes",
+  "include_hosts": "Inclure les hôtes cibles",
+  "add_hosts_to_draft": "Ajouter {count} condition(s)"
 }

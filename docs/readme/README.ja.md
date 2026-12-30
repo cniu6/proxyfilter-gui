@@ -155,7 +155,7 @@ macOS の画像は GitHub の macOS マシンで 2026-12-24 に撮影。その�
 
 ## エンジン
 
-主エンジンは 1 つ選択します。ローカルプロキシポートと Windows ファイアウォール規則は併用できます。他のプログラムに DLL を読み込むのは「プロセス注入」だけです。Winsock LSP はどのモードも使いません。
+主エンジンは 1 つ選択します。ローカルプロキシポートと Windows ファイアウォール規則は併用できます。どのモードも DLL 注入や Winsock LSP は使いません。
 
 | モード | OS | 必要なもの |
 | :--- | :--- | :--- |
@@ -166,9 +166,7 @@ macOS の画像は GitHub の macOS マシンで 2026-12-24 に撮影。その�
 | eBPF リダイレクト | Linux | root、cgroup v2、カーネル 5.14+ |
 | pf リダイレクト | macOS | root、TCP のみ |
 | Network Extension | macOS | システム拡張の署名とパッケージ化が必要 |
-| WFP カーネルリダイレクト | Windows | Microsoft 署名ドライバーが必要（同梱なし） |
 | Windows ファイアウォール規則 | Windows | 管理者。遮断と許可のみで転送は不可 |
-| プロセス注入 | Windows · Linux | 昇格不要、TCP のみ。Windows はルールで指定したプログラム、Linux は `proxyfilter run` で起動したプログラム |
 | NDIS フィルタードライバー | Windows | 管理者。WinpkFilter ドライバーは同梱（非商用利用のみ） |
 | LAN ゲートウェイ | Linux | root、`nft` と `iproute2`。このマシンをゲートウェイにする他の機器のみ。選ぶまで無効 |
 

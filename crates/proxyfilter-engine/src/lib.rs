@@ -9,6 +9,8 @@ pub mod embedded_drivers;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod failure;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod forward;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ipc;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod kernel_routes;
@@ -30,6 +32,8 @@ pub mod nic;
 pub mod os_compat;
 pub mod platform;
 pub mod process;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod process_control;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod redirect;
 pub mod registry;
@@ -81,11 +85,11 @@ pub use nic::{list_system_interfaces, try_list_system_interfaces};
 #[cfg(not(target_arch = "wasm32"))]
 pub use os_compat::{
     assess_engine, can_run_as_root, install_progress, install_script, missing_dependencies,
-    probe_host, start_install, terminal_command,
+    probe_host, probe_host_compat, start_install, terminal_command,
 };
 pub use os_compat::{
-    driver_arch_dir, locate_runtime_binary, Dependency, EngineReadiness, HostEnvironment,
-    InstallError, InstallProgress, PackageManager, ReadinessLevel,
+    driver_arch_dir, locate_runtime_binary, Dependency, EngineReadiness, HostCompat,
+    HostEnvironment, InstallError, InstallProgress, PackageManager, ReadinessLevel,
 };
 pub use platform::is_process_elevated;
 pub use process::{
@@ -111,8 +115,10 @@ pub use web::list_system_connections;
 pub use web::EngineRegistry;
 #[cfg(target_arch = "wasm32")]
 pub use web::{
-    assess_engine, can_run_as_root, install_progress, install_script, missing_dependencies,
-    probe_host, start_install, terminal_command,
+    answer_async_with, assess_engine, can_run_as_root, install_progress, install_script,
+    list_process_nodes_async, list_running_processes_async, list_system_connections_async,
+    missing_dependencies, probe_host, seed_host_compat, start_install, terminal_command,
+    try_list_system_interfaces_async, AskAsync,
 };
 #[cfg(target_arch = "wasm32")]
 pub use web::{list_process_nodes, list_running_processes, lookup_process};

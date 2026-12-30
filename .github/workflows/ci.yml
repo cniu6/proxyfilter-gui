@@ -380,13 +380,6 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
           PF_WEB_BUNDLE: ${{ github.workspace }}/web-bundle
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            # The library `proxyfilter run` preloads, built into the program.
-            cargo build --locked --release -p proxyfilter-hook
-            mkdir -p target/hook-payload/linux
-            cp target/release/libproxyfilter_hook.so target/hook-payload/linux/
-            export PROXYFILTER_EMBED_HOOK="$PWD/target/hook-payload"
-          fi
           cargo build --locked --release -p proxyfilter --bin proxyfilter
           mkdir -p bin/${{ matrix.target }}
           cp target/release/proxyfilter bin/${{ matrix.target }}/proxyfilter

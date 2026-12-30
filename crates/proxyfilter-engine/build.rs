@@ -9,8 +9,7 @@
 use sha2::{Digest, Sha256};
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
 const PINS: &[(&str, &str, &str)] = &[
     (
@@ -35,7 +34,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=PROXYFILTER_EMBED_DRIVERS");
     println!("cargo:rustc-check-cfg=cfg(proxyfilter_embedded_drivers)");
 
-    embed_hook();
     embed_ndis();
 
     // The option is defined only for Windows x64 portable packaging. Other
@@ -82,73 +80,6 @@ fn main() {
     // Carry only a marker into the binary; no builder path or source content is
     // recorded in diagnostics.
     println!("cargo:rustc-cfg=proxyfilter_embedded_drivers");
-}
-
-/// The process injection library. `PROXYFILTER_EMBED_HOOK` names a folder
-/// holding, for Windows, `x64\proxyfilter_hook.dll` and
-/// `x86\proxyfilter_hook.dll`, and for Linux `linux/libproxyfilter_hook.so`.
-/// Without it a Linux build compiles the library itself, so every Linux program
-/// carries it; a Windows development build looks beside itself.
-fn embed_hook() {
-    println!("cargo:rerun-if-env-changed=PROXYFILTER_EMBED_HOOK");
-    println!("cargo:rustc-check-cfg=cfg(proxyfilter_embedded_hook)");
-    let target = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let files: &[(&str, &str)] = match target.as_str() {
-        "windows" => &[
-            ("x64/proxyfilter_hook.dll", "hook_x64.dll"),
-            ("x86/proxyfilter_hook.dll", "hook_x86.dll"),
-        ],
-        "linux" => &[("linux/libproxyfilter_hook.so", "hook_linux.so")],
-        _ => return,
-    };
-    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"));
-    match env::var_os("PROXYFILTER_EMBED_HOOK").map(PathBuf::from) {
-        Some(dir) => {
-            for (name, staged) in files {
-                let source = dir.join(name);
-                println!("cargo:rerun-if-changed={}", source.display());
-                fs::copy(&source, out.join(staged))
-                    .unwrap_or_else(|err| panic!("cannot read {}: {err}", source.display()));
-            }
-        }
-        None if target == "linux" => build_linux_hook(&out),
-        None => return,
-    }
-    println!("cargo:rustc-cfg=proxyfilter_embedded_hook");
-}
-
-/// Compile `proxyfilter-hook` for the target into its own build directory, so
-/// the outer Cargo's lock is not waited on.
-fn build_linux_hook(out: &Path) {
-    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("set by Cargo"));
-    let crates = manifest.parent().expect("the engine sits in crates/");
-    for source in ["proxyfilter-hook/src", "proxyfilter-hook/Cargo.toml"] {
-        println!("cargo:rerun-if-changed={}", crates.join(source).display());
-    }
-    let target = env::var("TARGET").expect("set by Cargo");
-    let build = out.join("hook-build");
-    let status = Command::new(env::var_os("CARGO").expect("set by Cargo"))
-        .args([
-            "build",
-            "--locked",
-            "--release",
-            "--package",
-            "proxyfilter-hook",
-        ])
-        .arg("--manifest-path")
-        .arg(crates.join("proxyfilter-hook/Cargo.toml"))
-        .arg("--target")
-        .arg(&target)
-        .arg("--target-dir")
-        .arg(&build)
-        // Clippy wraps the outer build; the library only needs compiling.
-        .env_remove("RUSTC_WORKSPACE_WRAPPER")
-        .status()
-        .expect("cannot start Cargo for the injection library");
-    assert!(status.success(), "building libproxyfilter_hook.so failed");
-    let built = build.join(target).join("release/libproxyfilter_hook.so");
-    fs::copy(&built, out.join("hook_linux.so"))
-        .unwrap_or_else(|err| panic!("cannot read {}: {err}", built.display()));
 }
 
 /// NT KERNEL's WinpkFilter installer, carried by the Windows programs that

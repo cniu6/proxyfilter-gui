@@ -50,6 +50,17 @@ pub struct MemoryLogSnapshot {
     pub entries: Vec<MemoryLogEntry>,
 }
 
+/// Incremental log entries newer than a caller's last seen sequence number,
+/// ordered newest-first like [`MemoryLogSnapshot`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MemoryLogDelta {
+    pub used_bytes: usize,
+    pub max_bytes: usize,
+    pub auto_clear_count: u64,
+    pub total_recorded: u64,
+    pub entries: Vec<MemoryLogEntry>,
+}
+
 struct Inner {
     next_seq: u64,
     used_bytes: usize,
@@ -224,6 +235,25 @@ impl MemoryLogRing {
             .map_or(1, |entry| entry.seq.wrapping_add(1));
     }
 
+    /// Apply an incremental newest-first delta on top of the mirrored buffer,
+    /// keeping at most `max_kept` newest entries.
+    pub fn apply_delta(&self, delta: MemoryLogDelta, max_kept: usize) {
+        let mut inner = self.inner.lock();
+        inner.used_bytes = delta.used_bytes;
+        inner.auto_clear_count = delta.auto_clear_count;
+        inner.total_recorded = delta.total_recorded;
+        for entry in delta.entries.into_iter().rev() {
+            inner.entries.push_back(entry);
+        }
+        while inner.entries.len() > max_kept {
+            inner.entries.pop_front();
+        }
+        inner.next_seq = inner
+            .entries
+            .back()
+            .map_or(1, |entry| entry.seq.wrapping_add(1));
+    }
+
     pub fn clear(&self) {
         let mut inner = self.inner.lock();
         inner.entries.clear();
@@ -236,6 +266,15 @@ impl MemoryLogRing {
         self.inner.lock().used_bytes
     }
 
+    /// Sequence number of the newest entry currently retained, or `0` if empty.
+    pub fn latest_seq(&self) -> u64 {
+        self.inner
+            .lock()
+            .entries
+            .back()
+            .map_or(0, |entry| entry.seq)
+    }
+
     /// Cheap change fingerprint `(total_recorded, auto_clear_count, used_bytes)`
     /// so mirrors skip resending unchanged log buffers.
     pub fn version(&self) -> (u64, u64, usize) {
@@ -245,6 +284,57 @@ impl MemoryLogRing {
             inner.auto_clear_count,
             inner.used_bytes,
         )
+    }
+
+    /// Compute an incremental update since `since_seq`, or fall back to a full
+    /// snapshot (`Some(Err(..))`) after a clear, wrap, or burst exceeding `limit`.
+    /// Returns `None` when the buffer matches `(known_clears, known_used, since_seq)`.
+    pub fn delta_since(
+        &self,
+        since_seq: u64,
+        known_clears: u64,
+        known_used: usize,
+        limit: usize,
+    ) -> Option<Result<MemoryLogDelta, MemoryLogSnapshot>> {
+        let inner = self.inner.lock();
+        let newest_seq = inner.entries.back().map_or(0, |entry| entry.seq);
+        if inner.auto_clear_count == known_clears
+            && inner.used_bytes == known_used
+            && newest_seq == since_seq
+        {
+            return None;
+        }
+        let full = || MemoryLogSnapshot {
+            used_bytes: inner.used_bytes,
+            max_bytes: self.max_bytes,
+            auto_clear_count: inner.auto_clear_count,
+            total_recorded: inner.total_recorded,
+            entries: inner.entries.iter().rev().take(limit).cloned().collect(),
+        };
+        if since_seq == 0
+            || inner.auto_clear_count != known_clears
+            || inner.used_bytes < known_used
+            || newest_seq < since_seq
+        {
+            return Some(Err(full()));
+        }
+        let mut entries = Vec::new();
+        for entry in inner.entries.iter().rev() {
+            if entry.seq <= since_seq {
+                break;
+            }
+            if entries.len() >= limit {
+                return Some(Err(full()));
+            }
+            entries.push(entry.clone());
+        }
+        Some(Ok(MemoryLogDelta {
+            used_bytes: inner.used_bytes,
+            max_bytes: self.max_bytes,
+            auto_clear_count: inner.auto_clear_count,
+            total_recorded: inner.total_recorded,
+            entries,
+        }))
     }
 
     /// Returns newest-first matching log entries without blocking callers on disk I/O.
@@ -406,5 +496,51 @@ mod tests {
         assert_eq!(snap.auto_clear_count, 0);
         assert!(snap.used_bytes <= snap.max_bytes);
         assert_eq!(snap.entries.len(), 1);
+    }
+
+    #[test]
+    fn delta_since_tracks_appends_and_falls_back_on_reset_or_overflow() {
+        let source = MemoryLogRing::default();
+        let mirror = MemoryLogRing::default();
+        source.push(MemLogLevel::Info, MemLogCategory::Engine, "a", "one");
+        source.push(MemLogLevel::Info, MemLogCategory::Engine, "b", "two");
+        let initial = source.snapshot("", None, 10);
+        let (clears, used) = (initial.auto_clear_count, initial.used_bytes);
+        mirror.mirror(initial);
+        let since = mirror.latest_seq();
+        assert_eq!(since, 2);
+        assert!(source.delta_since(since, clears, used, 10).is_none());
+
+        source.push(MemLogLevel::Warn, MemLogCategory::Bypass, "c", "three");
+        let delta = source
+            .delta_since(since, clears, used, 10)
+            .expect("new entry")
+            .expect("incremental delta");
+        assert_eq!(delta.entries.len(), 1);
+        assert_eq!(delta.entries[0].target, "c");
+        let (clears, used) = (delta.auto_clear_count, delta.used_bytes);
+        mirror.apply_delta(delta, 2);
+        let seen: Vec<_> = mirror
+            .snapshot("", None, 10)
+            .entries
+            .into_iter()
+            .map(|e| e.target)
+            .collect();
+        assert_eq!(seen, ["c", "b"]);
+
+        // Overflow falls back to full snapshot.
+        let since = source.latest_seq();
+        source.push(MemLogLevel::Info, MemLogCategory::Engine, "d", "four");
+        source.push(MemLogLevel::Info, MemLogCategory::Engine, "e", "five");
+        assert!(source.delta_since(since, clears, used, 1).unwrap().is_err());
+
+        // Manual clear falls back to full snapshot.
+        let since = source.latest_seq();
+        let (_, clears, used) = source.version();
+        source.clear();
+        assert!(source
+            .delta_since(since, clears, used, 10)
+            .unwrap()
+            .is_err());
     }
 }

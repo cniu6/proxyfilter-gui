@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the Linux data-plane tests and run each inside its throwaway network
-# namespaces (the preload test needs none). Builds as the calling user, runs the namespaces with sudo.
+# namespaces. Builds as the calling user, runs the namespaces with sudo.
 # Nothing outside the namespaces changes.
 #   scripts/netns/run-all.sh
 # Needs: python3, iproute2, nftables, sudo, a kernel with TUN, nftables and
@@ -21,14 +21,6 @@ for line in sys.stdin:
 ')
 
 failed=()
-
-# Process injection needs no namespace and no root: it only reaches programs it
-# starts itself.
-echo "== preload_hook"
-cargo build --locked -p proxyfilter-hook
-PROXYFILTER_HOOK_SO="${CARGO_TARGET_DIR:-$PWD/target}/debug/libproxyfilter_hook.so" \
-  cargo test --locked -p proxyfilter-engine --test preload_hook -- --nocapture ||
-  failed+=("preload_hook")
 
 run() {
   local name=$1 script=$2 bin

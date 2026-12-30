@@ -101,7 +101,6 @@ crate::i18n::catalog! {
     no_ports;
     traffic_up(rate, total);
     traffic_down(rate, total);
-    active_connections(n);
     saved;
     deleted;
     started;
@@ -115,4 +114,30 @@ crate::i18n::catalog! {
     field_listen_address;
     field_outbound_address;
     drag_reorder;
+    fwd_title;
+    fwd_subtitle;
+    fwd_add;
+    fwd_empty;
+    fwd_max_reached;
+    fwd_editor_new;
+    fwd_editor_edit;
+    fwd_target_host;
+    fwd_target_host_hint;
+    fwd_target_port;
+    fwd_target_port_hint;
+    fwd_protocol;
+    fwd_saved;
+    fwd_deleted;
+    fwd_err_target;
+    fwd_err_loop;
+    fwd_confirm_delete_title;
+    fwd_confirm_delete_msg(name);
+    fwd_allowlist(n);
+    fwd_conn_live(active, tcp, udp);
+    fwd_conn_total(tcp, udp);
+    fwd_conn_rejected(n);
+    fwd_listen_single_hint;
+    fwd_clients_warning;
+    fwd_err_stop_first;
+    fwd_nonloopback_msg;
 }

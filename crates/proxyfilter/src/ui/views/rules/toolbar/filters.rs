@@ -366,7 +366,7 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     if filtered {
         row = row.child(
             Button::new("rule-filter-reset-inline")
-                .icon(AssetIcon::RefreshCw)
+                .icon(AssetIcon::RefreshCcw)
                 .text_label(rules_tr::empty_hero_clear_filter())
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.reset_rule_filters(window, cx);

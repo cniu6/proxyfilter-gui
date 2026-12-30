@@ -3,24 +3,40 @@
 
 use crate::connections::ConnectionTable;
 use crate::os_compat::{
-    Dependency, EngineReadiness, HostEnvironment, InstallError, InstallProgress, PackageManager,
+    Dependency, EngineReadiness, HostCompat, HostEnvironment, InstallError, InstallProgress,
+    PackageManager,
 };
 use crate::process::{ProcessNode, RunningProcessInfo};
 use crate::EngineDescriptor;
+use parking_lot::RwLock;
 use proxyfilter_core::{EngineMode, NetworkInterfaceInfo};
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
 use serde_json::{json, Value};
+use std::future::Future;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::pin::Pin;
+use std::sync::{LazyLock, OnceLock};
 
 /// Sends one query and returns the server's answer.
 pub type Ask = fn(&str, Value) -> anyhow::Result<Value>;
+/// Sends one query asynchronously without blocking the browser main thread.
+pub type AskAsync = fn(&str, Value) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>>;
 
 static ASK: OnceLock<Ask> = OnceLock::new();
+static ASK_ASYNC: OnceLock<AskAsync> = OnceLock::new();
+static HOST_COMPAT: LazyLock<RwLock<Option<HostCompat>>> = LazyLock::new(Default::default);
 
 pub fn answer_with(ask: Ask) {
     let _ = ASK.set(ask);
+}
+
+pub fn answer_async_with(ask: AskAsync) {
+    let _ = ASK_ASYNC.set(ask);
+}
+
+/// Seed the cached host compatibility bundle from the initial server mirror.
+pub fn seed_host_compat(compat: HostCompat) {
+    *HOST_COMPAT.write() = Some(compat);
 }
 
 pub(crate) fn ask<T: DeserializeOwned>(method: &str, params: Value) -> anyhow::Result<T> {
@@ -30,16 +46,65 @@ pub(crate) fn ask<T: DeserializeOwned>(method: &str, params: Value) -> anyhow::R
     Ok(serde_json::from_value(send(method, params)?)?)
 }
 
+pub(crate) fn ask_async<T: DeserializeOwned>(
+    method: &str,
+    params: Value,
+) -> impl Future<Output = anyhow::Result<T>> + Send + 'static {
+    let fut = ASK_ASYNC.get().map(|send| send(method, params.clone()));
+    let method = method.to_owned();
+    async move {
+        let value = match fut {
+            Some(fut) => fut.await?,
+            None => {
+                let send = ASK
+                    .get()
+                    .ok_or_else(|| anyhow::anyhow!("no server to ask"))?;
+                send(&method, params)?
+            }
+        };
+        Ok(serde_json::from_value(value)?)
+    }
+}
+
+fn fetch_host_compat() -> Option<HostCompat> {
+    let compat = ask::<HostCompat>("host_compat", Value::Null).ok()?;
+    *HOST_COMPAT.write() = Some(compat.clone());
+    Some(compat)
+}
+
+fn cached_host_compat() -> Option<HostCompat> {
+    if let Some(compat) = HOST_COMPAT.read().clone() {
+        return Some(compat);
+    }
+    fetch_host_compat()
+}
+
 pub fn list_system_connections() -> anyhow::Result<ConnectionTable> {
     ask("connections", Value::Null)
+}
+
+pub async fn list_system_connections_async() -> anyhow::Result<ConnectionTable> {
+    ask_async("connections", Value::Null).await
 }
 
 pub fn list_running_processes() -> Vec<RunningProcessInfo> {
     ask("running_processes", Value::Null).unwrap_or_default()
 }
 
+pub async fn list_running_processes_async() -> Vec<RunningProcessInfo> {
+    ask_async("running_processes", Value::Null)
+        .await
+        .unwrap_or_default()
+}
+
 pub fn list_process_nodes() -> Vec<ProcessNode> {
     ask("process_nodes", Value::Null).unwrap_or_default()
+}
+
+pub async fn list_process_nodes_async() -> Vec<ProcessNode> {
+    ask_async("process_nodes", Value::Null)
+        .await
+        .unwrap_or_default()
 }
 
 pub fn lookup_process(pid: u32) -> Option<RunningProcessInfo> {
@@ -50,18 +115,36 @@ pub fn try_list_system_interfaces() -> anyhow::Result<Vec<NetworkInterfaceInfo>>
     ask("interfaces", Value::Null)
 }
 
+pub async fn try_list_system_interfaces_async() -> anyhow::Result<Vec<NetworkInterfaceInfo>> {
+    ask_async("interfaces", Value::Null).await
+}
+
 pub fn list_system_interfaces() -> Vec<NetworkInterfaceInfo> {
     try_list_system_interfaces().unwrap_or_default()
 }
 
-/// The server's computer. A lost connection reads as a computer that can
-/// run nothing.
+/// The server's computer. Refreshes the cached readiness and dependency bundle
+/// in the same round-trip so render paths never hit the server again.
 pub fn probe_host(_: Option<&Path>) -> HostEnvironment {
-    ask("probe_host", Value::Null).unwrap_or_else(|_| HostEnvironment::unknown())
+    fetch_host_compat()
+        .map(|compat| compat.env)
+        .unwrap_or_else(HostEnvironment::unknown)
 }
 
-pub fn assess_engine(mode: EngineMode, _: &HostEnvironment) -> EngineReadiness {
-    ask("assess_engine", json!(mode)).unwrap_or_else(|_| EngineReadiness::unknown())
+/// Reads from the cached host compatibility bundle; respects simulated
+/// elevation (`env.is_elevated == true` when the host is unprivileged).
+pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness {
+    if let Some(compat) = cached_host_compat() {
+        let list = if env.is_elevated && !compat.env.is_elevated {
+            &compat.elevated_readiness
+        } else {
+            &compat.readiness
+        };
+        if let Some(found) = list.iter().find(|entry| entry.mode == mode) {
+            return found.clone();
+        }
+    }
+    EngineReadiness::unknown()
 }
 
 pub fn start_install(script: &str, elevated: bool) -> bool {
@@ -81,7 +164,9 @@ pub fn install_script(missing: &[Dependency], manager: Option<PackageManager>) -
 }
 
 pub fn missing_dependencies(_: &HostEnvironment) -> Vec<Dependency> {
-    ask("missing_dependencies", Value::Null).unwrap_or_default()
+    cached_host_compat()
+        .map(|compat| compat.missing_deps)
+        .unwrap_or_default()
 }
 
 pub fn terminal_command(script: &str, elevated: bool) -> String {
@@ -105,10 +190,11 @@ impl EngineRegistry {
     }
 }
 
-/// The running resolver's counters, for the protection page.
+/// The running resolver's counters, mirrored from each poll for the protection page.
 pub mod dns {
+    use parking_lot::RwLock;
     use serde::{Deserialize, Serialize};
-    use std::sync::Arc;
+    use std::sync::{Arc, LazyLock};
 
     #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
     pub struct PoolStats {
@@ -134,10 +220,15 @@ pub mod dns {
         }
     }
 
+    static MIRRORED: LazyLock<RwLock<Option<DnsStats>>> = LazyLock::new(Default::default);
+
+    /// Store the latest resolver counters received from the server mirror.
+    pub fn mirror(stats: Option<DnsStats>) {
+        *MIRRORED.write() = stats;
+    }
+
     pub fn current() -> Option<Arc<DnsService>> {
-        super::ask::<Option<DnsStats>>("dns_stats", serde_json::Value::Null)
-            .unwrap_or_default()
-            .map(|stats| Arc::new(DnsService(stats)))
+        (*MIRRORED.read()).map(|stats| Arc::new(DnsService(stats)))
     }
 }
 

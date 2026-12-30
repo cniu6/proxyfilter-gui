@@ -157,31 +157,34 @@ fn clock(timestamp_ms: u64) -> String {
         .unwrap_or_default()
 }
 
+/// Format one connection record as a localized, redacted single-line log string.
+pub(super) fn log_line(row: &ConnectionRecord, names: &ProxyNames) -> String {
+    let action = action_named(row, names);
+    let rule = rule(row);
+    // A failed line says why, when the engine recorded it.
+    let state = match row.failure {
+        Some(reason) => format!("{} ({})", state_label(row.state), failure(Some(reason))),
+        None => state_label(row.state).to_owned(),
+    };
+    let time = clock(row.timestamp_ms);
+    format_connection_log(
+        row,
+        ConnectionLogLabels {
+            time: &time,
+            process: process_name(row),
+            protocol: common::transport(row.protocol),
+            state: &state,
+            action: &action,
+            rule: &rule,
+            milliseconds: tr::milliseconds(),
+        },
+    )
+}
+
 /// Use exactly the same labels as the table and sanitize them before formatting.
 pub(super) fn logs(rows: &[&ConnectionRecord], names: &ProxyNames) -> Vec<String> {
     rows.iter()
         .take(LOG_LINE_LIMIT)
-        .map(|&row| {
-            let action = action_named(row, names);
-            let rule = rule(row);
-            // A failed line says why, when the engine recorded it.
-            let state = match row.failure {
-                Some(reason) => format!("{} ({})", state_label(row.state), failure(Some(reason))),
-                None => state_label(row.state).to_owned(),
-            };
-            let time = clock(row.timestamp_ms);
-            format_connection_log(
-                row,
-                ConnectionLogLabels {
-                    time: &time,
-                    process: process_name(row),
-                    protocol: common::transport(row.protocol),
-                    state: &state,
-                    action: &action,
-                    rule: &rule,
-                    milliseconds: tr::milliseconds(),
-                },
-            )
-        })
+        .map(|&row| log_line(row, names))
         .collect()
 }

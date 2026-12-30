@@ -30,7 +30,7 @@
   "open_privacy_settings": "プライバシー設定を開く",
   "privacy_settings_failed": "システムのプライバシー設定を開けませんでした。",
   "priority": "優先度",
-  "priority_hint": "「自動」をオンにして追加し、↑/↓ またはドラッグで優先順を変更します。",
+  "priority_hint": "「自動」をオンにして追加し、⋮⋮ をドラッグまたは Ctrl+↑/↓ で優先順を変更します。",
   "signal": "信号",
   "connect": "接続",
   "disconnect": "切断",
@@ -76,7 +76,5 @@
   "col_auto": "自動",
   "col_name": "ネットワーク名",
   "col_action": "操作",
-  "move_up": "優先度を上げる",
-  "move_down": "優先度を下げる",
   "disconnecting": "切断中…"
 }

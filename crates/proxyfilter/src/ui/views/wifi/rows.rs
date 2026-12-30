@@ -1,5 +1,5 @@
 //! 每个无线适配器一张紧凑卡片：实时连接状态、单行高密度已保存网络表（自动重连开关、
-//! 优先级序号与一键上下调整/拖拽、已连接高亮徽标、信号与连接/断开按钮）。
+//! 行首六点握把拖动排序与 Ctrl+↑/↓ 调整优先级、已连接高亮徽标、信号与连接/断开按钮）。
 
 use super::render::{action_hint, location_actions, offers_privacy_settings, reason_text};
 use crate::core::wifi::{WifiController, WifiStatus};
@@ -16,14 +16,14 @@ use gpui_kit::component::{
     h_flex,
     switch::Switch,
     theme::ActiveTheme,
-    v_flex, Disableable, IconName, StyledExt,
+    v_flex, Disableable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_engine::wifi::{AdapterSnapshot, AdapterState, SavedNetwork, VisibleNetwork};
 
 const COL_AUTO_W: f32 = 52.;
-const COL_PRIO_W: f32 = 96.;
+const COL_PRIO_W: f32 = 68.;
 const COL_SIGNAL_W: f32 = 56.;
 const COL_ACTION_W: f32 = 76.;
 
@@ -162,7 +162,7 @@ pub(in crate::ui) fn adapter_card(
                         adapter.networks.len()
                     )),
             )
-            .child(hint(tr::priority_hint(), cx)),
+            .child(reorder::reorder_hint(tr::priority_hint(), cx)),
     );
 
     if adapter.networks.is_empty() {
@@ -194,6 +194,7 @@ pub(in crate::ui) fn adapter_card(
             .border_color(theme.border)
             .text_size(CAPTION)
             .text_color(theme.muted_foreground)
+            .child(div().w(reorder::GRIP_SPAN).flex_shrink_0())
             .child(
                 div()
                     .w(px(COL_AUTO_W))
@@ -355,20 +356,11 @@ fn network_row(
             });
         }));
 
-    let saved_all: Vec<String> = adapter.networks.iter().map(|n| n.id.clone()).collect();
     let prio_cell = if let Some(at) = position {
-        let up_adapter = adapter.id.clone();
-        let up_net = net.id.clone();
-        let up_saved = saved_all.clone();
-        let down_adapter = adapter.id.clone();
-        let down_net = net.id.clone();
-        let down_saved = saved_all.clone();
         h_flex()
             .w(px(COL_PRIO_W))
             .flex_shrink_0()
             .items_center()
-            .gap_1()
-            .child(reorder::grip(cx))
             .child(
                 div()
                     .min_w(px(22.))
@@ -377,40 +369,11 @@ fn network_row(
                     .text_color(theme.primary)
                     .child(format!("#{}", at + 1)),
             )
-            .child(
-                Button::new(format!("wifi-up-{}-{}", adapter.id, net.id))
-                    .dense()
-                    .ghost()
-                    .icon(IconName::ChevronUp)
-                    .tooltip(tr::move_up())
-                    .accessibility_label(format!("{} · {}", tr::move_up(), net.ssid))
-                    .disabled(at == 0)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if at > 0 {
-                            reorder(app, &up_adapter, &up_net, at - 1, &up_saved, cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new(format!("wifi-down-{}-{}", adapter.id, net.id))
-                    .dense()
-                    .ghost()
-                    .icon(IconName::ChevronDown)
-                    .tooltip(tr::move_down())
-                    .accessibility_label(format!("{} · {}", tr::move_down(), net.ssid))
-                    .disabled(at + 1 >= total)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if at + 1 < total {
-                            reorder(app, &down_adapter, &down_net, at + 1, &down_saved, cx);
-                        }
-                    })),
-            )
     } else {
         h_flex()
             .w(px(COL_PRIO_W))
             .flex_shrink_0()
             .items_center()
-            .pl_4()
             .text_size(CAPTION)
             .text_color(theme.muted_foreground)
             .child("—")
@@ -477,14 +440,27 @@ fn network_row(
         name_cell = name_cell.child(semantic_badge(tr::connecting(), theme.info, cx));
     }
 
+    let saved_all: Vec<String> = adapter.networks.iter().map(|n| n.id.clone()).collect();
     let adapter_key = adapter.id.clone();
     let target = net.id.clone();
     let key_adapter = adapter.id.clone();
     let key_net = net.id.clone();
+    let can_drop_adapter = adapter.id.clone();
+    let over_adapter = adapter.id.clone();
     let saved_for_keys = saved_all.clone();
     let saved_for_drop = saved_all;
     let focus_ring = theme.ring;
     let hover_bg = theme.secondary_hover;
+    let grip_cell = if active {
+        div()
+            .w(reorder::GRIP_SPAN)
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .child(reorder::grip(cx))
+    } else {
+        div().w(reorder::GRIP_SPAN).flex_shrink_0()
+    };
 
     h_flex()
         .id(format!("wifi-row-{adapter_key}-{target}"))
@@ -531,8 +507,17 @@ fn network_row(
                     },
                     |drag, _, _, cx| cx.new(|_| drag.clone()),
                 )
+                .can_drop(move |dragged, _, _| {
+                    dragged
+                        .downcast_ref::<Drag>()
+                        .is_some_and(|d| d.adapter == can_drop_adapter)
+                })
                 .drag_over::<Drag>(move |style, drag, _, cx| {
-                    reorder::drop_style(style, drag.from, at, cx)
+                    if drag.adapter == over_adapter {
+                        reorder::drop_style(style, drag.from, at, cx)
+                    } else {
+                        style
+                    }
                 })
                 .on_drop::<Drag>(cx.listener(move |app, drag: &Drag, _, cx| {
                     if drag.adapter == adapter_key && drag.id != target {
@@ -540,13 +525,15 @@ fn network_row(
                     }
                 }))
         })
+        .child(grip_cell)
         .child(
             div()
+                .id(format!("wifi-auto-slot-{}-{}", adapter.id, net.id))
                 .w(px(COL_AUTO_W))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .child(auto_switch),
+                .child(reorder::shield(auto_switch)),
         )
         .child(prio_cell)
         .child(name_cell)
@@ -564,11 +551,12 @@ fn network_row(
         )
         .child(
             div()
+                .id(format!("wifi-act-slot-{}-{}", adapter.id, net.id))
                 .w(px(COL_ACTION_W))
                 .flex_shrink_0()
                 .flex()
                 .justify_end()
-                .child(action_btn),
+                .child(reorder::shield(action_btn)),
         )
 }
 

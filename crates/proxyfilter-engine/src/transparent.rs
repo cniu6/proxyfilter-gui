@@ -1,5 +1,5 @@
 //! Shared data plane for redirect engines (nftables, eBPF, pf, Network
-//! Extension, WFP connect redirect).
+//! Extension).
 //!
 //! The operating system hands these engines an accepted socket or datagram
 //! together with the destination the app originally asked for. From there the
@@ -9,7 +9,9 @@
 
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_sock;
+#[cfg(unix)]
 pub(crate) mod runner;
+#[cfg(unix)]
 pub(crate) mod serve;
 // Windows redirects TCP only, so the UDP return path is unused there.
 #[cfg_attr(windows, allow(dead_code))]
@@ -234,53 +236,84 @@ impl Relay {
         };
         let req = decision.target;
         let start = Instant::now();
-        let upstream = match upstream::connect_tcp(&req, req.dst).await {
-            Ok(stream) => stream,
-            Err(err) => {
-                // A failed connection is listed by name too, if its app has spoken.
-                let mut first = vec![0u8; 16 * 1024];
-                if let Ok(n) = client.try_read(&mut first) {
-                    sniff::NameProbe::new(&req.flow).stream(&req.flow, &first[..n]);
-                }
-                let proxied = matches!(req.action, RuleAction::Proxy(_));
-                req.flow.fail_with(crate::failure::classify(&err, proxied));
-                crate::failure::log_dial_failure(
-                    ctx.telemetry.mem_logs(),
-                    &decision.label,
-                    req.dst,
-                    proxied,
-                    format!(
-                        "{} TCP dial failed -> {}: {err}",
-                        self.mode.short_name(),
-                        req.dst
-                    ),
-                );
+        let upstream = tokio::select! {
+            biased;
+            _ = req.flow.aborted() => {
+                req.flow.close();
                 reset(&client);
                 return;
+            }
+            res = upstream::connect_tcp(&req, req.dst) => match res {
+                Ok(stream) => stream,
+                Err(err) => {
+                    // A failed connection is listed by name too, if its app has spoken.
+                    let mut first = vec![0u8; 16 * 1024];
+                    if let Ok(n) = client.try_read(&mut first) {
+                        sniff::NameProbe::new(&req.flow).stream(&req.flow, &first[..n]);
+                    }
+                    let proxied = matches!(req.action, RuleAction::Proxy(_));
+                    req.flow.fail_with(crate::failure::classify(&err, proxied));
+                    crate::failure::log_dial_failure(
+                        ctx.telemetry.mem_logs(),
+                        &decision.label,
+                        req.dst,
+                        proxied,
+                        format!(
+                            "{} TCP dial failed -> {}: {err}",
+                            self.mode.short_name(),
+                            req.dst
+                        ),
+                    );
+                    reset(&client);
+                    return;
+                }
             }
         };
         req.flow
             .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
         let mut client = client;
-        let (client_in, client_out) = client.split();
-        let (up_in, up_out) = upstream.into_split();
         let dns = (req.dst.port() == 53).then(|| {
             let proxied = matches!(req.action, RuleAction::Proxy(_));
             (&*ctx.loop_guard, &*ctx.protection, proxied)
         });
-        let result = tokio::try_join!(
-            pump(client_in, up_out, &req.flow, true, dns),
-            pump(up_in, client_out, &req.flow, false, None),
-        );
-        match result {
-            Ok(_) => req.flow.close(),
-            Err(err) => {
-                if cut_off(err.kind()) {
-                    // A plain close would make a broken download look complete.
-                    reset(&client);
-                }
-                req.flow.end_relay(crate::failure::io_reason(err.kind()));
+        splice(&mut client, upstream, req.flow, dns).await;
+    }
+}
+
+/// Move bytes both ways between a connected client and its upstream until either
+/// side ends or the user disconnects the flow, then record how it ended.
+pub(crate) async fn splice(
+    client: &mut TcpStream,
+    upstream: crate::upstream::UpstreamStream,
+    flow: FlowGuard,
+    dns: DnsCheck<'_>,
+) {
+    let result = {
+        let (client_in, client_out) = client.split();
+        let (up_in, up_out) = upstream.into_split();
+        tokio::select! {
+            biased;
+            _ = flow.aborted() => None,
+            res = async {
+                tokio::try_join!(
+                    pump(client_in, up_out, &flow, true, dns),
+                    pump(up_in, client_out, &flow, false, None),
+                )
+            } => Some(res),
+        }
+    };
+    match result {
+        None => {
+            reset(client);
+            flow.close();
+        }
+        Some(Ok(_)) => flow.close(),
+        Some(Err(err)) => {
+            if cut_off(err.kind()) {
+                // A plain close would make a broken download look complete.
+                reset(client);
             }
+            flow.end_relay(crate::failure::io_reason(err.kind()));
         }
     }
 }
@@ -356,8 +389,10 @@ pub(crate) async fn pump(
 }
 
 /// Count of live relays, released when the guard drops.
+#[cfg(any(unix, test))]
 pub(crate) struct Slots(Arc<std::sync::atomic::AtomicUsize>);
 
+#[cfg(any(unix, test))]
 impl Slots {
     pub(crate) fn new() -> Self {
         Self(Arc::new(std::sync::atomic::AtomicUsize::new(0)))
@@ -385,8 +420,10 @@ impl Slots {
 }
 
 /// One occupied relay slot.
+#[cfg(any(unix, test))]
 pub(crate) struct SlotGuard(Arc<std::sync::atomic::AtomicUsize>);
 
+#[cfg(any(unix, test))]
 impl Drop for SlotGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);

@@ -140,17 +140,25 @@ pub(super) async fn run_tcp(
     let mut name = NameProbe::new(&req.flow);
     name.stream(&req.flow, &head);
     let start = Instant::now();
-    let upstream = match connect_tcp(&req, canonical(req.dst)).await {
-        Ok(upstream) => upstream,
-        Err(err) => {
-            // A failed connection is listed by name too, if its app has spoken.
-            while let Ok(chunk) = to_upstream.try_recv() {
-                name.stream(&req.flow, &chunk);
-            }
-            let proxied = matches!(req.action, RuleAction::Proxy(_));
-            req.flow.fail_with(crate::failure::classify(&err, proxied));
+    let upstream = tokio::select! {
+        biased;
+        _ = req.flow.aborted() => {
             reset.store(true, Ordering::Release);
+            req.flow.close();
             return;
+        }
+        res = connect_tcp(&req, canonical(req.dst)) => match res {
+            Ok(upstream) => upstream,
+            Err(err) => {
+                // A failed connection is listed by name too, if its app has spoken.
+                while let Ok(chunk) = to_upstream.try_recv() {
+                    name.stream(&req.flow, &chunk);
+                }
+                let proxied = matches!(req.action, RuleAction::Proxy(_));
+                req.flow.fail_with(crate::failure::classify(&err, proxied));
+                reset.store(true, Ordering::Release);
+                return;
+            }
         }
     };
     req.flow
@@ -257,8 +265,17 @@ pub(super) async fn run_tcp(
         }
         drop(from_upstream);
     };
-    let _ = tokio::join!(up, down);
-    if blocked_dns {
+    let aborted = tokio::select! {
+        biased;
+        _ = flow.aborted() => {
+            reset.store(true, Ordering::Release);
+            true
+        }
+        _ = async { tokio::join!(up, down) } => false,
+    };
+    if aborted {
+        req.flow.close();
+    } else if blocked_dns {
         req.flow.block();
     } else if reset.load(Ordering::Acquire) {
         req.flow.end_relay(proxyfilter_core::FailureReason::Reset);
@@ -942,6 +959,7 @@ pub(crate) async fn run_udp(
     loop {
         tokio::select! {
             biased;
+            _ = req.flow.aborted() => break,
             res = async {
                 match &mut peer {
                     UdpPeer::Socks5(ctl) => ctl.read(&mut ctl_buf).await,

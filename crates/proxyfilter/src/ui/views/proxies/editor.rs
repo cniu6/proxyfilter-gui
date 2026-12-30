@@ -4,6 +4,9 @@ use crate::i18n::{common, nodes as tr, upstream_auth as auth_tr};
 use crate::ui::tokens::CAPTION;
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::suggest::{
+    self, host_suggestions, port_suggestions, SavedNodeHint, Suggestion, SuggestionGroup,
+};
 use crate::ui::{
     components::{card, hint, section_header, setting_switch_row},
     node_draft::NodeDraft,
@@ -18,6 +21,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{ProxyProtocol, ShadowsocksCipher};
+use std::rc::Rc;
 
 pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<ProxyFilterApp>) -> Div {
     let protocols = [
@@ -37,6 +41,62 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
         .on_click(cx.listener(|this, _, _, cx| {
             this.request_close_node_editor(cx);
         }));
+    let saved_nodes = Rc::new(SavedNodeHint::from_proxies(&app.core.config.read().proxies));
+    let editing_id = draft.editing_id().map(str::to_owned);
+    let protocol = draft.protocol;
+    let current_host = draft.host.text(cx);
+    let port_entity = draft.port.entity();
+    let app_for_pick = entity.clone();
+    let nodes_for_host = Rc::clone(&saved_nodes);
+    let nodes_for_port = saved_nodes;
+    let host_field = suggest::field(
+        &draft.host,
+        common::hostname(),
+        common::suggest_common_hosts(),
+        move |query, typed| host_suggestions(query, typed, &nodes_for_host, editing_id.as_deref()),
+        Some(
+            move |item: &Suggestion, window: &mut Window, cx: &mut App| {
+                if let Some(p) = item.paired_port {
+                    let is_quick = item.group == SuggestionGroup::QuickFill;
+                    let port_empty = port_entity.read(cx).value().trim().is_empty();
+                    if is_quick || port_empty {
+                        port_entity.update(cx, |s, cx| s.set_value(p.to_string(), window, cx));
+                    }
+                }
+                if item.group == SuggestionGroup::QuickFill {
+                    if let Some(proto) = item.paired_protocol {
+                        let _ = app_for_pick.update(cx, |this, cx| {
+                            if let Some(d) = &mut this.node {
+                                d.set_protocol(proto, window, cx);
+                            }
+                            cx.notify();
+                        });
+                    }
+                }
+            },
+        ),
+        px(280.),
+        cx,
+    )
+    .min_w(px(160.));
+    let port_field = suggest::field(
+        &draft.port,
+        common::port(),
+        common::suggest_common_ports(),
+        move |query, typed| {
+            port_suggestions(
+                query,
+                typed,
+                Some(protocol),
+                Some(current_host.as_str()),
+                &nodes_for_port,
+            )
+        },
+        None::<fn(&Suggestion, &mut Window, &mut App)>,
+        px(240.),
+        cx,
+    )
+    .min_w(px(100.));
     card(cx)
         .child(section_header(
             tr::editor(),
@@ -61,8 +121,8 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
             h_flex()
                 .flex_wrap()
                 .gap_3()
-                .child(draft.host.render(common::hostname(), cx).min_w(px(160.)))
-                .child(draft.port.render(common::port(), cx).min_w(px(100.))),
+                .child(host_field)
+                .child(port_field),
         )
         .when(draft.protocol == ProxyProtocol::Shadowsocks, |view| {
             let handle = entity.clone();
@@ -193,7 +253,7 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
             },
             cx,
         ))
-        .child(super::node_dns::render(draft, cx))
+        .child(super::node_dns::render(app, draft, cx))
         .child(div().border_t_1().border_color(cx.theme().border))
         .child(
             h_flex()

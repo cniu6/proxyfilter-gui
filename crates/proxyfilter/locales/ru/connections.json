@@ -69,5 +69,18 @@
   "batch_select_all": "Выбрать все в фильтре",
   "batch_clear_selected": "Снять выбор",
   "batch_copy": "Копировать сводку",
-  "batch_copied": "Сводка скопирована, соединений: {count}"
+  "batch_copied": "Сводка скопирована, соединений: {count}",
+  "auto_clean_hint": "Закрытые соединения удаляются через 3 с",
+  "history": "История",
+  "history_ram_only": "Только ОЗУ",
+  "history_record": "Писать историю",
+  "history_enable": "Включить запись",
+  "history_ttl_minutes": "Хранить {n} мин",
+  "history_ttl_hint": "Автоочистка старых записей по времени или лимиту памяти",
+  "history_summary": "ОЗУ {used} / {max} · {count} записей",
+  "history_evicted": "Очищено: {count}",
+  "history_clear": "Очистить",
+  "history_search_hint": "Поиск сверху (разделяйте слова через |)",
+  "history_off_empty": "Запись истории выключена. При включении данные хранятся только в ОЗУ.",
+  "history_waiting": "Запись идёт. Ожидание завершённых соединений…"
 }

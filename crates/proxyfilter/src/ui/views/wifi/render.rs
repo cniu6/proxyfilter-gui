@@ -101,11 +101,9 @@ pub(super) fn location_actions(id_prefix: impl Into<String>, cx: &Context<ProxyF
         .icon(gpui_kit::assets::IconName::ShieldCheck)
         .text_label(tr::request_location_access())
         .on_click(cx.listener(|_, _, _, cx| {
-            let job = cx
-                .background_executor()
-                .spawn(async { crate::system::request_location_access() });
+            #[cfg(target_arch = "wasm32")]
             cx.spawn(async move |weak, cx| {
-                let outcome = job.await;
+                let outcome = crate::system::request_location_access_async().await;
                 let _ = weak.update(cx, |app, cx| {
                     use crate::system::LocationAccessOutcome;
                     match outcome {
@@ -141,6 +139,49 @@ pub(super) fn location_actions(id_prefix: impl Into<String>, cx: &Context<ProxyF
                 });
             })
             .detach();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let job = cx
+                    .background_executor()
+                    .spawn(async { crate::system::request_location_access() });
+                cx.spawn(async move |weak, cx| {
+                    let outcome = job.await;
+                    let _ = weak.update(cx, |app, cx| {
+                        use crate::system::LocationAccessOutcome;
+                        match outcome {
+                            LocationAccessOutcome::Granted => {
+                                app.message(tr::location_access_granted());
+                                if let Some(c) = app.wifi.controller_ref() {
+                                    c.refresh();
+                                }
+                            }
+                            LocationAccessOutcome::Prompted => {
+                                app.message(tr::location_access_prompted());
+                                if let Some(c) = app.wifi.controller_ref() {
+                                    c.refresh();
+                                }
+                            }
+                            LocationAccessOutcome::SystemLocationOff => {
+                                app.message(tr::location_blocker_system());
+                            }
+                            LocationAccessOutcome::AppLocationOff => {
+                                app.message(tr::location_blocker_app());
+                            }
+                            LocationAccessOutcome::DesktopAppLocationOff => {
+                                app.message(tr::location_blocker_desktop());
+                            }
+                            LocationAccessOutcome::DeniedOpenSettings => {
+                                app.message(tr::location_access_denied_settings());
+                            }
+                            LocationAccessOutcome::Unsupported => {
+                                app.message(tr::location_access_unsupported());
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
             cx.notify();
         }));
     h_flex()

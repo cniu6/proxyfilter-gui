@@ -115,18 +115,22 @@ pub fn position_badge(position: usize, cx: &App) -> Div {
     }
 }
 
-/// Tag moods for state markers like 「已停用」「命中」「选中」.
+/// Tag moods for state markers like 「已停用」「命中」「选中」「已建立」.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TagTone {
     Neutral,
+    Success,
     Warning,
+    Danger,
     Accent,
 }
 
 fn tag_tone(tone: TagTone) -> Tone {
     match tone {
         TagTone::Neutral => Tone::Muted,
+        TagTone::Success => Tone::Success,
         TagTone::Warning => Tone::Warning,
+        TagTone::Danger => Tone::Danger,
         TagTone::Accent => Tone::Link,
     }
 }

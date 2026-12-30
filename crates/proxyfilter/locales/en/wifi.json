@@ -30,7 +30,7 @@
   "open_privacy_settings": "Open privacy settings",
   "privacy_settings_failed": "Could not open the system privacy settings.",
   "priority": "Priority",
-  "priority_hint": "Turn on Auto to include; use ↑/↓ or drag to order.",
+  "priority_hint": "Turn on Auto to include; drag ⋮⋮ or press Ctrl+↑/↓ to order.",
   "signal": "Signal",
   "connect": "Connect",
   "disconnect": "Disconnect",
@@ -76,7 +76,5 @@
   "col_auto": "Auto",
   "col_name": "Network",
   "col_action": "Action",
-  "move_up": "Move up",
-  "move_down": "Move down",
   "disconnecting": "Disconnecting…"
 }

@@ -37,7 +37,9 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
         BandMode::Never => false,
         BandMode::Auto => app.tables_fill() && !app.cramped,
     };
-    let body = if app.conn_view.log {
+    let body = if app.conn_view.history {
+        super::history::render(app, cx)
+    } else if app.conn_view.log {
         log(app, cx)
     } else {
         list(app, direct_details, cx)
@@ -67,6 +69,9 @@ fn log(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> AnyElement {
     card(cx)
         .flex_1()
         .min_h_0()
+        .when(!app.tables_fill(), |c| {
+            c.flex_none().h(tokens::SCROLLED_TABLE_H)
+        })
         .child(section_header(
             tr::logs(),
             tr::log_limit(lines.len()),
@@ -83,8 +88,16 @@ fn list(
     cx: &mut Context<ProxyFilterApp>,
 ) -> AnyElement {
     let snap = shown_snapshot(app);
+    let names = super::proxy_names(app);
     let lines = lines(app, cx);
-    let listed = visible(app, cx).len();
+    let listed: usize = lines
+        .iter()
+        .map(|line| match line {
+            Line::Program(program) => program.rows.len(),
+            Line::Conn { child: false, .. } => 1,
+            Line::Conn { child: true, .. } => 0,
+        })
+        .sum();
     let beside = app.content_w >= BESIDE_FROM;
     let details = app
         .conn_view
@@ -97,9 +110,7 @@ fn list(
                 (Line::Program(program), Focus::Program(_)) => {
                     detail::program(app, program, beside, cx)
                 }
-                (Line::Conn { row, .. }, _) => {
-                    detail::connection(app, row, beside, &super::proxy_names(app), cx)
-                }
+                (Line::Conn { row, .. }, _) => detail::connection(app, row, beside, &names, cx),
                 _ => return None,
             })
         });
@@ -110,7 +121,7 @@ fn list(
     };
     // The frame's border and the selection rail take four pixels.
     let room = f32::from(app.content_w - panel) - columns::FRAME;
-    let natural = table::natural(app, &lines, &super::proxy_names(app), cx);
+    let natural = table::natural(app, snap, &lines, &names, cx);
     let shown = table::shown(app, room, &natural);
     let footer = dense_table::footer(
         tr::totals(
@@ -119,7 +130,11 @@ fn list(
             snap.blocked_connections,
             snap.error_connections,
         ),
-        tr::snapshot(listed, snap.recent_connections.len()),
+        format!(
+            "{} · {}",
+            tr::snapshot(listed, snap.recent_connections.len()),
+            tr::auto_clean_hint()
+        ),
         cx,
     );
     let frame = dense_table::frame(cx)
@@ -156,6 +171,7 @@ fn list(
             dense_table::empty(title, detail, None, cx),
         ))
     } else {
+        let line_refs = table::snapshot_lines(snap, &lines);
         frame.child(dense_table::sideways(
             "conn-across",
             (needed, room + columns::FRAME),
@@ -163,7 +179,7 @@ fn list(
             Some(&app.conn_scroll),
             tokens::TABLE_TOTALS_H,
             header,
-            table::body(lines.len(), shown, &app.conn_scroll, cx),
+            table::body(line_refs, names, shown, &app.conn_scroll, cx),
         ))
     }
     .child(footer)

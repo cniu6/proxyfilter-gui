@@ -84,7 +84,7 @@ impl std::fmt::Debug for ProxyPort {
     }
 }
 
-fn unicast(ip: IpAddr) -> bool {
+pub(super) fn unicast(ip: IpAddr) -> bool {
     !ip.is_multicast()
         && !ip.is_unspecified()
         && ip.to_canonical() == ip
@@ -101,48 +101,59 @@ fn valid_id(text: &str) -> bool {
         && !text.chars().any(char::is_control)
 }
 
+/// Validates an optional client allowlist paired with a concrete listen address.
+pub(super) fn validate_binding(
+    listen_raw: &str,
+    listen_nic_id: Option<&str>,
+    allowed_clients: &[String],
+) -> Result<(SocketAddr, Vec<IpNet>)> {
+    let addr: SocketAddr = listen_raw.parse().context(Issue::PortBind)?;
+    ensure!(
+        addr.port() > 0 && unicast(addr.ip()) && !listen_raw.contains('%'),
+        Issue::PortBind
+    );
+    if addr.ip().is_loopback() {
+        ensure!(
+            listen_nic_id.is_none() && allowed_clients.is_empty(),
+            Issue::PortClients
+        );
+        return Ok((addr, Vec::new()));
+    }
+    ensure!(
+        listen_nic_id.is_some_and(crate::nic_set::valid_nic_id)
+            && (1..=32).contains(&allowed_clients.len()),
+        Issue::PortClients
+    );
+    let mut clients = Vec::with_capacity(allowed_clients.len());
+    for raw in allowed_clients {
+        let net = client_net(raw)?;
+        let ip = net.addr();
+        ensure!(
+            unicast(ip)
+                && !ip.is_loopback()
+                && ip.is_ipv4() == addr.is_ipv4()
+                && net.network() == ip
+                && net.prefix_len() >= if addr.is_ipv4() { 16 } else { 48 },
+            Issue::PortClients
+        );
+        clients.push(net);
+    }
+    Ok((addr, clients))
+}
+
 impl ProxyPort {
     /// Compile the source filter once per publication. Reject host bits rather than
     /// silently rounding a user-supplied CIDR down to a wider range.
     pub fn binding(&self) -> Result<(SocketAddr, Vec<IpNet>)> {
-        let addr: SocketAddr = self.listen_addr.parse().context(Issue::PortBind)?;
-        ensure!(
-            addr.port() > 0 && unicast(addr.ip()) && !self.listen_addr.contains('%'),
-            Issue::PortBind
-        );
-        if addr.ip().is_loopback() {
-            ensure!(
-                self.listen_nic_id.is_none() && self.allowed_clients.is_empty(),
-                Issue::PortClients
-            );
-            return Ok((addr, Vec::new()));
-        }
-        ensure!(
-            self.listen_nic_id
-                .as_deref()
-                .is_some_and(crate::nic_set::valid_nic_id)
-                && (1..=32).contains(&self.allowed_clients.len()),
-            Issue::PortClients
-        );
-        let mut clients = Vec::new();
-        for raw in &self.allowed_clients {
-            let net = client_net(raw)?;
-            let ip = net.addr();
-            ensure!(
-                unicast(ip)
-                    && !ip.is_loopback()
-                    && ip.is_ipv4() == addr.is_ipv4()
-                    && net.network() == ip
-                    && net.prefix_len() >= if addr.is_ipv4() { 16 } else { 48 },
-                Issue::PortClients
-            );
-            clients.push(net);
-        }
-        Ok((addr, clients))
+        validate_binding(
+            &self.listen_addr,
+            self.listen_nic_id.as_deref(),
+            &self.allowed_clients,
+        )
     }
 }
 
-fn client_net(raw: &str) -> Result<IpNet> {
+pub(super) fn client_net(raw: &str) -> Result<IpNet> {
     raw.parse::<IpNet>()
         .or_else(|_| raw.parse::<IpAddr>().map(IpNet::from))
         .context(Issue::PortClients)
@@ -284,6 +295,9 @@ impl AppConfig {
         self.tun_ipv6 = false;
         for port in &mut self.proxy_ports {
             port.enabled = false;
+        }
+        for fwd in &mut self.port_forwards {
+            fwd.enabled = false;
         }
         self.set_stacked(crate::EngineMode::MixedInbound, false);
     }

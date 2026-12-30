@@ -30,7 +30,7 @@
   "open_privacy_settings": "開啟隱私權設定",
   "privacy_settings_failed": "無法開啟系統隱私權設定。",
   "priority": "優先順序",
-  "priority_hint": "開啟「自動」即可加入重連，點擊 ↑/↓ 或拖曳調整優先順序。",
+  "priority_hint": "開啟「自動」即可加入重連；拖曳左側 ⋮⋮ 或按 Ctrl+↑/↓ 調整優先順序。",
   "signal": "訊號",
   "connect": "連線",
   "disconnect": "中斷連線",
@@ -76,7 +76,5 @@
   "col_auto": "自動",
   "col_name": "網路名稱",
   "col_action": "操作",
-  "move_up": "上移優先順序",
-  "move_down": "下移優先順序",
   "disconnecting": "中斷中…"
 }

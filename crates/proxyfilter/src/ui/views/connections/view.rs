@@ -2,21 +2,40 @@
 //! programs, the focused line, live speeds and the order held under the
 //! pointer. None of it touches the records themselves.
 use super::speeds::{Speed, Speeds};
+use super::ConnStateFilter;
 use crate::ui::prefs::UiPrefs;
 use crate::ui::widgets::hold::Hold;
-use crate::ui::ProxyFilterApp;
+use crate::ui::{ProtoFilter, ProxyFilterApp};
 use gpui_kit::*;
 use proxyfilter_core::ConnectionRecord;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-/// The three ways to read the same connections.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct NaturalKey {
+    pub len: usize,
+    pub first_id: u64,
+    pub last_id: u64,
+    pub total_bytes: u64,
+    pub revision: u64,
+    pub grouped: bool,
+    pub sort: super::ConnSort,
+    pub sort_desc: bool,
+    pub proto: ProtoFilter,
+    pub state: ConnStateFilter,
+    pub search: String,
+    pub content_w_bits: u32,
+    pub open_count: usize,
+}
+
+/// The four ways to read connections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum ViewKind {
     List,
     Programs,
     Log,
+    History,
 }
 
 /// The line the keyboard and the details panel follow.
@@ -29,6 +48,8 @@ pub(in crate::ui) enum Focus {
 pub(in crate::ui) struct View {
     pub(in crate::ui) grouped: bool,
     pub(in crate::ui) log: bool,
+    pub(in crate::ui) history: bool,
+    pub(super) history_scroll: UniformListScrollHandle,
     /// Programs whose connections are listed under them.
     pub(super) open: BTreeSet<String>,
     pub(super) focus: Option<Focus>,
@@ -46,6 +67,8 @@ pub(in crate::ui) struct View {
     /// the table.
     rows: Hold<u64>,
     programs: Hold<String>,
+    /// Cached column natural widths so hover/scroll frames skip scanning all rows.
+    pub(super) natural_cache: RefCell<Option<(NaturalKey, HashMap<&'static str, f32>)>>,
 }
 
 impl View {
@@ -53,6 +76,8 @@ impl View {
         Self {
             grouped: prefs.conn_grouped,
             log: false,
+            history: false,
+            history_scroll: UniformListScrollHandle::new(),
             open: BTreeSet::new(),
             focus: None,
             menu_focus: false,
@@ -63,6 +88,7 @@ impl View {
             hovered: false,
             rows: Hold::default(),
             programs: Hold::default(),
+            natural_cache: RefCell::default(),
         }
     }
 
@@ -80,7 +106,7 @@ impl View {
     }
 
     pub(in crate::ui) fn hover_frozen(&self, hold_order: bool) -> bool {
-        hold_order && self.hovered && !self.log
+        hold_order && self.hovered && !self.log && !self.history
     }
 
     pub(in crate::ui) fn sync_hold<T: Clone>(
@@ -124,7 +150,9 @@ impl View {
 
 impl ProxyFilterApp {
     pub(in crate::ui) fn conn_view_kind(&self) -> ViewKind {
-        if self.conn_view.log {
+        if self.conn_view.history {
+            ViewKind::History
+        } else if self.conn_view.log {
             ViewKind::Log
         } else if self.conn_view.grouped {
             ViewKind::Programs
@@ -135,7 +163,8 @@ impl ProxyFilterApp {
 
     pub(in crate::ui) fn show_conn_view(&mut self, kind: ViewKind) {
         self.conn_view.log = kind == ViewKind::Log;
-        if kind != ViewKind::Log {
+        self.conn_view.history = kind == ViewKind::History;
+        if matches!(kind, ViewKind::List | ViewKind::Programs) {
             self.conn_view.grouped = kind == ViewKind::Programs;
             self.save_ui_prefs();
         }
@@ -143,6 +172,9 @@ impl ProxyFilterApp {
         self.conn_view.hovered = false;
         self.sync_conn_hold();
         self.conn_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.conn_view
+            .history_scroll
+            .scroll_to_item(0, ScrollStrategy::Top);
     }
 
     /// The pointer came onto the connection table or left it. It may leave
@@ -158,7 +190,11 @@ impl ProxyFilterApp {
     }
 
     fn capture_order(&mut self, cx: &App) {
-        if !self.desk.hold_order || self.conn_view.log || self.conn_view.order_held() {
+        if !self.desk.hold_order
+            || self.conn_view.log
+            || self.conn_view.history
+            || self.conn_view.order_held()
+        {
             return;
         }
         let ids = super::batch_bar::visible_ids(self, cx);

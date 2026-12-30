@@ -29,12 +29,26 @@ pub(crate) fn load_config(_: &Path) -> Result<StartupScriptsConfig> {
     remote::call("scripts_load", Value::Null)
 }
 
+pub(crate) async fn load_config_async() -> Result<StartupScriptsConfig> {
+    remote::later("scripts_load", Value::Null).await
+}
+
 pub(crate) fn save_config(_: &Path, config: &StartupScriptsConfig) -> Result<()> {
     remote::call("scripts_save", json!([config]))
 }
 
+pub(crate) async fn save_config_async(config: StartupScriptsConfig) -> Result<()> {
+    remote::later("scripts_save", json!([config])).await
+}
+
 pub(crate) fn last_results() -> Vec<ScriptRunResult> {
     remote::get("scripts_results", Value::Null)
+}
+
+pub(crate) async fn last_results_async() -> Vec<ScriptRunResult> {
+    remote::later("scripts_results", Value::Null)
+        .await
+        .unwrap_or_default()
 }
 
 /// The server records each run itself.
@@ -52,4 +66,20 @@ pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
         error: Some(error.to_string()),
         ran_at_epoch_ms: 0,
     })
+}
+
+pub(crate) async fn run_script_async(script: StartupScript) -> ScriptRunResult {
+    let id = script.id.clone();
+    remote::later("scripts_run", json!([script]))
+        .await
+        .unwrap_or_else(|error| ScriptRunResult {
+            script_id: id,
+            exit_code: None,
+            timed_out: false,
+            duration_ms: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+            error: Some(error.to_string()),
+            ran_at_epoch_ms: 0,
+        })
 }

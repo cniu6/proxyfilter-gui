@@ -1,11 +1,4 @@
-//! On-demand pickers shared by the list page and the rule editor. Every
-//! panel is user-triggered, generation-guarded and cleared on navigation.
-pub(in crate::ui) mod conn_actions;
-pub(in crate::ui) mod conn_bar;
-pub(in crate::ui) mod conn_data;
-pub(in crate::ui) mod conn_rows;
-pub(in crate::ui) mod conn_view;
-pub(in crate::ui) mod connections;
+//! Helpers shared by the program picker dialog and rule draft validation.
 
 /// Literal basenames only: no separators, wildcards, control characters or
 /// untrimmed edges, so a picked name round-trips through the `;` codec.

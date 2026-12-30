@@ -1,7 +1,10 @@
 //! Preview a proposed connection without touching hit counters or making network calls.
-use crate::i18n::rule_editor as tr;
+use crate::i18n::{common, rule_editor as tr};
 use crate::ui::tokens::BODY;
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::suggest::{
+    self, host_suggestions, port_suggestions, SavedNodeHint, Suggestion, SuggestionGroup,
+};
 use crate::ui::{
     components::{card, section_header},
     fields::Field,
@@ -15,6 +18,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
+use std::rc::Rc;
 
 /// Test inputs are independent of rule drafts and the active policy.
 pub(in crate::ui) struct TestFlow {
@@ -30,7 +34,7 @@ impl TestFlow {
     pub(in crate::ui) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             process: Field::new("", tr::unknown_process_placeholder, window, cx),
-            target: Field::new("", tr::target_placeholder, window, cx),
+            target: Field::new_host("", tr::target_placeholder, window, cx),
             port: Field::new_port("443", tr::port_placeholder, window, cx),
             protocol: TransportProtocol::Tcp,
             result: None,
@@ -46,6 +50,49 @@ impl TestFlow {
 
 pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     let test = &app.tester;
+    let saved_nodes = Rc::new(SavedNodeHint::from_proxies(&app.core.config.read().proxies));
+    let nodes_for_host = Rc::clone(&saved_nodes);
+    let nodes_for_port = saved_nodes;
+    let current_host = test.target.text(cx);
+    let port_entity = test.port.entity();
+    let target_field = suggest::field(
+        &test.target,
+        tr::target(),
+        common::suggest_common_hosts(),
+        move |query, typed| host_suggestions(query, typed, &nodes_for_host, None),
+        Some(
+            move |item: &Suggestion, window: &mut Window, cx: &mut App| {
+                if let Some(p) = item.paired_port {
+                    let is_quick = item.group == SuggestionGroup::QuickFill;
+                    let empty = port_entity.read(cx).value().trim().is_empty();
+                    if is_quick || empty {
+                        port_entity.update(cx, |s, cx| s.set_value(p.to_string(), window, cx));
+                    }
+                }
+            },
+        ),
+        px(280.),
+        cx,
+    )
+    .min_w(px(160.));
+    let port_field = suggest::field(
+        &test.port,
+        tr::target_port(),
+        common::suggest_common_ports(),
+        move |query, typed| {
+            port_suggestions(
+                query,
+                typed,
+                None,
+                Some(current_host.as_str()),
+                &nodes_for_port,
+            )
+        },
+        None::<fn(&Suggestion, &mut Window, &mut App)>,
+        px(240.),
+        cx,
+    )
+    .min_w(px(96.));
     card(cx)
         .child(section_header(
             tr::preview_title(),
@@ -58,8 +105,8 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
                 .flex_wrap()
                 .gap_2()
                 .child(test.process.render(tr::process_path(), cx).min_w(px(160.)))
-                .child(test.target.render(tr::target(), cx).min_w(px(160.)))
-                .child(test.port.render(tr::target_port(), cx).min_w(px(96.))),
+                .child(target_field)
+                .child(port_field),
         )
         .child(
             h_flex()
