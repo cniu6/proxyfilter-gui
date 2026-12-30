@@ -7,6 +7,9 @@
 ;   GUI_X64, GUI_ARM64  the graphical app (Windows 10 1803 or later)
 ;   CLI_X64, CLI_X86    the version whose window is a Chrome or Edge window
 ;                       (Windows 7, 8, 8.1, older Windows 10)
+; installer\build-win7-setup.sh makes the other installers: WIN7_BROWSER=x86 or
+; x64 carries that one CLI payload with a browser in its browser\ folder, and
+; installs it whatever the Windows version.
 ;
 ; The installer asks for no administrator rights: everything goes under the
 ; current user (%LOCALAPPDATA%\Programs, HKCU, the user's Start Menu). Starting
@@ -31,9 +34,11 @@ CRCCheck force
 !ifndef NUMERIC_VERSION
   !error "Pass NUMERIC_VERSION from the workspace manifest"
 !endif
+!ifndef WIN7_BROWSER
 !ifndef GUI_X64
 !ifndef GUI_ARM64
   !error "Pass at least GUI_X64 or GUI_ARM64"
+!endif
 !endif
 !endif
 !ifndef OUT_FILE
@@ -488,6 +493,15 @@ Var WasRunning
 
 Function ChoosePayload
   StrCpy $IsCli 0
+!ifdef WIN7_BROWSER
+  ; The browser is inside, so the notice about installing one does not apply.
+!if "${WIN7_BROWSER}" == "x64"
+  ${IfNot} ${RunningX64}
+    !insertmacro Refuse "$(NOT_INCLUDED)"
+  ${EndIf}
+!endif
+  StrCpy $Payload "cli-${WIN7_BROWSER}"
+!else
   ${If} ${IsNativeARM64}
     ${If} ${AtLeastBuild} ${GUI_MIN_BUILD}
       !insertmacro Choose "gui-arm64" GUI_ARM64
@@ -507,6 +521,7 @@ Function ChoosePayload
     StrCpy $IsCli 1
     !insertmacro Choose "cli-x86" CLI_X86
   ${EndIf}
+!endif
 FunctionEnd
 
 ; The dialog asks in the system language. Without an exact table NSIS matches the
@@ -595,6 +610,15 @@ FunctionEnd
   SetRegView 32
 !macroend
 
+; The browser of an installer with one inside. The folder is only removed when it
+; carries that installer's mark: another "browser" folder is someone else's.
+; An upgrade by the other installer keeps it, so the window goes on working.
+!macro RemoveBundledBrowser
+  ${If} ${FileExists} "$INSTDIR\browser\proxyfilter-bundled.txt"
+    RMDir /r "$INSTDIR\browser"
+  ${EndIf}
+!macroend
+
 !macro InstallPayload NAME DEFINE
 !ifdef ${DEFINE}
   ${If} $Payload == "${NAME}"
@@ -643,6 +667,10 @@ Section "$(SEC_CORE)" SecCore
   !insertmacro StopServiceAndWait $WasServiceRunning
   SetOutPath "$INSTDIR"
   !insertmacro DeletePayloadExtras
+!ifdef WIN7_BROWSER
+  ; Files of two browser versions must not mix.
+  !insertmacro RemoveBundledBrowser
+!endif
   ; x64 embeds its verified drivers in the program. The other payloads carry
   ; theirs under drivers\<arch>, each with its license.
   !insertmacro InstallPayload "gui-x64" GUI_X64
@@ -724,6 +752,7 @@ Section "Uninstall"
   !insertmacro DeletePayloadExtras
   Delete "$INSTDIR\agent-readme.md"
   Delete "$INSTDIR\LICENSE.txt"
+  !insertmacro RemoveBundledBrowser
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"

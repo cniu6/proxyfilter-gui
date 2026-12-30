@@ -56,9 +56,9 @@ pub(crate) fn run_command(args: &[OsString]) -> Option<ExitCode> {
     };
     let target = Target::new(Path::new(program));
     let left = if check {
-        !target.running().is_empty()
+        !target.running().is_empty() || !target.browsers().is_empty()
     } else {
-        !close(&target)
+        !(close(&target) && target.end_browsers())
     };
     Some(ExitCode::from(if left { RUNNING } else { 0 }))
 }
@@ -91,12 +91,64 @@ impl Target {
         }
     }
 
+    /// The processes of the browser installed beside the program. They hold
+    /// its files open and keep a window on screen after the program has gone.
+    fn browsers(&self) -> Vec<Copy> {
+        let folder = self.path.with_file_name(crate::BROWSER_FOLDER);
+        if !folder.is_dir() {
+            return Vec::new();
+        }
+        let folder = format!("{}\\", folder.to_string_lossy().to_lowercase());
+        processes(|_| true)
+            .into_iter()
+            .filter(|&id| session_of(id) != Some(0))
+            .filter_map(|id| {
+                // SAFETY: a plain call; a null result is handled.
+                let rights = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE;
+                let handle = unsafe { OpenProcess(rights, 0, id) };
+                if handle.is_null() {
+                    return None;
+                }
+                let copy = Copy {
+                    id,
+                    handle,
+                    may_end: true,
+                    started: 0,
+                };
+                let image = image_of(copy.handle)?;
+                let image = std::fs::canonicalize(&image).unwrap_or(image);
+                image
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .starts_with(&folder)
+                    .then_some(copy)
+            })
+            .collect()
+    }
+
+    /// End the bundled browser. It only shows this program's window, so it has
+    /// nothing to save. Whether all of it is gone afterwards.
+    fn end_browsers(&self) -> bool {
+        let deadline = Instant::now() + LEAVE;
+        loop {
+            let left = self.browsers();
+            if left.is_empty() || Instant::now() >= deadline {
+                return left.is_empty();
+            }
+            for copy in &left {
+                // SAFETY: the handle was opened with the right to terminate.
+                unsafe { TerminateProcess(copy.handle, 0) };
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
     /// Copies from this file outside session 0, oldest first, without this one.
     fn running(&self) -> Vec<Copy> {
         let Some(name) = self.path.file_name().and_then(|name| name.to_str()) else {
             return Vec::new();
         };
-        let mut found: Vec<Copy> = processes_named(name)
+        let mut found: Vec<Copy> = processes(|exe| exe.eq_ignore_ascii_case(name))
             .into_iter()
             .filter(|&id| id != std::process::id() && session_of(id) != Some(0))
             .filter_map(|id| self.open(id))
@@ -163,6 +215,13 @@ impl Target {
     }
 }
 
+/// End the browser that shipped beside this program, if it did.
+pub(crate) fn end_bundled_browser() {
+    if let Ok(program) = std::env::current_exe() {
+        Target::new(&program).end_browsers();
+    }
+}
+
 /// Whether every copy is gone afterwards.
 fn close(target: &Target) -> bool {
     let copies = target.running();
@@ -220,7 +279,8 @@ fn same_path(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
-fn processes_named(name: &str) -> Vec<u32> {
+/// The processes whose program name `wanted` accepts.
+fn processes(wanted: impl Fn(&str) -> bool) -> Vec<u32> {
     let mut found = Vec::new();
     // SAFETY: the snapshot is checked, `entry` carries its own size, and the
     // handle is closed once.
@@ -238,7 +298,7 @@ fn processes_named(name: &str) -> Vec<u32> {
                 .iter()
                 .position(|&c| c == 0)
                 .unwrap_or(entry.szExeFile.len());
-            if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case(name) {
+            if wanted(&String::from_utf16_lossy(&entry.szExeFile[..end])) {
                 found.push(entry.th32ProcessID);
             }
             more = Process32NextW(snapshot, &mut entry) != 0;

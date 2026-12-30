@@ -122,6 +122,9 @@ fn start_with(
         show_window(&core, data_dir, &link, has_tray)?;
     }
     core.wait_for_quit();
+    // The window of the browser that ships with the program goes with it.
+    #[cfg(windows)]
+    crate::quit::end_bundled_browser();
     #[cfg(windows)]
     drop(tray);
     drop(server);
@@ -325,9 +328,44 @@ enum Opened {
     NoBrowser,
 }
 
+/// The browser that ships beside the program (the Windows 7 installer with a
+/// browser inside). It is Chromium, only ever used for this window.
+fn bundled_browser() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    #[cfg(windows)]
+    let folder = crate::BROWSER_FOLDER;
+    #[cfg(not(windows))]
+    let folder = "browser";
+    let browser = exe.parent()?.join(folder).join("chrome.exe");
+    browser.is_file().then_some(browser)
+}
+
+/// The bundled browser gets no upstream guarantees on old systems, so it can
+/// reach this computer and nothing else: no proxy, no other host name or
+/// address, no updates or reports of its own. It draws with the processor where
+/// there is no usable graphics card, as in most virtual machines.
+const LOCAL_ONLY: [&str; 9] = [
+    "--no-proxy-server",
+    "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--disable-breakpad",
+    "--no-pings",
+    "--ignore-gpu-blocklist",
+    "--enable-unsafe-swiftshader",
+];
+
 /// Show `link` in a browser window of its own.
 fn open(link: &str, data_dir: &Path) -> Result<Opened> {
-    let Some(browser) = browser() else {
+    let bundled = bundled_browser();
+    let (extra, profile): (&[&str], &str) = match bundled {
+        // A newer browser's profile cannot be read by an older one, so the
+        // bundled one and the installed one keep their own.
+        Some(_) => (&LOCAL_ONLY, "web-shell-bundled"),
+        None => (&[], "web-shell"),
+    };
+    let Some(browser) = bundled.or_else(browser) else {
         if only_internet_explorer() {
             return Ok(Opened::NoBrowser);
         }
@@ -339,8 +377,9 @@ fn open(link: &str, data_dir: &Path) -> Result<Opened> {
         .arg(format!("--app={link}"))
         .arg(format!(
             "--user-data-dir={}",
-            data_dir.join("web-shell").display()
+            data_dir.join(profile).display()
         ))
+        .args(extra)
         .args([
             "--no-first-run",
             "--no-default-browser-check",
