@@ -111,9 +111,29 @@ try {
   let next = 0;
   const waiting = new Map();
   const problems = [];
+  // What the page does, for a run that fails. The first part of each path is
+  // the console's secret entry, so it is left out.
+  const paths = new Map();
+  const short = (url) => new URL(url).pathname.replace(/^\/[^/]+/, "");
+  const at = () => `${(process.uptime() | 0)}s`;
+  const trace = ({ method, params }) => {
+    if (method === "Network.requestWillBeSent") paths.set(params.requestId, short(params.request.url));
+    const path = () => paths.get(params.requestId);
+    if (method === "Network.requestWillBeSent") console.log(`${at()} request ${path()}`);
+    if (method === "Network.responseReceived") console.log(`${at()} answer ${path()} ${params.response.status}`);
+    if (method === "Network.loadingFinished") console.log(`${at()} finished ${path()}`);
+    if (method === "Network.loadingFailed") console.log(`${at()} failed ${path()} ${params.errorText}`);
+    if (method === "Runtime.consoleAPICalled") {
+      console.log(`${at()} console ${params.type}: ${params.args.map((a) => a.value ?? a.description).join(" ").slice(0, 300)}`);
+    }
+    if (method === "Page.javascriptDialogOpening") console.log(`${at()} dialog: ${params.message}`);
+    if (method === "Inspector.targetCrashed") console.log(`${at()} the page crashed`);
+    if (method === "Log.entryAdded") console.log(`${at()} log ${params.entry.level}: ${params.entry.text.slice(0, 300)}`);
+  };
   socket.onmessage = (event) => {
     const message = JSON.parse(event.data);
     if (message.id) waiting.get(message.id)?.(message);
+    trace(message);
     if (message.method === "Runtime.exceptionThrown") {
       problems.push(message.params.exceptionDetails.exception?.description ?? "exception");
     }
@@ -132,6 +152,8 @@ try {
     );
   await call("Runtime.enable");
   await call("Page.enable");
+  await call("Network.enable");
+  await call("Log.enable");
 
   const outside = await call("Page.navigate", { url: "http://example.com/" });
   console.log(`outside address: ${outside.errorText ?? "REACHED"}`);
