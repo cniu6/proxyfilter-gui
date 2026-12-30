@@ -42,5 +42,5 @@
 ## 同步补充：连接控制与菜单图标
 
 - **主动断开连接**：在 `FlowGuard` 上增加协作式取消信号 `AbortSignal`，由 `TelemetryStore::close_connection` / `close_connections` / `close_process_connections` 统一触发，并接入 `transparent.rs`、`tun/upstream.rs`（TCP/UDP）、`mixed/tcp.rs` 与 `mixed/udp/outbound.rs`（覆盖全部保留引擎）。
-- **停止与重启程序**：在平台层 `crates/proxyfilter-engine/src/process_control.rs` 中实现进程校验与控制，拒绝 PID 0、自身进程及系统关键进程；Windows 通过同一个打开的进程句柄调用 `QueryFullProcessImageNameW` 复核身份后再终止，防止 PID 复用误杀；重启仅在存在绝对路径可执行文件时执行，经确认框明示不保留原启动参数且未保存内容可能丢失。
+- **停止与重启程序**：在平台层 `crates/proxyfilter-engine/src/process_control.rs` 中实现进程校验与控制，拒绝 PID 0、自身进程及系统关键进程；Windows 通过同一个打开的进程句柄调用 `QueryFullProcessImageNameW` 复核身份后再终止，防止 PID 复用误杀；重启仅在存在绝对路径可执行文件时执行，经确认框明示不保留原启动参数且未保存内容可能丢失。重启出来的程序权限不高于原来的：本程序以管理员身份运行时，Windows 交给资源管理器按当前桌面用户启动，Linux 换回原进程的用户、组和环境变量，macOS 不代为重启。
 - **界面与图标**：连接页右键菜单、详情面板与批量操作条补充断开/重启/停止入口；新增 `control::menu_item_icon` 与 `control::menu_item_danger`，补齐连接菜单、连接批量栏、规则快捷栏、进程选择弹窗菜单、日志菜单、表头列菜单、页栏「更多」菜单、节点导出菜单、网卡选择按钮及引擎启停按钮的图标。

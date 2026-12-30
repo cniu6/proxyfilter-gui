@@ -158,33 +158,141 @@ pub fn stop_process(pid: u32, expected_name: &str, expected_path: &str) -> Resul
 
 /// Terminates the matching process, waits briefly for exit, then relaunches
 /// its executable directly (without a shell and without copying original args).
+///
+/// The new copy never gets more rights than the old one had: while this program
+/// runs elevated, the relaunch is handed back to the desktop user.
 pub fn restart_process(pid: u32, expected_name: &str, expected_path: &str) -> Result<()> {
     let exe = verify_live_target(pid, expected_name, expected_path)?
         .ok_or_else(|| anyhow::anyhow!("executable path unavailable"))?;
+    // Built while the old process is alive: its user and environment are read
+    // from it, and a restart that cannot be done must not stop anything.
+    let mut command = relaunch_command(pid, &exe)?;
     terminate_verified(pid, expected_name, expected_path)?;
     let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        if crate::process::process_by_pid(pid, "").is_none() {
-            break;
-        }
+    while !exited(pid) {
+        ensure!(
+            Instant::now() < deadline,
+            "process did not exit; not starting a second copy"
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
-    let mut cmd = std::process::Command::new(&exe);
-    if let Some(parent) = exe.parent() {
-        cmd.current_dir(parent);
-    }
-    cmd.stdin(std::process::Stdio::null())
+    command
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
-    cmd.spawn()?;
+    let mut child = command.spawn()?;
+    // Collect the exit status, or the finished child stays listed until we quit.
+    std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+fn exited(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    if std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .is_ok_and(|status| status.lines().any(|l| l.starts_with("State:\tZ")))
+    {
+        return true;
+    }
+    crate::process::process_by_pid(pid, "").is_none()
+}
+
+fn plain_command(exe: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
+    if let Some(parent) = exe.parent() {
+        command.current_dir(parent);
+    }
+    command
+}
+
+#[cfg(windows)]
+fn relaunch_command(_pid: u32, exe: &Path) -> Result<std::process::Command> {
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    let mut command = if crate::is_process_elevated() {
+        // The shell starts it with the signed-in user's rights (and asks for
+        // elevation itself if the program's manifest wants it).
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let mut shell = std::process::Command::new(Path::new(&root).join("explorer.exe"));
+        shell.arg(exe);
+        shell
+    } else {
+        plain_command(exe)
+    };
+    command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    Ok(command)
+}
+
+#[cfg(target_os = "linux")]
+fn relaunch_command(pid: u32, exe: &Path) -> Result<std::process::Command> {
+    use std::os::unix::process::CommandExt;
+    let mut command = plain_command(exe);
+    if !crate::is_process_elevated() {
+        return Ok(command);
+    }
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status"))?;
+    let (uid, gid, groups) =
+        parse_ids(&status).ok_or_else(|| anyhow::anyhow!("process owner unavailable"))?;
+    if uid == 0 {
+        return Ok(command);
+    }
+    let environ = std::fs::read(format!("/proc/{pid}/environ"))?;
+    command.env_clear().envs(parse_environ(&environ));
+    // SAFETY: only async-signal-safe system calls on data owned by the closure.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setgroups(groups.len(), groups.as_ptr()) != 0
+                || libc::setgid(gid) != 0
+                || libc::setuid(uid) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(command)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn relaunch_command(_pid: u32, exe: &Path) -> Result<std::process::Command> {
+    ensure!(
+        !crate::is_process_elevated(),
+        "cannot restart another user's program while running as administrator"
+    );
+    Ok(plain_command(exe))
+}
+
+#[cfg(not(any(windows, unix)))]
+fn relaunch_command(_pid: u32, _exe: &Path) -> Result<std::process::Command> {
+    bail!("unsupported platform")
+}
+
+/// Real user, real group and supplementary groups from `/proc/<pid>/status`.
+#[cfg(target_os = "linux")]
+fn parse_ids(status: &str) -> Option<(u32, u32, Vec<u32>)> {
+    let field = |name: &str| status.lines().find_map(|l| l.strip_prefix(name));
+    let first = |name: &str| field(name)?.split_whitespace().next()?.parse().ok();
+    let groups = field("Groups:")?
+        .split_whitespace()
+        .map(str::parse)
+        .collect::<Result<Vec<u32>, _>>()
+        .ok()?;
+    Some((first("Uid:")?, first("Gid:")?, groups))
+}
+
+#[cfg(target_os = "linux")]
+fn parse_environ(raw: &[u8]) -> impl Iterator<Item = (&std::ffi::OsStr, &std::ffi::OsStr)> + '_ {
+    use std::os::unix::ffi::OsStrExt;
+    raw.split(|byte| *byte == 0).filter_map(|entry| {
+        let at = entry
+            .iter()
+            .position(|byte| *byte == b'=')
+            .filter(|at| *at > 0)?;
+        Some((
+            std::ffi::OsStr::from_bytes(&entry[..at]),
+            std::ffi::OsStr::from_bytes(&entry[at + 1..]),
+        ))
+    })
 }
 
 #[cfg(windows)]
@@ -305,6 +413,18 @@ mod tests {
         ));
         assert!(identity_matches("curl.exe", "", "CURL.EXE", ""));
         assert!(!identity_matches("curl.exe", "", "other.exe", ""));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reads_the_owner_and_environment_a_restart_must_keep() {
+        let status = "Name:\tapp\nUid:\t1000\t1000\t1000\t1000\nGid:\t985\t985\t985\t985\nGroups:\t4 27 985 \n";
+        assert_eq!(parse_ids(status), Some((1000, 985, vec![4, 27, 985])));
+        assert_eq!(parse_ids("Name:\tapp\n"), None);
+        let env: Vec<_> = parse_environ(b"HOME=/home/a\0EMPTY=\0=odd\0junk\0").collect();
+        assert_eq!(env.len(), 2);
+        assert_eq!(env[0].1, "/home/a");
+        assert_eq!(env[1].0, "EMPTY");
     }
 
     #[test]
