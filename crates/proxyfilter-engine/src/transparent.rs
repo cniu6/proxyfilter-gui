@@ -284,7 +284,7 @@ impl Relay {
 /// side ends or the user disconnects the flow, then record how it ended.
 pub(crate) async fn splice(
     client: &mut TcpStream,
-    upstream: TcpStream,
+    upstream: crate::upstream::UpstreamStream,
     flow: FlowGuard,
     dns: DnsCheck<'_>,
 ) {
