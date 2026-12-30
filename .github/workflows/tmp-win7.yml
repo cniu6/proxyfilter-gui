@@ -7,9 +7,9 @@ permissions:
   actions: read
 jobs:
   check:
-    name: Trace x64
+    name: Variants x64
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,4 +23,23 @@ jobs:
       - shell: pwsh
         run: |
           $setup = (Get-ChildItem setup -Filter '*-windows7-x64-setup.exe').FullName
-          ./installer/check-win7-browser.ps1 -Setup $setup
+          Start-Process $setup '/S' -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\ProxyFilterGUI"
+          Start-Process "$dir\proxyfilter.exe"
+          Start-Sleep 30
+          $base = @('--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', '--disable-background-networking', '--disable-component-update', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-sandbox', '--test-type')
+          $variants = [ordered]@{
+            baseline    = @()
+            swiftshader = @('--use-angle=swiftshader')
+            warp        = @('--use-angle=d3d11-warp')
+            nogpu       = @('--disable-gpu')
+            angleGl     = @('--use-angle=gl')
+            noaccel     = @('--disable-accelerated-2d-canvas', '--disable-gpu-compositing')
+            nojit       = @('--js-flags=--no-wasm-tier-up')
+          }
+          foreach ($name in $variants.Keys) {
+            "=================== $name"
+            $link = ((& "$dir\proxyfilter.exe" web url | Out-String) | ConvertFrom-Json).url
+            node --experimental-websocket installer/check-win7-browser.mjs "$dir\browser\chrome.exe" $link @base @($variants[$name]) 2>&1 | Select-String -Pattern 'crashed|drawn|screenshot:|page:|initialized|adapter|too long|no answer|did not' | Select-Object -First 6
+          }
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000 } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object { ($_.Message -split "`n" | Select-Object -First 5) -join ' | ' }
