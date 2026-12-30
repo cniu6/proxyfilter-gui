@@ -6,8 +6,8 @@ permissions:
   contents: read
   actions: read
 jobs:
-  check-windows7-setup:
-    name: Check the Windows 7 ${{ matrix.arch }} installer
+  diagnose:
+    name: Diagnose ${{ matrix.arch }}
     runs-on: windows-latest
     timeout-minutes: 15
     strategy:
@@ -24,8 +24,30 @@ jobs:
           path: setup
           run-id: 52673904309
           github-token: ${{ github.token }}
-      - name: Install, open, pass traffic and uninstall
+      - name: Look at the browser processes
         shell: pwsh
         run: |
           $setup = (Get-ChildItem setup -Filter '*-windows7-${{ matrix.arch }}-setup.exe').FullName
-          ./installer/check-win7-browser.ps1 -Setup $setup
+          Start-Process $setup '/S' -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\ProxyFilterGUI"
+          Start-Process "$dir\proxyfilter.exe"
+          Start-Sleep 30
+          Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$dir\browser\*" } | ForEach-Object {
+            $type = [regex]::Match($_.CommandLine, '--type=([a-z-]+)').Groups[1].Value
+            $sub = [regex]::Match($_.CommandLine, '--utility-sub-type=([A-Za-z._]+)').Groups[1].Value
+            "window process $($_.ProcessId): type=$type $sub"
+          }
+          function Try-Page([string]$label, [string[]]$extra) {
+            "=== $label"
+            $p = "$env:RUNNER_TEMP\p-$label"
+            $log = "$env:RUNNER_TEMP\$label.log"
+            $b = Start-Process "$dir\browser\chrome.exe" -ArgumentList (@('--headless=new', '--no-first-run', "--user-data-dir=$p", '--enable-logging', "--log-file=$log", '--dump-dom', '--timeout=15000') + $extra + @('data:text/html,<p>hello-page</p><script>document.body.append(!!document.createElement(''canvas'').getContext(''webgl2''))</script>')) -PassThru -RedirectStandardOutput "$p.out"
+            if (-not $b.WaitForExit(45000)) { 'did not finish'; $b.Kill($true) } else { "exit $($b.ExitCode)" }
+            Get-Content "$p.out" -ErrorAction SilentlyContinue | Select-Object -First 3
+            Get-Content $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'ERROR|FATAL|sandbox' } | Select-Object -First 12
+          }
+          Try-Page plain @()
+          Try-Page nosandbox @('--no-sandbox')
+          Try-Page oldheadless @('--headless=old')
+          "events:"
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000 } -MaxEvents 5 -ErrorAction SilentlyContinue | ForEach-Object { ($_.Message -split "`n" | Select-Object -First 5) -join ' | ' }
