@@ -3,6 +3,7 @@
 //! is where the path stops. Nothing here touches the saved profile or the
 //! health that routing uses.
 use super::*;
+use crate::core::shared::Layer;
 
 /// One hop list's results, layer by layer.
 #[derive(Default)]
@@ -52,15 +53,6 @@ impl Trial {
             .take_while(|(old, new)| old == new)
             .count()
     }
-}
-
-/// What one layer of the editor's route shows.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Layer {
-    Untested,
-    Testing,
-    Passed(u32),
-    Failed(Problem),
 }
 
 impl UnifiedCore {

@@ -2,8 +2,8 @@
 
 use super::rules::LiveRules;
 use super::shared::{
-    AppCommand, CommandState, ExitCheck, HostFacts, LookupState, Mirror, NodeIps, OwnIps, Place,
-    PortStats, Reached, Resolved, StrictStatus,
+    AppCommand, CommandState, DraftView, ExitCheck, HostFacts, Layer, LookupState, Mirror, NodeIps,
+    OwnIps, Place, PortStats, Reached, Resolved, StrictStatus,
 };
 use super::task::Task;
 use super::update::{self, Asset, Checked, Download, Fault, UpdateRoute};
@@ -24,6 +24,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Weak};
+use std::time::Duration;
+use web_time::Instant;
 
 pub(super) static HOST: LazyLock<RwLock<HostFacts>> = LazyLock::new(Default::default);
 
@@ -110,6 +112,7 @@ pub struct UnifiedCore {
     pub telemetry: Arc<Telemetry>,
     pub loop_guard: Arc<LoopGuard>,
     seen: Arc<RwLock<Mirror>>,
+    drafts: Arc<parking_lot::Mutex<Drafts>>,
     journal: Journal,
     /// The revision of the profile held in `config`.
     held: AtomicU64,
@@ -119,6 +122,16 @@ pub struct UnifiedCore {
     looks: AtomicU64,
     engines: Vec<EngineDescriptor>,
     me: Weak<UnifiedCore>,
+}
+
+/// The hops the chain editor last asked about. They need not be saved, so no
+/// look at the server carries them.
+#[derive(Default)]
+struct Drafts {
+    hops: Vec<String>,
+    view: DraftView,
+    asked: Option<Instant>,
+    waiting: bool,
 }
 
 fn ask<T: DeserializeOwned>(method: &str, params: Value) -> Result<T> {
@@ -160,6 +173,7 @@ impl UnifiedCore {
             loop_guard,
             journal: Journal(seen.clone()),
             seen,
+            drafts: Arc::default(),
             held,
             held_logs: parking_lot::Mutex::new(Some(held_logs)),
             looks: AtomicU64::new(0),
@@ -343,8 +357,78 @@ impl UnifiedCore {
     }
 
     pub(crate) fn ip_place(&self, ip: IpAddr) -> Place {
-        let seen = self.seen.read();
-        seen.places.get(&ip).cloned().unwrap_or(Place::Pending)
+        if let Some(place) = self.seen.read().places.get(&ip) {
+            return place.clone();
+        }
+        let drafts = self.drafts.lock();
+        drafts
+            .view
+            .places
+            .iter()
+            .find(|(address, _)| *address == ip)
+            .map_or(Place::Pending, |(_, place)| place.clone())
+    }
+
+    /// The last answer about `hops`, asking again about once a second.
+    fn draft(&self, hops: &[String]) -> DraftView {
+        let mut drafts = self.drafts.lock();
+        if drafts.hops != hops {
+            drafts.hops = hops.to_vec();
+            drafts.view = DraftView::default();
+            drafts.asked = None;
+        }
+        let view = drafts.view.clone();
+        let due = drafts
+            .asked
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+        if !drafts.waiting && due && !hops.is_empty() {
+            drafts.waiting = true;
+            drafts.asked = Some(Instant::now());
+            drop(drafts);
+            let kept = self.drafts.clone();
+            let hops = hops.to_vec();
+            remote::then::<DraftView>("draft_view", json!([hops]), move |answer| {
+                let mut drafts = kept.lock();
+                drafts.waiting = false;
+                if drafts.hops == hops {
+                    if let Ok(view) = answer {
+                        drafts.view = view;
+                    }
+                }
+            });
+        }
+        view
+    }
+
+    /// A change to the drafted hops' tests, then a fresh answer about them.
+    fn change_draft(&self, hops: &[String], method: &str, params: Value) -> Result<()> {
+        let result = self.change(method, params);
+        let view = ask::<DraftView>("draft_view", json!([hops]));
+        let mut drafts = self.drafts.lock();
+        drafts.hops = hops.to_vec();
+        drafts.view = view.unwrap_or_default();
+        drafts.asked = Some(Instant::now());
+        result
+    }
+
+    pub(crate) fn trial_chain(&self, hops: &[String], only: Option<usize>) -> Result<()> {
+        self.change_draft(hops, "trial_chain", json!([hops, only]))
+    }
+
+    pub(crate) fn chain_trial(&self, hops: &[String]) -> Vec<Layer> {
+        let mut layers = self.draft(hops).layers;
+        // One entry per hop: the editor draws its cards from this list.
+        layers.resize(hops.len(), Layer::Untested);
+        layers
+    }
+
+    pub(crate) fn refresh_draft_exit(&self, hops: &[String]) -> Result<()> {
+        self.change_draft(hops, "refresh_draft_exit", json!([hops]))
+    }
+
+    pub(crate) fn draft_exit(&self, hops: &[String]) -> (NodeIps, Option<Problem>) {
+        let view = self.draft(hops);
+        (view.exit, view.problem)
     }
 
     pub(crate) fn relocate_servers(&self, ids: &[String]) -> Result<()> {

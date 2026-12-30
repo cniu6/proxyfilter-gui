@@ -165,7 +165,7 @@ impl UnifiedCore {
 
     /// Ask for the exit of hops that need not be saved. The answer is also kept
     /// for those endpoints, so the chain shows it once saved.
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     pub(crate) fn refresh_draft_exit(&self, hops: &[String]) -> Result<()> {
         let cache = &self.lifecycle.ip_info;
         let _gate = self.probe_gate()?;
@@ -182,7 +182,7 @@ impl UnifiedCore {
 
     /// What is known about the exit of `hops` as they would be dialed now, and
     /// why the last question failed.
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "console")]
     pub(crate) fn draft_exit(&self, hops: &[String]) -> (NodeIps, Option<Problem>) {
         let route = crate::core::probes::draft_route(hops, &self.config.read_recursive());
         let ips = self

@@ -51,7 +51,7 @@ const PROVIDER_COOLDOWN: Duration = Duration::from_secs(60);
 const MAX_CONCURRENT_NODE_LOOKUPS: usize = 4;
 /// The cache slot for hops under test in the chain editor. No node or chain id
 /// can be this: it is never written to a profile.
-#[cfg(feature = "desktop")]
+#[cfg(feature = "console")]
 const DRAFT_EXIT: &str = "chain-draft";
 /// Keep result and input memory bounded in long sessions.
 const MAX_INPUT: usize = 128;
