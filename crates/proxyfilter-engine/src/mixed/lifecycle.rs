@@ -46,6 +46,7 @@ pub(super) fn listen_address(configured: &str) -> Result<SocketAddr> {
 
 fn bind(addr: SocketAddr) -> Result<TcpListener> {
     let listener = TcpListener::bind(addr).with_context(|| format!("本机代理无法绑定 {addr}"))?;
+    crate::widen_relay_window(&listener);
     listener.set_nonblocking(true)?;
     Ok(listener)
 }

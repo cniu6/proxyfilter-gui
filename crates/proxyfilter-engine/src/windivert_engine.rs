@@ -655,6 +655,8 @@ mod win_worker {
             let udp_port = udp4.local_addr()?.port();
             let udp6 = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, udp_port))
                 .context("无法绑定 WinDivert IPv6 UDP 中继端口")?;
+            crate::widen_relay_window(&tcp4);
+            crate::widen_relay_window(&tcp6);
             tcp4.set_nonblocking(true)?;
             tcp6.set_nonblocking(true)?;
             udp4.set_nonblocking(true)?;
