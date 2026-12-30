@@ -625,52 +625,47 @@ async fn relay_tcp_connection(
         TcpRoute::Relay(req) => {
             let start = Instant::now();
             let target_dst = SocketAddr::new(req.dst.ip().to_canonical(), req.dst.port());
-            let upstream = match upstream::connect_tcp(&req, target_dst).await {
-                Ok(stream) => stream,
-                Err(err) => {
-                    let mut first = vec![0u8; 16 * 1024];
-                    if let Ok(n) = client.try_read(&mut first) {
-                        crate::sniff::NameProbe::new(&req.flow).stream(&req.flow, &first[..n]);
-                    }
-                    let proxied = matches!(req.action, RuleAction::Proxy(_));
-                    req.flow.fail_with(crate::failure::classify(&err, proxied));
-                    let label = if req.process_name.is_empty() {
-                        "tun"
-                    } else {
-                        &req.process_name
-                    };
-                    crate::failure::log_dial_failure(
-                        ctx.telemetry.mem_logs(),
-                        label,
-                        req.dst,
-                        proxied,
-                        format!("TUN TCP dial failed -> {}: {err}", req.dst),
-                    );
+            // The user can disconnect the flow while it is still dialing.
+            let upstream = tokio::select! {
+                biased;
+                _ = req.flow.aborted() => {
+                    req.flow.close();
                     transparent::reset(&client);
                     return;
+                }
+                res = upstream::connect_tcp(&req, target_dst) => match res {
+                    Ok(stream) => stream,
+                    Err(err) => {
+                        let mut first = vec![0u8; 16 * 1024];
+                        if let Ok(n) = client.try_read(&mut first) {
+                            crate::sniff::NameProbe::new(&req.flow).stream(&req.flow, &first[..n]);
+                        }
+                        let proxied = matches!(req.action, RuleAction::Proxy(_));
+                        req.flow.fail_with(crate::failure::classify(&err, proxied));
+                        let label = if req.process_name.is_empty() {
+                            "tun"
+                        } else {
+                            &req.process_name
+                        };
+                        crate::failure::log_dial_failure(
+                            ctx.telemetry.mem_logs(),
+                            label,
+                            req.dst,
+                            proxied,
+                            format!("TUN TCP dial failed -> {}: {err}", req.dst),
+                        );
+                        transparent::reset(&client);
+                        return;
+                    }
                 }
             };
             req.flow
                 .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
-            let (client_in, client_out) = client.split();
-            let (up_in, up_out) = upstream.into_split();
             let dns = (req.dst.port() == 53).then(|| {
                 let proxied = matches!(req.action, RuleAction::Proxy(_));
                 (&*ctx.loop_guard, &*ctx.protection, proxied)
             });
-            let result = tokio::try_join!(
-                transparent::pump(client_in, up_out, &req.flow, true, dns),
-                transparent::pump(up_in, client_out, &req.flow, false, None),
-            );
-            match result {
-                Ok(_) => req.flow.close(),
-                Err(err) => {
-                    if transparent::cut_off(err.kind()) {
-                        transparent::reset(&client);
-                    }
-                    req.flow.end_relay(crate::failure::io_reason(err.kind()));
-                }
-            }
+            transparent::splice(&mut client, upstream, req.flow, dns).await;
         }
     }
 }

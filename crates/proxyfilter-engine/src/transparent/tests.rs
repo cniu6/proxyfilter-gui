@@ -105,6 +105,26 @@ async fn direct_tcp_relays_both_ways_and_accounts_bytes() {
 }
 
 #[tokio::test]
+async fn disconnecting_a_live_flow_cuts_the_relay() {
+    let ctx = ctx(RuleAction::Direct);
+    ctx.protection.store(Arc::new(AdvancedProtectionConfig {
+        handle_direct_connections: true,
+        ..Default::default()
+    }));
+    let echo = echo_server().await;
+    let mut client = redirected_pair(ctx.clone(), echo).await;
+    client.write_all(b"ping").await.unwrap();
+    let mut reply = [0u8; 4];
+    client.read_exact(&mut reply).await.unwrap();
+
+    assert_eq!(ctx.telemetry.close_process_connections(42), 1);
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut reply))
+        .await
+        .expect("the relay must end once disconnected");
+    assert!(matches!(ended, Ok(0) | Err(_)));
+}
+
+#[tokio::test]
 async fn blocked_tcp_is_reset_and_never_dials() {
     let ctx = ctx(RuleAction::Block);
     let echo = echo_server().await;

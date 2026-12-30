@@ -272,38 +272,48 @@ impl Relay {
         req.flow
             .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
         let mut client = client;
-        let result = {
-            let (client_in, client_out) = client.split();
-            let (up_in, up_out) = upstream.into_split();
-            let dns = (req.dst.port() == 53).then(|| {
-                let proxied = matches!(req.action, RuleAction::Proxy(_));
-                (&*ctx.loop_guard, &*ctx.protection, proxied)
-            });
-            tokio::select! {
-                biased;
-                _ = req.flow.aborted() => None,
-                res = async {
-                    tokio::try_join!(
-                        pump(client_in, up_out, &req.flow, true, dns),
-                        pump(up_in, client_out, &req.flow, false, None),
-                    )
-                } => Some(res),
+        let dns = (req.dst.port() == 53).then(|| {
+            let proxied = matches!(req.action, RuleAction::Proxy(_));
+            (&*ctx.loop_guard, &*ctx.protection, proxied)
+        });
+        splice(&mut client, upstream, req.flow, dns).await;
+    }
+}
+
+/// Move bytes both ways between a connected client and its upstream until either
+/// side ends or the user disconnects the flow, then record how it ended.
+pub(crate) async fn splice(
+    client: &mut TcpStream,
+    upstream: TcpStream,
+    flow: FlowGuard,
+    dns: DnsCheck<'_>,
+) {
+    let result = {
+        let (client_in, client_out) = client.split();
+        let (up_in, up_out) = upstream.into_split();
+        tokio::select! {
+            biased;
+            _ = flow.aborted() => None,
+            res = async {
+                tokio::try_join!(
+                    pump(client_in, up_out, &flow, true, dns),
+                    pump(up_in, client_out, &flow, false, None),
+                )
+            } => Some(res),
+        }
+    };
+    match result {
+        None => {
+            reset(client);
+            flow.close();
+        }
+        Some(Ok(_)) => flow.close(),
+        Some(Err(err)) => {
+            if cut_off(err.kind()) {
+                // A plain close would make a broken download look complete.
+                reset(client);
             }
-        };
-        let Some(result) = result else {
-            reset(&client);
-            req.flow.close();
-            return;
-        };
-        match result {
-            Ok(_) => req.flow.close(),
-            Err(err) => {
-                if cut_off(err.kind()) {
-                    // A plain close would make a broken download look complete.
-                    reset(&client);
-                }
-                req.flow.end_relay(crate::failure::io_reason(err.kind()));
-            }
+            flow.end_relay(crate::failure::io_reason(err.kind()));
         }
     }
 }

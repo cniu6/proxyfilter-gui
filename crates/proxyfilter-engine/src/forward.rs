@@ -23,8 +23,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch};
+use tokio::task::JoinSet;
 
 const MAX_UDP_CLIENTS: usize = 4096;
+/// Wait after a socket error that is not the peer's fault, so it cannot spin.
+const ERROR_PAUSE: Duration = Duration::from_millis(50);
 
 struct Shared {
     listen: SocketAddr,
@@ -186,12 +189,20 @@ async fn serve(
             let shared = Arc::clone(&shared);
             let mut stop = stop.clone();
             tokio::spawn(async move {
+                // Dropped with this task, which closes every relay on stop.
+                let mut sessions = JoinSet::new();
                 loop {
                     tokio::select! {
                         biased;
                         _ = stop.changed() => break,
+                        Some(_) = sessions.join_next() => {}
                         accepted = listener.accept() => {
-                            let Ok((client, peer)) = accepted else { break; };
+                            let Ok((client, peer)) = accepted else {
+                                // A reset connection or a full descriptor table
+                                // passes; the listener must outlive it.
+                                tokio::time::sleep(ERROR_PAUSE).await;
+                                continue;
+                            };
                             if !client_allowed(shared.listen, &shared.clients, peer.ip()) {
                                 shared.meter.record_rejected();
                                 transparent::reset(&client);
@@ -200,8 +211,14 @@ async fn serve(
                             let _ = client.set_nodelay(true);
                             let fwd = shared.config.load_full();
                             let snap_ctx = shared.context.load_full();
+                            let limit = crate::limits::flow_limit(&snap_ctx);
+                            if sessions.len() >= limit {
+                                crate::limits::note_limit_reached(&snap_ctx, "port-forward", limit);
+                                transparent::reset(&client);
+                                continue;
+                            }
                             let m = Arc::clone(&shared.meter);
-                            tokio::spawn(handle_tcp(client, peer, fwd, snap_ctx, m));
+                            sessions.spawn(handle_tcp(client, peer, fwd, snap_ctx, m));
                         }
                     }
                 }
@@ -333,7 +350,9 @@ fn decide_target(
         .on_port(Some(meter));
     let missing_proxy = matches!(action, RuleAction::Proxy(_)) && node.is_none();
     if missing_proxy || matches!(action, RuleAction::Block | RuleAction::AdaptiveGroup { .. }) {
-        let _ = flow.block();
+        if !flow.block() {
+            return None;
+        }
         ctx.telemetry.mem_logs().push(
             MemLogLevel::Warn,
             MemLogCategory::Bypass,
@@ -399,34 +418,7 @@ async fn handle_tcp(
     };
     req.flow
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
-    let result = {
-        let (client_in, client_out) = client.split();
-        let (up_in, up_out) = tokio::io::split(upstream);
-        tokio::select! {
-            biased;
-            _ = req.flow.aborted() => None,
-            res = async {
-                tokio::try_join!(
-                    transparent::pump(client_in, up_out, &req.flow, true, None),
-                    transparent::pump(up_in, client_out, &req.flow, false, None),
-                )
-            } => Some(res),
-        }
-    };
-    match result {
-        None | Some(Ok(_)) => {
-            if result.is_none() {
-                transparent::reset(&client);
-            }
-            req.flow.close();
-        }
-        Some(Err(err)) => {
-            if transparent::cut_off(err.kind()) {
-                transparent::reset(&client);
-            }
-            req.flow.end_relay(crate::failure::io_reason(err.kind()));
-        }
-    }
+    transparent::splice(&mut client, upstream, req.flow, None).await;
 }
 
 async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch::Receiver<bool>) {
@@ -438,7 +430,13 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
             _ = stop.changed() => break,
             recv = socket.recv_from(&mut buf) => match recv {
                 Ok(pair) => pair,
-                Err(_) => break,
+                // Windows reports here that an earlier reply reached a client
+                // that had already closed its port; other clients are fine.
+                Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                Err(_) => {
+                    tokio::time::sleep(ERROR_PAUSE).await;
+                    continue;
+                }
             }
         };
         if !client_allowed(shared.listen, &shared.clients, peer.ip()) {
@@ -491,7 +489,9 @@ fn spawn_udp(
             .as_ref()
             .is_some_and(crate::transparent::udp::carries_udp)
     {
-        let _ = req.flow.block();
+        if !req.flow.block() {
+            return None;
+        }
         ctx.telemetry.mem_logs().push(
             MemLogLevel::Warn,
             MemLogCategory::Bypass,
