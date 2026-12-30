@@ -156,7 +156,12 @@ fn with_table<R>(family: u32, inspect: impl FnOnce(&[u32]) -> Option<R>) -> Opti
         if result != ERROR_INSUFFICIENT_BUFFER.0 || !(4..=8 * 1024 * 1024).contains(&bytes) {
             break;
         }
-        words.resize((bytes as usize).div_ceil(size_of::<u32>()), 0);
+        // Leave room to grow: each call that does not fit reads the whole
+        // table for nothing, and busy machines add rows between calls.
+        words.resize(
+            (bytes as usize + bytes as usize / 4).div_ceil(size_of::<u32>()),
+            0,
+        );
     }
     if words.capacity() <= MAX_RETAINED_TABLE_WORDS {
         let mut slot = scratch.lock();

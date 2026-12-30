@@ -75,6 +75,7 @@ fn bind_with_retry(addr: SocketAddr) -> Result<StdTcpListener> {
     for attempt in 0..BIND_RETRIES {
         match StdTcpListener::bind(addr) {
             Ok(listener) => {
+                crate::widen_relay_window(&listener);
                 listener.set_nonblocking(true)?;
                 return Ok(listener);
             }
@@ -638,10 +639,11 @@ async fn relay_tcp_connection(
                     } else {
                         &req.process_name
                     };
-                    ctx.telemetry.mem_logs().push(
-                        MemLogLevel::Error,
-                        MemLogCategory::Error,
+                    crate::failure::log_dial_failure(
+                        ctx.telemetry.mem_logs(),
                         label,
+                        req.dst,
+                        proxied,
                         format!("TUN TCP dial failed -> {}: {err}", req.dst),
                     );
                     transparent::reset(&client);
