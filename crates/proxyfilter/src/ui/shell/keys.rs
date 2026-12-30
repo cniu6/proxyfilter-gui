@@ -108,6 +108,10 @@ impl ProxyFilterApp {
             self.focus_search(window, cx);
             return true;
         }
+        if !typing && keys.alt && !main && !keys.shift && key == "left" {
+            self.go_back(window, cx);
+            return true;
+        }
         if key == "escape" && plain && self.escape(typing, window, cx) {
             return true;
         }

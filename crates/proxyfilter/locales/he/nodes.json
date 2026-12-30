@@ -142,5 +142,15 @@
   "node_dns": "DNS לצומת זה (מופרדים בפסיקים, ריק משתמש בכללי)",
   "node_dns_placeholder": "לדוגמה https://1.1.1.1/dns-query, 8.8.8.8",
   "node_dns_hint": "שמות אתרים נשאלים דרך הצומת הזה, בלי חלופה. כתובת השרת שלו משתמשת בהם תחילה, ואם אי אפשר להגיע אליהם מכאן — ב-DNS הכללי. בצמתי HTTP השתמשו בכתובות https://.",
-  "node_dns_error": "כל רשומה היא IP, IP:פורט או כתובת https://, עד 4."
+  "node_dns_error": "כל רשומה היא IP, IP:פורט או כתובת https://, עד 4.",
+  "picker_open_node": "הצגה בדף הצמתים",
+  "picker_manage": "ניהול צמתים",
+  "picker_back": "חזרה אל {page}",
+  "picker_choose": "בחרו צומת, קבוצה או שרשרת",
+  "picker_done": "סיום",
+  "picker_add_hop": "הוספת דילוג",
+  "picker_choose_members": "בחירת חברים",
+  "picker_stale": "הרשומה שונתה במקום אחר, ולכן מוצגת הגרסה השמורה",
+  "picker_now": "כעת {name}",
+  "picker_chain_editor": "עורך שרשרת פרוקסי"
 }

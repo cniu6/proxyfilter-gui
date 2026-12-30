@@ -142,5 +142,15 @@
   "node_dns": "DNS deste nó (separados por vírgula, vazio segue o global)",
   "node_dns_placeholder": "ex.: https://1.1.1.1/dns-query, 8.8.8.8",
   "node_dns_hint": "Os nomes de sites são consultados através deste nó, sem alternativa. O endereço do servidor também os usa primeiro e, se não forem alcançáveis daqui, o DNS global. Em nós HTTP use endereços https://.",
-  "node_dns_error": "Cada entrada deve ser um IP, IP:porta ou endereço https://, no máximo 4."
+  "node_dns_error": "Cada entrada deve ser um IP, IP:porta ou endereço https://, no máximo 4.",
+  "picker_open_node": "Ver na página de nós",
+  "picker_manage": "Gerenciar nós",
+  "picker_back": "Voltar para {page}",
+  "picker_choose": "Escolha um nó, grupo ou cadeia",
+  "picker_done": "Concluir",
+  "picker_add_hop": "Adicionar um salto",
+  "picker_choose_members": "Escolher membros",
+  "picker_stale": "O item foi alterado em outro lugar; a versão salva é exibida",
+  "picker_now": "Agora {name}",
+  "picker_chain_editor": "Editor de cadeia de proxies"
 }

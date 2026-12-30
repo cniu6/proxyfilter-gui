@@ -45,7 +45,6 @@ pub(in crate::ui) struct ForwardDraft {
     pub target_port: Field,
     pub protocol: PortForwardProtocol,
     pub route: RouteChoice,
-    pub route_scroll: UniformListScrollHandle,
     pub outbound_nic_id: Option<String>,
     pub enabled: bool,
     pub error: Option<&'static str>,
@@ -100,7 +99,6 @@ impl ForwardDraft {
             target_port: Field::new_port(port_text, tr::fwd_target_port_hint, window, cx),
             protocol: base.protocol,
             route,
-            route_scroll: UniformListScrollHandle::new(),
             outbound_nic_id: base.outbound_nic_id.clone(),
             enabled: base.enabled,
             error: None,
@@ -383,12 +381,11 @@ pub(super) fn render(
         cx,
     ));
     if let RouteChoice::Proxy(selected) = &draft.route {
-        route_block = route_block.child(upstream_picker::single_picker(
+        route_block = route_block.child(upstream_picker::single_field(
+            app,
             "forward-upstream",
-            cfg,
             (!selected.is_empty()).then_some(selected.as_str()),
             draft.protocol == PortForwardProtocol::Udp,
-            &draft.route_scroll,
             |this, id| {
                 if let Some(d) = &mut this.ports.forward_draft {
                     d.route = RouteChoice::Proxy(id);

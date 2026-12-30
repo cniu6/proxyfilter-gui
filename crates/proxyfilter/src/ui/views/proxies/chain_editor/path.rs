@@ -109,14 +109,17 @@ fn note(text: impl Into<SharedString>, color: Hsla) -> Div {
         .child(prose(text.into()))
 }
 
-/// Where the address can be dialed from.
+/// Where the address can be dialed from, in words.
+pub(super) fn reach_label(reach: Reach) -> &'static str {
+    match reach {
+        Reach::Local => ip_tr::place_loopback(),
+        Reach::Lan => ip_tr::place_lan(),
+        Reach::Public => tr::reach_public(),
+    }
+}
+
 fn reach_tag(reach: Reach, cx: &App) -> Div {
-    let (text, tone) = match reach {
-        Reach::Local => (ip_tr::place_loopback(), TagTone::Neutral),
-        Reach::Lan => (ip_tr::place_lan(), TagTone::Neutral),
-        Reach::Public => (tr::reach_public(), TagTone::Neutral),
-    };
-    tag_pill(text, tone, cx)
+    tag_pill(reach_label(reach), TagTone::Neutral, cx)
 }
 
 /// The saved chain these hops still are, if any: its results are the table's.

@@ -1,5 +1,4 @@
 //! The footer: what is ticked and what to do with it.
-use super::super::action_popover::{collect_targets, TargetKind};
 use super::select::{ports_of, seed_name};
 use super::{ProcModalState, ProcModalTarget};
 use crate::i18n::rules::{pickers as ptr, programs as tr};
@@ -7,13 +6,13 @@ use crate::i18n::{common, rule_editor, rules as rtr};
 use crate::ui::components::hint;
 use crate::ui::fields::fresh_id;
 use crate::ui::rule_draft::{join_terms, split_terms, PlaceChoice, RuleSeed};
-use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::upstream_picker::{self, collect_rows, Panel};
 use crate::ui::{app_icons, tokens, ProxyFilterApp};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
-    menu::PopupMenuItem,
     theme::ActiveTheme,
     v_flex, Disableable, Icon, IconName, Sizable,
 };
@@ -21,6 +20,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{sort_preserving_priorities, RoutingRule, RuleAction, TransportProtocol};
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 /// Ticked items shown by name; the rest are counted.
 const SHOWN: usize = 8;
@@ -426,51 +426,28 @@ fn add_to_draft(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<
     cx.notify();
 }
 
-/// Reusable proxy target dropdown reusing `action_popover::collect_targets` so
-/// groups, chains and nodes appear identically with protocol/status details.
-fn proxy_rule_picker(
-    app: &ProxyFilterApp,
-    enabled: bool,
-    cx: &Context<ProxyFilterApp>,
-) -> impl IntoElement {
-    let targets = collect_targets(app, false, "");
-    let has_targets = !targets.is_empty();
-    let entity = cx.entity().downgrade();
-    control::picker("program-rule-proxy")
-        .text_label(rtr::proc_create_proxy())
-        .disabled(!enabled || !has_targets)
-        .when(!has_targets, |b| b.tooltip(rtr::proxy_node_missing()))
-        .picker_menu(move |menu, _, _| {
-            let mut menu = menu.scrollable(true).max_h(px(320.));
-            let mut wrote_section = false;
-            for (kind, heading) in [
-                (TargetKind::Group, rtr::popover_section_groups()),
-                (TargetKind::Chain, rtr::popover_section_chains()),
-                (TargetKind::Node, rtr::popover_section_nodes()),
-            ] {
-                let section: Vec<_> = targets.iter().filter(|t| t.kind == kind).collect();
-                if section.is_empty() {
-                    continue;
-                }
-                if wrote_section {
-                    menu = menu.item(PopupMenuItem::separator());
-                }
-                wrote_section = true;
-                menu = menu.item(control::menu_item(heading).disabled(true));
-                for row in section {
-                    let id = row.id.clone();
-                    let label = format!("{} · {} · {}", row.name, row.meta, row.status);
-                    let entity = entity.clone();
-                    menu = menu.item(control::menu_item(label).on_click(move |_, window, cx| {
-                        let id = id.clone();
-                        let _ = entity.update(cx, |this, cx| {
-                            create_rule(this, RuleAction::Proxy(id), window, cx);
-                        });
-                    }));
-                }
-            }
-            menu
-        })
+/// The shared node dropdown; picking creates the rule at once.
+fn proxy_rule_picker(app: &ProxyFilterApp, enabled: bool, cx: &Context<ProxyFilterApp>) -> Div {
+    let trigger = Button::new("program-rule-proxy")
+        .dropdown_caret(true)
+        .text_label(rtr::proc_create_proxy());
+    upstream_picker::dropdown(
+        app,
+        "program-rule-proxy",
+        trigger,
+        !enabled,
+        |app, _, _| {
+            Panel::new(
+                collect_rows(&app.core.config.read()),
+                Rc::new(|this, row, _, window, cx| {
+                    this.upstream_menu = None;
+                    create_rule(this, RuleAction::Proxy(row.id.clone()), window, cx);
+                    cx.notify();
+                }),
+            )
+        },
+        cx,
+    )
 }
 
 fn create_actions(

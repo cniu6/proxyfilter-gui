@@ -4,11 +4,17 @@ use super::super::{filter, FILTERS};
 use crate::i18n::rules as rules_tr;
 use crate::i18n::rules::list as tr;
 use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::upstream_picker::{self, collect_rows, Panel};
 use crate::ui::{widgets::segmented, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{button::Button, h_flex, menu::PopupMenuItem};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    menu::PopupMenuItem,
+};
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
+use std::rc::Rc;
 
 fn count_label(name: &str, count: usize) -> String {
     format!("{name} ({count})")
@@ -56,45 +62,12 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         },
         cx,
     );
-    let (
-        ungrouped_count,
-        groups,
-        target_summary,
-        group_items,
-        chain_items,
-        node_items,
-        untagged_count,
-        tags,
-    ) = {
+    let (ungrouped_count, groups, target_names, untagged_count, tags) = {
         let cfg = app.core.config.read();
         let (ungrouped, groups) = filter::group_counts(&cfg);
-        let target_summary = filter::target_summary(&cfg);
-        let group_items: Vec<(String, String)> = cfg
-            .proxy_groups
-            .iter()
-            .map(|g| (g.id.clone(), g.name.clone()))
-            .collect();
-        let chain_items: Vec<(String, String)> = cfg
-            .proxy_chains
-            .iter()
-            .map(|c| (c.id.clone(), c.name.clone()))
-            .collect();
-        let node_items: Vec<(String, String)> = cfg
-            .proxies
-            .iter()
-            .map(|n| (n.id.clone(), n.name.clone()))
-            .collect();
+        let names = collect_rows(&cfg);
         let (untagged, tags) = filter::tag_counts(&cfg.rules);
-        (
-            ungrouped,
-            groups,
-            target_summary,
-            group_items,
-            chain_items,
-            node_items,
-            untagged,
-            tags,
-        )
+        (ungrouped, groups, names, untagged, tags)
     };
     let current_group = app.rule_group_filter.clone();
     let group_label = match current_group.as_deref() {
@@ -172,102 +145,24 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         None => tr::all_targets().to_owned(),
         Some(filter::TARGET_FILTER_MISSING) => tr::missing_targets().to_owned(),
         Some(filter::TARGET_FILTER_ADAPTIVE) => tr::adaptive_targets().to_owned(),
-        Some(id) => group_items
+        Some(id) => target_names
             .iter()
-            .chain(chain_items.iter())
-            .chain(node_items.iter())
-            .find(|(item_id, _)| item_id == id)
-            .map(|(_, name)| name.clone())
+            .find(|row| row.id == id)
+            .map(|row| row.name.clone())
             .unwrap_or_else(|| id.to_owned()),
     };
-    let target_entity = entity.clone();
-    let target_picker = control::picker("rule-filter-target")
+    let target_trigger = Button::new("rule-filter-target")
+        .dropdown_caret(true)
         .text_label(target_label)
-        .tooltip(tr::filter_target_hint())
-        .picker_menu(move |menu, _, _| {
-            let mut menu = menu.item(
-                control::menu_item(tr::all_targets())
-                    .checked(current_target.is_none())
-                    .on_click({
-                        let entity = target_entity.clone();
-                        move |_, _, cx| {
-                            let _ = entity.update(cx, |this, cx| {
-                                this.rule_screen.target_filter = None;
-                                this.rule_screen.popover = None;
-                                this.rule_screen.scroll_to_top();
-                                this.rule_screen.selected = None;
-                                this.sync_rule_selection(cx);
-                                cx.notify();
-                            });
-                        }
-                    }),
-            );
-            if target_summary.missing > 0 {
-                let entity = target_entity.clone();
-                menu = menu.item(
-                    control::menu_item(count_label(tr::missing_targets(), target_summary.missing))
-                        .checked(current_target.as_deref() == Some(filter::TARGET_FILTER_MISSING))
-                        .on_click(move |_, _, cx| {
-                            let _ = entity.update(cx, |this, cx| {
-                                this.rule_screen.target_filter =
-                                    Some(filter::TARGET_FILTER_MISSING.to_owned());
-                                this.rule_screen.popover = None;
-                                this.rule_screen.scroll_to_top();
-                                this.rule_screen.selected = None;
-                                this.sync_rule_selection(cx);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-            if target_summary.adaptive > 0 {
-                let entity = target_entity.clone();
-                menu = menu.item(
-                    control::menu_item(count_label(
-                        tr::adaptive_targets(),
-                        target_summary.adaptive,
-                    ))
-                    .checked(current_target.as_deref() == Some(filter::TARGET_FILTER_ADAPTIVE))
-                    .on_click(move |_, _, cx| {
-                        let _ = entity.update(cx, |this, cx| {
-                            this.rule_screen.target_filter =
-                                Some(filter::TARGET_FILTER_ADAPTIVE.to_owned());
-                            this.rule_screen.popover = None;
-                            this.rule_screen.scroll_to_top();
-                            this.rule_screen.selected = None;
-                            this.sync_rule_selection(cx);
-                            cx.notify();
-                        });
-                    }),
-                );
-            }
-            for section in [&group_items, &chain_items, &node_items] {
-                if section.is_empty() {
-                    continue;
-                }
-                menu = menu.item(PopupMenuItem::separator());
-                for (id, name) in section {
-                    let count = target_summary.targets.get(id).copied().unwrap_or(0);
-                    let chosen = id.clone();
-                    let entity = target_entity.clone();
-                    menu = menu.item(
-                        control::menu_item(count_label(name, count))
-                            .checked(current_target.as_deref() == Some(id.as_str()))
-                            .on_click(move |_, _, cx| {
-                                let _ = entity.update(cx, |this, cx| {
-                                    this.rule_screen.target_filter = Some(chosen.clone());
-                                    this.rule_screen.popover = None;
-                                    this.rule_screen.scroll_to_top();
-                                    this.rule_screen.selected = None;
-                                    this.sync_rule_selection(cx);
-                                    cx.notify();
-                                });
-                            }),
-                    );
-                }
-            }
-            menu
-        });
+        .tooltip(tr::filter_target_hint());
+    let target_picker = upstream_picker::dropdown(
+        app,
+        "rule-filter-target",
+        target_trigger,
+        false,
+        target_panel,
+        cx,
+    );
 
     let current_tag = screen.tag_filter.clone();
     let tag_label = match current_tag.as_deref() {
@@ -375,4 +270,72 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         );
     }
     row
+}
+
+fn filter_by_target(
+    app: &mut ProxyFilterApp,
+    target: Option<String>,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    app.upstream_menu = None;
+    app.rule_screen.target_filter = target;
+    app.rule_screen.popover = None;
+    app.rule_screen.scroll_to_top();
+    app.rule_screen.selected = None;
+    app.sync_rule_selection(cx);
+    cx.notify();
+}
+
+/// The exit filter: every exit, the broken and adaptive ones, or one group,
+/// chain or node, each with the number of rules that use it.
+fn target_panel(app: &ProxyFilterApp, entity: &WeakEntity<ProxyFilterApp>, _: &App) -> Panel {
+    let (rows, summary) = {
+        let cfg = app.core.config.read();
+        (collect_rows(&cfg), filter::target_summary(&cfg))
+    };
+    let current = app.rule_screen.target_filter.clone();
+    let quick = |id: &'static str, label: String, target: Option<String>| {
+        let entity = entity.clone();
+        let mut button = Button::new(id);
+        if current == target {
+            button = button.primary().icon(AssetIcon::Check);
+        }
+        button
+            .text_label(label)
+            .on_click(move |_, _, cx| {
+                let target = target.clone();
+                let _ = entity.update(cx, |this, cx| filter_by_target(this, target, cx));
+            })
+            .into_any_element()
+    };
+    let mut buttons = vec![quick("rule-target-all", tr::all_targets().to_owned(), None)];
+    if summary.missing > 0 {
+        buttons.push(quick(
+            "rule-target-missing",
+            count_label(tr::missing_targets(), summary.missing),
+            Some(filter::TARGET_FILTER_MISSING.to_owned()),
+        ));
+    }
+    if summary.adaptive > 0 {
+        buttons.push(quick(
+            "rule-target-adaptive",
+            count_label(tr::adaptive_targets(), summary.adaptive),
+            Some(filter::TARGET_FILTER_ADAPTIVE.to_owned()),
+        ));
+    }
+    let extra = rows
+        .iter()
+        .map(|row| {
+            let count = summary.targets.get(&row.id).copied().unwrap_or(0);
+            (row.id.clone(), format!("({count})").into())
+        })
+        .collect();
+    let mut panel = Panel::new(
+        rows,
+        Rc::new(|this, row, _, _, cx| filter_by_target(this, Some(row.id.clone()), cx)),
+    );
+    panel.quick = buttons;
+    panel.extra = extra;
+    panel.selected = current.into_iter().collect();
+    panel
 }

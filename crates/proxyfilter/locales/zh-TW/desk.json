@@ -111,5 +111,6 @@
   "process_action_failed": "操作失敗：{reason}",
   "process_protected": "系統關鍵行程或本程式自身，禁止操作",
   "process_missing_exe": "缺少可執行檔路徑，無法重新啟動",
-  "process_unknown_pid": "未識別到行程 ID"
+  "process_unknown_pid": "未識別到行程 ID",
+  "k_back": "從節點頁返回上一步"
 }

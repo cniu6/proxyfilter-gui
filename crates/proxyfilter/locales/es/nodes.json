@@ -142,5 +142,15 @@
   "node_dns": "DNS de este nodo (separados por comas, vacío sigue el global)",
   "node_dns_placeholder": "p. ej. https://1.1.1.1/dns-query, 8.8.8.8",
   "node_dns_hint": "Los nombres de sitios se consultan a través de este nodo, sin alternativa. La dirección de su servidor también los usa primero y, si no son accesibles desde aquí, el DNS global. En nodos HTTP use direcciones https://.",
-  "node_dns_error": "Cada entrada debe ser una IP, IP:puerto o dirección https://, 4 como máximo."
+  "node_dns_error": "Cada entrada debe ser una IP, IP:puerto o dirección https://, 4 como máximo.",
+  "picker_open_node": "Ver en la página de nodos",
+  "picker_manage": "Administrar nodos",
+  "picker_back": "Volver a {page}",
+  "picker_choose": "Elegir un nodo, grupo o cadena",
+  "picker_done": "Listo",
+  "picker_add_hop": "Añadir un salto",
+  "picker_choose_members": "Elegir miembros",
+  "picker_stale": "La entrada se cambió en otro lugar; se muestra la versión guardada",
+  "picker_now": "Ahora {name}",
+  "picker_chain_editor": "Editor de cadena de proxies"
 }

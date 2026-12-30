@@ -35,6 +35,13 @@ impl IpCache {
         answer
     }
 
+    /// The place already on the shelf, fresh or not; nothing is asked.
+    pub(super) fn kept_place(&self, ip: IpAddr, lang: &'static str) -> Option<Place> {
+        let shelf = self.book.shelf.lock();
+        let kept = shelf.pages.places.get(&key(lang, ip))?;
+        Some(Place::Known(kept.attribution()))
+    }
+
     fn ask_next(self: &Arc<Self>) {
         // Tests answer for the services themselves; they never go online.
         if cfg!(test) {

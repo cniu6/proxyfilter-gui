@@ -142,5 +142,15 @@
   "node_dns": "このノードの DNS（カンマ区切り、空欄はグローバルに従う）",
   "node_dns_placeholder": "例 https://1.1.1.1/dns-query, 8.8.8.8",
   "node_dns_hint": "サイト名はこのノード経由で問い合わせ、失敗しても切り替えません。ノードのサーバーアドレスにも使い、ここから直接届かない場合はグローバル DNS を使います。HTTP ノードでは https:// アドレスを使ってください。",
-  "node_dns_error": "各項目は IP、IP:ポート、または https:// アドレスで、最大 4 件です。"
+  "node_dns_error": "各項目は IP、IP:ポート、または https:// アドレスで、最大 4 件です。",
+  "picker_open_node": "ノードページで表示",
+  "picker_manage": "ノードを管理",
+  "picker_back": "{page}に戻る",
+  "picker_choose": "ノード・グループ・チェーンを選択",
+  "picker_done": "完了",
+  "picker_add_hop": "ホップを追加",
+  "picker_choose_members": "メンバーを選択",
+  "picker_stale": "項目が別の場所で変更されたため、保存済みの内容を表示します",
+  "picker_now": "現在 {name}",
+  "picker_chain_editor": "プロキシチェーン編集"
 }

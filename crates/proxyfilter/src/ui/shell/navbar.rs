@@ -89,6 +89,7 @@ impl ProxyFilterApp {
             .gap_2()
             .pl_1()
             .pr_3()
+            .children(self.back_button(cx))
             .child(tabs)
             .child(controls.row)
             .into_any_element()
@@ -106,12 +107,19 @@ impl ProxyFilterApp {
             .gap_2()
             .px(inset)
             .child(
-                div()
+                h_flex()
                     .min_w_0()
-                    .truncate()
-                    .text_size(tokens::NAV_TEXT)
-                    .font_semibold()
-                    .child(self.active_tab.label().0),
+                    .items_center()
+                    .gap_2()
+                    .children(self.back_button(cx))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(tokens::NAV_TEXT)
+                            .font_semibold()
+                            .child(self.active_tab.label().0),
+                    ),
             )
             .child(controls.row)
     }

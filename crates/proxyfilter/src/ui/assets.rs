@@ -28,6 +28,7 @@ gpui_kit::assets::icon_assets!(
         ArrowLeft,
         ArrowRight,
         ArrowUp,
+        ArrowUpRight,
         Ban,
         Blend,
         Check,

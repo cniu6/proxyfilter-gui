@@ -44,7 +44,6 @@ pub struct AdaptiveDraft {
 pub struct ActionDraft {
     pub kind: ActionPick,
     pub node: Option<String>,
-    pub scroll: UniformListScrollHandle,
     pub adaptive: AdaptiveDraft,
     pub direct_nic: Option<String>,
 }
@@ -56,7 +55,6 @@ impl ActionDraft {
         Self {
             kind,
             node: None,
-            scroll: UniformListScrollHandle::new(),
             adaptive: AdaptiveDraft {
                 candidates: Vec::new(),
                 max_latency: Field::new_uint("100", tr::latency_placeholder, 9, window, cx),

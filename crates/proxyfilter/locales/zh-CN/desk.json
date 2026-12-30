@@ -111,5 +111,6 @@
   "process_action_failed": "操作失败：{reason}",
   "process_protected": "系统关键进程或本程序自身，禁止操作",
   "process_missing_exe": "缺少可执行文件路径，无法重启",
-  "process_unknown_pid": "未识别到进程 ID"
+  "process_unknown_pid": "未识别到进程 ID",
+  "k_back": "从节点页返回上一步"
 }
