@@ -6,7 +6,7 @@
 | --- | --- |
 | 首次构建、启动、使用本地代理 | [项目说明](../README.md) |
 | macOS Network Extension 打包、签名、公证与首次允许 | [macOS 系统扩展](../macos/NetworkExtension/README.md) |
-| Windows WFP 重定向驱动编译、测试签名与认证签名 | [Windows 重定向驱动](../windows/wfp-redirect/README.md) |
+| 移除 WFP 内核重定向与进程注入的原因与盘点 | [引擎清理记录](ENGINE_CLEANUP_2026-12.md) |
 | 每个系统下载哪个文件、怎么安装、macOS 未签名时怎么打开 | [下载与安装](INSTALL.md) |
 | 键盘与读屏操作、正式版检查、代理、安装与回退 | [更新与无障碍](UPDATES_AND_ACCESSIBILITY.md) |
 | 让 Agent 从帮助发现参数、隔离运行 CLI | [随包使用指南](../agent-readme.md) |
@@ -15,7 +15,7 @@
 
 | 想了解什么 | 从这里开始 |
 | --- | --- |
-| L1–L8 引擎边界、默认 TUN 不开端口、各系统不注入的按程序重定向、Mixed 独立入口、路由规则与进程/网卡归属 | [引擎与分流](ENGINES_AND_ROUTING.md) |
+| L1–L8 引擎边界、默认 TUN 不开端口、各系统按程序重定向、Mixed 独立入口、路由规则与进程/网卡归属 | [引擎与分流](ENGINES_AND_ROUTING.md) |
 | 规则页、配置弹窗、选择程序弹窗（窗口定位、子程序、文件夹）、连接/网卡选择器与规则表格 | [规则页与配置档案](RULES_PAGE.md) |
 | 多个代理入口、客户端白名单、监听与出口网卡、系统代理 | [独立代理端口](PROXY_PORTS.md) |
 | 代理链（节点嵌套）：链模型、逐跳握手、测速、界面与导入导出取舍 | [代理链方案](PROXY_CHAIN.md) |

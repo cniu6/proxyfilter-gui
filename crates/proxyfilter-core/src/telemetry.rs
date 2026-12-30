@@ -1,7 +1,13 @@
 //! In-memory flow accounting for the active session.
 mod flow;
+mod history;
 mod log;
 mod port;
+pub use history::{
+    ConnectionHistoryEntry, ConnectionHistoryRing, ConnectionHistorySnapshot,
+    CONN_HISTORY_TTL_CHOICES, DEFAULT_CONN_HISTORY_TTL_SECS, MAX_CONN_HISTORY_BYTES,
+    MAX_CONN_HISTORY_ENTRIES,
+};
 pub use port::{PortMeter, PortTotals};
 mod sampling;
 #[cfg(test)]
@@ -22,6 +28,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use usage::{Bytes, Traffic, Usage};
+use web_time::{Duration, Instant};
 
 /// Stable usage-ledger overflow key, not a localized label.
 pub const MERGED_KEY: &str = "<其他>";
@@ -29,6 +36,8 @@ pub const MERGED_KEY: &str = "<其他>";
 pub const UNKNOWN_PROCESS: &str = "<未知进程>";
 
 const RING_CAPACITY: usize = 2048;
+/// How long closed, blocked or failed rows stay in the live view before auto-cleaning.
+pub const CLOSED_RETENTION: Duration = Duration::from_secs(3);
 const CHART_POINTS: usize = 60;
 /// Longest gap between two copies of one refused SYN; Linux waits up to
 /// 32 s before its last resend.
@@ -138,7 +147,7 @@ struct State {
     // An internal generation keeps coincident TCP/UDP caller IDs independent.
     next: u64,
     active: BTreeMap<u64, Active>,
-    recent: VecDeque<ConnectionRecord>,
+    recent: VecDeque<(Instant, ConnectionRecord)>,
     /// Recent refused TCP attempts (a hash of source, destination and rule)
     /// with when their last SYN arrived, to fold resent SYNs.
     blocked_attempts: VecDeque<(u64, u64)>,
@@ -196,11 +205,23 @@ impl State {
         false
     }
 
+    fn prune_recent(&mut self, now: Instant) {
+        while let Some((closed_at, _)) = self.recent.front() {
+            if now.saturating_duration_since(*closed_at) >= CLOSED_RETENTION {
+                self.recent.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
     fn remember(&mut self, record: ConnectionRecord) {
+        let now = Instant::now();
+        self.prune_recent(now);
         if self.recent.len() == RING_CAPACITY {
             self.recent.pop_front();
         }
-        self.recent.push_back(record);
+        self.recent.push_back((now, record));
     }
 }
 
@@ -211,6 +232,7 @@ pub struct TelemetryStore {
     state: Mutex<State>,
     daemon_rss_kb: AtomicU64,
     logs: Arc<MemoryLogRing>,
+    conn_history: Arc<ConnectionHistoryRing>,
 }
 
 impl TelemetryStore {
@@ -222,6 +244,11 @@ impl TelemetryStore {
     /// Bounded pure-RAM live diagnostic log ring buffer (10 MiB cap, never written to disk).
     pub fn mem_logs(&self) -> &Arc<MemoryLogRing> {
         &self.logs
+    }
+
+    /// Opt-in, bounded pure-RAM history ring for finished connections (disabled by default).
+    pub fn conn_history(&self) -> &Arc<ConnectionHistoryRing> {
+        &self.conn_history
     }
 
     /// Publishes the process working set in KiB, or zero if unavailable.
@@ -264,6 +291,7 @@ impl TelemetryStore {
     pub fn snapshot(&self, max_conns: usize) -> TelemetrySnapshot {
         let mut state = self.state.lock();
         state.collect();
+        state.prune_recent(Instant::now());
         let traffic = state.usage.traffic;
         let total = traffic.total();
         let counts = &state.counts;
@@ -292,7 +320,7 @@ impl TelemetryStore {
                 .values()
                 .rev()
                 .filter_map(Active::snapshot)
-                .chain(state.recent.iter().rev().cloned())
+                .chain(state.recent.iter().rev().map(|(_, row)| row.clone()))
                 .take(max_conns.min(RING_CAPACITY))
                 .collect(),
             app_summaries: state.usage.summaries(),

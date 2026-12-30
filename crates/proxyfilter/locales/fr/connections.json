@@ -69,5 +69,18 @@
   "batch_select_all": "Tout sélectionner (filtre)",
   "batch_clear_selected": "Désélectionner",
   "batch_copy": "Copier le résumé",
-  "batch_copied": "Résumé copié, connexions : {count}"
+  "batch_copied": "Résumé copié, connexions : {count}",
+  "auto_clean_hint": "Connexions fermées purgées après 3 s",
+  "history": "Historique",
+  "history_ram_only": "RAM seule",
+  "history_record": "Enregistrer l'historique",
+  "history_enable": "Démarrer",
+  "history_ttl_minutes": "Garder {n} min",
+  "history_ttl_hint": "Supprime automatiquement les entrées anciennes au-delà du délai ou du quota mémoire",
+  "history_summary": "RAM {used} / {max} · {count} entrées",
+  "history_evicted": "Purgées : {count}",
+  "history_clear": "Vider",
+  "history_search_hint": "Filtrez via la recherche en haut (| pour plusieurs termes)",
+  "history_off_empty": "Historique désactivé. Activé, il reste uniquement en mémoire.",
+  "history_waiting": "Enregistrement actif. En attente de connexions fermées…"
 }

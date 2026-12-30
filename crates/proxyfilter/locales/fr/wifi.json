@@ -30,7 +30,7 @@
   "open_privacy_settings": "Ouvrir la confidentialité",
   "privacy_settings_failed": "Impossible d’ouvrir les réglages de confidentialité du système.",
   "priority": "Priorité",
-  "priority_hint": "Activez Auto pour inclure ; utilisez ↑/↓ ou glissez pour trier.",
+  "priority_hint": "Activez Auto pour inclure ; glissez ⋮⋮ ou utilisez Ctrl+↑/↓ pour trier.",
   "signal": "Signal",
   "connect": "Connecter",
   "disconnect": "Déconnecter",
@@ -76,7 +76,5 @@
   "col_auto": "Auto",
   "col_name": "Réseau",
   "col_action": "Action",
-  "move_up": "Monter",
-  "move_down": "Descendre",
   "disconnecting": "Déconnexion…"
 }

@@ -1,7 +1,7 @@
 //! Rule-list screen state: selection, expansion, pickers and the table's
 //! scroll position. Fields are `pub(super)` so every `rules::*` sibling keeps
 //! the access it had when the struct lived in `rules.rs`.
-use super::{action_popover, batch_popovers, model, pickers};
+use super::{action_popover, batch_popovers, model};
 use crate::ui::{fields::Field, ProxyFilterApp};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
@@ -32,7 +32,6 @@ impl RulePopover {
 pub(in crate::ui) struct Screen {
     pub(super) editor: Option<model::Page>,
     pub(super) alternate: ScrollHandle,
-    pub(super) connections: pickers::connections::ConnPicker,
     pub(super) preview: bool,
     /// Scroll position of the virtual rules table; a saved or moved rule is
     /// scrolled into view instead of turning to its page.
@@ -60,7 +59,6 @@ impl Screen {
         Self {
             editor: None,
             alternate: ScrollHandle::new(),
-            connections: pickers::connections::ConnPicker::new(window, cx),
             preview: false,
             scroll: UniformListScrollHandle::new(),
             table_width: Rc::new(Cell::new(px(0.))),
@@ -82,7 +80,6 @@ impl Screen {
     /// Every picker drops its metadata and invalidates late reads: leaving
     /// the page, opening or closing the editor all land here.
     pub(in crate::ui) fn clear_pickers(&mut self) {
-        self.connections.dismiss();
         self.popover = None;
     }
 
@@ -112,6 +109,5 @@ impl Screen {
         self.target_filter = None;
         self.tag_filter = None;
         self.popover = None;
-        self.connections.dismiss();
     }
 }

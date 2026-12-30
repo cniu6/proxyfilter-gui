@@ -172,7 +172,7 @@ impl ProxyFilterApp {
                         }),
                 )
             })
-            .when(self.ui_scale != 100, |row| {
+            .when(self.ui_scale != crate::ui::zoom::DEFAULT, |row| {
                 row.child(
                     div()
                         .text_color(theme.muted_foreground)

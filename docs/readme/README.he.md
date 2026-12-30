@@ -169,7 +169,7 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 
 ## מנועים
 
-בוחרים מנוע ראשי אחד; פורט הפרוקסי המקומי וכללי חומת האש של Windows יכולים לרוץ לצידו. רק ההזרקה לתהליכים טוענת DLL לתוכנות אחרות; אף מצב אינו משתמש ב-Winsock LSP.
+בוחרים מנוע ראשי אחד; פורט הפרוקסי המקומי וכללי חומת האש של Windows יכולים לרוץ לצידו. אף מצב אינו טוען DLL לתוכנות אחרות או משתמש ב-Winsock LSP.
 
 | מצב | מערכת | דרישות |
 | :--- | :--- | :--- |
@@ -180,9 +180,7 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 | הפניית eBPF | Linux | root, ‏cgroup v2, ליבה 5.14+ |
 | הפניית pf | macOS | root, ‏TCP בלבד |
 | Network Extension | macOS | צריך לחתום ולארוז את הרחבת המערכת |
-| הפניית WFP בליבה | Windows | מנהל התקן חתום Microsoft, לא כלול |
 | כללי חומת אש | Windows | מנהל. חוסם או מתיר, לא מעביר |
-| הזרקה לתהליכים | Windows · Linux | בלי הרשאות מורחבות, TCP בלבד. ב-Windows תוכניות ששמן בכללים, ב-Linux תוכניות שהופעלו עם `proxyfilter run` |
 | מנהל התקן סינון NDIS | Windows | מנהל; מנהל ההתקן WinpkFilter מצורף (לשימוש לא מסחרי בלבד) |
 | שער רשת מקומית | Linux | root, ‏`nft` ו-`iproute2`. רק מכשירים אחרים שמשתמשים במחשב הזה כשער; כבוי עד שבוחרים בו |
 

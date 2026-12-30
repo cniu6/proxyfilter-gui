@@ -53,6 +53,10 @@ impl PortBinding {
         }
     }
 
+    pub(super) fn is_live(&self) -> bool {
+        self.live.load(Ordering::Acquire)
+    }
+
     pub(super) fn permits(&self, address: SocketAddr, peer: IpAddr) -> bool {
         let peer = peer.to_canonical();
         self.live.load(Ordering::Acquire)
@@ -108,7 +112,13 @@ pub(super) fn address(ctx: &EngineContext) -> Result<SocketAddr> {
 
 pub(super) fn permits(ctx: &EngineContext, local: SocketAddr, peer: IpAddr) -> bool {
     match &ctx.port {
-        Some(port) => port.permits(local, peer),
+        Some(port) => {
+            let allowed = port.permits(local, peer);
+            if !allowed && port.is_live() {
+                port.meter.record_rejected();
+            }
+            allowed
+        }
         None => local.ip().to_canonical().is_loopback() && peer.to_canonical().is_loopback(),
     }
 }
@@ -185,6 +195,41 @@ mod tests {
         v4_port.activate();
         assert!(v4_port.permits(v4_addr, "::ffff:192.0.2.9".parse().unwrap()));
         assert!(!v4_port.permits(v4_addr, "::ffff:192.0.2.15".parse().unwrap()));
+
+        // Context wrapper records rejections only once the binding is live.
+        let staged_meter = Arc::new(PortMeter::default());
+        let staged = PortBinding::staged(&v4_cfg, Arc::clone(&staged_meter)).unwrap();
+        let mut ctx = EngineContext {
+            mixed_listen_addr: "192.0.2.1:9900".into(),
+            rules: Arc::new(proxyfilter_core::RuleEngine::new(
+                Vec::new(),
+                Vec::new(),
+                proxyfilter_core::RuleAction::Direct,
+            )),
+            telemetry: Arc::new(proxyfilter_core::TelemetryStore::new()),
+            loop_guard: Arc::new(LoopGuard::default()),
+            dns_cfg: Arc::new(arc_swap::ArcSwap::from_pointee(
+                proxyfilter_core::DnsAndLeakConfig::default(),
+            )),
+            protection: Arc::new(arc_swap::ArcSwap::from_pointee(
+                proxyfilter_core::AdvancedProtectionConfig::default(),
+            )),
+            port: Some(Arc::new(staged)),
+            tun_name: "test".into(),
+            tun_mtu: 1500,
+            tun_ipv6: false,
+            stack: Default::default(),
+        };
+        assert!(!permits(&ctx, v4_addr, "192.0.2.15".parse().unwrap()));
+        assert_eq!(staged_meter.totals().rejected, 0);
+        let live_meter = Arc::new(PortMeter::default());
+        let live = PortBinding::staged(&v4_cfg, Arc::clone(&live_meter)).unwrap();
+        live.activate();
+        ctx.port = Some(Arc::new(live));
+        assert!(!permits(&ctx, v4_addr, "192.0.2.15".parse().unwrap()));
+        assert_eq!(live_meter.totals().rejected, 1);
+        assert!(permits(&ctx, v4_addr, "192.0.2.9".parse().unwrap()));
+        assert_eq!(live_meter.totals().rejected, 1);
 
         let v6_addr: SocketAddr = "[2001:db8::1]:9900".parse().unwrap();
         let v6_only_cfg = ProxyPort {

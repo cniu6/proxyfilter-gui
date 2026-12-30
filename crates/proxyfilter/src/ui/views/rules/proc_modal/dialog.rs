@@ -1,12 +1,11 @@
 //! The dialog around the four tabs.
 use super::select::ProcQuickFilter;
 use super::{
-    apply, capture, connections, folder, running, target, window, ProcModalState, ProcModalTarget,
-    Source,
+    apply, capture, connections, folder, recent, running, target, window, ProcModalState,
+    ProcModalTarget, Source,
 };
 use crate::i18n::common;
-use crate::i18n::rules as rtr;
-use crate::i18n::rules::programs as tr;
+use crate::i18n::rules::{self as rtr, pickers as ptr, programs as tr};
 use crate::ui::components::hint;
 use crate::ui::shell::overlay;
 use crate::ui::widgets::columns;
@@ -19,6 +18,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     scroll::ScrollableElement,
+    switch::Switch,
     theme::ActiveTheme,
     v_flex, Disableable, IconName, StyledExt,
 };
@@ -46,6 +46,7 @@ pub(in crate::ui) fn render(
     let list = match modal.source {
         Source::Running => running::table(app, modal, &query, room, cx),
         Source::Window => window::table(app, modal, &query, room, cx),
+        Source::Recent => recent::table(app, modal, &query, room, cx),
         Source::Connections => connections::table(app, modal, &query, room, cx),
         Source::Folder => folder::table(app, modal, &query, room, cx),
     };
@@ -110,7 +111,7 @@ pub(in crate::ui) fn render(
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if this.proc_modal.as_ref().is_some_and(|m| m.ticks.is_empty()) {
+                    if this.proc_modal.as_ref().is_some_and(|m| !m.any_picked()) {
                         close(this);
                         cx.notify();
                     }
@@ -133,6 +134,7 @@ fn header(modal: &ProcModalState, cx: &Context<ProxyFilterApp>) -> Div {
     let subtitle = match modal.target {
         ProcModalTarget::QuickCreate => tr::subtitle_create(),
         ProcModalTarget::DraftApps => tr::subtitle_draft(),
+        ProcModalTarget::DraftHosts => tr::subtitle_hosts(),
     };
     h_flex()
         .flex_shrink_0()
@@ -174,6 +176,7 @@ fn sources(modal: &ProcModalState, cx: &Context<ProxyFilterApp>) -> Div {
         &[
             (Source::Running, tr::tab_running(modal.items.len())),
             (Source::Window, tr::tab_window().to_owned()),
+            (Source::Recent, tr::tab_recent(recent::count(modal))),
             (
                 Source::Connections,
                 tr::tab_connections(connections::connected_count(modal)),
@@ -230,9 +233,26 @@ fn tools(modal: &ProcModalState, cx: &Context<ProxyFilterApp>) -> Div {
             },
             cx,
         )),
-        Source::Window | Source::Folder => None,
+        Source::Window | Source::Recent | Source::Folder => None,
     };
-    let usable = modal.visible(cx).iter().filter(|p| p.usable()).count();
+    let loopback = (modal.source == Source::Connections).then(|| {
+        h_flex()
+            .items_center()
+            .gap_1p5()
+            .child(
+                Switch::new("program-exclude-loopback")
+                    .accessibility_label(ptr::exclude_loopback())
+                    .checked(modal.exclude_loopback)
+                    .on_change(cx.listener(|this, next: &bool, _, cx| {
+                        if let Some(modal) = &mut this.proc_modal {
+                            modal.exclude_loopback = *next;
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(hint(ptr::exclude_loopback(), cx))
+    });
+    let (selectable, all_selected) = modal.selection_summary(cx);
     let refresh = refresh_button(
         "program-refresh-spin",
         Button::new("program-refresh")
@@ -262,21 +282,27 @@ fn tools(modal: &ProcModalState, cx: &Context<ProxyFilterApp>) -> Div {
                 .child(search_input(&modal.search, tr::search())),
         )
         .children(filter)
+        .children(loopback)
         .child(
             Button::new("program-tick-all")
-                .text_label(tr::tick_all())
-                .disabled(usable == 0)
+                .text_label(if all_selected {
+                    common::deselect_all()
+                } else {
+                    tr::tick_all()
+                })
+                .disabled(selectable == 0)
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(modal) = &mut this.proc_modal {
-                        for program in modal.visible(cx) {
-                            modal.ticks.add(program);
-                        }
+                        modal.toggle_visible_all(cx);
                     }
                     cx.notify();
                 })),
         )
         .when(
-            matches!(modal.source, Source::Running | Source::Connections),
+            matches!(
+                modal.source,
+                Source::Running | Source::Recent | Source::Connections
+            ),
             |row| row.child(refresh),
         )
 }

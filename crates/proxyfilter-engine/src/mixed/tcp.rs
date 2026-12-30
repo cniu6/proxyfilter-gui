@@ -332,43 +332,51 @@ impl Session {
         let (client_in, client_out) = split(client);
         let (upstream_in, upstream_out) = split(upstream);
         let dns_arg = check_dns.then_some((&*self.loop_guard, &*self.protection, node.is_some()));
-        let transfer =
-            if check_dns && (!initial_payload.is_empty() || !early_tunnel_bytes.is_empty()) {
-                let mut pre = initial_payload;
-                pre.extend_from_slice(&early_tunnel_bytes);
-                let chained = std::io::Cursor::new(pre).chain(client_in);
-                // Port 53 carries DNS messages, not a host name.
-                tokio::try_join!(
-                    pump(
-                        chained,
-                        upstream_out,
-                        &flow,
-                        true,
-                        dns_arg,
-                        sniff::NameProbe::off()
-                    ),
-                    pump(
-                        upstream_in,
-                        client_out,
-                        &flow,
-                        false,
-                        None,
-                        sniff::NameProbe::off()
-                    ),
-                )
-            } else {
-                tokio::try_join!(
-                    pump(client_in, upstream_out, &flow, true, dns_arg, name),
-                    pump(
-                        upstream_in,
-                        client_out,
-                        &flow,
-                        false,
-                        None,
-                        sniff::NameProbe::off()
-                    ),
-                )
-            };
+        let transfer = tokio::select! {
+            biased;
+            _ = flow.aborted() => {
+                flow.close();
+                return Ok(());
+            }
+            res = async {
+                if check_dns && (!initial_payload.is_empty() || !early_tunnel_bytes.is_empty()) {
+                    let mut pre = initial_payload;
+                    pre.extend_from_slice(&early_tunnel_bytes);
+                    let chained = std::io::Cursor::new(pre).chain(client_in);
+                    // Port 53 carries DNS messages, not a host name.
+                    tokio::try_join!(
+                        pump(
+                            chained,
+                            upstream_out,
+                            &flow,
+                            true,
+                            dns_arg,
+                            sniff::NameProbe::off()
+                        ),
+                        pump(
+                            upstream_in,
+                            client_out,
+                            &flow,
+                            false,
+                            None,
+                            sniff::NameProbe::off()
+                        ),
+                    )
+                } else {
+                    tokio::try_join!(
+                        pump(client_in, upstream_out, &flow, true, dns_arg, name),
+                        pump(
+                            upstream_in,
+                            client_out,
+                            &flow,
+                            false,
+                            None,
+                            sniff::NameProbe::off()
+                        ),
+                    )
+                }
+            } => res,
+        };
         match transfer {
             Ok(_) => {
                 flow.close();

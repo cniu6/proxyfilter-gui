@@ -69,5 +69,18 @@
   "batch_select_all": "Alle gefilterten auswählen",
   "batch_clear_selected": "Auswahl aufheben",
   "batch_copy": "Übersicht kopieren",
-  "batch_copied": "Übersicht kopiert, Verbindungen: {count}"
+  "batch_copied": "Übersicht kopiert, Verbindungen: {count}",
+  "auto_clean_hint": "Beendete Verbindungen werden nach 3 s entfernt",
+  "history": "Verlauf",
+  "history_ram_only": "Nur RAM",
+  "history_record": "Verlauf aufzeichnen",
+  "history_enable": "Aufzeichnung starten",
+  "history_ttl_minutes": "{n} min behalten",
+  "history_ttl_hint": "Alte Einträge werden nach Zeit oder Speicherlimit automatisch gelöscht",
+  "history_summary": "RAM {used} / {max} · {count} Einträge",
+  "history_evicted": "{count} bereinigt",
+  "history_clear": "Leeren",
+  "history_search_hint": "Über das obere Suchfeld filtern (| trennt Begriffe)",
+  "history_off_empty": "Verlauf ist aus. Aktiviert werden beendete Verbindungen nur im Arbeitsspeicher gespeichert.",
+  "history_waiting": "Aufzeichnung läuft. Warte auf beendete Verbindungen…"
 }

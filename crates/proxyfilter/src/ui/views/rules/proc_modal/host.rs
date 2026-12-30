@@ -2,7 +2,7 @@
 //! page, whose own file dialog would show the computer the browser is on.
 
 use crate::i18n::rules::programs as tr;
-use crate::system::programs::{list, Listing};
+use crate::system::programs::{list_async, Listing};
 use crate::ui::components::hint;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::dense_table as dt;
@@ -29,21 +29,30 @@ pub(super) fn open(
     files: bool,
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    let found = match &folder {
-        Some(typed) => list(Some(typed)).or_else(|_| list(None)),
-        None => list(None),
-    };
-    match found {
-        Ok(listing) => set(
-            app,
-            Some(Browser {
-                listing: Rc::new(listing),
-                files,
-            }),
-        ),
-        Err(error) => app.problem(&error),
-    }
-    cx.notify();
+    let _ = app;
+    cx.spawn(async move |weak, cx| {
+        let found = match folder {
+            Some(typed) => match list_async(Some(typed)).await {
+                Ok(listing) => Ok(listing),
+                Err(_) => list_async(None).await,
+            },
+            None => list_async(None).await,
+        };
+        let _ = weak.update(cx, |app, cx| {
+            match found {
+                Ok(listing) => set(
+                    app,
+                    Some(Browser {
+                        listing: Rc::new(listing),
+                        files,
+                    }),
+                ),
+                Err(error) => app.problem(&error),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 fn set(app: &mut ProxyFilterApp, browser: Option<Browser>) {
@@ -53,18 +62,25 @@ fn set(app: &mut ProxyFilterApp, browser: Option<Browser>) {
 }
 
 fn go(app: &mut ProxyFilterApp, to: PathBuf, files: bool, cx: &mut Context<ProxyFilterApp>) {
-    match list(Some(&to)) {
-        Ok(listing) => set(
-            app,
-            Some(Browser {
-                listing: Rc::new(listing),
-                files,
-            }),
-        ),
-        // Where it was stays on screen.
-        Err(error) => app.problem(&error),
-    }
-    cx.notify();
+    let _ = app;
+    cx.spawn(async move |weak, cx| {
+        let found = list_async(Some(to)).await;
+        let _ = weak.update(cx, |app, cx| {
+            match found {
+                Ok(listing) => set(
+                    app,
+                    Some(Browser {
+                        listing: Rc::new(listing),
+                        files,
+                    }),
+                ),
+                // Where it was stays on screen.
+                Err(error) => app.problem(&error),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// Close the chooser and take `path` as if it had been typed.

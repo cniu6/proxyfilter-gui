@@ -29,11 +29,9 @@ crate::i18n::catalog! {
     unavailable;
     mixed_name;
     divert_name;
-    inject_name;
     ndis_name;
     gateway_name;
     tun_name;
-    callout_name;
     nft_name;
     ebpf_name;
     pf_name;
@@ -42,12 +40,9 @@ crate::i18n::catalog! {
     local_detail;
     attribution;
     divert_detail;
-    inject_detail;
-    inject_linux_detail;
     ndis_detail;
     gateway_detail;
     tun_detail;
-    callout_detail;
     nft_detail;
     ebpf_detail;
     pf_detail;
@@ -89,8 +84,6 @@ crate::i18n::catalog! {
     switched_engine;
     switch_elevated_warning;
     switch_experimental_warning;
-    switch_inject_warning;
-    switch_inject_linux_warning;
     switch_gateway_warning;
     switch_ndis_warning;
     host_compat_title;
@@ -135,12 +128,9 @@ crate::i18n::catalog! {
     tun_linux_use;
     tun_macos_use;
     divert_use;
-    inject_use;
-    inject_linux_use;
     ndis_use;
     gateway_use;
     firewall_use;
-    callout_use;
     nft_use;
     ebpf_use;
     pf_use;

@@ -100,4 +100,18 @@ crate::i18n::catalog! {
     seconds_n(n);
     set_details;
     set_details_hint;
+    disconnect_conn;
+    disconnect_selected;
+    disconnected_n(n);
+    no_active_conn;
+    stop_process;
+    restart_process;
+    stop_process_warning(name, pid);
+    restart_process_warning(name, pid);
+    process_stopped(name, pid);
+    process_restarted(name);
+    process_action_failed(reason);
+    process_protected;
+    process_missing_exe;
+    process_unknown_pid;
 }

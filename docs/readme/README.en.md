@@ -155,7 +155,7 @@ macOS images come from a GitHub macOS machine, taken 2026-12-24. More Linux wind
 
 ## Engines
 
-Pick one main engine; the local proxy port and Windows firewall rules can run alongside it. Only process injection puts a DLL into other programs; no mode uses a Winsock LSP.
+Pick one main engine; the local proxy port and Windows firewall rules can run alongside it. No mode puts a DLL into other programs or uses a Winsock LSP.
 
 | Mode | OS | Needs |
 | :--- | :--- | :--- |
@@ -166,9 +166,7 @@ Pick one main engine; the local proxy port and Windows firewall rules can run al
 | eBPF connect redirect | Linux | root, cgroup v2, kernel 5.14+ |
 | pf redirect | macOS | root, TCP only |
 | Network Extension | macOS | You sign and package the system extension |
-| WFP kernel redirect | Windows | A Microsoft-signed driver, not included |
 | Windows firewall rules | Windows | Admin. Blocks or allows, cannot forward |
-| Process injection | Windows · Linux | No elevation, TCP only. Windows: programs named in rules. Linux: programs started with `proxyfilter run` |
 | NDIS filter driver | Windows | Admin; the WinpkFilter driver is included (non-commercial use only) |
 | LAN gateway | Linux | root, `nft` and `iproute2`. Only other devices that use this machine as their gateway; off until selected |
 

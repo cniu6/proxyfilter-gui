@@ -133,8 +133,6 @@ def main():
     args = parser.parse_args()
     display, numeric = versions()
     check_apple(display, numeric)
-    require(re.search(r"(?m)^DriverVer\s*=\s*[^,]+,\s*" + re.escape(numeric) + r"\.0\s*$", text("windows/wfp-redirect/proxyfilter_redirect.inf")),
-            "Windows driver version mismatch")
     nsis = text("installer/ProxyFilterGUI.nsi")
     require('VIProductVersion "${NUMERIC_VERSION}.0"' in nsis, "invalid NSIS file version")
     require('"DisplayVersion" "${VERSION}"' in nsis, "invalid NSIS display version")

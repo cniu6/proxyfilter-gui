@@ -30,7 +30,7 @@
   "open_privacy_settings": "Abrir ajustes de privacidad",
   "privacy_settings_failed": "No se pudieron abrir los ajustes de privacidad del sistema.",
   "priority": "Prioridad",
-  "priority_hint": "Active Auto para incluir; use ↑/↓ o arrastre para ordenar.",
+  "priority_hint": "Active Auto para incluir; arrastre ⋮⋮ o pulse Ctrl+↑/↓ para ordenar.",
   "signal": "Señal",
   "connect": "Conectar",
   "disconnect": "Desconectar",
@@ -76,7 +76,5 @@
   "col_auto": "Auto",
   "col_name": "Red",
   "col_action": "Acción",
-  "move_up": "Subir prioridad",
-  "move_down": "Bajar prioridad",
   "disconnecting": "Desconectando…"
 }

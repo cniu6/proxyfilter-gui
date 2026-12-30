@@ -10,9 +10,7 @@ pub use deps::{
     terminal_command, Dependency, InstallError, InstallProgress, PackageManager,
 };
 use proxyfilter_core::EngineMode;
-pub use redirect::{
-    bundled_system_extension, cgroup2_root, find_in_path, find_iproute2, WFP_REDIRECT_DRIVER,
-};
+pub use redirect::{bundled_system_extension, cgroup2_root, find_in_path, find_iproute2};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -174,6 +172,55 @@ pub fn windivert_sys_name() -> &'static str {
     match std::env::consts::ARCH {
         "x86" => "WinDivert32.sys",
         _ => "WinDivert64.sys",
+    }
+}
+
+/// Combined host probe, engine readiness evaluations (current and elevated),
+/// and missing dependency list collected in a single pass.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostCompat {
+    pub env: HostEnvironment,
+    pub readiness: Vec<EngineReadiness>,
+    pub elevated_readiness: Vec<EngineReadiness>,
+    pub missing_deps: Vec<Dependency>,
+}
+
+/// Every `EngineMode` variant evaluated by [`probe_host_compat`].
+#[cfg(not(target_arch = "wasm32"))]
+const ALL_ENGINE_MODES: [EngineMode; 10] = [
+    EngineMode::Tun,
+    EngineMode::WinDivert,
+    EngineMode::WfpFirewall,
+    EngineMode::MixedInbound,
+    EngineMode::NftRedirect,
+    EngineMode::EbpfRedirect,
+    EngineMode::PfRedirect,
+    EngineMode::NetworkExtension,
+    EngineMode::NdisFilter,
+    EngineMode::Gateway,
+];
+
+/// Probe the host once and evaluate readiness for every engine mode (current
+/// privilege level and simulated elevation) plus missing Linux dependencies.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn probe_host_compat(extra_data_dir: Option<&Path>) -> HostCompat {
+    let env = probe_host(extra_data_dir);
+    let mut admin = env.clone();
+    admin.is_elevated = true;
+    let readiness = ALL_ENGINE_MODES
+        .into_iter()
+        .map(|mode| assess_engine(mode, &env))
+        .collect();
+    let elevated_readiness = ALL_ENGINE_MODES
+        .into_iter()
+        .map(|mode| assess_engine(mode, &admin))
+        .collect();
+    let missing_deps = missing_dependencies(&env);
+    HostCompat {
+        env,
+        readiness,
+        elevated_readiness,
+        missing_deps,
     }
 }
 
@@ -428,8 +475,6 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
         | EngineMode::EbpfRedirect
         | EngineMode::PfRedirect
         | EngineMode::NetworkExtension
-        | EngineMode::WfpCalloutRedirect
-        | EngineMode::ProcessHook
         | EngineMode::Gateway => unreachable!("handled by redirect::assess"),
     }
 }

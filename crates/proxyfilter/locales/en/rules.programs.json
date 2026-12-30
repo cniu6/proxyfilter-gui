@@ -4,7 +4,7 @@
   "subtitle_draft": "Tick the programs to add to this rule. Ticks from all tabs add up.",
   "tab_running": "Running ({count})",
   "tab_window": "By window",
-  "tab_connections": "Connections ({count})",
+  "tab_connections": "System ({count})",
   "tab_folder": "Folder",
   "target_button": "Drag onto a window",
   "target_tooltip": "Press and hold, drag onto a program's window and release to pick it with its helper processes.",
@@ -66,5 +66,10 @@
   "snapshot_at": "Read at {time}",
   "make_rule": "Rule from ticked programs…",
   "no_program_ticked": "None of the ticked connections has a known program.",
-  "open_picker": "Choose programs…"
+  "open_picker": "Choose programs…",
+  "subtitle_hosts": "Check connections to add target hosts to the draft, optionally with apps or ports.",
+  "tab_recent": "Recent ({count})",
+  "include_apps": "Include program names",
+  "include_hosts": "Include target hosts",
+  "add_hosts_to_draft": "Add {count} condition(s)"
 }

@@ -137,9 +137,18 @@ fn parse_client(token: &str, listen: IpAddr) -> Result<String, Invalid> {
     Ok(normalized)
 }
 
+/// Split comma- or semicolon-separated client IPs/CIDRs from an input field.
+pub(super) fn split_clients(raw: &str) -> Vec<String> {
+    raw.split([',', ';'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// One listen address: loopback stands alone, any other belongs to an adapter
 /// that currently has it.
-fn check_listen(
+pub(super) fn check_listen(
     ip: IpAddr,
     nic_id: Option<&str>,
     nics: &[NetworkInterfaceInfo],
@@ -174,7 +183,7 @@ fn check_listen(
 
 /// The client list serves the non-loopback addresses: each needs a client of
 /// its own family, and each client an address.
-fn check_clients(
+pub(super) fn check_clients(
     clients: &[String],
     listens: &[(IpAddr, Option<&str>)],
 ) -> Result<Vec<String>, Invalid> {
@@ -212,7 +221,7 @@ fn check_clients(
     Ok(normalized)
 }
 
-fn primary_mixed_addr(cfg: &AppConfig) -> Option<std::net::SocketAddr> {
+pub(super) fn primary_mixed_addr(cfg: &AppConfig) -> Option<std::net::SocketAddr> {
     if cfg.active_engine != proxyfilter_core::EngineMode::MixedInbound {
         return None;
     }

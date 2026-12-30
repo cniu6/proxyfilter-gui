@@ -71,6 +71,8 @@ impl ProxyFilterApp {
             Some(cx.observe_window_activation(window, |app, window, cx| {
                 if window.is_window_active() {
                     app.hidden_in_tray = false;
+                    #[cfg(target_arch = "wasm32")]
+                    app.core.request_poll();
                     app.take_snapshot();
                     cx.notify();
                 } else {
@@ -110,8 +112,12 @@ impl ProxyFilterApp {
                     }
                     // Rows keep their places while the pointer rests on them.
                     app.hold_tables(window, cx);
-                    // The snapshot itself takes a mutex. Core sampling continues independently.
-                    let due = app.refresh_due(window);
+                    // On wasm32, the unified mirror poll loop owns snapshot refreshes and redraws.
+                    let due = if cfg!(target_arch = "wasm32") {
+                        false
+                    } else {
+                        app.refresh_due(window)
+                    };
                     if app.busy().is_none() {
                         if due {
                             app.take_snapshot();
@@ -123,6 +129,11 @@ impl ProxyFilterApp {
                         if due && app.active_tab == NavTab::Connections {
                             app.retain_connections(cx);
                         }
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    if app.pending_service_refresh {
+                        app.pending_service_refresh = false;
+                        app.refresh_service_state_async_silent(cx);
                     }
                     let crash_scan = app.pending_crash_scan;
                     if crash_scan {
@@ -481,6 +492,27 @@ impl ProxyFilterApp {
     /// visible busy state for at least [`SERVICE_REFRESH_MIN_MS`]. The synchronous
     /// [`Self::refresh_service_state`] stays for startup, where a spinner would
     /// never be seen. Repeated clicks while busy are ignored.
+    /// Non-blocking refresh of service and autostart flags when Settings opens on wasm32.
+    #[cfg(target_arch = "wasm32")]
+    pub(in crate::ui) fn refresh_service_state_async_silent(&mut self, cx: &mut Context<Self>) {
+        if self.service_pending {
+            return;
+        }
+        cx.spawn(async move |weak, cx| {
+            let state_fut = crate::service::query_status_async();
+            let auto_fut = crate::system::autostart_enabled_async();
+            let (state, autostart) = (state_fut.await, auto_fut.await);
+            let _ = weak.update(cx, |app, cx| {
+                app.service_state = state;
+                app.autostart = autostart;
+                app.elevated = crate::system::is_elevated();
+                app.refresh_startup_boot_status(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::ui) fn refresh_service_state_async(
         &mut self,
         _window: &mut Window,
@@ -492,24 +524,49 @@ impl ProxyFilterApp {
         self.service_pending = true;
         let started = web_time::Instant::now();
         let executor = cx.background_executor().clone();
-        let task = executor.clone().spawn(async move {
-            let elapsed = started.elapsed();
-            if elapsed < SERVICE_REFRESH_MIN_MS {
-                executor.timer(SERVICE_REFRESH_MIN_MS - elapsed).await;
-            }
-            (crate::service::query_status(), crate::system::is_elevated())
-        });
-        cx.spawn(async move |weak, cx| {
-            let (state, elevated) = task.await;
-            let _ = weak.update(cx, |app, cx| {
-                app.service_pending = false;
-                app.service_state = state;
-                app.elevated = elevated;
-                app.refresh_startup_boot_status(cx);
-                cx.notify();
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |weak, cx| {
+                let (state, autostart) = (
+                    crate::service::query_status_async().await,
+                    crate::system::autostart_enabled_async().await,
+                );
+                let elapsed = started.elapsed();
+                if elapsed < SERVICE_REFRESH_MIN_MS {
+                    executor.timer(SERVICE_REFRESH_MIN_MS - elapsed).await;
+                }
+                let _ = weak.update(cx, |app, cx| {
+                    app.service_pending = false;
+                    app.service_state = state;
+                    app.autostart = autostart;
+                    app.elevated = crate::system::is_elevated();
+                    app.refresh_startup_boot_status(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let task = executor.clone().spawn(async move {
+                let elapsed = started.elapsed();
+                if elapsed < SERVICE_REFRESH_MIN_MS {
+                    executor.timer(SERVICE_REFRESH_MIN_MS - elapsed).await;
+                }
+                (crate::service::query_status(), crate::system::is_elevated())
             });
-        })
-        .detach();
+            cx.spawn(async move |weak, cx| {
+                let (state, elevated) = task.await;
+                let _ = weak.update(cx, |app, cx| {
+                    app.service_pending = false;
+                    app.service_state = state;
+                    app.elevated = elevated;
+                    app.refresh_startup_boot_status(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         cx.notify();
     }
 
@@ -524,32 +581,64 @@ impl ProxyFilterApp {
             return;
         }
         self.service_pending = true;
-        let data_dir = self.core.data_dir.clone();
-        let task = cx.background_executor().spawn(async move {
-            let done = crate::service::set_boot_start(on, &data_dir);
-            (done, crate::service::query_status())
-        });
-        cx.spawn(async move |weak, cx| {
-            let (done, state) = task.await;
-            let _ = weak.update(cx, |app, cx| {
-                app.service_pending = false;
-                app.service_state = state;
-                app.autostart = crate::system::autostart_enabled();
-                app.refresh_startup_boot_status(cx);
-                match done {
-                    // This window holds the profile, so the service waits.
-                    Ok(BootStart::Done) if on => app.success(settings_tr::autostart_takeover()),
-                    Ok(BootStart::Done) => app.success(settings_tr::saved()),
-                    Ok(BootStart::SignInOnly) => app.message(settings_tr::autostart_encrypted()),
-                    Ok(BootStart::NeedsAdmin) => app.problem(
-                        &Problem::new(settings_tr::service_admin_required, "PF5303").into(),
-                    ),
-                    Err(error) => app.problem(&error.report()),
-                }
-                cx.notify();
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |weak, cx| {
+                let done = crate::service::set_boot_start_async(on).await;
+                let state = crate::service::query_status_async().await;
+                let autostart = crate::system::autostart_enabled_async().await;
+                let _ = weak.update(cx, |app, cx| {
+                    app.service_pending = false;
+                    app.service_state = state;
+                    app.autostart = autostart;
+                    app.refresh_startup_boot_status(cx);
+                    match done {
+                        Ok(BootStart::Done) if on => app.success(settings_tr::autostart_takeover()),
+                        Ok(BootStart::Done) => app.success(settings_tr::saved()),
+                        Ok(BootStart::SignInOnly) => {
+                            app.message(settings_tr::autostart_encrypted())
+                        }
+                        Ok(BootStart::NeedsAdmin) => app.problem(
+                            &Problem::new(settings_tr::service_admin_required, "PF5303").into(),
+                        ),
+                        Err(error) => app.problem(&error.report()),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let data_dir = self.core.data_dir.clone();
+            let task = cx.background_executor().spawn(async move {
+                let done = crate::service::set_boot_start(on, &data_dir);
+                (done, crate::service::query_status())
             });
-        })
-        .detach();
+            cx.spawn(async move |weak, cx| {
+                let (done, state) = task.await;
+                let _ = weak.update(cx, |app, cx| {
+                    app.service_pending = false;
+                    app.service_state = state;
+                    app.autostart = crate::system::autostart_enabled();
+                    app.refresh_startup_boot_status(cx);
+                    match done {
+                        // This window holds the profile, so the service waits.
+                        Ok(BootStart::Done) if on => app.success(settings_tr::autostart_takeover()),
+                        Ok(BootStart::Done) => app.success(settings_tr::saved()),
+                        Ok(BootStart::SignInOnly) => {
+                            app.message(settings_tr::autostart_encrypted())
+                        }
+                        Ok(BootStart::NeedsAdmin) => app.problem(
+                            &Problem::new(settings_tr::service_admin_required, "PF5303").into(),
+                        ),
+                        Err(error) => app.problem(&error.report()),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         cx.notify();
     }
 

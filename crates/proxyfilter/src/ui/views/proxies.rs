@@ -189,22 +189,21 @@ fn export_picker(small: bool, cx: &mut Context<ProxyFilterApp>) -> impl IntoElem
         control::picker("export-proxies")
     };
     trigger
-        .icon(AssetIcon::Upload)
+        .icon(AssetIcon::FileDown)
         .label_or_icon(small, crate::i18n::batch_io::export_button())
         .picker_menu(move |menu, _, _| {
             let (copy, save) = (entity.clone(), entity.clone());
             menu.item(
-                control::menu_item(crate::i18n::batch_io::copy_export()).on_click(
-                    move |_, _, cx| {
+                control::menu_item_icon(AssetIcon::Copy, crate::i18n::batch_io::copy_export())
+                    .on_click(move |_, _, cx| {
                         let _ = copy.update(cx, |this, cx| {
                             batch_io::request_copy(this, batch_io::BatchIoKind::Proxies, cx);
                         });
-                    },
-                ),
+                    }),
             )
             .item(
-                control::menu_item(crate::i18n::profiles::save_file()).on_click(
-                    move |_, window, cx| {
+                control::menu_item_icon(AssetIcon::FileDown, crate::i18n::profiles::save_file())
+                    .on_click(move |_, window, cx| {
                         let _ = save.update(cx, |this, cx| {
                             batch_io::request_save(
                                 this,
@@ -213,25 +212,36 @@ fn export_picker(small: bool, cx: &mut Context<ProxyFilterApp>) -> impl IntoElem
                                 cx,
                             );
                         });
-                    },
-                ),
+                    }),
             )
         })
 }
 
 fn batch_toolbar(app: &ProxyFilterApp, selected: usize, cx: &mut Context<ProxyFilterApp>) -> Div {
     let revision = app.core.config_revision();
+    let visible = app.visible_ids();
+    let all_selected =
+        !visible.is_empty() && visible.iter().all(|id| app.node_batch.is_selected(id));
     let bar = crate::ui::components::selection_strip(cx)
         .gap_2()
         .flex_wrap()
         .child(
             Button::new("proxy-select-all")
-                .text_label(tr::select_all_visible())
+                .text_label(if all_selected {
+                    crate::i18n::common::deselect_all()
+                } else {
+                    tr::select_all_visible()
+                })
+                .disabled(visible.is_empty())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let ids = this.visible_ids();
-                    this.node_batch.sync_revision(this.core.config_revision());
-                    this.node_batch
-                        .select_visible(&ids, this.core.config_revision());
+                    if !ids.is_empty() && ids.iter().all(|id| this.node_batch.is_selected(id)) {
+                        this.node_batch.clear_visible(&ids);
+                    } else {
+                        let rev = this.core.config_revision();
+                        this.node_batch.sync_revision(rev);
+                        this.node_batch.select_visible(&ids, rev);
+                    }
                     cx.notify();
                 })),
         )

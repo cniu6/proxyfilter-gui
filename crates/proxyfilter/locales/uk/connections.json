@@ -69,5 +69,18 @@
   "batch_select_all": "Вибрати всі у фільтрі",
   "batch_clear_selected": "Зняти вибір",
   "batch_copy": "Копіювати зведення",
-  "batch_copied": "Зведення скопійовано, з'єднань: {count}"
+  "batch_copied": "Зведення скопійовано, з'єднань: {count}",
+  "auto_clean_hint": "Закриті зʼєднання зникають через 3 с",
+  "history": "Історія",
+  "history_ram_only": "Лише ОЗП",
+  "history_record": "Записувати історію",
+  "history_enable": "Увімкнути запис",
+  "history_ttl_minutes": "Зберігати {n} хв",
+  "history_ttl_hint": "Автоочищення старих записів за часом або лімітом памʼяті",
+  "history_summary": "ОЗП {used} / {max} · {count} записів",
+  "history_evicted": "Очищено: {count}",
+  "history_clear": "Очистити",
+  "history_search_hint": "Пошук зверху (розділяйте слова через |)",
+  "history_off_empty": "Запис історії вимкнено. При увімкненні зберігається лише в ОЗП.",
+  "history_waiting": "Запис триває. Очікування завершених зʼєднань…"
 }

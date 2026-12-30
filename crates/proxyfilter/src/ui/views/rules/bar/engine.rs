@@ -9,8 +9,9 @@ use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::label;
 use crate::ui::{components::engine_status_tag, views::engines, ProxyFilterApp};
 use crate::ui::{mode_label, stack_label};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
-    button::Button, h_flex, menu::PopupMenuItem, theme::ActiveTheme, Disableable, IconName, Sizable,
+    button::Button, h_flex, menu::PopupMenuItem, theme::ActiveTheme, Disableable, Sizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -29,6 +30,11 @@ pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     };
     let submit = engines::quick_action(app, cx);
     let control = Button::new("bar-engine-control")
+        .icon(if running {
+            AssetIcon::Square
+        } else {
+            AssetIcon::Play
+        })
         .text_label(if running {
             tr::stop_listening()
         } else {
@@ -156,17 +162,15 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
                 }
             }
             menu.item(PopupMenuItem::separator()).item(
-                control::menu_item(tr::manage_engines())
-                    .icon(IconName::Settings)
-                    .on_click({
-                        let app = entity.clone();
-                        move |_, _, cx| {
-                            let _ = app.update(cx, |this, cx| {
-                                this.navigate(NavTab::Engines);
-                                cx.notify();
-                            });
-                        }
-                    }),
+                control::menu_item_icon(AssetIcon::Settings, tr::manage_engines()).on_click({
+                    let app = entity.clone();
+                    move |_, _, cx| {
+                        let _ = app.update(cx, |this, cx| {
+                            this.navigate(NavTab::Engines);
+                            cx.notify();
+                        });
+                    }
+                }),
             )
         })
 }

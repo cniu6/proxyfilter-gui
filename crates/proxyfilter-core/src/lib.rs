@@ -20,10 +20,10 @@ pub mod tun_tuning;
 pub use chain::{ProxyChain, UpstreamRoute, MAX_CHAIN_HOPS, MIN_CHAIN_HOPS};
 pub use config::{
     decrypt_bytes, encrypt_bytes, is_encrypted_bytes, AppConfig, Argon2Params, CryptoError,
-    DocKind, Language, PersistenceStore, PortAuth, PortListen, PortProtocol, Preferences,
-    ProxyPort, SessionKey, SessionKeyHandle, CURRENT_SCHEMA_VERSION, DEFAULT_ENGINE, DEFAULT_PORT,
-    ENVELOPE_MAGIC, MAX_ENCRYPTED_BYTES, MAX_PASSPHRASE_BYTES, MAX_PORT_LISTENS, MAX_PROXY_PORTS,
-    PORT_RANGE,
+    DocKind, Language, PersistenceStore, PortAuth, PortForward, PortForwardProtocol, PortListen,
+    PortProtocol, Preferences, ProxyPort, SessionKey, SessionKeyHandle, CURRENT_SCHEMA_VERSION,
+    DEFAULT_ENGINE, DEFAULT_PORT, ENVELOPE_MAGIC, MAX_ENCRYPTED_BYTES, MAX_PASSPHRASE_BYTES,
+    MAX_PORT_FORWARDS, MAX_PORT_LISTENS, MAX_PROXY_PORTS, PORT_RANGE,
 };
 pub use dns::{
     is_fake_ip, is_multicast_or_link_local, parse_resolver_addr, same_program, AutoBypassReason,
@@ -44,7 +44,7 @@ pub use exchange::{
 };
 pub use latency::{LatencyTarget, DEFAULT_LATENCY_TEST_URL};
 pub use mem_log::{
-    MemLogCategory, MemLogLevel, MemoryLogEntry, MemoryLogRing, MemoryLogSnapshot,
+    MemLogCategory, MemLogLevel, MemoryLogDelta, MemoryLogEntry, MemoryLogRing, MemoryLogSnapshot,
     MAX_MEM_LOG_BYTES,
 };
 pub use model::*;

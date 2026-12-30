@@ -172,7 +172,7 @@ fn palette(
     let pickable = cfg
         .nodes
         .iter()
-        .map(|n| (n.id.clone(), n.name.clone(), AssetIcon::Plus))
+        .map(|n| (n.id.clone(), n.name.clone(), AssetIcon::Server))
         .chain(
             cfg.groups
                 .iter()

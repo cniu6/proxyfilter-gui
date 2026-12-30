@@ -30,7 +30,7 @@
   "open_privacy_settings": "Abrir config. de privacidade",
   "privacy_settings_failed": "Não foi possível abrir as configurações de privacidade do sistema.",
   "priority": "Prioridade",
-  "priority_hint": "Ative Auto para incluir; use ↑/↓ ou arraste para ordenar.",
+  "priority_hint": "Ative Auto para incluir; arraste ⋮⋮ ou pressione Ctrl+↑/↓ para ordenar.",
   "signal": "Sinal",
   "connect": "Conectar",
   "disconnect": "Desconectar",
@@ -76,7 +76,5 @@
   "col_auto": "Auto",
   "col_name": "Rede",
   "col_action": "Ação",
-  "move_up": "Subir",
-  "move_down": "Descer",
   "disconnecting": "Desconectando…"
 }

@@ -1,19 +1,8 @@
 //! Process and connection pickers used by rule drafts.
 crate::i18n::catalog! {
     namespace = "rules.pickers";
-    search_connections;
     recent;
-    local_recent;
     system_connections;
-    search_connections_placeholder;
-    add_to_draft;
-    create_rule;
-    as_condition(term);
-    app_filter(term);
-    target_filter(term);
-    port_filter(port);
-    protocol_prefix(proto);
-    unknown_process;
     invalid_app_condition;
     invalid_condition;
     appended_conditions(count);
@@ -24,18 +13,5 @@ crate::i18n::catalog! {
     closing;
     listening;
     other;
-    single_process(name, endpoint);
-    system_process(name, target);
-    unidentifiable(count);
-    only_established;
     exclude_loopback;
-    too_many_matches(count);
-    not_read;
-    no_recent;
-    reading_system;
-    no_system_matches;
-    no_connection_matches;
-    windows_only;
-    table_truncated;
-    read_failed(code);
 }

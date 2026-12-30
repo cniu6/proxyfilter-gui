@@ -63,6 +63,21 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     }
 }
 
+/// Section rail headers in display order, so Logs and About do not construct
+/// every General Settings widget on each render.
+pub(super) fn section_titles() -> Vec<(AssetIcon, &'static str)> {
+    vec![
+        (AssetIcon::Palette, desk::set_look()),
+        (AssetIcon::Keyboard, desk::set_keys()),
+        (AssetIcon::Power, desk::set_start()),
+        (AssetIcon::Globe, crate::i18n::web::section()),
+        (AssetIcon::KeyRound, desk::set_security()),
+        (AssetIcon::FolderOpen, crate::i18n::batch_io::all_section()),
+        (AssetIcon::SquareTerminal, tr::cli_section()),
+        (AssetIcon::Shield, desk::set_diag()),
+    ]
+}
+
 /// Every setting of this computer, in the order of the rail.
 fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Section> {
     let preferences = app.core.preferences();
@@ -568,5 +583,13 @@ mod join_tests {
         );
         let en = ["Choose.".to_owned(), "Active language: English.".to_owned()];
         assert_eq!(join_sentences(&en), "Choose. Active language: English.");
+    }
+
+    #[test]
+    fn section_titles_match_all_settings_groups() {
+        let titles = super::section_titles();
+        assert_eq!(titles.len(), 8);
+        assert_eq!(titles[0].1, crate::i18n::desk::set_look());
+        assert_eq!(titles[7].1, crate::i18n::desk::set_diag());
     }
 }

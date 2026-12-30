@@ -40,7 +40,7 @@ const UPSTREAM_HANDSHAKE: Duration = Duration::from_secs(15);
 const ACCEPT_RETRY: Duration = Duration::from_millis(200);
 const ACCEPT_GIVE_UP: Duration = Duration::from_secs(60);
 
-fn next_connection_id() -> u64 {
+pub(crate) fn next_connection_id() -> u64 {
     static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(100);
     NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed)
 }

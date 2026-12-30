@@ -69,5 +69,18 @@
   "batch_select_all": "表示中をすべて選択",
   "batch_clear_selected": "選択解除",
   "batch_copy": "要約をコピー",
-  "batch_copied": "{count} 件の接続の要約をコピーしました"
+  "batch_copied": "{count} 件の接続の要約をコピーしました",
+  "auto_clean_hint": "終了した接続は 3 秒後に自動削除されます",
+  "history": "履歴",
+  "history_ram_only": "メモリのみ",
+  "history_record": "履歴を記録",
+  "history_enable": "記録を開始",
+  "history_ttl_minutes": "{n} 分保持",
+  "history_ttl_hint": "保持期間やメモリ上限を超えた古い記録を自動削除します",
+  "history_summary": "メモリ {used} / {max} · {count} 件",
+  "history_evicted": "削除済み {count}",
+  "history_clear": "クリア",
+  "history_search_hint": "上部検索欄で絞り込み（| 区切りで複数語）",
+  "history_off_empty": "履歴記録はオフです。オンにすると終了した接続をメモリ内に一時保存します。",
+  "history_waiting": "記録中です。接続終了を待っています…"
 }

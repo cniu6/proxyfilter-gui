@@ -27,7 +27,7 @@ pub(in crate::ui) struct State {
 impl State {
     pub(in crate::ui) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            input: Field::new("", tr::input_placeholder, window, cx),
+            input: Field::new_no_space("", tr::input_placeholder, window, cx),
         }
     }
     pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {

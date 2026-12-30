@@ -11,6 +11,10 @@
 *.dylib
 *.app/
 *.dmg
+# The pinned, hash-verified driver payloads ship inside the repository so
+# packaging never depends on a download.
+!/installer/drivers/**
+!/installer/drivers/**/*
 
 # Logs & runtime local state
 *.log

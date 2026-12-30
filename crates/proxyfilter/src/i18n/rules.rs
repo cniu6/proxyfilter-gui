@@ -22,10 +22,7 @@ crate::i18n::catalog! {
     enable_rule(name);
     updated;
     no_processes;
-    waiting_read;
     reread;
-    close_processes;
-    pid(name, pid);
     no_matches_hint;
     reorder_message;
     change_ellipsis;

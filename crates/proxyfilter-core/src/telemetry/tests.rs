@@ -272,3 +272,115 @@ fn backwards_clock_jump_does_not_fold_distinct_blocked_attempts() {
     assert!(block(1_000_000));
     assert_eq!(store.snapshot(10).blocked_connections, 2);
 }
+
+#[test]
+fn close_connection_signals_matching_active_flows_and_ignores_pid_zero() {
+    let store = Arc::new(TelemetryStore::new());
+    let f1 = store.begin_flow(
+        ConnectionRecord {
+            id: 101,
+            pid: 4242,
+            ..row()
+        },
+        1,
+        &RuleAction::Direct,
+        true,
+    );
+    let f2 = store.begin_flow(
+        ConnectionRecord {
+            id: 102,
+            pid: 4242,
+            ..row()
+        },
+        1,
+        &RuleAction::Direct,
+        true,
+    );
+    let f3 = store.begin_flow(
+        ConnectionRecord {
+            id: 103,
+            pid: 0,
+            ..row()
+        },
+        1,
+        &RuleAction::Direct,
+        true,
+    );
+    assert!(!store.close_connection(999));
+    assert!(store.close_connection(101));
+    // Signaling the same flow twice is idempotent and returns false the second time.
+    assert!(!store.close_connection(101));
+    assert!(f1.is_aborted());
+    assert!(!f2.is_aborted());
+    assert_eq!(store.close_process_connections(0), 0);
+    assert!(!f3.is_aborted());
+    assert_eq!(store.close_process_connections(4242), 1);
+    assert!(f2.is_aborted());
+    assert_eq!(store.close_connections(&[103]), 1);
+    assert!(f3.is_aborted());
+    // Polling FlowAborted resolves immediately after abort.
+    let waker = std::task::Waker::noop();
+    let mut cx = std::task::Context::from_waker(waker);
+    assert!(f1.poll_aborted(&mut cx).is_ready());
+}
+
+#[test]
+fn finished_connections_auto_clean_after_three_seconds_while_active_stay() {
+    let store = Arc::new(TelemetryStore::new());
+    let live = store.begin_flow(
+        ConnectionRecord { id: 201, ..row() },
+        1,
+        &RuleAction::Direct,
+        true,
+    );
+    let done = store.begin_flow(
+        ConnectionRecord { id: 202, ..row() },
+        1,
+        &RuleAction::Direct,
+        true,
+    );
+    done.close();
+    assert_eq!(store.snapshot(10).recent_connections.len(), 2);
+    // Simulate time passing past CLOSED_RETENTION without sleeping.
+    let future = Instant::now() + CLOSED_RETENTION;
+    {
+        let mut state = store.state.lock();
+        state.prune_recent(future);
+        assert!(state.recent.is_empty());
+        assert_eq!(state.active.len(), 1);
+    }
+    assert_eq!(store.snapshot(10).recent_connections[0].id, 201);
+    live.close();
+}
+
+#[test]
+fn opt_in_history_ring_records_finished_flows_only_when_enabled() {
+    let store = Arc::new(TelemetryStore::new());
+    store
+        .begin_flow(
+            ConnectionRecord { id: 301, ..row() },
+            1,
+            &RuleAction::Direct,
+            true,
+        )
+        .close();
+    assert!(store
+        .conn_history()
+        .snapshot("", None, None, 10)
+        .entries
+        .is_empty());
+
+    store.conn_history().set_recording(true);
+    store
+        .begin_flow(
+            ConnectionRecord { id: 302, ..row() },
+            1,
+            &RuleAction::Direct,
+            true,
+        )
+        .close();
+    let snap = store.conn_history().snapshot("", None, None, 10);
+    assert_eq!(snap.entries.len(), 1);
+    assert_eq!(snap.entries[0].id, 302);
+    assert_eq!(snap.entries[0].state, ConnectionState::Closed);
+}

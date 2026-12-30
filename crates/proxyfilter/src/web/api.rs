@@ -4,9 +4,11 @@
 //! services or handles the encryption passphrase is answered only to a browser
 //! on this computer, never to one that came over the network.
 
+#[cfg(any(feature = "desktop", feature = "web-shell"))]
+use crate::core::shared::b64;
 use crate::core::update::{Asset, Check, Download, Fault, UpdateRoute};
 use crate::core::{
-    shared::{HostFacts, Mirror},
+    shared::{DnsStatsWire, HostFacts, Mirror, MirrorOptions, StartupMirror},
     AppCommand, UnifiedCore,
 };
 use crate::problem::Problem;
@@ -15,12 +17,17 @@ use parking_lot::Mutex;
 use proxyfilter_core::{AppConfig, EngineMode};
 use proxyfilter_engine::{Dependency, PackageManager};
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Re-read the OS accent color at most this often while polling mirrors.
+const ACCENT_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Files of the window itself that the page reads and writes on this computer.
 const UI_FILES: [&str; 2] = ["ui_prefs.toml", "profile_order.json"];
@@ -77,6 +84,7 @@ const SHARED_FOLDER_METHODS: &[&str] = &[
     "lookup_process",
     "interfaces",
     "probe_host",
+    "host_compat",
     "assess_engine",
     "engines",
     "missing_dependencies",
@@ -124,6 +132,15 @@ pub(super) struct PageState {
     codes: Mutex<std::collections::BTreeSet<&'static str>>,
     update: Mutex<Update>,
     elevation: Arc<Mutex<ElevationJobState>>,
+    /// Cached host facts plus when the OS accent was last sampled.
+    host_cache: Mutex<Option<HostCache>>,
+}
+
+struct HostCache {
+    facts: HostFacts,
+    accent_at: Instant,
+    last_sent_accent: Option<[u32; 2]>,
+    last_sent_elevated: bool,
 }
 
 /// An update the page asked for, downloaded and installed here.
@@ -185,6 +202,37 @@ fn require_local(local: bool) -> Result<()> {
     Ok(())
 }
 
+#[derive(Serialize)]
+struct OkEnvelope<T> {
+    ok: T,
+}
+
+#[derive(Serialize)]
+struct ErrorEnvelope<'a> {
+    error: ErrorBody<'a>,
+}
+
+#[derive(Serialize)]
+struct ErrorBody<'a> {
+    code: &'a str,
+    text: &'a str,
+}
+
+fn ok_json<T: Serialize>(value: T) -> Result<String> {
+    Ok(serde_json::to_string(&OkEnvelope { ok: value })?)
+}
+
+fn err_json(error: &anyhow::Error) -> String {
+    let problem = Problem::from_error(error);
+    serde_json::to_string(&ErrorEnvelope {
+        error: ErrorBody {
+            code: problem.code(),
+            text: problem.text(),
+        },
+    })
+    .unwrap_or_else(|_| r#"{"error":{"code":"PF0000","text":""}}"#.to_owned())
+}
+
 pub(super) fn answer(
     core: &std::sync::Arc<UnifiedCore>,
     page: &PageState,
@@ -201,36 +249,101 @@ pub(super) fn answer(
     })
 }
 
+/// Fast path that serializes hot read RPCs directly to JSON without building
+/// an intermediate `serde_json::Value` tree.
+pub(super) fn answer_json(
+    core: &std::sync::Arc<UnifiedCore>,
+    page: &PageState,
+    method: &str,
+    params: &Value,
+    local: bool,
+) -> Option<String> {
+    if page.restricted && !SHARED_FOLDER_METHODS.contains(&method) {
+        let error: anyhow::Error =
+            Problem::new(crate::i18n::web::service_restricted, "PF1113").into();
+        return Some(err_json(&error));
+    }
+    let direct: Option<Result<String>> = match method {
+        "mirror" => Some((|| {
+            let known = arg::<u64>(params, 0)?;
+            let known_logs = arg::<Option<(u64, u64, usize)>>(params, 1)?;
+            let opts = arg::<Option<MirrorOptions>>(params, 2)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            ok_json(mirror(core, page, known, known_logs, opts, local)?)
+        })()),
+        "host_compat" => Some(ok_json(proxyfilter_engine::probe_host_compat(Some(
+            &core.data_dir,
+        )))),
+        "connections" => Some(proxyfilter_engine::list_system_connections().and_then(ok_json)),
+        "running_processes" => Some(ok_json(proxyfilter_engine::list_running_processes())),
+        "process_nodes" => Some(ok_json(proxyfilter_engine::list_process_nodes())),
+        "interfaces" => Some(proxyfilter_engine::try_list_system_interfaces().and_then(ok_json)),
+        "list_profiles" => Some(core.list_profiles().and_then(ok_json)),
+        _ => None,
+    };
+    if let Some(res) = direct {
+        return Some(res.unwrap_or_else(|error| err_json(&error)));
+    }
+    answer(core, page, method, params, local).map(|value| value.to_string())
+}
+
 fn mirror(
     core: &UnifiedCore,
+    page: &PageState,
     known: u64,
     known_logs: Option<(u64, u64, usize)>,
+    opts: MirrorOptions,
     local: bool,
 ) -> Result<Mirror> {
-    let (revision, config) = core.config_snapshot();
-    let ids: Vec<&str> = config.proxies.iter().map(|node| node.id.as_str()).collect();
-    let port_stats = config
-        .proxy_ports
-        .iter()
-        .map(|port| (port.id.clone(), core.port_stats(&port.id)))
+    let (revision, config_json, ids, exit_ids, port_ids, forward_ids, main_address) = {
+        let cfg = core.config.read();
+        let revision = core.config_revision();
+        let config_json = (revision != known)
+            .then(|| serde_json::to_string(&*cfg))
+            .transpose()?;
+        let ids: Vec<String> = cfg.proxies.iter().map(|node| node.id.clone()).collect();
+        let mut exit_ids = ids.clone();
+        exit_ids.extend(cfg.proxy_chains.iter().map(|chain| chain.id.clone()));
+        let port_ids: Vec<String> = cfg.proxy_ports.iter().map(|port| port.id.clone()).collect();
+        let forward_ids: Vec<String> = cfg.port_forwards.iter().map(|fwd| fwd.id.clone()).collect();
+        let main_address = core.main_address(&cfg);
+        (
+            revision,
+            config_json,
+            ids,
+            exit_ids,
+            port_ids,
+            forward_ids,
+            main_address,
+        )
+    };
+    let port_stats = port_ids
+        .into_iter()
+        .map(|id| {
+            let stats = core.port_stats(&id);
+            (id, stats)
+        })
+        .collect();
+    let forward_stats = forward_ids
+        .into_iter()
+        .map(|id| {
+            let stats = core.forward_stats(&id);
+            (id, stats)
+        })
         .collect();
     let probe_status = ids
         .iter()
-        .filter_map(|id| Some(((*id).to_owned(), core.probe_status(id)?)))
+        .filter_map(|id| Some((id.clone(), core.probe_status(id)?)))
         .collect();
     let node_server_ips = ids
         .iter()
-        .map(|id| ((*id).to_owned(), core.node_server_ips(id)))
+        .map(|id| (id.clone(), core.node_server_ips(id)))
         .collect::<HashMap<_, _>>();
-    // Chains have an exit of their own.
-    let exit_ids: Vec<&str> = ids
-        .iter()
-        .copied()
-        .chain(config.proxy_chains.iter().map(|chain| chain.id.as_str()))
-        .collect();
     let node_ips = exit_ids
         .iter()
-        .map(|id| ((*id).to_owned(), core.node_ips(id)))
+        .map(|id| (id.clone(), core.node_ips(id)))
         .collect::<HashMap<_, _>>();
     let own_ips = core.own_ips();
     let ip_lookup = core.ip_lookup();
@@ -251,35 +364,68 @@ fn mirror(
         .flatten()
         .map(|ip| (ip, core.ip_place(ip)))
         .collect::<HashMap<_, _>>();
-    let log_version = core.telemetry.mem_logs().version();
-    let logs = (known_logs != Some(log_version))
-        .then(|| core.telemetry.mem_logs().snapshot("", None, LOG_LINES));
+    let (logs, log_delta) = if let Some((since_seq, clears, used)) = opts.logs_since {
+        match core
+            .telemetry
+            .mem_logs()
+            .delta_since(since_seq, clears, used, LOG_LINES)
+        {
+            None => (None, None),
+            Some(Ok(delta)) => (None, Some(delta)),
+            Some(Err(full)) => (Some(full), None),
+        }
+    } else {
+        let log_version = core.telemetry.mem_logs().version();
+        let full = (known_logs != Some(log_version))
+            .then(|| core.telemetry.mem_logs().snapshot("", None, LOG_LINES));
+        (full, None)
+    };
+    let host = host_for_mirror(core, page, opts.want_host.unwrap_or(true));
+    let dns_stats = proxyfilter_engine::dns::current().map(|dns| {
+        let s = dns.stats();
+        DnsStatsWire {
+            queries: s.queries,
+            fake_answers: s.fake_answers,
+            forwarded: s.forwarded,
+            upstream_errors: s.upstream_errors,
+            fail_closed: s.fail_closed,
+            pool_mappings: s.pool.mappings,
+            pool_capacity: s.pool.capacity,
+        }
+    });
+    let startup = opts
+        .want_startup
+        .unwrap_or(false)
+        .then(|| build_startup_mirror(core, page));
+    let conn_limit = opts
+        .connections
+        .unwrap_or(crate::core::shared::CONNECTIONS_SENT);
     Ok(Mirror {
-        host: host(core),
+        host,
         revision,
-        config: (revision != known)
-            .then(|| serde_json::to_string(&config))
-            .transpose()?,
+        config: config_json,
         encrypted: core.is_encrypted(),
         preferences: core.preferences(),
         engine_status: core.engine_status(),
         display_status: core.display_status(),
         command_state: core.command_state(),
-        main_address: core.main_address(&config),
+        main_address,
         main_listener_running: core.main_listener_running(),
         active_profile: core.active_profile(),
         system_port: core.system_port_id(),
         system_proxy_applied: core.is_os_system_proxy_applied(),
         running_ports: core.running_ports(),
         port_stats,
+        forward_stats,
         strict: core.strict_status(),
         recovery_notice: core.has_recovery_notice(),
         diagnostic: core.diagnostic(),
         journal_available: core.journal().available(),
-        telemetry: core
-            .telemetry
-            .snapshot(crate::core::shared::CONNECTIONS_SENT),
+        telemetry: core.telemetry.snapshot(conn_limit),
         logs,
+        log_delta,
+        dns_stats,
+        startup,
         hits: core.rule_engine.hit_snapshot(),
         default_hits: core.rule_engine.default_hit_count(),
         loop_diagnostics: core.loop_guard.diagnostics(),
@@ -288,7 +434,7 @@ fn mirror(
         node_server_ips,
         node_ip_problems: exit_ids
             .iter()
-            .filter_map(|id| Some(((*id).to_owned(), core.node_ip_problem(id)?)))
+            .filter_map(|id| Some((id.clone(), core.node_ip_problem(id)?)))
             .collect(),
         node_ips,
         own_ips,
@@ -298,6 +444,81 @@ fn mirror(
         web_settings: core.web_settings().public(local),
         web_status: core.web_status(),
     })
+}
+
+fn read_ui_file_optional(core: &UnifiedCore, page: &PageState, name: &str) -> Option<String> {
+    let path = ui_file(core, name).ok()?;
+    let read = if page.restricted {
+        read_plain_file(&path)
+    } else {
+        std::fs::read_to_string(&path)
+    };
+    read.ok()
+}
+
+fn build_startup_mirror(core: &UnifiedCore, page: &PageState) -> StartupMirror {
+    StartupMirror {
+        engines: core.engine_descriptors(),
+        host_compat: proxyfilter_engine::probe_host_compat(Some(&core.data_dir)),
+        ui_prefs: read_ui_file_optional(core, page, "ui_prefs.toml"),
+        profile_order: read_ui_file_optional(core, page, "profile_order.json"),
+        autostart: crate::service::sign_in_entry(),
+        service_status: format!("{:?}", crate::service::query_status()),
+        profiles: core.list_profiles().unwrap_or_default(),
+    }
+}
+
+fn host_for_mirror(core: &UnifiedCore, page: &PageState, force: bool) -> Option<HostFacts> {
+    let mut cache = page.host_cache.lock();
+    let now = Instant::now();
+    if let Some(entry) = cache.as_mut() {
+        let mut changed = false;
+        if now.duration_since(entry.accent_at) >= ACCENT_CHECK_INTERVAL {
+            entry.accent_at = now;
+            let next_accent = system_accent();
+            if next_accent != entry.facts.accent {
+                entry.facts.accent = next_accent;
+            }
+        }
+        let elevated = proxyfilter_engine::is_process_elevated();
+        if elevated != entry.facts.elevated {
+            entry.facts.elevated = elevated;
+        }
+        if entry.facts.accent != entry.last_sent_accent
+            || entry.facts.elevated != entry.last_sent_elevated
+        {
+            changed = true;
+        }
+        if force || changed {
+            entry.last_sent_accent = entry.facts.accent;
+            entry.last_sent_elevated = entry.facts.elevated;
+            return Some(entry.facts.clone());
+        }
+        return None;
+    }
+    let facts = host(core);
+    let entry = HostCache {
+        last_sent_accent: facts.accent,
+        last_sent_elevated: facts.elevated,
+        facts,
+        accent_at: now,
+    };
+    let out = entry.facts.clone();
+    *cache = Some(entry);
+    Some(out)
+}
+
+fn system_accent() -> Option<[u32; 2]> {
+    #[cfg(feature = "desktop")]
+    {
+        crate::ui::accent::system(false)
+            .zip(crate::ui::accent::system(true))
+            .map(Into::into)
+    }
+    #[cfg(not(feature = "desktop"))]
+    {
+        None
+    }
 }
 
 fn host(core: &UnifiedCore) -> HostFacts {
@@ -319,15 +540,13 @@ fn host(core: &UnifiedCore) -> HostFacts {
         tray: crate::tray::tray_supported(),
         #[cfg(not(any(feature = "desktop", all(windows, feature = "web-shell"))))]
         tray: false,
-        #[cfg(feature = "desktop")]
-        accent: crate::ui::accent::system(false)
-            .zip(crate::ui::accent::system(true))
-            .map(Into::into),
-        #[cfg(not(feature = "desktop"))]
-        accent: None,
+        accent: system_accent(),
         exe: crate::core::cli_cmd::current_exe_display(),
         data_dir: core.data_dir.clone(),
         default_data_dir: crate::core::cli::default_data_dir(),
+        has_desktop_window: cfg!(feature = "desktop"),
+        manual_install_command: crate::service::manual_install_command(&core.data_dir),
+        manual_uninstall_command: crate::service::manual_uninstall_command(&core.data_dir),
     }
 }
 
@@ -350,7 +569,11 @@ fn run(
         "mirror" => (|| {
             let known = arg::<u64>(params, 0)?;
             let known_logs = arg::<Option<(u64, u64, usize)>>(params, 1)?;
-            mirror(core, known, known_logs, local).and_then(value)
+            let opts = arg::<Option<MirrorOptions>>(params, 2)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            mirror(core, page, known, known_logs, opts, local).and_then(value)
         })(),
 
         // The routing profile and the listener.
@@ -499,6 +722,10 @@ fn run(
             value(found.map_err(Fault::wire))
         }),
 
+        "close_connections" => {
+            arg::<Vec<u64>>(params, 0).and_then(|ids| value(core.telemetry.close_connections(&ids)))
+        }
+
         // Questions about this computer.
         "connections" => proxyfilter_engine::list_system_connections().and_then(value),
         "running_processes" => value(proxyfilter_engine::list_running_processes()),
@@ -508,10 +735,16 @@ fn run(
         }
         "interfaces" => proxyfilter_engine::try_list_system_interfaces().and_then(value),
         "probe_host" => value(proxyfilter_engine::probe_host(Some(&core.data_dir))),
-        "assess_engine" => arg::<EngineMode>(params, 0).and_then(|mode| {
-            let env = proxyfilter_engine::probe_host(Some(&core.data_dir));
+        "host_compat" => value(proxyfilter_engine::probe_host_compat(Some(&core.data_dir))),
+        "assess_engine" => (|| {
+            let mode = arg::<EngineMode>(params, 0)?;
+            let elevated = arg::<Option<bool>>(params, 1).ok().flatten();
+            let mut env = proxyfilter_engine::probe_host(Some(&core.data_dir));
+            if let Some(elevated) = elevated {
+                env.is_elevated = elevated;
+            }
             value(proxyfilter_engine::assess_engine(mode, &env))
-        }),
+        })(),
         "engines" => value(core.engine_descriptors()),
         "missing_dependencies" => {
             let env = proxyfilter_engine::probe_host(Some(&core.data_dir));
@@ -808,9 +1041,18 @@ fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opti
                 Raw::Bgra {
                     width,
                     height,
-                    pixels,
-                } => json!({ "width": width, "height": height, "bgra": pixels }),
-                Raw::Png(bytes) => json!({ "png": bytes }),
+                    #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
+                    mut pixels,
+                } => {
+                    #[cfg(feature = "desktop")]
+                    {
+                        if let Some(png) = encode_bgra_png(width, height, &mut pixels) {
+                            return json!({ "png_b64": b64::encode(&png) });
+                        }
+                    }
+                    json!({ "width": width, "height": height, "bgra_b64": b64::encode(&pixels) })
+                }
+                Raw::Png(bytes) => json!({ "png_b64": b64::encode(&bytes) }),
             }))
         }),
         // The page's chooser, in place of the file dialog.
@@ -836,6 +1078,28 @@ fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opti
         }),
         _ => return None,
     })
+}
+
+#[cfg(all(feature = "desktop", any(feature = "desktop", feature = "web-shell")))]
+fn encode_bgra_png(width: u32, height: u32, pixels: &mut [u8]) -> Option<Vec<u8>> {
+    use image::{codecs::png::PngEncoder, ColorType, ImageEncoder};
+    if width == 0
+        || height == 0
+        || pixels.len()
+            != (width as usize)
+                .checked_mul(height as usize)?
+                .checked_mul(4)?
+    {
+        return None;
+    }
+    for px_color in pixels.as_chunks_mut::<4>().0 {
+        px_color.swap(0, 2);
+    }
+    let mut out = Vec::new();
+    PngEncoder::new(&mut out)
+        .write_image(pixels, width, height, ColorType::Rgba8.into())
+        .ok()?;
+    Some(out)
 }
 
 #[cfg(any(feature = "desktop", feature = "web-shell"))]
@@ -1220,6 +1484,87 @@ mod tests {
             changed["ok"]["logs"].is_object(),
             "new log must resend snapshot"
         );
+
+        // Incremental mirror options: startup bundle, zero connections, and log deltas.
+        let boot_raw = super::answer_json(
+            &core,
+            &page,
+            "mirror",
+            &serde_json::json!([
+                u64::MAX,
+                null,
+                { "connections": 0, "want_host": true, "want_startup": true }
+            ]),
+            true,
+        )
+        .unwrap();
+        let boot: serde_json::Value = serde_json::from_str(&boot_raw).unwrap();
+        assert!(boot["ok"]["startup"]["engines"].is_array());
+        assert!(boot["ok"]["startup"]["host_compat"]["readiness"].is_array());
+        assert_eq!(
+            boot["ok"]["telemetry"]["recent_connections"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+        let init_logs = &boot["ok"]["logs"];
+        let clears = init_logs["auto_clear_count"].as_u64().unwrap();
+        let used = init_logs["used_bytes"].as_u64().unwrap();
+        let last_seq = init_logs["entries"][0]["seq"].as_u64().unwrap();
+        let quiet: serde_json::Value = serde_json::from_str(
+            &super::answer_json(
+                &core,
+                &page,
+                "mirror",
+                &serde_json::json!([
+                    boot["ok"]["revision"],
+                    null,
+                    { "connections": 0, "logs_since": [last_seq, clears, used], "want_host": false }
+                ]),
+                true,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(quiet["ok"]["host"].is_null());
+        assert!(quiet["ok"]["logs"].is_null());
+        assert!(quiet["ok"]["log_delta"].is_null());
+
+        core.telemetry.mem_logs().push(
+            proxyfilter_core::MemLogLevel::Info,
+            proxyfilter_core::MemLogCategory::Engine,
+            "delta-test",
+            "appended",
+        );
+        let delta: serde_json::Value = serde_json::from_str(
+            &super::answer_json(
+                &core,
+                &page,
+                "mirror",
+                &serde_json::json!([
+                    boot["ok"]["revision"],
+                    null,
+                    { "connections": 0, "logs_since": [last_seq, clears, used], "want_host": false }
+                ]),
+                true,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(delta["ok"]["logs"].is_null());
+        assert_eq!(
+            delta["ok"]["log_delta"]["entries"][0]["target"],
+            "delta-test"
+        );
+
+        let compat: serde_json::Value = serde_json::from_str(
+            &super::answer_json(&core, &page, "host_compat", &serde_json::json!(null), true)
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(compat["ok"]["readiness"].is_array());
+        assert!(compat["ok"]["elevated_readiness"].is_array());
 
         #[cfg(unix)]
         {

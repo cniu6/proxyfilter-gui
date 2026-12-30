@@ -6,10 +6,12 @@
 use crate::problem::Problem;
 use anyhow::{anyhow, Result};
 use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::pin::Pin;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use web_sys::XmlHttpRequest;
@@ -103,6 +105,21 @@ fn answered(request: &XmlHttpRequest) -> (u16, String) {
     )
 }
 
+#[derive(Deserialize)]
+struct WireError {
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Envelope<T> {
+    Error { error: WireError },
+    Ok { ok: T },
+}
+
 fn read<T: DeserializeOwned>((status, text): (u16, String)) -> Result<T> {
     match status {
         200 => {}
@@ -115,19 +132,22 @@ fn read<T: DeserializeOwned>((status, text): (u16, String)) -> Result<T> {
         }
         _ => return Err(unreachable()),
     }
-    let mut answer: Value = serde_json::from_str(&text).map_err(|_| unreachable())?;
-
-    if let Some(error) = answer.get("error") {
-        return Err(refusal(
-            error["code"].as_str().unwrap_or("PF0000"),
-            error["text"].as_str().unwrap_or_default(),
-        ));
+    // Single-pass decode without materializing an intermediate `serde_json::Value`.
+    match serde_json::from_str::<Envelope<T>>(&text).map_err(|_| unreachable())? {
+        Envelope::Error { error } => Err(refusal(
+            error.code.as_deref().unwrap_or("PF0000"),
+            error.text.as_deref().unwrap_or_default(),
+        )),
+        Envelope::Ok { ok } => Ok(ok),
     }
-    let value = answer
-        .get_mut("ok")
-        .map(Value::take)
-        .ok_or_else(unreachable)?;
-    serde_json::from_value(value).map_err(|_| unreachable())
+}
+
+/// Boxed async bridge for `proxyfilter_engine::answer_async_with`.
+pub(crate) fn call_async_value(
+    method: &str,
+    params: Value,
+) -> Pin<Box<dyn Future<Output = Result<Value>> + Send>> {
+    Box::pin(later(method, params))
 }
 
 /// Ask for `method`. A refusal comes back with the server's code and words.

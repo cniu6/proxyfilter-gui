@@ -12,6 +12,7 @@ use crate::ui::widgets::prose::prose;
 use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::{control::ControlExt, segmented::segmented};
 use crate::ui::{Confirm, NavTab, ProxyFilterApp};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
@@ -412,7 +413,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .gap_1p5()
                 .child(
                     Button::new("batch-io-paste")
-                        .icon(IconName::Copy)
+                        .icon(AssetIcon::ClipboardPaste)
                         .text_label(tr::paste_clipboard())
                         .on_click(cx.listener(|this, _, window, cx| {
                             crate::ui::clipboard::paste(

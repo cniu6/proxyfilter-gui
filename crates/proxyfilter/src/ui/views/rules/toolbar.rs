@@ -141,6 +141,6 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
 /// end until something is selected.
 pub(super) fn filters(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFilterApp>) -> Div {
     filters::row(app, cx).when(super::batch_bar::is_idle(app), |row| {
-        row.child(super::batch_bar::select_all_button(all, cx))
+        row.child(super::batch_bar::select_all_button(app, all, cx))
     })
 }

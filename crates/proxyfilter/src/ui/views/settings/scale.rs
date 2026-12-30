@@ -16,7 +16,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
-/// The keys that go back to 100%, as the setting names them.
+/// The keys that go back to the default zoom (90%), as the setting names them.
 pub(super) const RESET_KEY: &str = if cfg!(target_os = "macos") {
     "⌘0"
 } else {

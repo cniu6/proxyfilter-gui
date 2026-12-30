@@ -155,7 +155,7 @@ Les images macOS viennent d'une machine macOS de GitHub, le 2026-12-24. Autres f
 
 ## Moteurs
 
-Un moteur principal au choix ; le port proxy local et les règles de pare-feu Windows peuvent tourner en même temps. Seule l’injection de processus charge une DLL dans d’autres programmes ; aucun mode n’utilise de LSP Winsock.
+Un moteur principal au choix ; le port proxy local et les règles de pare-feu Windows peuvent tourner en même temps. Aucun mode ne charge de DLL dans d’autres programmes ni n’utilise de LSP Winsock.
 
 | Mode | Système | Prérequis |
 | :--- | :--- | :--- |
@@ -166,9 +166,7 @@ Un moteur principal au choix ; le port proxy local et les règles de pare-feu Wi
 | Redirection eBPF | Linux | root, cgroup v2, noyau 5.14+ |
 | Redirection pf | macOS | root, TCP seulement |
 | Network Extension | macOS | Extension système à signer et empaqueter soi-même |
-| Redirection WFP noyau | Windows | Pilote signé par Microsoft, non fourni |
 | Règles de pare-feu | Windows | Admin. Bloque ou autorise, ne relaie pas |
-| Injection de processus | Windows · Linux | Sans élévation, TCP seulement. Windows : programmes nommés dans les règles. Linux : programmes lancés avec `proxyfilter run` |
 | Pilote de filtrage NDIS | Windows | Admin ; pilote WinpkFilter fourni (usage non commercial uniquement) |
 | Passerelle LAN | Linux | root, `nft` et `iproute2`. Seulement les autres appareils qui utilisent cette machine comme passerelle ; inactive tant qu’on ne la choisit pas |
 
