@@ -235,6 +235,66 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  # Windows 7 installers that bring their own browser, so nothing else has to be
+  # installed for the window. The browser is pinned by checksum in the script.
+  release-windows7-setup:
+    name: Package the Windows 7 installers with a browser
+    needs: [release-windows7]
+    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: payloads
+          pattern: windows-part-win7-*
+          merge-multiple: true
+      - name: Build the installers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis unzip
+          for arch in x86 x64; do
+            bash installer/build-win7-setup.sh --arch "$arch" --packages payloads --out dist
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Listed on the run page by the last job, then removed.
+          name: part-windows7-setup
+          path: dist/ProxyFilterGUI-*
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  # Installs each of them on a runner (the x86 one runs there as a 32-bit
+  # program), draws the page in the bundled browser, sends traffic through a
+  # proxy port and uninstalls while running. It is not Windows 7.
+  check-windows7-setup:
+    name: Check the Windows 7 ${{ matrix.arch }} installer
+    needs: [release-windows7-setup]
+    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86, x64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: part-windows7-setup
+          path: setup
+      - name: Install, open, pass traffic and uninstall
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem setup -Filter '*-windows7-${{ matrix.arch }}-setup.exe').FullName
+          ./installer/check-win7-browser.ps1 -Setup $setup
+
   # One installer for every Windows computer, made from the four packages above,
   # which are also published as they are: a ZIP and a single file for each.
   release-windows-setup:
@@ -351,7 +411,7 @@ jobs:
 
   checksums:
     name: SHA256SUMS
-    needs: [release-windows-setup, release-unix]
+    needs: [release-windows-setup, release-unix, check-windows7-setup]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
     permissions:
@@ -374,13 +434,14 @@ jobs:
         run: |
           mkdir dist
           find artifacts -type f -name 'ProxyFilterGUI-*' -exec mv -t dist {} +
-      - name: Require exactly the expected 27 packages
+      - name: Require exactly the expected 29 packages
         working-directory: dist
         run: |
           source ../src/installer/unix/version.sh
           proxyfilter_versions ../src/Cargo.toml
           v=$PF_DISPLAY_VERSION
-          expected=("ProxyFilterGUI-$v-windows-setup.exe")
+          expected=("ProxyFilterGUI-$v-windows-setup.exe"
+            "ProxyFilterGUI-$v-windows7-x86-setup.exe" "ProxyFilterGUI-$v-windows7-x64-setup.exe")
           for end in zip exe; do
             for arch in x64 arm64; do
               expected+=("ProxyFilterGUI-$v-windows-$arch-portable.$end")
@@ -424,6 +485,10 @@ jobs:
       # LICENSE goes along for the bare binaries.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows-setup.exe' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows7-x86-setup.exe' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows7-x64-setup.exe' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { archive: false, if-no-files-found: error, path: 'dist/ProxyFilterGUI-*-windows-x64-portable.zip' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

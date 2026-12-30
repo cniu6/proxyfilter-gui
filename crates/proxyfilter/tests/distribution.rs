@@ -103,8 +103,11 @@ fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
     // that attempt's uploads.
     let (packaging, last) = build.split_once("  checksums:\n").unwrap();
     assert!(!packaging.contains("archive: false"));
-    assert_eq!(last.matches("archive: false,").count(), 30);
+    assert_eq!(last.matches("archive: false,").count(), 32);
     let mut files = vec!["windows-setup.exe".to_owned()];
+    for arch in ["x86", "x64"] {
+        files.push(format!("windows7-{arch}-setup.exe"));
+    }
     for end in ["zip", "exe"] {
         for arch in ["x64", "arm64"] {
             files.push(format!("windows-{arch}-portable.{end}"));
@@ -127,6 +130,31 @@ fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
     }
     // The macOS portable copy is a .zip and must reach the Release as one.
     assert_eq!(workflow.matches("skip-decompress: true").count(), 1);
+}
+
+#[test]
+fn windows7_browser_installers_pin_the_browser_and_are_checked_before_listing() {
+    let build = include_str!("../../../installer/build-win7-setup.sh");
+    let notices = include_str!("../../../third-party/components.toml");
+    let workflow = include_str!("../../../.github/workflows/ci.yml");
+    let nsis = include_str!("../../../installer/ProxyFilterGUI.nsi");
+    let shell = include_str!("../src/shell.rs");
+    // One browser release, checked by checksum, and named in the notices.
+    let version = build
+        .lines()
+        .find_map(|line| line.strip_prefix("browser_version="))
+        .unwrap();
+    assert!(notices.contains(&format!("version = \"{version}\"")));
+    assert_eq!(build.matches("sha256=").count(), 2);
+    assert!(build.contains("sha256sum -c -"));
+    // The installer removes only a browser folder it marked itself.
+    assert!(build.contains("proxyfilter-bundled.txt"));
+    assert!(nsis.contains("$INSTDIR\\browser\\proxyfilter-bundled.txt"));
+    // The bundled browser reaches this computer only.
+    assert!(shell.contains("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"));
+    // Both installers are installed and checked before any file is listed.
+    assert!(workflow.contains("needs: [release-windows-setup, release-unix, check-windows7-setup]"));
+    assert!(workflow.contains("./installer/check-win7-browser.ps1"));
 }
 
 #[test]
@@ -342,7 +370,7 @@ fn windows7_build_is_checked_and_ships_inside_the_one_installer() {
     assert!(workflow.contains("ProxyFilterGUI-$v-windows-setup.exe"));
     assert!(!workflow.contains("windows-$arch-setup.exe"));
     assert!(workflow.contains("needs: [release, release-windows7]"));
-    assert!(workflow.contains("needs: [release-windows-setup, release-unix]"));
+    assert!(workflow.contains("needs: [release-windows-setup, release-unix, check-windows7-setup]"));
 }
 
 // `bash -p <file>` runs the file, so bash itself stands in for objdump and the

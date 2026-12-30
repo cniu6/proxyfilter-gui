@@ -4,7 +4,12 @@
 独立窗口里。原生窗口需要 Windows 10 1803 或更高版本。
 尚未在真实的 Windows 7 / 8.1 电脑上验证过。
 
-系统要求
+带浏览器的安装包
+  文件名是 windows7-x86-setup.exe 或 windows7-x64-setup.exe 的安装包自带一个浏览器
+  （Supermium，开源 Chromium），不用另装 Chrome。它只用来显示本程序的界面，
+  只能访问本机，因此界面里的外部链接打不开。
+
+系统要求（不带浏览器的版本）
   Google Chrome 109 或 Microsoft Edge 109（这是 Windows 7/8 支持的最后版本）。
   Windows 7 需要 SP1，并装好 SHA-2 签名支持更新（KB4474419），否则驱动可能无法加载。
   32 位电脑的处理器需支持 SSE2。
@@ -25,7 +30,13 @@ The same interface as the graphical app, shown in a window of Google Chrome or
 Microsoft Edge. The native window needs Windows 10 1803 or later.
 It has not yet been verified on a real Windows 7 or 8.1 computer.
 
-Requirements
+Installer with a browser
+  The installers named windows7-x86-setup.exe and windows7-x64-setup.exe carry a
+  browser (Supermium, open-source Chromium), so Chrome is not needed. It only
+  shows this program's window and can reach this computer only, so links to
+  other sites in the window do not open.
+
+Requirements (without the bundled browser)
   Google Chrome 109 or Microsoft Edge 109 (the last versions for Windows 7 and 8).
   Windows 7 needs SP1 and the SHA-2 code signing update (KB4474419), or the
   drivers may not load. 32-bit computers need a processor with SSE2.

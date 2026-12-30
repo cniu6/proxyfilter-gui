@@ -122,6 +122,9 @@ fn start_with(
         show_window(&core, data_dir, &link, has_tray)?;
     }
     core.wait_for_quit();
+    // The window of the browser that ships with the program goes with it.
+    #[cfg(windows)]
+    crate::quit::end_bundled_browser();
     #[cfg(windows)]
     drop(tray);
     drop(server);
@@ -325,9 +328,61 @@ enum Opened {
     NoBrowser,
 }
 
+/// The browser that ships beside the program (the Windows 7 installer with a
+/// browser inside). It is Chromium, only ever used for this window.
+fn bundled_browser() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    #[cfg(windows)]
+    let folder = crate::BROWSER_FOLDER;
+    #[cfg(not(windows))]
+    let folder = "browser";
+    let browser = exe.parent()?.join(folder).join("chrome.exe");
+    browser.is_file().then_some(browser)
+}
+
+/// The bundled browser only ever shows this program's own page: it can reach
+/// this computer and nothing else (no proxy, no other host name or address, no
+/// updates or reports of its own).
+/// Without a usable graphics card it may draw with the processor.
+///
+/// Its sandbox is off. With it on, pages never load on newer Windows, and since
+/// the only page is our own there is no stranger's content to contain.
+/// `--test-type` keeps the browser from putting a warning bar about that over
+/// the window.
+const LOCAL_ONLY: [&str; 11] = [
+    "--no-proxy-server",
+    "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--disable-breakpad",
+    "--no-pings",
+    "--ignore-gpu-blocklist",
+    "--enable-unsafe-swiftshader",
+    "--no-sandbox",
+    "--test-type",
+];
+
+/// The 64-bit bundled browser dies at random as this page starts when it
+/// optimises the page's WebAssembly (about one start in two on Windows Server
+/// 2025, never in thirty with the baseline compiler alone).
+const STEADY_64: &str = "--js-flags=--liftoff-only";
+
 /// Show `link` in a browser window of its own.
 fn open(link: &str, data_dir: &Path) -> Result<Opened> {
-    let Some(browser) = browser() else {
+    let bundled = bundled_browser();
+    let mut extra = Vec::new();
+    // A newer browser's profile cannot be read by an older one, so the bundled
+    // one and the installed one keep their own.
+    let mut profile = "web-shell";
+    if bundled.is_some() {
+        profile = "web-shell-bundled";
+        extra.extend(LOCAL_ONLY);
+        if cfg!(target_pointer_width = "64") {
+            extra.push(STEADY_64);
+        }
+    }
+    let Some(browser) = bundled.or_else(browser) else {
         if only_internet_explorer() {
             return Ok(Opened::NoBrowser);
         }
@@ -339,8 +394,9 @@ fn open(link: &str, data_dir: &Path) -> Result<Opened> {
         .arg(format!("--app={link}"))
         .arg(format!(
             "--user-data-dir={}",
-            data_dir.join("web-shell").display()
+            data_dir.join(profile).display()
         ))
+        .args(extra)
         .args([
             "--no-first-run",
             "--no-default-browser-check",
