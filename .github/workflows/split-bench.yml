@@ -1,0 +1,53 @@
+name: split bench (temporary)
+on:
+  push:
+    branches: [perf/split-speed]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: split-bench-${{ github.sha }}
+          restore-keys: split-bench-
+      - name: Widen the client port range
+        shell: pwsh
+        run: netsh int ipv4 set dynamicport tcp start=10000 num=55000
+      - name: Fetch the verified drivers
+        shell: pwsh
+        run: |
+          ./installer/fetch_drivers.ps1 -OutDir "$PWD/drivers" -Arch amd64
+          "PROXYFILTER_EMBED_DRIVERS=$PWD/drivers/amd64" >> $env:GITHUB_ENV
+      - name: Build both versions
+        shell: pwsh
+        run: |
+          cargo build --locked --release -p proxyfilter --no-default-features
+          cargo build --locked --release -p proxyfilter-engine --example split_server --example split_load
+          New-Item -ItemType Directory -Force bin | Out-Null
+          Copy-Item target/release/proxyfilter.exe bin/fix.exe
+          Copy-Item target/release/examples/split_server.exe, target/release/examples/split_load.exe bin/
+      - name: Download mihomo
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $release = gh api repos/MetaCubeX/mihomo/releases/latest | ConvertFrom-Json
+          $asset = $release.assets | Where-Object { $_.name -match '^mihomo-windows-amd64-(compatible-)?v\d+\.\d+\.\d+\.zip$' } | Select-Object -First 1
+          Invoke-WebRequest $asset.browser_download_url -OutFile mihomo.zip
+          Expand-Archive mihomo.zip -DestinationPath mihomo
+          Copy-Item (Get-ChildItem mihomo/*.exe | Select-Object -First 1) bin/mihomo.exe
+          Write-Host "::notice title=mihomo::$($asset.name)"
+      - name: Measure
+        shell: pwsh
+        run: python bench/bench.py bin
+

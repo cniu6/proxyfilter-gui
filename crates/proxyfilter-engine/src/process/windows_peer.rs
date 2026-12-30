@@ -135,6 +135,7 @@ fn with_table<R>(family: u32, inspect: impl FnOnce(&[u32]) -> Option<R>) -> Opti
     };
     let mut words = std::mem::take(&mut *scratch.lock());
     let mut result_val = None;
+    let pf_start = Instant::now();
     for _ in 0..4 {
         let mut bytes = (words.len() * size_of::<u32>()) as u32;
         let buf = (!words.is_empty()).then_some(words.as_mut_ptr().cast());
@@ -150,6 +151,11 @@ fn with_table<R>(family: u32, inspect: impl FnOnce(&[u32]) -> Option<R>) -> Opti
             )
         };
         if result == 0 {
+            static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            if SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 17 == 0 {
+                eprintln!("PFMIX owner_table_us={}", pf_start.elapsed().as_micros());
+                eprintln!("PFMIX owner_rows={}", words.first().copied().unwrap_or(0));
+            }
             result_val = inspect(&words);
             break;
         }

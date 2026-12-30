@@ -228,3 +228,10 @@ pub trait TrafficEngine: Send + Sync {
         Ok(())
     }
 }
+
+/// Temporary: try a fixed receive window on the relay listeners.
+pub(crate) fn pf_rcvbuf(listener: &std::net::TcpListener) {
+    if let Some(size) = std::env::var("PF_RCVBUF").ok().and_then(|v| v.parse().ok()) {
+        let _ = socket2::SockRef::from(listener).set_recv_buffer_size(size);
+    }
+}

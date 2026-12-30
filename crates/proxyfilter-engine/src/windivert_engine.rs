@@ -655,6 +655,8 @@ mod win_worker {
             let udp_port = udp4.local_addr()?.port();
             let udp6 = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, udp_port))
                 .context("无法绑定 WinDivert IPv6 UDP 中继端口")?;
+            crate::pf_rcvbuf(&tcp4);
+            crate::pf_rcvbuf(&tcp6);
             tcp4.set_nonblocking(true)?;
             tcp6.set_nonblocking(true)?;
             udp4.set_nonblocking(true)?;
@@ -723,8 +725,27 @@ mod win_worker {
         let mut addrs = Vec::new();
         let mut out = Outbox::new();
         let mut consecutive_errors = 0u32;
+        // Temporary: what crosses the packet loop.
+        let mut pf = [0u64; 8];
+        let mut pf_at = std::time::Instant::now();
 
         while running.load(Ordering::Acquire) {
+            if pf_at.elapsed().as_secs() >= 3 && pf[0] > 0 {
+                eprintln!(
+                    "PFSTAT wd t={} batches={} pkts={} leg1={}/{}B/max{} leg2={}/{}B/max{}",
+                    pf_at.elapsed().as_millis(),
+                    pf[0],
+                    pf[1],
+                    pf[2],
+                    pf[3],
+                    pf[4],
+                    pf[5],
+                    pf[6],
+                    pf[7]
+                );
+                pf = [0u64; 8];
+                pf_at = std::time::Instant::now();
+            }
             let Ok(total) = handle.recv_batch(&mut buf, &mut addrs) else {
                 if !running.load(Ordering::Acquire) {
                     break;
@@ -744,6 +765,8 @@ mod win_worker {
             consecutive_errors = 0;
             let bypass_lan = ctx_swap.load().dns_cfg.load().bypass_lan_multicast;
             let count = addrs.len();
+            pf[0] += 1;
+            pf[1] += count as u64;
             let mut at = 0usize;
             let mut all_inplace = true;
             // Packets whose bounds were read; only these go back to the driver.
@@ -782,6 +805,9 @@ mod win_worker {
                         src_ip: meta.dst.ip().to_canonical(),
                         src_port: meta.dst.port(),
                     };
+                    pf[5] += 1;
+                    pf[6] += pkt.len() as u64;
+                    pf[7] = pf[7].max(pkt.len() as u64);
                     if let Some(orig_dst) = flows.orig_dst_and_touch(&key) {
                         // The driver's checksum flags are no guarantee of
                         // what the field holds (a loopback reply flagged valid
@@ -832,6 +858,9 @@ mod win_worker {
                             }
                             // Established intercepted TCP flow -> redirect to local TCP relay.
                             flows.touch(&tcp_key::<H>(&meta));
+                            pf[2] += 1;
+                            pf[3] += pkt.len() as u64;
+                            pf[4] = pf[4].max(pkt.len() as u64);
                             if redirect_to_relay(pkt, tcp_relay_port, H::REFLECTS).is_some() {
                                 if is_rst {
                                     bitmap.clear_port(meta.src.port(), meta.is_ipv6);
