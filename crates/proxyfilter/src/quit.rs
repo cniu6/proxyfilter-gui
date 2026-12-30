@@ -216,6 +216,7 @@ impl Target {
 }
 
 /// End the browser that shipped beside this program, if it did.
+#[cfg(feature = "web-shell")]
 pub(crate) fn end_bundled_browser() {
     if let Ok(program) = std::env::current_exe() {
         Target::new(&program).end_browsers();

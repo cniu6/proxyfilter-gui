@@ -38,12 +38,12 @@ use std::process::ExitCode;
 /// Human-readable version shared by the GUI, CLI, diagnostics and update requests.
 pub(crate) const VERSION: &str = env!("PF_DISPLAY_VERSION");
 
-#[cfg(windows)]
 /// The folder, beside the program, of the browser that the Windows 7 installer
 /// with a browser inside puts there.
 #[cfg(windows)]
 pub(crate) const BROWSER_FOLDER: &str = "browser";
 
+#[cfg(windows)]
 pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
