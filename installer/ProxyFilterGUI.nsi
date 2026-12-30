@@ -12,7 +12,9 @@
 ; installs it whatever the Windows version.
 ;
 ; The installer asks for no administrator rights: everything goes under the
-; current user (%LOCALAPPDATA%\Programs, HKCU, the user's Start Menu). Starting
+; current user (%LOCALAPPDATA%\Programs, HKCU, the user's Start Menu). Installing
+; over an earlier version removes that version's program files first and keeps
+; the user's data. Starting
 ; with Windows is set up by the program itself (Settings); uninstalling removes
 ; what it wrote.
 
@@ -313,6 +315,21 @@ LangString NDIS_LEFT ${LANG_UKRAINIAN} "Мережевий драйвер WinpkF
 LangString SERVICE_LEFT ${LANG_ARABIC} "ما زالت خدمة الخلفية مثبّتة وستستمر في العمل. شغّل أداة إلغاء التثبيت مرة أخرى واسمح بطلب صلاحيات المسؤول."
 LangString NDIS_LEFT ${LANG_ARABIC} "ما زال برنامج تشغيل الشبكة WinpkFilter الذي ثبّته ProxyFilterGUI موجودًا. يمكنك إزالته من «التطبيقات والميزات»: Windows Packet Filter."
 
+LangString SERVICE_OLD ${LANG_ENGLISH} "The background service still runs the previous version. Run this installer again and allow the administrator prompt, or turn “Start with the computer” off and on again in Settings."
+LangString SERVICE_OLD ${LANG_SIMPCHINESE} "后台服务仍在运行旧版本。请重新运行安装程序并允许管理员权限提示，或在设置里把“开机自动启动”关掉再打开。"
+LangString SERVICE_OLD ${LANG_TRADCHINESE} "背景服務仍在執行舊版本。請重新執行安裝程式並允許系統管理員權限提示，或在設定中將「開機自動啟動」關閉後再開啟。"
+LangString SERVICE_OLD ${LANG_JAPANESE} "バックグラウンドサービスは以前のバージョンのまま動作しています。インストーラーをもう一度実行して管理者権限の確認を許可するか、設定で自動起動を一度オフにしてからオンにしてください。"
+LangString SERVICE_OLD ${LANG_SPANISH} "El servicio en segundo plano sigue ejecutando la versión anterior. Vuelve a ejecutar el instalador y acepta la solicitud de administrador, o desactiva y activa el inicio con el equipo en Ajustes."
+LangString SERVICE_OLD ${LANG_GERMAN} "Der Hintergrunddienst führt noch die vorherige Version aus. Starten Sie das Setup erneut und bestätigen Sie die Administratorabfrage, oder schalten Sie den Autostart in den Einstellungen aus und wieder ein."
+LangString SERVICE_OLD ${LANG_KOREAN} "백그라운드 서비스가 아직 이전 버전으로 실행 중입니다. 설치 프로그램을 다시 실행해 관리자 권한 요청을 허용하거나, 설정에서 자동 시작을 껐다가 다시 켜세요."
+LangString SERVICE_OLD ${LANG_FRENCH} "Le service d’arrière-plan exécute encore la version précédente. Relancez l’installation et acceptez la demande d’administrateur, ou désactivez puis réactivez le démarrage automatique dans les réglages."
+LangString SERVICE_OLD ${LANG_RUSSIAN} "Фоновая служба всё ещё работает на прежней версии. Запустите установщик снова и разрешите запрос прав администратора или выключите и снова включите автозапуск в настройках."
+LangString SERVICE_OLD ${LANG_TURKISH} "Arka plan hizmeti hâlâ önceki sürümü çalıştırıyor. Yükleyiciyi yeniden çalıştırıp yönetici iznini onaylayın veya Ayarlar’da otomatik başlatmayı kapatıp yeniden açın."
+LangString SERVICE_OLD ${LANG_PORTUGUESEBR} "O serviço em segundo plano ainda executa a versão anterior. Execute o instalador de novo e aceite a solicitação de administrador, ou desative e reative o início automático nas Configurações."
+LangString SERVICE_OLD ${LANG_HEBREW} "שירות הרקע עדיין מריץ את הגרסה הקודמת. הפעילו שוב את תוכנית ההתקנה ואשרו את בקשת הרשאות המנהל, או כבו והפעילו מחדש את ההפעלה האוטומטית בהגדרות."
+LangString SERVICE_OLD ${LANG_UKRAINIAN} "Фонова служба досі виконує попередню версію. Запустіть інсталятор ще раз і дозвольте запит прав адміністратора або вимкніть і знову ввімкніть автозапуск у налаштуваннях."
+LangString SERVICE_OLD ${LANG_ARABIC} "ما زالت خدمة الخلفية تشغّل الإصدار السابق. شغّل برنامج التثبيت مرة أخرى واسمح بطلب صلاحيات المسؤول، أو أوقف التشغيل التلقائي من الإعدادات ثم أعد تفعيله."
+
 LangString OLD_WINDOWS ${LANG_ENGLISH} "ProxyFilterGUI needs Windows 7 or later."
 LangString OLD_WINDOWS ${LANG_SIMPCHINESE} "ProxyFilterGUI 需要 Windows 7 或更高版本。"
 LangString OLD_WINDOWS ${LANG_TRADCHINESE} "ProxyFilterGUI 需要 Windows 7 或更新版本。"
@@ -577,26 +594,26 @@ FunctionEnd
 
 ; Driver files and notes that one variant ships beside the program and another
 ; does not. Named one by one so nothing else in the folder is touched.
-!macro DeletePayloadExtras
-  Delete "$INSTDIR\drivers\amd64\wintun.dll"
-  Delete "$INSTDIR\drivers\amd64\WinDivert.dll"
-  Delete "$INSTDIR\drivers\amd64\WinDivert64.sys"
-  Delete "$INSTDIR\drivers\amd64\WinpkFilter.msi"
-  RMDir "$INSTDIR\drivers\amd64"
-  Delete "$INSTDIR\drivers\x86\wintun.dll"
-  Delete "$INSTDIR\drivers\x86\WinDivert.dll"
-  Delete "$INSTDIR\drivers\x86\WinDivert32.sys"
-  Delete "$INSTDIR\drivers\x86\WinpkFilter.msi"
-  RMDir "$INSTDIR\drivers\x86"
-  Delete "$INSTDIR\drivers\arm64\wintun.dll"
-  Delete "$INSTDIR\drivers\arm64\WinpkFilter.msi"
-  RMDir "$INSTDIR\drivers\arm64"
-  RMDir "$INSTDIR\drivers"
-  Delete "$INSTDIR\README-windows7.txt"
-  Delete "$INSTDIR\Wintun-LICENSE.txt"
-  Delete "$INSTDIR\WinDivert-LICENSE.txt"
-  Delete "$INSTDIR\WinpkFilter-NOTICE.txt"
-  Delete "$INSTDIR\THIRD-PARTY-NOTICES.txt"
+!macro DeletePayloadExtras DIR
+  Delete "${DIR}\drivers\amd64\wintun.dll"
+  Delete "${DIR}\drivers\amd64\WinDivert.dll"
+  Delete "${DIR}\drivers\amd64\WinDivert64.sys"
+  Delete "${DIR}\drivers\amd64\WinpkFilter.msi"
+  RMDir "${DIR}\drivers\amd64"
+  Delete "${DIR}\drivers\x86\wintun.dll"
+  Delete "${DIR}\drivers\x86\WinDivert.dll"
+  Delete "${DIR}\drivers\x86\WinDivert32.sys"
+  Delete "${DIR}\drivers\x86\WinpkFilter.msi"
+  RMDir "${DIR}\drivers\x86"
+  Delete "${DIR}\drivers\arm64\wintun.dll"
+  Delete "${DIR}\drivers\arm64\WinpkFilter.msi"
+  RMDir "${DIR}\drivers\arm64"
+  RMDir "${DIR}\drivers"
+  Delete "${DIR}\README-windows7.txt"
+  Delete "${DIR}\Wintun-LICENSE.txt"
+  Delete "${DIR}\WinDivert-LICENSE.txt"
+  Delete "${DIR}\WinpkFilter-NOTICE.txt"
+  Delete "${DIR}\THIRD-PARTY-NOTICES.txt"
 !macroend
 
 ; The NDIS driver this program installed, if it did: one installed by anything
@@ -612,11 +629,21 @@ FunctionEnd
 
 ; The browser of an installer with one inside. The folder is only removed when it
 ; carries that installer's mark: another "browser" folder is someone else's.
-; An upgrade by the other installer keeps it, so the window goes on working.
-!macro RemoveBundledBrowser
-  ${If} ${FileExists} "$INSTDIR\browser\proxyfilter-bundled.txt"
-    RMDir /r "$INSTDIR\browser"
+; An upgrade by the other installer keeps it, so the window goes on working,
+; unless the program it installs draws its own window.
+!macro RemoveBundledBrowser DIR
+  ${If} ${FileExists} "${DIR}\browser\proxyfilter-bundled.txt"
+    RMDir /r "${DIR}\browser"
   ${EndIf}
+!macroend
+
+; Every program file any version has put in a folder, and nothing else there.
+; Settings, profiles and logs live in another folder and are not touched.
+!macro DeleteProgramFiles DIR
+  Delete "${DIR}\${APP_EXE}"
+  Delete "${DIR}\agent-readme.md"
+  Delete "${DIR}\LICENSE.txt"
+  !insertmacro DeletePayloadExtras "${DIR}"
 !macroend
 
 !macro InstallPayload NAME DEFINE
@@ -653,6 +680,99 @@ Function CloseBeforeInstall
   ${EndIf}
 FunctionEnd
 
+; 1 when the boot service runs the very program in DIR, so that folder has to
+; stay until the service is changed.
+!macro ServiceRunsFrom DIR OUT
+  StrCpy ${OUT} 0
+  ClearErrors
+  ReadRegStr $0 HKLM "${SERVICE_KEY}" "ImagePath"
+  ${IfNot} ${Errors}
+    StrCpy $5 '"${DIR}\${APP_EXE}"'
+    StrLen $6 $5
+    StrCpy $7 $0 $6
+    ${If} $7 == $5
+      StrCpy ${OUT} 1
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; Nothing of the version being replaced stays behind. The program files go
+; before the new ones arrive; the shortcuts and the sign-in entry follow a
+; program that has moved to another folder.
+Function RemovePreviousVersion
+  ${If} $IsCli == 0
+!ifndef WIN7_BROWSER
+    !insertmacro RemoveBundledBrowser "$INSTDIR"
+!endif
+  ${EndIf}
+  !insertmacro DeleteProgramFiles "$INSTDIR"
+
+  ; An earlier install in another folder.
+  ReadRegStr $3 HKCU "${APP_KEY}" "InstallDir"
+  ${If} $3 == ""
+  ${OrIf} $3 == $INSTDIR
+    Return
+  ${EndIf}
+  ; Only a folder that holds one of our installs.
+  ${IfNot} ${FileExists} "$3\Uninstall.exe"
+    Return
+  ${EndIf}
+  !insertmacro ServiceRunsFrom "$3" $4
+  ${If} $4 == 1
+    Return
+  ${EndIf}
+  ; The window of a browser-based install goes on using the browser it had.
+  ${If} $IsCli == 1
+  ${AndIf} ${FileExists} "$3\browser\proxyfilter-bundled.txt"
+  ${AndIfNot} ${FileExists} "$INSTDIR\browser\*.*"
+    CreateDirectory "$INSTDIR"
+    Rename "$3\browser" "$INSTDIR\browser"
+  ${EndIf}
+  ${If} $IsCli == 0
+    !insertmacro RemoveBundledBrowser "$3"
+  ${EndIf}
+  !insertmacro DeleteProgramFiles "$3"
+  Delete "$3\Uninstall.exe"
+  RMDir "$3"
+  ${If} ${FileExists} "$DESKTOP\${APP_NAME}.lnk"
+    ; A shortcut starts in the current output folder.
+    SetOutPath "$INSTDIR"
+    CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+  ${EndIf}
+  ; The sign-in entry is the old program's quoted path and its arguments.
+  ReadRegStr $0 HKCU "${RUN_KEY}" "${APP_NAME}"
+  StrCpy $5 '"$3\${APP_EXE}"'
+  StrLen $6 $5
+  StrCpy $7 $0 $6
+  ${If} $7 == $5
+    StrCpy $8 $0 "" $6
+    WriteRegStr HKCU "${RUN_KEY}" "${APP_NAME}" '"$INSTDIR\${APP_EXE}"$8'
+  ${EndIf}
+FunctionEnd
+
+; The boot service keeps its own copy of the program where only an
+; administrator can write, so an upgrade has to ask for those rights to replace
+; it. A silent install never raises the prompt: it updates the service only
+; when it already has them (it could stop the service).
+Function RefreshBootService
+  !insertmacro FindService $1
+  ${If} $1 != 1
+    Return
+  ${EndIf}
+  ${If} ${Silent}
+    System::Call 'shell32::IsUserAnAdmin() i.r0'
+    ${If} $0 != 0
+      ExecWait '"$INSTDIR\${APP_EXE}" --refresh-boot-service'
+    ${EndIf}
+    Return
+  ${EndIf}
+  ClearErrors
+  ExecShellWait "runas" "$INSTDIR\${APP_EXE}" "--refresh-boot-service"
+  ${If} ${Errors}
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(SERVICE_OLD)"
+  ${EndIf}
+FunctionEnd
+
 ; A silent upgrade has no finish page to start the program again from.
 Function .onInstSuccess
   ${If} ${Silent}
@@ -665,11 +785,11 @@ Section "$(SEC_CORE)" SecCore
   SectionIn RO
   Call CloseBeforeInstall
   !insertmacro StopServiceAndWait $WasServiceRunning
+  Call RemovePreviousVersion
   SetOutPath "$INSTDIR"
-  !insertmacro DeletePayloadExtras
 !ifdef WIN7_BROWSER
   ; Files of two browser versions must not mix.
-  !insertmacro RemoveBundledBrowser
+  !insertmacro RemoveBundledBrowser "$INSTDIR"
 !endif
   ; x64 embeds its verified drivers in the program. The other payloads carry
   ; theirs under drivers\<arch>, each with its license.
@@ -689,6 +809,7 @@ Section "$(SEC_CORE)" SecCore
   WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+  Call RefreshBootService
   ${If} $WasServiceRunning == 1
     nsExec::ExecToStack '"$SYSDIR\sc.exe" start ProxyFilterService'
     Pop $0
@@ -748,11 +869,8 @@ Section "Uninstall"
       MessageBox MB_OK|MB_ICONEXCLAMATION "$(NDIS_LEFT)" /SD IDOK
     ${EndIf}
   ${EndIf}
-  Delete "$INSTDIR\${APP_EXE}"
-  !insertmacro DeletePayloadExtras
-  Delete "$INSTDIR\agent-readme.md"
-  Delete "$INSTDIR\LICENSE.txt"
-  !insertmacro RemoveBundledBrowser
+  !insertmacro DeleteProgramFiles "$INSTDIR"
+  !insertmacro RemoveBundledBrowser "$INSTDIR"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
