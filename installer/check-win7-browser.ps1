@@ -40,14 +40,19 @@ $switches = @([regex]::Matches($main.CommandLine, '"--[^"]*"|--[^\s"]+') |
     ForEach-Object { $_.Value.Trim('"') } |
     Where-Object { $_ -notlike '--app=*' -and $_ -notlike '--user-data-dir=*' })
 "switches: $($switches -join ' | ')"
-foreach ($needed in '--no-proxy-server', '--use-angle=swiftshader', '--enable-unsafe-swiftshader') {
+foreach ($needed in '--no-proxy-server', '--no-sandbox', '--enable-unsafe-swiftshader') {
     if ($switches -notcontains $needed) { throw "the window lacks $needed" }
 }
 if (-not ($switches -like '--host-resolver-rules=*')) { throw 'the window can reach other computers' }
 
-$link = (Invoke-App web url | ConvertFrom-Json).url
-node --experimental-websocket (Join-Path $here 'check-win7-browser.mjs') $browser $link @switches
-if ($LASTEXITCODE -ne 0) { throw 'the page check failed' }
+# Several starts: a browser that dies only now and then must not get through.
+foreach ($start in 1..5) {
+    "page start $start"
+    $link = (Invoke-App web url | ConvertFrom-Json).url
+    node --experimental-websocket (Join-Path $here 'check-win7-browser.mjs') $browser $link @switches
+    if ($LASTEXITCODE -ne 0) { throw "the page check failed on start $start" }
+    $env:PF_WAIT = '12'
+}
 
 # A proxy port carrying HTTP and SOCKS5 to a small server on this computer.
 $server = Start-Job {

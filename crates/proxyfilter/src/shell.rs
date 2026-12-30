@@ -343,16 +343,13 @@ fn bundled_browser() -> Option<PathBuf> {
 /// The bundled browser only ever shows this program's own page: it can reach
 /// this computer and nothing else (no proxy, no other host name or address, no
 /// updates or reports of its own).
-///
-/// It always draws with the processor (SwiftShader): through Windows' own
-/// software renderer, which a computer without a usable graphics card falls back
-/// to, this page crashes it as soon as it draws.
+/// Without a usable graphics card it may draw with the processor.
 ///
 /// Its sandbox is off. With it on, pages never load on newer Windows, and since
 /// the only page is our own there is no stranger's content to contain.
 /// `--test-type` keeps the browser from putting a warning bar about that over
 /// the window.
-const LOCAL_ONLY: [&str; 12] = [
+const LOCAL_ONLY: [&str; 11] = [
     "--no-proxy-server",
     "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
     "--disable-background-networking",
@@ -362,20 +359,29 @@ const LOCAL_ONLY: [&str; 12] = [
     "--no-pings",
     "--ignore-gpu-blocklist",
     "--enable-unsafe-swiftshader",
-    "--use-angle=swiftshader",
     "--no-sandbox",
     "--test-type",
 ];
 
+/// The 64-bit bundled browser dies at random as this page starts when it
+/// optimises the page's WebAssembly (about one start in two on Windows Server
+/// 2025, never in thirty with the baseline compiler alone).
+const STEADY_64: &str = "--js-flags=--liftoff-only";
+
 /// Show `link` in a browser window of its own.
 fn open(link: &str, data_dir: &Path) -> Result<Opened> {
     let bundled = bundled_browser();
-    let (extra, profile): (&[&str], &str) = match bundled {
-        // A newer browser's profile cannot be read by an older one, so the
-        // bundled one and the installed one keep their own.
-        Some(_) => (&LOCAL_ONLY, "web-shell-bundled"),
-        None => (&[], "web-shell"),
-    };
+    let mut extra = Vec::new();
+    // A newer browser's profile cannot be read by an older one, so the bundled
+    // one and the installed one keep their own.
+    let mut profile = "web-shell";
+    if bundled.is_some() {
+        profile = "web-shell-bundled";
+        extra.extend(LOCAL_ONLY);
+        if cfg!(target_pointer_width = "64") {
+            extra.push(STEADY_64);
+        }
+    }
     let Some(browser) = bundled.or_else(browser) else {
         if only_internet_explorer() {
             return Ok(Opened::NoBrowser);

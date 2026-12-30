@@ -6,7 +6,7 @@
 
 分支 `feat/win7-bundled-browser`。新增 `installer/build-win7-setup.sh`（x86、x64），内置 Supermium 150.0.7871.323；打包流程在列出文件前用 `installer/check-win7-browser.ps1` 在 `windows-latest`（Server 2025）上各装一遍：程序打开内置浏览器、界面画出来、浏览器访问不了外部地址、独立端口转发 HTTP 与 SOCKS5、运行中静默卸载无残留。
 
-- **构建机上发现并绕开的问题。** 内置浏览器开着沙箱时页面不加载；经 Windows 软件渲染（WARP）画界面时页面进程崩溃。因此固定带 `--no-sandbox` 与 `--use-angle=swiftshader`。
+- **构建机上发现并绕开的问题。** 内置浏览器开着沙箱时页面不加载（Server 2022 与 2025 都是），因此固定带 `--no-sandbox`。64 位版在 Server 2025 上约一半的启动里页面进程崩溃（32 位与 Server 2022 上未见），只用 WebAssembly 基线编译器（`--js-flags=--liftoff-only`）后连续 30 次未崩；检查脚本每个安装包启动页面 5 次。
 - **32 位。** 另在 Wine 的 32 位 Windows 7 模式下启动过 x86 程序：网页端口可访问，HTTP、SOCKS5 经代理端口转发成功。
 - **未覆盖。** 真实 Windows 7/8.1（含沙箱和 SwiftShader 在其上的表现）、32 位 Windows 上的内置浏览器、TUN / WinDivert / NDIS 驱动模式。
 
