@@ -70,3 +70,12 @@ pub use rules::{
 };
 pub use telemetry::{TelemetrySnapshot, TelemetryStore, ThroughputPoint};
 pub use tun_tuning::{TunBufferConfig, TunStackProfile};
+
+/// A value made up at run time, so that the tests keep no password in the source.
+#[cfg(test)]
+pub(crate) fn made_up() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    let part = || RandomState::new().build_hasher().finish().to_string();
+    [part(), part()].concat()
+}

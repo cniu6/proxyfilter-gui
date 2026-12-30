@@ -353,6 +353,7 @@ fn port_suffix(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::web::made_up;
 
     const PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
     const AWAY: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
@@ -377,13 +378,14 @@ mod tests {
     fn the_token_works_only_from_this_computer() {
         let sessions = Sessions::default();
         let now = Instant::now();
-        assert_eq!(sessions.login(PEER, "", now), Err(Refused::Wrong));
-        sessions.set_access(access("right", ""));
-        assert_eq!(sessions.login(PEER, "wrong", now), Err(Refused::Wrong));
-        assert_eq!(sessions.login(AWAY, "right", now), Err(Refused::Wrong));
+        let (token, wrong, none) = (made_up(), made_up(), String::new());
+        assert_eq!(sessions.login(PEER, &none, now), Err(Refused::Wrong));
+        sessions.set_access(access(&token, &none));
+        assert_eq!(sessions.login(PEER, &wrong, now), Err(Refused::Wrong));
+        assert_eq!(sessions.login(AWAY, &token, now), Err(Refused::Wrong));
         let mapped = "::ffff:127.0.0.1".parse().unwrap();
-        assert!(sessions.login(mapped, "right", now).is_ok());
-        let session = sessions.login(PEER, "right", now).unwrap();
+        assert!(sessions.login(mapped, &token, now).is_ok());
+        let session = sessions.login(PEER, &token, now).unwrap();
         assert!(signed_in(&sessions, &session));
     }
 
@@ -391,26 +393,26 @@ mod tests {
     fn the_password_works_from_anywhere_and_a_change_signs_out() {
         let sessions = Sessions::default();
         let now = Instant::now();
-        let chosen = access("token", "open sesame");
+        let (token, password, other) = (made_up(), made_up(), made_up());
+        let chosen = access(&token, &password);
         sessions.set_access(chosen.clone());
-        assert_eq!(sessions.login(AWAY, "open sesam", now), Err(Refused::Wrong));
-        let session = sessions.login(AWAY, "open sesame", now).unwrap();
-        assert!(sessions.login(PEER, "open sesame", now).is_ok());
+        let short = &password[..password.len() - 1];
+        assert_eq!(sessions.login(AWAY, short, now), Err(Refused::Wrong));
+        let session = sessions.login(AWAY, &password, now).unwrap();
+        assert!(sessions.login(PEER, &password, now).is_ok());
         sessions.set_access(chosen);
         assert!(signed_in(&sessions, &session), "nothing changed");
-        sessions.set_access(access("token", "another one"));
+        sessions.set_access(access(&token, &other));
         assert!(!signed_in(&sessions, &session));
-        assert_eq!(
-            sessions.login(AWAY, "open sesame", now),
-            Err(Refused::Wrong)
-        );
+        assert_eq!(sessions.login(AWAY, &password, now), Err(Refused::Wrong));
     }
 
     #[test]
     fn a_ticket_signs_in_once_and_runs_out() {
         let sessions = Sessions::default();
         let now = Instant::now();
-        sessions.set_access(access("token", ""));
+        let none = String::new();
+        sessions.set_access(access("token", &none));
         let made = ticket("token", SystemTime::now()).unwrap();
         assert!(!made.contains("token"));
         assert_eq!(sessions.login(AWAY, &made, now), Err(Refused::Wrong));
@@ -454,36 +456,36 @@ mod tests {
     #[test]
     fn repeated_wrong_tries_have_to_wait_but_not_the_token() {
         let sessions = Sessions::default();
-        sessions.set_access(access("token", "open sesame"));
+        let (token, password, wrong) = (made_up(), made_up(), made_up());
+        sessions.set_access(access(&token, &password));
         let start = Instant::now();
         for _ in 0..FAILURES_BEFORE_WAIT {
-            assert_eq!(sessions.login(PEER, "no", start), Err(Refused::Wrong));
+            assert_eq!(sessions.login(PEER, &wrong, start), Err(Refused::Wrong));
         }
         assert!(matches!(
-            sessions.login(PEER, "open sesame", start),
+            sessions.login(PEER, &password, start),
             Err(Refused::Wait(_))
         ));
-        assert!(sessions.login(PEER, "token", start).is_ok());
-        assert!(sessions.login(AWAY, "open sesame", start).is_ok());
-        assert!(sessions.login(PEER, "open sesame", start + WAIT).is_ok());
+        assert!(sessions.login(PEER, &token, start).is_ok());
+        assert!(sessions.login(AWAY, &password, start).is_ok());
+        assert!(sessions.login(PEER, &password, start + WAIT).is_ok());
     }
 
     #[test]
     fn guessing_from_many_addresses_is_stopped_too() {
         let sessions = Sessions::default();
-        sessions.set_access(access("token", "open sesame"));
+        let (password, wrong) = (made_up(), made_up());
+        sessions.set_access(access("token", &password));
         let start = Instant::now();
         for host in 0..ALL_FAILURES_BEFORE_WAIT {
             let peer = IpAddr::from([192, 0, 2, host as u8 + 10]);
-            assert_eq!(sessions.login(peer, "no", start), Err(Refused::Wrong));
+            assert_eq!(sessions.login(peer, &wrong, start), Err(Refused::Wrong));
         }
         assert!(matches!(
-            sessions.login(AWAY, "open sesame", start),
+            sessions.login(AWAY, &password, start),
             Err(Refused::Wait(_))
         ));
-        assert!(sessions
-            .login(AWAY, "open sesame", start + ALL_WINDOW)
-            .is_ok());
+        assert!(sessions.login(AWAY, &password, start + ALL_WINDOW).is_ok());
     }
 
     #[test]
@@ -497,8 +499,9 @@ mod tests {
     #[test]
     fn a_session_can_be_ended() {
         let sessions = Sessions::default();
-        sessions.set_access(access("right", ""));
-        let session = sessions.login(PEER, "right", Instant::now()).unwrap();
+        let (token, none) = (made_up(), String::new());
+        sessions.set_access(access(&token, &none));
+        let session = sessions.login(PEER, &token, Instant::now()).unwrap();
         sessions.logout(&session);
         assert!(!signed_in(&sessions, &session));
         assert!(!signed_in(&sessions, ""));

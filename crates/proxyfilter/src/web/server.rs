@@ -594,6 +594,12 @@ mod tests {
 
     const ENTRY: &str = "secret-entry";
 
+    /// The console's password in these tests, the same for the whole run.
+    fn chosen() -> &'static str {
+        static CHOSEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        CHOSEN.get_or_init(crate::web::made_up)
+    }
+
     /// These tests ask from the process the console is in, as this program's
     /// own proxy does, so they say themselves whether that counts as one.
     fn start() -> Server {
@@ -605,7 +611,7 @@ mod tests {
         sessions.set_access(Access {
             token: "right".into(),
             entry: ENTRY.into(),
-            password: proxyfilter_core::password::hash_password("open sesame").unwrap(),
+            password: proxyfilter_core::password::hash_password(chosen()).unwrap(),
         });
         let any = ["127.0.0.1:0".parse().unwrap()];
         Server::start_with(&any, sessions, Arc::new(Echo), relayed).unwrap()
@@ -669,7 +675,7 @@ mod tests {
         let addr = server.listening[0];
         assert_eq!(post(addr, "/api/call", "", CALL).0, 401);
         assert_eq!(post(addr, "/api/login", "", r#"{"secret":"no"}"#).0, 401);
-        for secret in ["right", "open sesame"] {
+        for secret in ["right", chosen()] {
             let cookie = format!("\r\nCookie: {}", signed_in_cookie(addr, secret));
             let (status, text) = post(addr, "/api/call", &cookie, CALL);
             assert_eq!(status, 200);
@@ -682,7 +688,7 @@ mod tests {
     #[test]
     fn a_browser_behind_a_proxy_is_not_this_computer() {
         let ask = |addr: SocketAddr, extra: &str| {
-            let cookie = signed_in_cookie(addr, "open sesame");
+            let cookie = signed_in_cookie(addr, chosen());
             let extra = format!("\r\nCookie: {cookie}{extra}");
             post(addr, "/api/call", &extra, r#"{"method":"local"}"#).1
         };
