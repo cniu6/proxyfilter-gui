@@ -2,6 +2,14 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## Windows 7 带浏览器的安装包（2026-12-30）
+
+分支 `feat/win7-bundled-browser`。新增 `installer/build-win7-setup.sh`（x86、x64），内置 Supermium 150.0.7871.323；打包流程在列出文件前用 `installer/check-win7-browser.ps1` 在 `windows-latest`（Server 2025）上各装一遍：程序打开内置浏览器、界面画出来、浏览器访问不了外部地址、独立端口转发 HTTP 与 SOCKS5、运行中静默卸载无残留。
+
+- **构建机上发现并绕开的问题。** 内置浏览器开着沙箱时页面不加载；经 Windows 软件渲染（WARP）画界面时页面进程崩溃。因此固定带 `--no-sandbox` 与 `--use-angle=swiftshader`。
+- **32 位。** 另在 Wine 的 32 位 Windows 7 模式下启动过 x86 程序：网页端口可访问，HTTP、SOCKS5 经代理端口转发成功。
+- **未覆盖。** 真实 Windows 7/8.1（含沙箱和 SwiftShader 在其上的表现）、32 位 Windows 上的内置浏览器、TUN / WinDivert / NDIS 驱动模式。
+
 ## Windows 分流性能与切换生命周期（2026-12-30）
 
 分支 `fix/windows-engine-perf`（PR #137，草稿，基于 `main` `c1335e36`），Windows 11，rustc 1.100.1。内容：Windows TUN 默认改由内核 System Stack 终止 TCP（`tun/system_stack.rs` + `tun/nat_table.rs`，失败回退修复后的 `smoltcp`）、Wintun 8 MiB 环零拷贝与 `NlMtu` 同步、事件唤醒门控、默认 MTU 9000 与缓冲预设调整；WinDivert 批量收发、回环过滤、RFC 1624 增量校验和、读锁原地址查询与多线程中继；独占抓包引擎切换先停旧再启新（失败回滚重启旧引擎）、WFP 动态子层唯一 GUID、`OutboundScope` 代次保护、驱动库进程缓存与退出卸载、NDIS 句柄与缓冲复用；`before_dial` 快速路径、`PID_CACHE` TTL、UDP 批量归属查询与上游流拆分去 `BiLock`。

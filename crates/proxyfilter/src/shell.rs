@@ -342,14 +342,17 @@ fn bundled_browser() -> Option<PathBuf> {
 
 /// The bundled browser only ever shows this program's own page: it can reach
 /// this computer and nothing else (no proxy, no other host name or address, no
-/// updates or reports of its own). It draws with the processor where there is
-/// no usable graphics card, as in most virtual machines.
+/// updates or reports of its own).
+///
+/// It always draws with the processor (SwiftShader): through Windows' own
+/// software renderer, which a computer without a usable graphics card falls back
+/// to, this page crashes it as soon as it draws.
 ///
 /// Its sandbox is off. With it on, pages never load on newer Windows, and since
 /// the only page is our own there is no stranger's content to contain.
 /// `--test-type` keeps the browser from putting a warning bar about that over
 /// the window.
-const LOCAL_ONLY: [&str; 11] = [
+const LOCAL_ONLY: [&str; 12] = [
     "--no-proxy-server",
     "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
     "--disable-background-networking",
@@ -359,6 +362,7 @@ const LOCAL_ONLY: [&str; 11] = [
     "--no-pings",
     "--ignore-gpu-blocklist",
     "--enable-unsafe-swiftshader",
+    "--use-angle=swiftshader",
     "--no-sandbox",
     "--test-type",
 ];

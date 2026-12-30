@@ -40,7 +40,7 @@ $switches = @([regex]::Matches($main.CommandLine, '"--[^"]*"|--[^\s"]+') |
     ForEach-Object { $_.Value.Trim('"') } |
     Where-Object { $_ -notlike '--app=*' -and $_ -notlike '--user-data-dir=*' })
 "switches: $($switches -join ' | ')"
-foreach ($needed in '--no-proxy-server', '--enable-unsafe-swiftshader') {
+foreach ($needed in '--no-proxy-server', '--use-angle=swiftshader', '--enable-unsafe-swiftshader') {
     if ($switches -notcontains $needed) { throw "the window lacks $needed" }
 }
 if (-not ($switches -like '--host-resolver-rules=*')) { throw 'the window can reach other computers' }
