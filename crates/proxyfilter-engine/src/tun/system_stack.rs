@@ -639,10 +639,11 @@ async fn relay_tcp_connection(
                     } else {
                         &req.process_name
                     };
-                    ctx.telemetry.mem_logs().push(
-                        MemLogLevel::Error,
-                        MemLogCategory::Error,
+                    crate::failure::log_dial_failure(
+                        ctx.telemetry.mem_logs(),
                         label,
+                        req.dst,
+                        proxied,
                         format!("TUN TCP dial failed -> {}: {err}", req.dst),
                     );
                     transparent::reset(&client);
