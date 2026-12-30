@@ -5,7 +5,7 @@ pub mod connections;
 pub mod dns;
 pub mod driver_policy;
 #[cfg(windows)]
-mod embedded_drivers;
+pub mod embedded_drivers;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod failure;
 #[cfg(not(target_arch = "wasm32"))]
@@ -232,5 +232,39 @@ pub trait TrafficEngine: Send + Sync {
     }
     fn on_rules_reloaded(&self, _rule_version: u64) -> Result<()> {
         Ok(())
+    }
+}
+
+/// Give the sockets a relay listener accepts a receive window wide enough for
+/// an upload. Windows grows a window only as far as the measured
+/// bandwidth-delay product suggests, which between two programs on one machine
+/// stays near 64 KiB and holds the sender back. Accepted sockets inherit the
+/// listener's buffer. Elsewhere the system's own tuning is left alone: setting
+/// a size would switch it off.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn widen_relay_window(listener: &std::net::TcpListener) {
+    #[cfg(windows)]
+    {
+        let _ = socket2::SockRef::from(listener).set_recv_buffer_size(RELAY_RECV_BUFFER);
+    }
+    #[cfg(not(windows))]
+    let _ = listener;
+}
+
+#[cfg(windows)]
+const RELAY_RECV_BUFFER: usize = 1024 * 1024;
+
+#[cfg(all(test, windows))]
+mod relay_window_tests {
+    #[test]
+    fn accepted_relay_sockets_inherit_the_wide_receive_window() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        super::widen_relay_window(&listener);
+        let _client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        let size = socket2::SockRef::from(&accepted)
+            .recv_buffer_size()
+            .unwrap();
+        assert!(size >= super::RELAY_RECV_BUFFER, "{size}");
     }
 }

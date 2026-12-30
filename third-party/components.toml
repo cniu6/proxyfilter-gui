@@ -75,6 +75,14 @@ note = "The Windows 7/8 programs."
 text = "third-party/texts/mingw-w64.txt"
 
 [[component]]
+name = "Supermium (Chromium)"
+version = "150.0.7871.323"
+license = "BSD-3-Clause"
+url = "https://github.com/win32ss/supermium"
+note = "Only in the Windows 7 installers that carry a browser."
+text = "third-party/texts/supermium.txt"
+
+[[component]]
 name = "NSIS"
 version = "3"
 license = "Zlib (LZMA module: CPL-1.0 with exception)"

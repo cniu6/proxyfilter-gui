@@ -20,8 +20,7 @@ use std::sync::{LazyLock, OnceLock};
 /// Sends one query and returns the server's answer.
 pub type Ask = fn(&str, Value) -> anyhow::Result<Value>;
 /// Sends one query asynchronously without blocking the browser main thread.
-pub type AskAsync =
-    fn(&str, Value) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>>;
+pub type AskAsync = fn(&str, Value) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>>;
 
 static ASK: OnceLock<Ask> = OnceLock::new();
 static ASK_ASYNC: OnceLock<AskAsync> = OnceLock::new();

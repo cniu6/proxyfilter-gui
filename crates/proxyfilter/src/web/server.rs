@@ -853,7 +853,9 @@ mod tests {
         let (status, plain) = post(addr, "/api/call", &format!("\r\nCookie: {cookie}"), &large);
         assert_eq!(status, 200);
         assert!(
-            !plain.to_ascii_lowercase().contains("content-encoding: gzip"),
+            !plain
+                .to_ascii_lowercase()
+                .contains("content-encoding: gzip"),
             "{plain}"
         );
 

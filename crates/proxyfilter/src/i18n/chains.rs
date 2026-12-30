@@ -14,7 +14,11 @@ crate::i18n::catalog! {
     entry;
     exit;
     target_site;
-    exit_after_save;
+    reach_public;
+    listening(address);
+    front_only;
+    layers_hint;
+    probe_layers;
     all_added;
     save;
     saved;

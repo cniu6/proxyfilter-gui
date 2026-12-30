@@ -275,6 +275,54 @@ pub(super) fn check_json_key(full_key: &'static str, args: &[&str]) {
 }
 
 #[test]
+fn tun_modal_describes_current_mtu_system_stack_and_preset_numbers() {
+    use proxyfilter_core::{AppConfig, TunStackProfile};
+
+    let default_mtu = AppConfig::default().tun_mtu;
+    let (a_ring, a_min, a_max, a_idle) = TunStackProfile::Adaptive.preset_values().unwrap();
+    let (h_ring, h_min, h_max, h_idle) = TunStackProfile::HighThroughput.preset_values().unwrap();
+
+    fn numbers(text: &str) -> Vec<u32> {
+        text.split(|c: char| !c.is_ascii_digit())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse().unwrap())
+            .collect()
+    }
+
+    for locale in Locale::ALL {
+        let mtu_hint = lookup_in(locale, "tun_modal.mtu_hint");
+        assert!(
+            mtu_hint.contains(&default_mtu.to_string()),
+            "mtu_hint in {locale:?} should mention default MTU {default_mtu}: {mtu_hint}"
+        );
+        let note = lookup_in(locale, "tun_modal.stack_honest_note");
+        assert!(note.contains("smoltcp") && note.contains("Windows"));
+
+        let adaptive = numbers(lookup_in(locale, "tun_modal.profile_desc_adaptive"));
+        assert!(
+            adaptive.starts_with(&[u32::from(a_ring), u32::from(a_min), u32::from(a_max)]),
+            "adaptive preset numbers in {locale:?}: {adaptive:?}"
+        );
+        assert_eq!(
+            adaptive[3],
+            a_idle / 1000,
+            "adaptive idle seconds in {locale:?}"
+        );
+
+        let high = numbers(lookup_in(locale, "tun_modal.profile_desc_high_throughput"));
+        assert!(
+            high.starts_with(&[u32::from(h_ring), u32::from(h_min), u32::from(h_max)]),
+            "high throughput preset numbers in {locale:?}: {high:?}"
+        );
+        assert_eq!(
+            high[3],
+            h_idle / 1000,
+            "high throughput idle seconds in {locale:?}"
+        );
+    }
+}
+
+#[test]
 fn about_names_the_workspace_license_separately_from_bundled_components() {
     for locale in Locale::ALL {
         let summary = lookup_in(locale, "settings.about_license_summary");

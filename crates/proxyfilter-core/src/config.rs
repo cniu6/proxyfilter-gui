@@ -40,7 +40,7 @@ pub(crate) use validate::valid_proxy_host;
 pub const DEFAULT_ENGINE: EngineMode = EngineMode::Tun;
 
 /// Current configuration schema version.
-pub const CURRENT_SCHEMA_VERSION: u32 = 6;
+pub const CURRENT_SCHEMA_VERSION: u32 = 7;
 
 fn default_true() -> bool {
     true
@@ -138,7 +138,7 @@ impl Default for AppConfig {
             mixed_protocol: PortProtocol::Mixed,
             stacked_engines: stack::default_stack(),
             tun_name: "ProxyFilter-TUN".to_string(),
-            tun_mtu: 1500,
+            tun_mtu: 9000,
             tun_ipv6: false,
             retired_independent_nic_path: false,
             proxy_ports: Vec::new(),

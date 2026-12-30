@@ -316,7 +316,30 @@ impl CompiledRuleSnapshot {
         self.index.domain_matters(&self.rules, query, floor)
     }
 
+    /// The route for a UDP DNS question whose proxy carries no UDP: the same
+    /// rule, its action resolved for TCP, which resolvers answer too. `None`
+    /// when the rules block or bypass the question themselves. For engines
+    /// that can ask over TCP; no hit is counted.
+    pub fn dns_over_tcp(&self, query: &FlowQuery<'_>) -> Option<MatchOutcome> {
+        if query.protocol != TransportProtocol::Udp || query.dst_port != 53 {
+            return None;
+        }
+        let outcome = self.decide_as(query, false, TransportProtocol::Tcp);
+        matches!(outcome.action, RuleAction::Proxy(_)).then_some(outcome)
+    }
+
     fn decide(&self, query: &FlowQuery<'_>, count: bool) -> MatchOutcome {
+        self.decide_as(query, count, query.protocol)
+    }
+
+    /// Match the rules for `query` and resolve the winning action for a
+    /// connection of protocol `resolve`.
+    fn decide_as(
+        &self,
+        query: &FlowQuery<'_>,
+        count: bool,
+        resolve: TransportProtocol,
+    ) -> MatchOutcome {
         let start = Instant::now();
         let winner = self.index.winner(&self.rules, query);
         let default_outranks_winner = self.default_policy.enabled
@@ -396,7 +419,7 @@ impl CompiledRuleSnapshot {
         };
         let resolved = policy::resolve_with_groups(
             stored,
-            query.protocol,
+            resolve,
             &self.proxies,
             &self.groups,
             &self.chains,

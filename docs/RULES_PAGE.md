@@ -68,7 +68,7 @@
 | 直连 `Direct` | 由本程序直接连接目标 | — |
 | 阻断 `Block` | 拒绝连接 | — |
 | 指定网卡直连 `DirectNic(id)` | 直连但绑定指定接口 | 接口 ID 须有效；可从网卡出口页的「新建直连规则」入口带入（`rule_draft/build.rs:100-105`） |
-| 代理节点 / 代理组 `Proxy(id)` | 经指定无认证单节点或逻辑代理组（`Manual` / `AutoFastest` / `Failover` / `LoadBalance` / `Random`） | 引用的单节点或代理组必须存在（组间无循环引用）；单节点/最终解析节点须符合协议要求：UDP 只接受启用 UDP 的 SOCKS5 或 Shadowsocks（[引擎与分流](ENGINES_AND_ROUTING.md)） |
+| 代理节点 / 代理组 `Proxy(id)` | 经指定无认证单节点或逻辑代理组（`Manual` / `AutoFastest` / `Failover` / `LoadBalance` / `Random`） | 引用的单节点或代理组必须存在（组间无循环引用）；单节点/最终解析节点须符合协议要求：UDP 只接受启用 UDP 的 SOCKS5 或 Shadowsocks，例外是 TUN 与透明代理引擎下的 DNS 查询（端口 53），节点不支持 UDP 时改经 TCP 发给它（[引擎与分流](ENGINES_AND_ROUTING.md)） |
 | 自适应优选 `AdaptiveGroup` | 从候选节点中按延迟自动选择 | 候选非空、无重复、引用存在、`max_latency_ms > 0`（`policy.rs:14-26`） |
 
 ### 出口网卡 `via_nic`、分协议动作 `udp_action` 与 `udp_egress`
@@ -156,7 +156,7 @@
 
 ## 兼容性与限制
 
-- `AppConfig.schema_version` 当前为 **6**（`config.rs` `CURRENT_SCHEMA_VERSION`；支持内存非破坏迁移 v5 及更早配置，含未改过的旧默认端口 `17890 -> 8765`、主端口认证/协议限定与叠加引擎 `stacked_engines`），已存 `RoutingProfile.profile_version` 当前为 **2**（兼容 v1）。`proxy_groups`、`proxy_chains`、`proxy_ports`、`mixed_auth`、`notes`、`tags` 等可选字段全部使用 `skip_serializing_if`/`#[serde(default)]`：未使用时不出现在 TOML/JSON 中。
+- `AppConfig.schema_version` 当前为 **7**（`config.rs` `CURRENT_SCHEMA_VERSION`；支持内存非破坏迁移 v6 及更早配置，含未改过的旧默认 TUN MTU `1500 -> 9000`、旧默认端口 `17890 -> 8765`、主端口认证/协议限定与叠加引擎 `stacked_engines`），已存 `RoutingProfile.profile_version` 当前为 **2**（兼容 v1）。`proxy_groups`、`proxy_chains`、`proxy_ports`、`mixed_auth`、`notes`、`tags` 等可选字段全部使用 `skip_serializing_if`/`#[serde(default)]`：未使用时不出现在 TOML/JSON 中。
 - **旧版本拒绝新配置**：含新字段或 `active_profile` 的原生配置交给旧版本时，未知字段检查会拒绝整个文件（「配置含未支持字段，为避免丢失数据已拒绝导入或覆盖」，`config/native.rs:44-53`），不会静默降级丢字段。`schema_version` 高于当前版本同样拒绝（`native.rs:11-17`）。
 - **外部格式导出限制**：PPX 与 Clash YAML 无法表示逻辑代理组 `proxy_groups`、出口网卡、分协议动作、任一匹配或扩展地址写法（非严格 CIDR 的地址项），命中任一情况时**整个导出失败**；`DirectNic` 规则与启用的网卡绑定同理（`exchange.rs`）。请使用规范 `.toml` / 原生 JSON 格式。
 - **已知限制**（部分未经实机验证）：真实双网卡出口、第三方客户端互操作、高 DPI/多显示器环境未实测；进程名解析依赖系统权限，权限不足时归属显示「未知」；UDP 代理仅支持显式启用 UDP 的 SOCKS5 或 Shadowsocks 上游；系统连接页签不支持 Windows、Linux、macOS 以外的系统；macOS 进程识别与系统连接页签尚未实机验证。

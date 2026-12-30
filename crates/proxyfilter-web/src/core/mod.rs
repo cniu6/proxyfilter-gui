@@ -13,7 +13,7 @@ mod rules;
 pub(crate) use facade::UnifiedCore;
 pub(crate) use shared::HostFacts;
 pub use shared::{AppCommand, CommandState};
-pub(crate) use shared::{ExitCheck, ExitRoute};
+pub(crate) use shared::{ExitCheck, ExitRoute, Layer};
 
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
@@ -89,9 +89,8 @@ pub(crate) fn read_ui_file(path: &std::path::Path) -> std::io::Result<String> {
             .clone()
             .ok_or_else(|| std::io::ErrorKind::NotFound.into());
     }
-    let loaded =
-        crate::remote::call::<Option<String>>("read_ui_file", serde_json::json!([name]))
-            .map_err(std::io::Error::other)?;
+    let loaded = crate::remote::call::<Option<String>>("read_ui_file", serde_json::json!([name]))
+        .map_err(std::io::Error::other)?;
     UI_FILES_CACHE
         .write()
         .insert(name.to_owned(), loaded.clone());
@@ -100,24 +99,28 @@ pub(crate) fn read_ui_file(path: &std::path::Path) -> std::io::Result<String> {
 
 fn start_ui_file_write(name: String, text: String) {
     let next_name = name.clone();
-    crate::remote::then::<()>("write_ui_file", serde_json::json!([name, text]), move |_| {
-        let follow_up = {
-            let mut writes = UI_FILE_WRITES.lock();
-            if let Some(state) = writes.get_mut(&next_name) {
-                if let Some(pending) = state.pending.take() {
-                    Some((next_name.clone(), pending))
+    crate::remote::then::<()>(
+        "write_ui_file",
+        serde_json::json!([name, text]),
+        move |_| {
+            let follow_up = {
+                let mut writes = UI_FILE_WRITES.lock();
+                if let Some(state) = writes.get_mut(&next_name) {
+                    if let Some(pending) = state.pending.take() {
+                        Some((next_name.clone(), pending))
+                    } else {
+                        state.in_flight = false;
+                        None
+                    }
                 } else {
-                    state.in_flight = false;
                     None
                 }
-            } else {
-                None
+            };
+            if let Some((name, text)) = follow_up {
+                start_ui_file_write(name, text);
             }
-        };
-        if let Some((name, text)) = follow_up {
-            start_ui_file_write(name, text);
-        }
-    });
+        },
+    );
 }
 
 /// Update the local cache immediately and persist asynchronously, coalescing
@@ -153,7 +156,8 @@ pub(crate) mod net_check {
 }
 pub(crate) mod ip_info {
     pub(crate) use super::shared::{
-        short_name, Attribution, Carrier, CountryCode, LookupState, NodeIps, OwnIps, Place,
+        local_place, short_name, Attribution, Carrier, CountryCode, LookupState, NodeIps, OwnIps,
+        Place,
     };
 }
 pub(crate) mod cli {

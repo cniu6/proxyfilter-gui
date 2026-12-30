@@ -49,8 +49,9 @@ pub(crate) struct NdisHandle {
     /// Read by the packet thread alone.
     reader: Mutex<Reader>,
     /// The device is opened for overlapped use, so senders take turns on their
-    /// own handle and never share one with the reader.
-    sender: Mutex<Ndisapi>,
+    /// own handle and never share one with the reader. Holds a reusable buffer
+    /// so outgoing frames avoid per-packet heap allocation.
+    sender: Mutex<(Ndisapi, Box<IntermediateBuffer>)>,
     stop: HANDLE,
     stopped: AtomicBool,
     next: AtomicUsize,
@@ -59,6 +60,7 @@ pub(crate) struct NdisHandle {
 struct Reader {
     driver: Ndisapi,
     adapters: Vec<Adapter>,
+    events: Vec<HANDLE>,
     buffer: Box<IntermediateBuffer>,
     scanned: Instant,
 }
@@ -74,13 +76,25 @@ fn event() -> Result<HANDLE> {
 }
 
 impl Reader {
-    /// Put adapters that appeared since the last look into tunnel mode.
+    /// Sync tracked adapters with currently bound TCP/IP adapters: drop dead
+    /// handles (e.g. a stopped TUN adapter) and put newly arrived ones into
+    /// tunnel mode.
     fn rescan(&mut self) -> Result<()> {
         self.scanned = Instant::now();
         let found = self
             .driver
             .get_tcpip_bound_adapters_info()
             .map_err(|e| anyhow!("无法列出网卡：{e}"))?;
+        let live: Vec<isize> = found.iter().map(|info| info.get_handle().0).collect();
+        self.adapters.retain(|adapter| {
+            if live.contains(&adapter.handle.0) {
+                true
+            } else {
+                // SAFETY: removed from tracking and no longer waited on.
+                let _ = unsafe { CloseHandle(adapter.event) };
+                false
+            }
+        });
         for info in found {
             let handle = info.get_handle();
             if self.adapters.iter().any(|a| a.handle.0 == handle.0)
@@ -124,6 +138,7 @@ impl NdisHandle {
         let mut reader = Reader {
             driver: open()?,
             adapters: Vec::new(),
+            events: Vec::with_capacity(MAX_ADAPTERS + 1),
             buffer: Box::default(),
             scanned: Instant::now(),
         };
@@ -132,7 +147,7 @@ impl NdisHandle {
         reader.rescan().context("无法接管网卡")?;
         Ok(Self {
             reader: Mutex::new(reader),
-            sender: Mutex::new(sender),
+            sender: Mutex::new((sender, Box::default())),
             stop,
             stopped: AtomicBool::new(false),
             next: AtomicUsize::new(0),
@@ -143,7 +158,8 @@ impl NdisHandle {
         ensure!(link.adapter != 0, "数据包没有来源网卡");
         // A link names its adapter by the driver's handle value.
         let adapter = HANDLE(link.adapter as isize);
-        let mut buffer = Box::<IntermediateBuffer>::default();
+        let mut sender = self.sender.lock();
+        let (driver, buffer) = &mut *sender;
         let length =
             frame::join(link, packet, &mut buffer.buffer.0).context("数据包超过以太网帧")?;
         buffer.set_length(length as u32);
@@ -153,8 +169,7 @@ impl NdisHandle {
             DirectionFlags::PACKET_FLAG_ON_RECEIVE
         };
         let mut request = EthRequest::new(adapter);
-        request.set_packet(&buffer);
-        let driver = self.sender.lock();
+        request.set_packet(buffer);
         if link.outbound {
             driver.send_packet_to_adapter(&request)
         } else {
@@ -188,11 +203,18 @@ impl PacketIo for NdisHandle {
                 }
             }
             // Reset before reading: a frame that lands in between signals again.
-            let mut events = vec![self.stop];
-            for adapter in &reader.adapters {
-                // SAFETY: the events live as long as the reader.
-                let _ = unsafe { ResetEvent(adapter.event) };
-                events.push(adapter.event);
+            let stop = self.stop;
+            {
+                let Reader {
+                    adapters, events, ..
+                } = &mut *reader;
+                events.clear();
+                events.push(stop);
+                for adapter in adapters.iter() {
+                    // SAFETY: the events live as long as the reader.
+                    let _ = unsafe { ResetEvent(adapter.event) };
+                    events.push(adapter.event);
+                }
             }
             let count = reader.adapters.len();
             let first = self.next.fetch_add(1, Ordering::Relaxed);
@@ -215,11 +237,11 @@ impl PacketIo for NdisHandle {
                     // Not IP (ARP and the like): send it on as it came.
                     let mut request = EthRequest::new(adapter);
                     request.set_packet(&reader.buffer);
-                    let _ = self.sender.lock().send_packet_to_adapter(&request);
+                    let _ = self.sender.lock().0.send_packet_to_adapter(&request);
                 }
             }
             // SAFETY: the handles are live for the whole wait.
-            unsafe { WaitForMultipleObjects(&events, false, WAIT_MS) };
+            unsafe { WaitForMultipleObjects(&reader.events, false, WAIT_MS) };
         }
     }
 

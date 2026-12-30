@@ -4,9 +4,9 @@
 //! services or handles the encryption passphrase is answered only to a browser
 //! on this computer, never to one that came over the network.
 
-use crate::core::update::{Asset, Check, Download, Fault, UpdateRoute};
 #[cfg(any(feature = "desktop", feature = "web-shell"))]
 use crate::core::shared::b64;
+use crate::core::update::{Asset, Check, Download, Fault, UpdateRoute};
 use crate::core::{
     shared::{DnsStatsWire, HostFacts, Mirror, MirrorOptions, StartupMirror},
     AppCommand, UnifiedCore,
@@ -68,6 +68,9 @@ const SHARED_FOLDER_METHODS: &[&str] = &[
     "import_bundle",
     "probe_all_nodes",
     "refresh_node_ips",
+    "trial_chain",
+    "refresh_draft_exit",
+    "draft_view",
     "relocate_servers",
     "refresh_own_ips",
     "lookup_ip",
@@ -256,7 +259,8 @@ pub(super) fn answer_json(
     local: bool,
 ) -> Option<String> {
     if page.restricted && !SHARED_FOLDER_METHODS.contains(&method) {
-        let error: anyhow::Error = Problem::new(crate::i18n::web::service_restricted, "PF1113").into();
+        let error: anyhow::Error =
+            Problem::new(crate::i18n::web::service_restricted, "PF1113").into();
         return Some(err_json(&error));
     }
     let direct: Option<Result<String>> = match method {
@@ -272,14 +276,10 @@ pub(super) fn answer_json(
         "host_compat" => Some(ok_json(proxyfilter_engine::probe_host_compat(Some(
             &core.data_dir,
         )))),
-        "connections" => Some(
-            proxyfilter_engine::list_system_connections().and_then(ok_json),
-        ),
+        "connections" => Some(proxyfilter_engine::list_system_connections().and_then(ok_json)),
         "running_processes" => Some(ok_json(proxyfilter_engine::list_running_processes())),
         "process_nodes" => Some(ok_json(proxyfilter_engine::list_process_nodes())),
-        "interfaces" => Some(
-            proxyfilter_engine::try_list_system_interfaces().and_then(ok_json),
-        ),
+        "interfaces" => Some(proxyfilter_engine::try_list_system_interfaces().and_then(ok_json)),
         "list_profiles" => Some(core.list_profiles().and_then(ok_json)),
         _ => None,
     };
@@ -297,15 +297,7 @@ fn mirror(
     opts: MirrorOptions,
     local: bool,
 ) -> Result<Mirror> {
-    let (
-        revision,
-        config_json,
-        ids,
-        exit_ids,
-        port_ids,
-        forward_ids,
-        main_address,
-    ) = {
+    let (revision, config_json, ids, exit_ids, port_ids, forward_ids, main_address) = {
         let cfg = core.config.read();
         let revision = core.config_revision();
         let config_json = (revision != known)
@@ -686,6 +678,27 @@ fn run(
         "refresh_node_ips" => arg::<Vec<String>>(params, 0)
             .and_then(|ids| core.refresh_node_ips(&ids))
             .and_then(value),
+        "trial_chain" => (|| {
+            let hops = arg::<Vec<String>>(params, 0)?;
+            done(core.trial_chain(&hops, arg(params, 1)?))
+        })(),
+        "refresh_draft_exit" => {
+            arg::<Vec<String>>(params, 0).and_then(|hops| done(core.refresh_draft_exit(&hops)))
+        }
+        "draft_view" => arg::<Vec<String>>(params, 0).and_then(|hops| {
+            let (exit, problem) = core.draft_exit(&hops);
+            let places = [exit.v4.map(IpAddr::V4), exit.v6.map(IpAddr::V6)]
+                .into_iter()
+                .flatten()
+                .map(|ip| (ip, core.ip_place(ip)))
+                .collect();
+            value(crate::core::shared::DraftView {
+                layers: core.chain_trial(&hops),
+                exit,
+                problem,
+                places,
+            })
+        }),
         "relocate_servers" => {
             arg::<Vec<String>>(params, 0).and_then(|ids| done(core.relocate_servers(&ids)))
         }
@@ -1066,7 +1079,13 @@ fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opti
 #[cfg(all(feature = "desktop", any(feature = "desktop", feature = "web-shell")))]
 fn encode_bgra_png(width: u32, height: u32, pixels: &mut [u8]) -> Option<Vec<u8>> {
     use image::{codecs::png::PngEncoder, ColorType, ImageEncoder};
-    if width == 0 || height == 0 || pixels.len() != (width as usize).checked_mul(height as usize)?.checked_mul(4)? {
+    if width == 0
+        || height == 0
+        || pixels.len()
+            != (width as usize)
+                .checked_mul(height as usize)?
+                .checked_mul(4)?
+    {
         return None;
     }
     for px_color in pixels.as_chunks_mut::<4>().0 {
@@ -1358,6 +1377,38 @@ mod tests {
         let sent = serde_json::to_string(&config).unwrap();
         let back: AppConfig = serde_json::from_str(&sent).unwrap();
         assert_eq!(serde_json::to_string(&back).unwrap(), sent);
+    }
+
+    /// The page draws one hop card per layer the server answers with.
+    #[test]
+    fn the_page_can_ask_about_hops_that_are_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let config = AppConfig {
+            mixed_listen_addr: port.to_string(),
+            ..AppConfig::default()
+        };
+        proxyfilter_core::PersistenceStore::new(dir.path())
+            .save_config(&config)
+            .unwrap();
+        let core = crate::core::UnifiedCore::boot(dir.path().to_owned()).unwrap();
+        let page = super::PageState::new(true);
+        let ask = |method: &str, params: serde_json::Value| {
+            super::answer(&core, &page, method, &params, true).unwrap()
+        };
+        let view = ask("draft_view", serde_json::json!([["a", "b"]]));
+        assert_eq!(
+            view["ok"]["layers"],
+            serde_json::json!(["Untested", "Untested"])
+        );
+        // Both are answered, even in a restricted process.
+        for method in ["trial_chain", "refresh_draft_exit"] {
+            let answer = ask(method, serde_json::json!([["a"], null]));
+            assert_ne!(answer["error"]["code"], "PF1113", "{method}");
+        }
     }
 
     #[test]

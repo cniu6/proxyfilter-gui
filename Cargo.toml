@@ -50,6 +50,14 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# Keep packet/NAT/rule hot paths fast even while the desktop shell optimizes for size.
+[profile.release.package.proxyfilter-engine]
+opt-level = 3
+[profile.release.package.proxyfilter-core]
+opt-level = 3
+[profile.release.package.smoltcp]
+opt-level = 3
+
 # Local builds that should be optimized but not slow to link; releases keep the
 # profile above. `cargo build --profile quick -p proxyfilter`.
 [profile.quick]

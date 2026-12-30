@@ -68,6 +68,8 @@ use proxyfilter_engine::{
     current_process_rss_kb, EngineDescriptor, EngineRegistry, EngineStatus, LoopGuard,
     SystemProxyManager, TrafficEngine,
 };
+#[cfg(feature = "desktop")]
+pub(crate) use shared::Layer;
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

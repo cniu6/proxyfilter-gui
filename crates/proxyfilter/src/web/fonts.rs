@@ -86,7 +86,8 @@ fn discover() -> Vec<PathBuf> {
         let fonts =
             PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
                 .join("Fonts");
-        let has_ui_font = fonts.join("SegUIVar.ttf").is_file() || fonts.join("segoeui.ttf").is_file();
+        let has_ui_font =
+            fonts.join("SegUIVar.ttf").is_file() || fonts.join("segoeui.ttf").is_file();
         WINDOWS
             .into_iter()
             .filter(|&name| !(name == "arial.ttf" && has_ui_font))

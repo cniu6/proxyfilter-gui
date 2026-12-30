@@ -34,12 +34,12 @@ pub const LEGACY_TCP_RING_BYTES: usize = 65_536;
 /// Preset profiles for the userspace `smoltcp` TUN TCP buffer hierarchy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum TunStackProfile {
-    /// Balanced default: 16 KiB `smoltcp` rings + 0–256 KiB elastic staging + TCP_NODELAY.
+    /// Balanced default: 64 KiB `smoltcp` rings + 0–512 KiB elastic staging + TCP_NODELAY.
     #[default]
     Adaptive,
     /// Tight memory: 8 KiB `smoltcp` rings + 0–64 KiB elastic staging + 1 s idle shrink.
     LowMemory,
-    /// Bulk downloads: 64 KiB `smoltcp` rings + 0–1 MiB elastic staging + 5 s idle shrink.
+    /// Bulk downloads: 256 KiB `smoltcp` rings + 0–2 MiB elastic staging + 5 s idle shrink.
     HighThroughput,
     /// User-specified ring, adaptive staging bounds, and idle shrink delay.
     Custom,
@@ -56,9 +56,9 @@ impl TunStackProfile {
     /// `(ring_kb, adaptive_min_kb, adaptive_max_kb, idle_shrink_ms)` for built-in presets.
     pub fn preset_values(self) -> Option<(u16, u16, u16, u32)> {
         match self {
-            Self::Adaptive => Some((16, 4, 256, 3_000)),
+            Self::Adaptive => Some((64, 8, 512, 3_000)),
             Self::LowMemory => Some((8, 4, 64, 1_000)),
-            Self::HighThroughput => Some((64, 8, 1_024, 5_000)),
+            Self::HighThroughput => Some((256, 16, 2_048, 5_000)),
             Self::Custom => None,
         }
     }
@@ -177,10 +177,10 @@ mod tests {
         assert!(default_cfg.is_default());
         assert!(default_cfg.is_valid());
         assert!(default_cfg.tcp_nodelay);
-        assert_eq!(default_cfg.effective_ring_bytes(), 16 * 1024);
+        assert_eq!(default_cfg.effective_ring_bytes(), 64 * 1024);
         assert_eq!(
             default_cfg.estimate_peak_ring_bytes(4096),
-            128 * 1024 * 1024
+            512 * 1024 * 1024
         );
         assert_eq!(
             TunBufferConfig::legacy_peak_ring_bytes(4096),
@@ -194,8 +194,8 @@ mod tests {
         let high = default_cfg
             .clone()
             .with_profile(TunStackProfile::HighThroughput);
-        assert_eq!(high.effective_ring_bytes(), 64 * 1024);
-        assert_eq!(high.estimate_peak_ring_bytes(4096), 512 * 1024 * 1024);
+        assert_eq!(high.effective_ring_bytes(), 256 * 1024);
+        assert_eq!(high.estimate_peak_ring_bytes(4096), 2048 * 1024 * 1024);
     }
 
     #[test]

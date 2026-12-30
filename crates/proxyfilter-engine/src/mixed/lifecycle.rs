@@ -46,6 +46,7 @@ pub(super) fn listen_address(configured: &str) -> Result<SocketAddr> {
 
 fn bind(addr: SocketAddr) -> Result<TcpListener> {
     let listener = TcpListener::bind(addr).with_context(|| format!("本机代理无法绑定 {addr}"))?;
+    crate::widen_relay_window(&listener);
     listener.set_nonblocking(true)?;
     Ok(listener)
 }
@@ -74,7 +75,8 @@ fn start_worker(listener: TcpListener, settings: Published) -> Result<Worker> {
         .name("mixed-listener".into())
         .spawn(move || {
             let initialize = || -> Result<_> {
-                let runtime = tokio::runtime::Builder::new_current_thread()
+                let runtime = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
                     .enable_all()
                     .max_blocking_threads(16)
                     .build()?;

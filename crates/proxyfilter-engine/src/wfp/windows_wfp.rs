@@ -44,6 +44,24 @@ unsafe impl Send for SendHandle {}
 /// Sublayer for the relay permit; the heaviest, so it decides before Windows Firewall.
 const RELAY_SUBLAYER_GUID: GUID = GUID::from_u128(0x2a0d_91c4_5be7_4f1e_9d36_c8b1_7e04_a65f);
 
+/// Generate a distinct dynamic sublayer GUID per relay session so overlapping
+/// engines (e.g., WinDivert, NDIS, TUN System Stack) never collide on BFE.
+fn unique_relay_sublayer_guid() -> GUID {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64;
+    let pid = u64::from(std::process::id());
+    let base = RELAY_SUBLAYER_GUID.to_u128();
+    let mix_hi = (pid.rotate_left(17)) ^ seq.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let mix_lo = nanos ^ (seq.rotate_left(31));
+    GUID::from_u128(base ^ ((u128::from(mix_hi) << 64) | u128::from(mix_lo)))
+}
+
 /// An "equals" condition; the caller sets the value that goes with `kind`.
 pub(crate) fn condition(field: GUID, kind: FWP_DATA_TYPE) -> FWPM_FILTER_CONDITION0 {
     FWPM_FILTER_CONDITION0 {
@@ -123,43 +141,57 @@ impl WfpSession {
     /// diverted connections as inbound ones, which the firewall refuses by
     /// default for a program without a rule of its own.
     pub fn admit_relay(port: u16) -> Result<Self> {
-        let mut session = Self::open_sublayer(RELAY_SUBLAYER_GUID, u16::MAX)?;
+        Self::admit_relay_ports(&[port])
+    }
+
+    /// Permit inbound connections to every non-zero port in `ports` using a
+    /// unique dynamic sublayer so concurrent relays never conflict.
+    pub fn admit_relay_ports(ports: &[u16]) -> Result<Self> {
+        let mut unique = Vec::with_capacity(ports.len());
+        for &port in ports {
+            if port != 0 && !unique.contains(&port) {
+                unique.push(port);
+            }
+        }
+        let mut session = Self::open_sublayer(unique_relay_sublayer_guid(), u16::MAX)?;
         let exe = std::env::current_exe()?;
         let app = AppIdBlob::of(&exe.to_string_lossy()).context("无法取得本程序的 WFP 标识")?;
-        for layer in [
-            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
-            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
-        ] {
-            let mut program = condition(FWPM_CONDITION_ALE_APP_ID, FWP_BYTE_BLOB_TYPE);
-            program.conditionValue.Anonymous.byteBlob = app.0;
-            let mut local_port = condition(FWPM_CONDITION_IP_LOCAL_PORT, FWP_UINT16);
-            local_port.conditionValue.Anonymous.uint16 = port;
-            let mut conditions = [program, local_port];
-            let mut name = wide("ProxyFilterGUI relay");
-            let filter = FWPM_FILTER0 {
-                displayData: FWPM_DISPLAY_DATA0 {
-                    name: PWSTR(name.as_mut_ptr()),
-                    description: PWSTR::null(),
-                },
-                // Without the right to override it, the permit is final.
-                flags: FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
-                layerKey: layer,
-                subLayerKey: session.sublayer,
-                numFilterConditions: conditions.len() as u32,
-                filterCondition: conditions.as_mut_ptr(),
-                action: FWPM_ACTION0 {
-                    r#type: FWP_ACTION_PERMIT,
+        for port in unique {
+            for layer in [
+                FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
+                FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+            ] {
+                let mut program = condition(FWPM_CONDITION_ALE_APP_ID, FWP_BYTE_BLOB_TYPE);
+                program.conditionValue.Anonymous.byteBlob = app.0;
+                let mut local_port = condition(FWPM_CONDITION_IP_LOCAL_PORT, FWP_UINT16);
+                local_port.conditionValue.Anonymous.uint16 = port;
+                let mut conditions = [program, local_port];
+                let mut name = wide("ProxyFilterGUI relay");
+                let filter = FWPM_FILTER0 {
+                    displayData: FWPM_DISPLAY_DATA0 {
+                        name: PWSTR(name.as_mut_ptr()),
+                        description: PWSTR::null(),
+                    },
+                    // Without the right to override it, the permit is final.
+                    flags: FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+                    layerKey: layer,
+                    subLayerKey: session.sublayer,
+                    numFilterConditions: conditions.len() as u32,
+                    filterCondition: conditions.as_mut_ptr(),
+                    action: FWPM_ACTION0 {
+                        r#type: FWP_ACTION_PERMIT,
+                        ..Default::default()
+                    },
                     ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut id = 0u64;
-            let rc = unsafe { FwpmFilterAdd0(session.handle.0, &filter, None, Some(&mut id)) };
-            ensure!(
-                rc == ERROR_SUCCESS.0,
-                "添加中继放行筛选器失败 (code 0x{rc:08X})"
-            );
-            session.filter_ids.push(id);
+                };
+                let mut id = 0u64;
+                let rc = unsafe { FwpmFilterAdd0(session.handle.0, &filter, None, Some(&mut id)) };
+                ensure!(
+                    rc == ERROR_SUCCESS.0,
+                    "添加中继放行筛选器失败 (code 0x{rc:08X})"
+                );
+                session.filter_ids.push(id);
+            }
         }
         Ok(session)
     }

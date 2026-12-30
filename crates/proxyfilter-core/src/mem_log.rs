@@ -2,7 +2,7 @@
 //! Never writes to disk so runtime diagnostics stay zero-overhead.
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use web_time::{SystemTime, UNIX_EPOCH};
 
 /// Hard memory ceiling (10 MiB). Reaching this automatically clears buffered logs.
@@ -12,6 +12,9 @@ const MAX_TARGET_BYTES: usize = 128;
 const MAX_MSG_BYTES: usize = 1024;
 /// How long [`MemoryLogRing::push_once`] treats an identical entry as the same event.
 const REPEAT_WINDOW_MS: u64 = 2000;
+/// [`MemoryLogRing::push_sampled`] writes one entry per group in this window.
+const SAMPLE_WINDOW_MS: u64 = 10 * 60 * 1000;
+const MAX_SAMPLE_GROUPS: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MemLogLevel {
@@ -64,6 +67,9 @@ struct Inner {
     auto_clear_count: u64,
     total_recorded: u64,
     entries: VecDeque<MemoryLogEntry>,
+    /// Per group of [`MemoryLogRing::push_sampled`]: when it last wrote, and
+    /// how many it has left out since.
+    samples: HashMap<String, (u64, u64)>,
 }
 
 impl Default for Inner {
@@ -74,6 +80,7 @@ impl Default for Inner {
             auto_clear_count: 0,
             total_recorded: 0,
             entries: VecDeque::new(),
+            samples: HashMap::new(),
         }
     }
 }
@@ -121,6 +128,43 @@ impl MemoryLogRing {
         self.append(level, category, target.as_ref(), message.as_ref(), window);
     }
 
+    /// [`Self::push`] for a failure that repeats endlessly and needs no action:
+    /// one entry per `target` in ten minutes, and the next one says how many
+    /// were left out.
+    pub fn push_sampled(
+        &self,
+        level: MemLogLevel,
+        category: MemLogCategory,
+        target: impl AsRef<str>,
+        message: impl AsRef<str>,
+    ) {
+        let now = now_ms();
+        let skipped = {
+            let mut inner = self.inner.lock();
+            if let Some((last, skipped)) = inner.samples.get_mut(target.as_ref()) {
+                if now.saturating_sub(*last) < SAMPLE_WINDOW_MS {
+                    *skipped += 1;
+                    return;
+                }
+            }
+            if inner.samples.len() >= MAX_SAMPLE_GROUPS {
+                inner.samples.clear();
+            }
+            inner
+                .samples
+                .insert(target.as_ref().to_string(), (now, 0))
+                .map_or(0, |(_, skipped)| skipped)
+        };
+        let message = match skipped {
+            0 => message.as_ref().to_string(),
+            n => format!(
+                "{}（此前另有 {n} 条同类未记录 / {n} similar entries left out）",
+                message.as_ref()
+            ),
+        };
+        self.push(level, category, target, message);
+    }
+
     fn append(
         &self,
         level: MemLogLevel,
@@ -136,10 +180,7 @@ impl MemoryLogRing {
             .min(MAX_MSG_BYTES);
         let message = sanitize_bounded(message, msg_cap);
         let entry_bytes = ENTRY_OVERHEAD_BYTES + target.len() + message.len();
-        let timestamp_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
+        let timestamp_ms = now_ms();
 
         let mut inner = self.inner.lock();
         if let Some(window) = repeat_window_ms {
@@ -218,6 +259,7 @@ impl MemoryLogRing {
         inner.entries.clear();
         inner.entries.shrink_to(64);
         inner.used_bytes = 0;
+        inner.samples.clear();
     }
 
     pub fn used_bytes(&self) -> usize {
@@ -226,7 +268,11 @@ impl MemoryLogRing {
 
     /// Sequence number of the newest entry currently retained, or `0` if empty.
     pub fn latest_seq(&self) -> u64 {
-        self.inner.lock().entries.back().map_or(0, |entry| entry.seq)
+        self.inner
+            .lock()
+            .entries
+            .back()
+            .map_or(0, |entry| entry.seq)
     }
 
     /// Cheap change fingerprint `(total_recorded, auto_clear_count, used_bytes)`
@@ -336,6 +382,13 @@ impl MemoryLogRing {
     }
 }
 
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 fn sanitize_bounded(raw: &str, max_bytes: usize) -> String {
     let mut out = String::new();
     for ch in raw.chars() {
@@ -365,6 +418,21 @@ mod tests {
         ring.inner.lock().entries[1].timestamp_ms -= REPEAT_WINDOW_MS;
         ring.push_once(level, category, "PF5403", "limited");
         assert_eq!(ring.snapshot("", None, 10).total_recorded, 3);
+    }
+
+    #[test]
+    fn sampled_entries_appear_once_per_window_with_a_count() {
+        let ring = MemoryLogRing::default();
+        let (level, category) = (MemLogLevel::Error, MemLogCategory::Error);
+        for i in 0..5 {
+            ring.push_sampled(level, category, "svchost.exe", format!("peer {i}"));
+        }
+        ring.push_sampled(level, category, "other.exe", "peer");
+        assert_eq!(ring.snapshot("", None, 10).total_recorded, 2);
+        ring.inner.lock().samples.get_mut("svchost.exe").unwrap().0 -= SAMPLE_WINDOW_MS;
+        ring.push_sampled(level, category, "svchost.exe", "peer again");
+        let newest = &ring.snapshot("", None, 1).entries[0].message;
+        assert!(newest.contains("4 similar entries left out"), "{newest}");
     }
 
     #[test]
@@ -470,6 +538,9 @@ mod tests {
         let since = source.latest_seq();
         let (_, clears, used) = source.version();
         source.clear();
-        assert!(source.delta_since(since, clears, used, 10).unwrap().is_err());
+        assert!(source
+            .delta_since(since, clears, used, 10)
+            .unwrap()
+            .is_err());
     }
 }

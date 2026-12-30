@@ -24,6 +24,8 @@ use std::collections::HashSet;
 
 #[path = "chain_editor/path.rs"]
 mod path;
+#[path = "chain_editor/reach.rs"]
+mod reach;
 
 /// Why a hop would keep the chain from connecting, in words for the editor.
 fn hop_warning(
@@ -106,7 +108,7 @@ pub(super) fn render(
                 .items_start()
                 .gap_3()
                 .child(path::render(app, draft, &cfg, cx))
-                .child(palette(draft, &cfg, cx)),
+                .child(palette(app, draft, &cfg, cx)),
         )
         .child(div().border_t_1().border_color(cx.theme().border))
         .child(
@@ -155,8 +157,17 @@ fn panel(title: &'static str, cx: &App) -> Div {
         .child(hint(title, cx).font_medium())
 }
 
-/// What can still be added as a hop, one button each.
-fn palette(draft: &ChainDraft, cfg: &Lists<'_>, cx: &Context<ProxyFilterApp>) -> Div {
+/// What can still be added as a hop, one button each, this machine's own
+/// ports first. A local or LAN port goes to the front of the path, because only
+/// the first hop can be dialed there.
+fn palette(
+    app: &ProxyFilterApp,
+    draft: &ChainDraft,
+    cfg: &Lists<'_>,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
+    let near = |id: &str| reach::of_hop(app, id, cfg).is_some_and(|r| r != reach::Reach::Public);
+    let taken = draft.hops.first().is_some_and(|id| near(id));
     let full = draft.hops.len() >= MAX_CHAIN_HOPS;
     let pickable = cfg
         .nodes
@@ -169,16 +180,27 @@ fn palette(draft: &ChainDraft, cfg: &Lists<'_>, cx: &Context<ProxyFilterApp>) ->
                 .map(|g| (g.id.clone(), g.name.clone(), AssetIcon::Layers)),
         )
         .filter(|(id, ..)| !draft.hops.contains(id));
+    let mut pickable: Vec<_> = pickable
+        .map(|(id, name, icon)| (reach::of_hop(app, &id, cfg), id, name, icon))
+        .collect();
+    // Stable, so each kind keeps the list's order.
+    pickable.sort_by_key(|(reach, ..)| reach.unwrap_or(reach::Reach::Public));
     let buttons: Vec<_> = pickable
+        .into_iter()
         .enumerate()
-        .map(|(i, (id, name, icon))| {
+        .map(|(i, (reach, id, name, icon))| {
+            let front = !taken && reach.is_some_and(|r| r != reach::Reach::Public);
             Button::new(("chain-pick", i))
                 .icon(icon)
                 .text_label(name)
                 .disabled(full)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(c) = &mut this.chain {
-                        c.toggle(&id);
+                        if front {
+                            c.add_front(&id);
+                        } else {
+                            c.toggle(&id);
+                        }
                     }
                     cx.notify();
                 }))

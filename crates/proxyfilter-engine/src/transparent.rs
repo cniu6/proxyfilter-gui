@@ -253,10 +253,11 @@ impl Relay {
                     }
                     let proxied = matches!(req.action, RuleAction::Proxy(_));
                     req.flow.fail_with(crate::failure::classify(&err, proxied));
-                    ctx.telemetry.mem_logs().push(
-                        MemLogLevel::Error,
-                        MemLogCategory::Error,
+                    crate::failure::log_dial_failure(
+                        ctx.telemetry.mem_logs(),
                         &decision.label,
+                        req.dst,
+                        proxied,
                         format!(
                             "{} TCP dial failed -> {}: {err}",
                             self.mode.short_name(),
@@ -273,7 +274,7 @@ impl Relay {
         let mut client = client;
         let result = {
             let (client_in, client_out) = client.split();
-            let (up_in, up_out) = tokio::io::split(upstream);
+            let (up_in, up_out) = upstream.into_split();
             let dns = (req.dst.port() == 53).then(|| {
                 let proxied = matches!(req.action, RuleAction::Proxy(_));
                 (&*ctx.loop_guard, &*ctx.protection, proxied)
@@ -338,7 +339,7 @@ pub(crate) async fn pump(
     upload: bool,
     dns: DnsCheck<'_>,
 ) -> std::io::Result<()> {
-    const MAX_RELAY_BUF: usize = 128 * 1024;
+    const MAX_RELAY_BUF: usize = 256 * 1024;
     let mut buf = vec![0u8; 16 * 1024];
     let mut frames = crate::loop_guard::DnsFrames::default();
     let mut name = if upload {

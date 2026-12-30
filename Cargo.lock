@@ -5644,6 +5644,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "smoltcp",
+ "socket2",
  "tempfile",
  "tokio",
  "tokio-rustls",

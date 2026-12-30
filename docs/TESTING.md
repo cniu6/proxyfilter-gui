@@ -2,6 +2,32 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## Windows 7 带浏览器的安装包（2026-12-30）
+
+分支 `feat/win7-bundled-browser`。新增 `installer/build-win7-setup.sh`（x86、x64），内置 Supermium 150.0.7871.323；打包流程在列出文件前用 `installer/check-win7-browser.ps1` 在 `windows-latest`（Server 2025）上各装一遍：程序打开内置浏览器、界面画出来、浏览器访问不了外部地址、独立端口转发 HTTP 与 SOCKS5、运行中静默卸载无残留。
+
+- **构建机上发现并绕开的问题。** 内置浏览器开着沙箱时页面不加载（Server 2022 与 2025 都是），因此固定带 `--no-sandbox`。64 位版在 Server 2025 上约一半的启动里页面进程崩溃（32 位与 Server 2022 上未见），只用 WebAssembly 基线编译器（`--js-flags=--liftoff-only`）后连续 30 次未崩；检查脚本每个安装包启动页面 5 次。
+- **32 位。** 另在 Wine 的 32 位 Windows 7 模式下启动过 x86 程序：网页端口可访问，HTTP、SOCKS5 经代理端口转发成功。
+- **未覆盖。** 真实 Windows 7/8.1（含沙箱和 SwiftShader 在其上的表现）、32 位 Windows 上的内置浏览器、TUN / WinDivert / NDIS 驱动模式。
+
+## Windows 分流性能与切换生命周期（2026-12-30）
+
+分支 `fix/windows-engine-perf`（PR #137，草稿，基于 `main` `c1335e36`），Windows 11，rustc 1.100.1。内容：Windows TUN 默认改由内核 System Stack 终止 TCP（`tun/system_stack.rs` + `tun/nat_table.rs`，失败回退修复后的 `smoltcp`）、Wintun 8 MiB 环零拷贝与 `NlMtu` 同步、事件唤醒门控、默认 MTU 9000 与缓冲预设调整；WinDivert 批量收发、回环过滤、RFC 1624 增量校验和、读锁原地址查询与多线程中继；独占抓包引擎切换先停旧再启新（失败回滚重启旧引擎）、WFP 动态子层唯一 GUID、`OutboundScope` 代次保护、驱动库进程缓存与退出卸载、NDIS 句柄与缓冲复用；`before_dial` 快速路径、`PID_CACHE` TTL、UDP 批量归属查询与上游流拆分去 `BiLock`。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy --workspace --all-targets -- -D warnings`、`cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings` | 通过（0 告警） |
+| `cargo check --locked -p proxyfilter-engine --no-default-features`、`--all-targets --all-features` | 通过 |
+| `cargo test -p proxyfilter-core` | 237 通过，0 失败 |
+| `cargo test -p proxyfilter-engine` | 390 单元（2 忽略）+ 56 集成通过，0 失败 |
+| `cargo test -p proxyfilter --no-default-features` | 203 单元 + 15 集成通过，0 失败 |
+| `cargo test --locked --workspace --no-default-features`、`cargo test --doc --locked --workspace --no-default-features` | 通过（本地未装 `cargo-nextest`，用 `cargo test` 等价运行） |
+| `node --test site/test/*.test.js` 与 `site/build.sh` | 23 通过，0 失败；站点构建成功 |
+| `installer/unix/check.sh` | 前 33 行 `bash -n` 语法与版本 preflight 检查通过；内部 Python 用 `['bash', ...]` 子进程在 Windows 上固定命中 `System32\bash.exe`（WSL）而非 MSYS bash 返回 127（Windows 环境限制，CI Ubuntu 由 PR 检查实跑） |
+
+- **未覆盖**：管理员权限下的真实 Wintun/WinDivert/NDIS 驱动加载、端到端吞吐与连接建立延迟对比 mihomo 基准（宿主改路由/装驱动的测试在本地按设计 `#[ignore]`）；TUN 设置模态框的新文案未做实窗截图验收；Linux/macOS 平台未在本机交叉编译验证。
+
 ## Windows 便携版进发布文件（2026-12-29）
 
 分支 `feat/windows-portable-downloads`。发布文件从 19 个增到 27 个：x64、ARM64、Windows 7 x64/x86 的便携 `.zip` 和单文件 `.exe`。便携副本应用内更新改回下载单文件版，Windows 7 版只下载自己的 `windows7-*-web-portable.exe`。
@@ -1169,3 +1195,53 @@ cargo run --locked --release -p proxyfilter-engine --example engine_bench
 - Wine：Windows 7、8.1、32 位 Windows 7 装命令行版；Windows 10 装图形版；先按 Windows 7 装、再按 Windows 10 覆盖安装后不留命令行版说明文件；XP 拒绝且退出码 2；命令行版提示点取消不写任何文件；静默卸载无残留；损坏的安装包带 `/NCRC` 也不安装。
 - **未覆盖**：真实图形版程序装进合并包、ARM64、`release-windows-setup` 工作流任务（尚未运行）。
 
+
+## Windows 分流测速（2026-12-29）
+
+- **环境与范围**：GitHub Actions `windows-latest`，对比对象为 mihomo v1.19.36。测试节点是本机 `127.0.0.1` 上的 SOCKS5 服务，规则把 `198.51.100.0/24` 交给它，所以只量到本程序自己的开销；量不到实体网卡、真实节点与线路、杀毒软件。测速脚本是一次性的，未保留在仓库。
+- **口径**：建连为「连上并收到第一个回应」的中位耗时，吞吐单位 MB/s。「改前」为 `main` `c1335e36`。不同运行落在不同的虚拟机上，只能比较同一张表内的数字。
+
+运行 52596280730，每项 3 次取中位数：
+
+| 模式 | 建连 ms | 往返 ms | 单连接下载 | 单连接上传 | 8 连接下载 | UDP 往返 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| 直接连测试节点（上限） | 0.24 | 0.02 | 10382 | 8471 | 23657 | 0.03 |
+| mihomo TUN | 0.58 | 0.06 | 1407 | 1229 | 1108 | 0.09 |
+| TUN（系统协议栈） | 0.60 | 0.06 | 1435 | 796 | 1099 | 0.09 |
+| TUN（回退的 smoltcp 栈） | 0.54 | 0.07 | 1785 | 901 | 1051 | 0.08 |
+| WinDivert 改前 | 15.5 | 0.13 | 74 | 15 | 72 | 0.17 |
+| WinDivert 改后 | 2.8 | 0.10 | 181 | 49 | 167 | 0.19 |
+| WinDivert 改后但逐包收发 | 5.0 | 0.10 | 60 | 29 | 54 | 0.17 |
+
+运行 52577156768（TUN 改前、代理链和 Mixed；代理链 2 次取中位数）：
+
+| 模式 | 建连 ms | 往返 ms | 单连接下载 | 单连接上传 | 8 连接下载 |
+|---|---:|---:|---:|---:|---:|
+| TUN 改前 | 31.6 | 15.3 | 151 | 233 | 114 |
+| mihomo TUN | 0.78 | 0.08 | 1114 | 854 | 901 |
+| TUN 代理链 | 1.4 | 0.13 | 890 | 677 | 817 |
+| mihomo TUN 代理链 | 1.3 | 0.15 | 1056 | 971 | 865 |
+| Mixed 改前 | 4.0 | 0.03 | 2964 | 481 | 3056 |
+| Mixed 改后 | 7.3 | 0.04 | 2922 | 396 | 4260 |
+| mihomo Mixed | 0.7 | 0.05 | 1457 | 805 | 2714 |
+
+- **功能**：同一环境下对 TUN（两种协议栈）、WinDivert、Mixed 实测代理规则、代理链、阻断、直连下载校验、代理 UDP 和 300 个并发连接，全部通过；停止与强杀后路由表、网卡、系统代理和 DNS 与启动前一致。NDIS 引擎切换在该机器上启动失败（`PF1016`），由仓库的 `host_engines` 测试另行覆盖。
+- **缓冲与 MTU**：smoltcp 栈在 MTU 1500 时把环形缓冲从 16 KiB 加大到 64–256 KiB，上传从约 160 掉到 20–70 MB/s。默认 MTU 已改为 9000。
+- **仍落后于 mihomo**：
+  - 查发起程序的耗时随系统连接表里的残留条目增加（实测 3800 行约 3 ms，11000 行约 7 ms）。上表的 Mixed 建连是在压测堆满连接表之后量的；清空后复测见下文，约 1.2 ms。
+  - WinDivert 吞吐远低于 TUN，大流量建议用 TUN。
+  - 节点不支持 UDP 时，发往它的其他 UDP 会回 ICMP 端口不可达，但开着 Windows 防火墙时程序收不到，只能等超时；DNS 查询不受影响（改经 TCP 发出），Mixed 端口的 SOCKS5 UDP 除外。
+
+### 中继接收缓冲（同日后续）
+
+上表里经代理的上传偏慢，原因是中继接受的连接接收窗口停在约 64 KiB。放大到 1 MiB 后（运行 52671412192 用 4 MiB 测得，每项 2 次取中位数；单位 MB/s）：
+
+| 模式 | 16 MiB 分块上传 改前 → 改后 | 单条长连接上传 改前 → 改后 | mihomo（分块 / 长连接） |
+|---|---:|---:|---:|
+| TUN | 915 → 1055 | 1262 → 1752 | 1240 / 1541 |
+| Mixed | 473 → 1290 | 3881 → 5016 | 1466 / 2579 |
+| WinDivert | 66 → 92 | 80 → 86 | 无此模式 |
+
+分块上传每块新建一条连接，把建连开销算了进去；传大文件更接近长连接那一列。改为 1 MiB 后在另一台较慢的机器上复测（运行 52675686278）：TUN 分块 355 → 491、长连接 489 → 646（4 MiB 为 685，mihomo 693）。
+
+Mixed 建连复测（运行 52681292770）：每项之间停 130 秒等连接表清空，按「旧、1 MiB、1 MiB、旧」顺序跑。建连中位 1.16–1.18 ms，与缓冲大小无关；分块上传旧 594 / 768，1 MiB 为 1219 / 1221 MB/s。这台机器较慢（直连测试节点建连 0.47 ms），mihomo Mixed 在同类机器上建连 1.1 ms。

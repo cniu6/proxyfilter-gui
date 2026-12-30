@@ -145,7 +145,11 @@ impl TunModalState {
         let def = TunBufferConfig::default();
         self.tun_name
             .set_text("ProxyFilter-TUN".to_owned(), window, cx);
-        self.tun_mtu.set_text("1500".to_owned(), window, cx);
+        self.tun_mtu.set_text(
+            proxyfilter_core::AppConfig::default().tun_mtu.to_string(),
+            window,
+            cx,
+        );
         self.ipv6 = false;
         self.bypass_lan = true;
         self.tcp_nodelay = def.tcp_nodelay;

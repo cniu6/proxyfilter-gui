@@ -336,6 +336,81 @@ pub(crate) enum Place {
     Known(Attribution),
 }
 
+/// Conservative public-address classification. Stable Rust still marks
+/// `IpAddr::is_global` unstable, so the non-global ranges are listed explicitly.
+/// This is a privacy filter: when in doubt the address stays local.
+pub(crate) fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            if v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_unspecified()
+                || o[0] == 0
+                || o[0] >= 240
+            {
+                return false;
+            }
+            // CGNAT 100.64/10, documentation 192.0.2/24, 198.51.100/24 and
+            // 203.0.113/24, benchmarking 198.18/15, and reserved 192.0.0/24.
+            !(o[0] == 100 && (64..=127).contains(&o[1]))
+                && !(o[0] == 192 && o[1] == 0 && (o[2] == 2 || o[2] == 0))
+                && !(o[0] == 198 && (o[1] == 51 && o[2] == 100))
+                && !(o[0] == 203 && o[1] == 0 && o[2] == 113)
+                && !(o[0] == 198 && (o[1] == 18 || o[1] == 19))
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
+                return false;
+            }
+            let s = v6.segments();
+            // Unique local fc00::/7, link-local fe80::/10, IPv4-mapped addresses
+            // must be reclassified by their v4 part.
+            if s[0] & 0xfe00 == 0xfc00 || s[0] & 0xffc0 == 0xfe80 {
+                return false;
+            }
+            match v6.to_ipv4_mapped() {
+                Some(v4) => is_public(IpAddr::V4(v4)),
+                None => {
+                    // Only currently allocated global unicast space, excluding
+                    // documentation, protocol assignments and 6to4 transitions.
+                    (s[0] & 0xe000) == 0x2000
+                        && s[0] != 0x2002
+                        && !(s[0] == 0x2001 && (s[1] == 0x0db8 || s[1] < 0x200))
+                        && !(s[0] == 0x3fff && s[1] < 0x1000)
+                }
+            }
+        }
+    }
+}
+
+/// What to call an address that is never looked up.
+pub(crate) fn local_place(ip: IpAddr) -> Option<Place> {
+    if is_public(ip) {
+        return None;
+    }
+    let lan = match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_private() || v4.is_link_local() || (o[0] == 100 && (64..=127).contains(&o[1]))
+        }
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+        }
+    };
+    Some(if ip.is_loopback() {
+        Place::Loopback
+    } else if lan {
+        Place::Lan
+    } else {
+        Place::Reserved
+    })
+}
+
 /// `浙江省` reads as `浙江`, `丽水市` as `丽水`.
 pub(crate) fn short_name(name: &str) -> &str {
     [
@@ -422,6 +497,28 @@ pub(crate) struct NodeIps {
     pub(crate) v6: Option<Ipv6Addr>,
     pub(crate) running: bool,
     pub(crate) failed: bool,
+}
+
+/// What one layer of the chain editor's route shows.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) enum Layer {
+    Untested,
+    Testing,
+    Passed(u32),
+    Failed(Problem),
+}
+
+/// What the chain editor shows of hops that need not be saved, as the web
+/// console's server sends it.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct DraftView {
+    pub(crate) layers: Vec<Layer>,
+    pub(crate) exit: NodeIps,
+    pub(crate) problem: Option<Problem>,
+    /// Where each exit address is.
+    pub(crate) places: Vec<(IpAddr, Place)>,
 }
 
 // --- startup scripts ---

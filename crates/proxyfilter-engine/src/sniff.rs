@@ -16,7 +16,7 @@ use crate::tun::stack::{evaluate_flow_target, preview_flow_target};
 use crate::{EngineContext, LoopGuard};
 use proxyfilter_core::telemetry::FlowGuard;
 use proxyfilter_core::{
-    CompiledRuleSnapshot, DnsAndLeakConfig, FlowQuery, MatchOutcome, TransportProtocol,
+    CompiledRuleSnapshot, DnsAndLeakConfig, FlowQuery, MatchOutcome, RuleAction, TransportProtocol,
 };
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
@@ -204,7 +204,22 @@ pub(crate) fn evaluate_named(
     protocol: TransportProtocol,
 ) -> (MatchOutcome, bool) {
     let dns = ctx.dns_cfg.load();
-    let outcome = evaluate_flow_target(&dns, snapshot, &ctx.loop_guard, app, host, dst, protocol);
+    let mut outcome =
+        evaluate_flow_target(&dns, snapshot, &ctx.loop_guard, app, host, dst, protocol);
+    // The rules refuse UDP to a proxy that carries none, but a DNS question can
+    // still go through that proxy over TCP.
+    if outcome.action == RuleAction::Block {
+        let (_, process_name, process_path) = app;
+        let query = FlowQuery {
+            process_name,
+            process_path,
+            dst_domain: host,
+            dst_ip: (!dst.ip().is_unspecified()).then(|| dst.ip().to_canonical()),
+            dst_port: dst.port(),
+            protocol,
+        };
+        outcome = snapshot.dns_over_tcp(&query).unwrap_or(outcome);
+    }
     let by_name = host.is_some()
         && preview_flow_target(&dns, snapshot, &ctx.loop_guard, app, None, dst, protocol).rule_id
             != outcome.rule_id;

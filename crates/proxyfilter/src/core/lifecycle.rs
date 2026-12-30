@@ -160,6 +160,8 @@ impl UnifiedCore {
         self.sampler.abort();
         self.journal().close();
         session.take();
+        #[cfg(windows)]
+        proxyfilter_engine::embedded_drivers::unload_cached_drivers();
         // Anything that failed to stop, or a system proxy still pointing here,
         // is left to the watcher.
         if let (None, false, Some(guard)) = (
@@ -266,7 +268,13 @@ impl Lifecycle {
             if let Err(error) = next.prepare(Arc::clone(&candidate)) {
                 forwards.rollback(&previous);
                 let _ = ports.rollback();
-                let error = notices::classify(error, notices::RESERVE);
+                // Only the proxy port reserves a port; another engine that is
+                // not ready says it could not start.
+                let error = match cfg.active_engine {
+                    EngineMode::MixedInbound => notices::classify(error, notices::RESERVE),
+                    mode if mode == old.active_engine => say_why(error, notices::ACTIVATE),
+                    _ => say_why(error, notices::MODE_START),
+                };
                 let error = cleanup(&*next, error);
                 restore_pre_activate();
                 return Err(error);
@@ -299,8 +307,8 @@ impl Lifecycle {
                     .replace_mode_context(cfg.active_engine, Arc::clone(&candidate))
                     .context(notices::ACTIVATE)
             } else if reserve {
-                start(&*next, Arc::clone(&candidate))
-                    .map_err(|error| {
+                let start_next = || {
+                    start(&*next, Arc::clone(&candidate)).map_err(|error| {
                         say_why(
                             error,
                             if mode_changed {
@@ -310,12 +318,22 @@ impl Lifecycle {
                             },
                         )
                     })
-                    .and_then(|()| {
+                };
+                if is_exclusive_capture(old.active_engine) {
+                    // Kernel/system capture engines share routes, WFP sublayers, and
+                    // driver state: stop the old one before starting the next.
+                    if active.status() != EngineStatus::Stopped {
+                        stop(&*active).context(notices::ACTIVATE)?;
+                    }
+                    start_next()
+                } else {
+                    start_next().and_then(|()| {
                         if active.status() != EngineStatus::Stopped {
                             stop(&*active).context(notices::ACTIVATE)?;
                         }
                         Ok(())
                     })
+                }
             } else {
                 Ok(())
             }
@@ -477,6 +495,10 @@ impl Lifecycle {
         *self.engine_error.write() = None;
         Ok(())
     }
+}
+
+fn is_exclusive_capture(mode: EngineMode) -> bool {
+    mode != EngineMode::MixedInbound
 }
 
 fn check_engine(engine: &dyn TrafficEngine, cfg: &AppConfig) -> Result<()> {

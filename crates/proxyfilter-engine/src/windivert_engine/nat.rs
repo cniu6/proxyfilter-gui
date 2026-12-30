@@ -8,7 +8,7 @@ use parking_lot::RwLock;
 use proxyfilter_core::RuleAction;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Lock-free decision cache for 65536 ports per address family. Each port
@@ -196,13 +196,14 @@ pub const CLOSED_FLOW_GRACE: Duration = Duration::from_secs(5);
 struct FlowEntry {
     id: u64,
     flow: DivertedFlow,
-    last_active: Instant,
+    last_active_ms: AtomicI64,
     active: bool,
     closed_at: Option<Instant>,
 }
 
 /// Concurrent NAT flow map connecting packet-level WinDivert rewrites to local relay sockets.
 pub struct DivertedFlowTable {
+    epoch: Instant,
     next_id: AtomicU64,
     entries: RwLock<HashMap<FlowKey, FlowEntry>>,
 }
@@ -216,20 +217,46 @@ impl Default for DivertedFlowTable {
 impl DivertedFlowTable {
     pub fn new() -> Self {
         Self {
+            epoch: Instant::now(),
             next_id: AtomicU64::new(1),
             entries: RwLock::new(HashMap::new()),
         }
     }
 
+    #[inline]
+    fn now_ms(&self) -> i64 {
+        self.epoch.elapsed().as_millis().min(i64::MAX as u128) as i64
+    }
+
+    #[inline]
+    fn instant_to_ms(&self, at: Instant) -> i64 {
+        if let Some(d) = at.checked_duration_since(self.epoch) {
+            d.as_millis().min(i64::MAX as u128) as i64
+        } else {
+            -(self
+                .epoch
+                .saturating_duration_since(at)
+                .as_millis()
+                .min(i64::MAX as u128) as i64)
+        }
+    }
+
+    #[inline]
+    fn refresh_if_stale(slot: &AtomicI64, now_ms: i64) {
+        if now_ms.saturating_sub(slot.load(Ordering::Relaxed)) > 1_000 {
+            slot.store(now_ms, Ordering::Relaxed);
+        }
+    }
+
     pub fn insert(&self, key: FlowKey, flow: DivertedFlow) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let last_active = flow.created_at;
+        let last_active_ms = AtomicI64::new(self.instant_to_ms(flow.created_at));
         self.entries.write().insert(
             key,
             FlowEntry {
                 id,
                 flow,
-                last_active,
+                last_active_ms,
                 active: false,
                 closed_at: None,
             },
@@ -241,18 +268,28 @@ impl DivertedFlowTable {
         self.entries.read().get(key).map(|entry| entry.flow.clone())
     }
 
+    /// Hot-path Leg 2 lookup: read lock only, zero heap allocation, and
+    /// throttled atomic timestamp refresh (at most once per second).
+    pub fn orig_dst_and_touch(&self, key: &FlowKey) -> Option<SocketAddr> {
+        let guard = self.entries.read();
+        let entry = guard.get(key)?;
+        Self::refresh_if_stale(&entry.last_active_ms, self.now_ms());
+        Some(entry.flow.orig_dst)
+    }
+
     /// Look up a NAT entry and refresh its activity timestamp (used on Leg 2 replies).
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn get_and_touch(&self, key: &FlowKey) -> Option<DivertedFlow> {
-        let mut guard = self.entries.write();
-        let entry = guard.get_mut(key)?;
-        entry.last_active = Instant::now();
+        let guard = self.entries.read();
+        let entry = guard.get(key)?;
+        Self::refresh_if_stale(&entry.last_active_ms, self.now_ms());
         Some(entry.flow.clone())
     }
 
     /// Refresh a flow's activity timestamp when subsequent outbound packets pass through Leg 1.
     pub fn touch(&self, key: &FlowKey) {
-        if let Some(entry) = self.entries.write().get_mut(key) {
-            entry.last_active = Instant::now();
+        if let Some(entry) = self.entries.read().get(key) {
+            Self::refresh_if_stale(&entry.last_active_ms, self.now_ms());
         }
     }
 
@@ -276,7 +313,7 @@ impl DivertedFlowTable {
         }
         entry.active = true;
         entry.closed_at = None;
-        entry.last_active = Instant::now();
+        entry.last_active_ms.store(self.now_ms(), Ordering::Relaxed);
         Some((entry.id, entry.flow.clone()))
     }
 
@@ -286,10 +323,9 @@ impl DivertedFlowTable {
         let mut guard = self.entries.write();
         if let Some(entry) = guard.get_mut(key) {
             if entry.id == id {
-                let now = Instant::now();
                 entry.active = false;
-                entry.closed_at = Some(now);
-                entry.last_active = now;
+                entry.closed_at = Some(Instant::now());
+                entry.last_active_ms.store(self.now_ms(), Ordering::Relaxed);
             }
         }
     }
@@ -311,13 +347,17 @@ impl DivertedFlowTable {
     }
 
     pub fn prune_with_grace(&self, idle_max: Duration, closed_grace: Duration) {
+        let now_ms = self.now_ms();
+        let idle_ms = idle_max.as_millis().min(i64::MAX as u128) as i64;
         self.entries.write().retain(|_, entry| {
             if entry.active {
                 return true;
             }
             match entry.closed_at {
                 Some(closed_at) => closed_at.elapsed() < closed_grace,
-                None => entry.last_active.elapsed() < idle_max,
+                None => {
+                    now_ms.saturating_sub(entry.last_active_ms.load(Ordering::Relaxed)) < idle_ms
+                }
             }
         });
     }
@@ -335,6 +375,8 @@ pub fn relay_peer_matches(peer_ip: IpAddr, orig_src_ip: IpAddr) -> bool {
 /// - `not impostor`: never re-capture our own re-injected NAT packets.
 /// - Excludes DHCP v4/v6 ports (67, 68, 546, 547) to avoid breaking network leases.
 /// - Captures outbound TCP/UDP plus outbound return legs from our own local relay ports.
+/// - Leaves `127.0.0.0/8` and `::1` in the kernel: they are never diverted, and
+///   a local upstream or relay would otherwise cross user space for nothing.
 ///
 /// WinDivert's `tcp.*`/`udp.*` port fields apply to both IPv4 and IPv6 packets,
 /// so the filter needs no family qualifier for the dual-stack relays.
@@ -344,7 +386,7 @@ pub fn build_divert_filter(tcp_relay_port: u16, udp_relay_port: u16) -> String {
          (tcp and (tcp.DstPort != 0 or tcp.SrcPort == {tcp_relay_port})) or \
          (udp and udp.DstPort != 67 and udp.DstPort != 68 and udp.DstPort != 546 and udp.DstPort != 547 \
           and (udp.DstPort != 0 or udp.SrcPort == {udp_relay_port}))\
-        )"
+        ) and (ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255 or ipv6.DstAddr != ::1)"
     )
 }
 
@@ -358,6 +400,18 @@ pub struct PacketMeta {
     pub src: SocketAddr,
     pub dst: SocketAddr,
     pub tcp_flags: u8,
+}
+
+/// Length of the first of several IP packets laid back to back, read from its
+/// header; `None` when the header does not describe a packet that fits.
+pub fn ip_packet_len(bytes: &[u8]) -> Option<usize> {
+    let field = |at: usize| Some(u16::from_be_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]));
+    let len = match bytes.first()? >> 4 {
+        4 => usize::from(field(2)?),
+        6 => 40 + usize::from(field(4)?),
+        _ => return None,
+    };
+    (len >= 20 && len <= bytes.len()).then_some(len)
 }
 
 /// Inspect raw IPv4/IPv6 TCP or UDP packet headers without allocating.
@@ -466,18 +520,52 @@ fn inspect_l4(
     }
 }
 
-pub(crate) fn rfc1071_checksum(mut sum: u32, data: &[u8]) -> u16 {
-    let (chunks, rem) = data.as_chunks::<2>();
-    for c in chunks {
-        sum += u32::from(u16::from_be_bytes(*c));
-    }
-    if let Some(&b) = rem.first() {
-        sum += u32::from(b) << 8;
-    }
+#[inline]
+pub(crate) fn fold16(mut sum: u32) -> u16 {
     while (sum >> 16) != 0 {
         sum = (sum & 0xFFFF) + (sum >> 16);
     }
-    !(sum as u16)
+    sum as u16
+}
+
+/// RFC 1624 Eq. (3) incremental one's-complement checksum update for one 16-bit word.
+#[inline]
+pub(crate) fn csum_update_u16(csum: u16, old: u16, new: u16) -> u16 {
+    !fold16(u32::from(!csum) + u32::from(!old) + u32::from(new))
+}
+
+/// RFC 1624 Eq. (3) incremental checksum update over equal-length even-byte slices.
+#[inline]
+pub(crate) fn csum_update_bytes(csum: u16, old: &[u8], new: &[u8]) -> u16 {
+    debug_assert_eq!(old.len(), new.len());
+    debug_assert!(old.len().is_multiple_of(2));
+    let mut sum = u32::from(!csum);
+    for (o, n) in old.as_chunks::<2>().0.iter().zip(new.as_chunks::<2>().0) {
+        sum += u32::from(!u16::from_be_bytes(*o));
+        sum += u32::from(u16::from_be_bytes(*n));
+    }
+    !fold16(sum)
+}
+
+/// Unrolled 64-bit RFC 1071 checksum accumulator (4× speedup over 16-bit loop).
+pub(crate) fn rfc1071_checksum(sum: u32, data: &[u8]) -> u16 {
+    let mut acc = u64::from(sum);
+    let (chunks, rem) = data.as_chunks::<8>();
+    for c in chunks {
+        let w = u64::from_be_bytes(*c);
+        acc += (w >> 48) + ((w >> 32) & 0xFFFF) + ((w >> 16) & 0xFFFF) + (w & 0xFFFF);
+    }
+    let (pairs, tail) = rem.as_chunks::<2>();
+    for c in pairs {
+        acc += u64::from(u16::from_be_bytes(*c));
+    }
+    if let Some(&b) = tail.first() {
+        acc += u64::from(b) << 8;
+    }
+    while (acc >> 16) != 0 {
+        acc = (acc & 0xFFFF) + (acc >> 16);
+    }
+    !(acc as u16)
 }
 
 /// Recalculate IPv4 header checksum and TCP/UDP transport checksum in-place.
@@ -725,6 +813,47 @@ mod tests {
         assert!(f.contains("udp.DstPort != 547"));
         assert!(f.contains("tcp.SrcPort == 41001"));
         assert!(f.contains("udp.SrcPort == 41002"));
+        assert!(f.ends_with(
+            "and (ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255 or ipv6.DstAddr != ::1)"
+        ));
+    }
+
+    #[test]
+    fn a_batch_is_split_by_the_lengths_in_its_ip_headers() {
+        let mut v4 = vec![0u8; 28];
+        v4[0] = 0x45;
+        v4[2..4].copy_from_slice(&28u16.to_be_bytes());
+        let mut v6 = vec![0u8; 48];
+        v6[0] = 0x60;
+        v6[4..6].copy_from_slice(&8u16.to_be_bytes());
+        let both = [v4.clone(), v6.clone()].concat();
+        assert_eq!(ip_packet_len(&both), Some(28));
+        assert_eq!(ip_packet_len(&both[28..]), Some(48));
+        assert_eq!(ip_packet_len(&v6[..40]), None);
+        assert_eq!(ip_packet_len(&[0x45, 0, 0, 0]), None);
+        assert_eq!(ip_packet_len(&[0x10; 20]), None);
+        assert_eq!(ip_packet_len(&[]), None);
+    }
+
+    #[test]
+    fn orig_dst_and_touch_reads_destination_without_write_lock() {
+        let table = DivertedFlowTable::new();
+        let key = FlowKey {
+            proto: 6,
+            is_ipv6: false,
+            src_ip: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)),
+            src_port: 50000,
+        };
+        let src: SocketAddr = "10.0.0.2:50000".parse().unwrap();
+        let dst: SocketAddr = "198.51.100.7:443".parse().unwrap();
+        table.insert(key, dummy_flow(src, dst, Instant::now()));
+        assert_eq!(table.orig_dst_and_touch(&key), Some(dst));
+        table.touch(&key);
+        let missing = FlowKey {
+            src_port: 50001,
+            ..key
+        };
+        assert_eq!(table.orig_dst_and_touch(&missing), None);
     }
 
     #[test]
