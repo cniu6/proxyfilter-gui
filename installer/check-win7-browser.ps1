@@ -20,7 +20,8 @@ function Ours {
     @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$dir\*" })
 }
 
-$install = Start-Process $Setup '/S' -Wait -PassThru
+$install = Start-Process $Setup '/S' -PassThru
+if (-not $install.WaitForExit(600000)) { throw 'setup did not finish' }
 if ($install.ExitCode -ne 0) { throw "setup exited with $($install.ExitCode)" }
 foreach ($file in $exe, $browser, (Join-Path $dir 'browser\proxyfilter-bundled.txt'), (Join-Path $dir 'Uninstall.exe')) {
     if (-not (Test-Path $file)) { throw "missing $file" }
@@ -71,7 +72,8 @@ foreach ($proxy in 'http://127.0.0.1:18222', 'socks5h://127.0.0.1:18222') {
 }
 Stop-Job $server
 
-$left = Start-Process (Join-Path $dir 'Uninstall.exe') "/S _?=$dir" -Wait -PassThru
+$left = Start-Process (Join-Path $dir 'Uninstall.exe') "/S _?=$dir" -PassThru
+if (-not $left.WaitForExit(180000)) { throw 'the uninstaller did not finish' }
 if ($left.ExitCode -ne 0) { throw "uninstall exited with $($left.ExitCode)" }
 Start-Sleep -Seconds 5
 if ((Ours).Count -ne 0) { Ours | Format-Table ProcessId, ExecutablePath; throw 'processes left running' }

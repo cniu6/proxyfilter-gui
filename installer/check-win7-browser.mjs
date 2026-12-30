@@ -12,15 +12,35 @@ import { inflateSync } from "node:zlib";
 const [chrome, link, ...flags] = process.argv.slice(2);
 const profile = mkdtempSync(join(tmpdir(), "pf-page-"));
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-const browser = spawn(chrome, [
-  ...flags,
-  "--headless=new",
-  "--remote-debugging-port=0",
-  "--no-first-run",
-  "--window-size=1200,800",
-  `--user-data-dir=${profile}`,
-  "about:blank",
-]);
+// Its output is not read, so it must not be a pipe: a full one would stop it.
+const browser = spawn(
+  chrome,
+  [
+    ...flags,
+    "--headless=new",
+    "--remote-debugging-port=0",
+    "--no-first-run",
+    "--window-size=1200,800",
+    `--user-data-dir=${profile}`,
+    "about:blank",
+  ],
+  { stdio: "ignore" },
+);
+const step = (text) => console.log(`step: ${text}`);
+// Nothing here may leave the check waiting for ever.
+const within = (what, promise, seconds = 60) =>
+  Promise.race([
+    promise,
+    new Promise((_, fail) =>
+      setTimeout(() => fail(new Error(`no answer: ${what}`)), seconds * 1000).unref(),
+    ),
+  ]);
+setTimeout(() => {
+  console.log("the page check took too long");
+  browser.kill();
+  process.exit(1);
+}, 240000).unref();
+browser.on("exit", (code) => console.log(`browser exited: ${code}`));
 
 /** How many colours an 8-bit PNG from the browser holds. */
 function colours(png) {
@@ -74,12 +94,20 @@ try {
     } catch {}
   }
   if (!port) throw new Error("the browser did not start");
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  step("browser started");
+  const targets = await within(
+    "page list",
+    fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()),
+  );
   const socket = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
-  await new Promise((done, fail) => {
-    socket.onopen = done;
-    socket.onerror = () => fail(new Error("no debugging connection"));
-  });
+  await within(
+    "debugging connection",
+    new Promise((done, fail) => {
+      socket.onopen = done;
+      socket.onerror = () => fail(new Error("no debugging connection"));
+    }),
+  );
+  step("connected");
   let next = 0;
   const waiting = new Map();
   const problems = [];
@@ -94,11 +122,14 @@ try {
     }
   };
   const call = (method, params = {}) =>
-    new Promise((done, fail) => {
-      const id = ++next;
-      waiting.set(id, (m) => (m.error ? fail(new Error(m.error.message)) : done(m.result)));
-      socket.send(JSON.stringify({ id, method, params }));
-    });
+    within(
+      method,
+      new Promise((done, fail) => {
+        const id = ++next;
+        waiting.set(id, (m) => (m.error ? fail(new Error(m.error.message)) : done(m.result)));
+        socket.send(JSON.stringify({ id, method, params }));
+      }),
+    );
   await call("Runtime.enable");
   await call("Page.enable");
 
@@ -107,6 +138,7 @@ try {
   if (!outside.errorText) throw new Error("the browser reached another computer");
 
   await call("Page.navigate", { url: link });
+  step("page opened");
   await sleep(45000);
   const page = await call("Runtime.evaluate", {
     returnByValue: true,
