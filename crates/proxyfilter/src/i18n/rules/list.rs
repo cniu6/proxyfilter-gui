@@ -24,6 +24,7 @@ crate::i18n::catalog! {
     rule_state_summary(proto, state, hits);
     disabled;
     editing;
+    full_editor;
     first;
     last;
     select_rule;

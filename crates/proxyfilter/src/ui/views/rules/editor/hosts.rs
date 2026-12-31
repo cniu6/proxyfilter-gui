@@ -98,6 +98,15 @@ pub(super) fn render(
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let (title, subtitle) = plan::heading(plan::Section::Hosts, draft.is_default);
+    v_flex()
+        .gap_2()
+        .child(section_header(title, subtitle, None, cx))
+        .child(fields(draft, cx))
+}
+
+/// The field, its chips and its checks, without the section heading: the
+/// whole editor adds one, the list's details already say which line this is.
+pub(in crate::ui::views::rules) fn fields(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
     let raw = draft.hosts.text(cx);
     let picker_buttons = h_flex()
         .gap_1p5()
@@ -150,7 +159,6 @@ pub(super) fn render(
     }
     v_flex()
         .gap_2()
-        .child(section_header(title, subtitle, None, cx))
         .child(chips::annotate(body, draft, Slot::Hosts, cx))
         .when_some(legacy_and_bar(draft, cx), |panel, bar| panel.child(bar))
 }

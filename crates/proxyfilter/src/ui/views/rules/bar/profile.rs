@@ -119,6 +119,7 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
                     let app = entity.clone();
                     move |_, window, cx| {
                         let _ = app.update(cx, |this, cx| {
+                            this.drop_untouched_editors(cx);
                             if this.rule.is_some()
                                 || this.node.is_some()
                                 || this.group.is_some()

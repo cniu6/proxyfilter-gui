@@ -222,7 +222,7 @@ impl Render for ProxyFilterApp {
                     .rounded_bl(tokens::CARD_RADIUS)
                     .child(self.pagebar(inset, cx))
             });
-        let pane = if let Some(state) = self.busy() {
+        let pane = if let Some(state) = self.page_cover() {
             pane.child(busy::render(self.active_tab, state, inset, cx))
         } else {
             let body = self.active_tab.page(self, cx);
@@ -240,7 +240,7 @@ impl Render for ProxyFilterApp {
             let showing = format!(
                 "page-{}-{}{}{}{}",
                 self.page_epoch,
-                u8::from(self.rule.is_some()),
+                u8::from(!self.rules_listed()),
                 u8::from(self.node.is_some()),
                 u8::from(self.group.is_some()),
                 u8::from(self.chain.is_some()),

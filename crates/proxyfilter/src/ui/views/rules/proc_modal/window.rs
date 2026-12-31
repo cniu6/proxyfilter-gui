@@ -2,6 +2,7 @@
 //! processes that belong to it. Helpers often carry the actual traffic, so
 //! they are listed and those of the same installation come ticked.
 use super::rows::{self, column, Cell, Layout, Sheet};
+use super::ruled;
 use super::select::Program;
 use super::{running, ProcModalState, Source};
 use crate::i18n::rules as rtr;
@@ -172,6 +173,7 @@ const LAYOUT: Layout = Layout {
         column("program", Col::grow_by(170., 1.), 0),
         column("role", Col::fixed(96.), 4),
         column("path", Col::grow_by(150., 1.3), 1),
+        column("has_rule", Col::grow_by(120., 0.8), 1),
         column("traffic", Col::fixed(136.), 3),
         column("ports", Col::fixed(160.), 2),
         column("pid", Col::fixed(92.).end(), 5),
@@ -188,8 +190,8 @@ fn role_cell(role: FamilyRole, cx: &App) -> Cell {
 }
 
 fn live<'a>(modal: &'a ProcModalState, program: &Program) -> Option<&'a AppProcessSnapshot> {
-    let key = program.key();
-    modal.items.iter().find(|i| i.name.to_lowercase() == key)
+    let listed = |item: &&AppProcessSnapshot| program.same(&super::running::program(item));
+    modal.items.iter().find(listed)
 }
 
 /// Which window this is, above the list of its programs.
@@ -283,6 +285,7 @@ pub(super) fn table(
             tr::col_program(),
             tr::col_role(),
             tr::col_path(),
+            tr::col_has_rule(),
             rtr::proc_col_rate(),
             rtr::proc_col_ports(),
             "PID",
@@ -323,6 +326,7 @@ pub(super) fn table(
                             rows::name_cell(&row.program, row.pids.len(), None, cx),
                             role_cell(row.role, cx),
                             rows::path_cell(&row.program.path, cx),
+                            ruled::cell(modal, &row.program, cx),
                             running::rate_cell(live, cx),
                             running::ports_cell(live, cx),
                             dt::muted(rows::pid_text(&row.pids), cx).into_any_element(),

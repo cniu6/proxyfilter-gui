@@ -322,7 +322,8 @@ fn malformed_specs_and_missing_references_are_rejected_even_in_mixed_lists() {
     for bad in [
         "*",
         "**",
-        "*.bad.*",
+        "*.bad.*.*",
+        "bad.*.org",
         "*raw",
         ".",
         "foo..org",
@@ -773,6 +774,32 @@ fn reachable_rules_follow_priority_and_stop_at_the_default_rule() {
 }
 
 #[test]
+fn ready_made_patterns_name_the_same_programs() {
+    let sets = [
+        vec!["Devin.exe".to_owned()],
+        vec![r" C:\Apps\*\tool.exe ".to_owned(), "helper*".to_owned()],
+        vec![],
+    ];
+    let ready = super::ProgramPatterns::new(sets.iter().map(Vec::as_slice));
+    for (name, path) in [
+        ("devin.exe", ""),
+        ("tool.exe", "c:/apps/x/TOOL.exe"),
+        ("Helper64.exe", r"D:\Helper64.exe"),
+        ("", r"D:\DEVIN.EXE"),
+        ("other.exe", ""),
+    ] {
+        let expected: Vec<usize> = (0..sets.len())
+            .filter(|&at| super::program_matches(&sets[at], name, path))
+            .collect();
+        assert_eq!(
+            ready.naming(name, path).collect::<Vec<_>>(),
+            expected,
+            "{name} {path}"
+        );
+    }
+}
+
+#[test]
 fn program_matches_agrees_with_the_rule_matcher() {
     let fits = |pattern: &str| {
         program_matches(
@@ -873,4 +900,56 @@ fn dns_to_a_node_without_udp_falls_back_to_tcp_only_when_the_rules_proxy_it() {
     r.udp_action = Some(RuleAction::Block);
     let engine = RuleEngine::new(vec![r], vec![tcp_only], RuleAction::Direct);
     assert!(engine.snapshot().dns_over_tcp(&ask).is_none());
+}
+
+#[test]
+fn a_trailing_dot_star_matches_regional_endings_and_nothing_longer() {
+    let hits = |pattern: &str, host: &str| {
+        let mut r = rule("site");
+        r.domains = vec![pattern.into()];
+        let engine = RuleEngine::new(vec![r], vec![], RuleAction::Direct);
+        let mut q = query();
+        q.dst_domain = Some(host);
+        engine.snapshot().preview(&q).rule_id == "site"
+    };
+    for (pattern, host) in [
+        ("google.com.*", "google.com.hk"),
+        ("accounts.google.com.*", "Accounts.Google.com.AU."),
+        ("*.google.co.*", "google.co.jp"),
+        ("*.google.co.*", "www.google.co.uk"),
+        (".google.co.*", "mail.google.co.in"),
+        ("google.*", "google.hk"),
+        ("google.*", "google.co.jp"),
+        ("google.*", "google.com.tw"),
+        ("*.google.*", "www.google.com.br"),
+    ] {
+        assert!(hits(pattern, host), "{pattern} should match {host}");
+    }
+    for (pattern, host) in [
+        // Extra labels are not a regional ending.
+        ("google.com.*", "google.com.evil.example"),
+        ("*.google.com.*", "google.com.hk.evil.io"),
+        ("*.google.co.*", "google.co.jp.example"),
+        ("google.*", "google.example"),
+        ("google.*", "google.evil.io"),
+        // The ending is required.
+        ("google.com.*", "google.com"),
+        // One ending after com or co, never two.
+        ("google.com.*", "google.com.com.hk"),
+        ("google.co.*", "google.co.co.uk"),
+        // Neither a longer name nor a subdomain without `*.`.
+        ("google.com.*", "notgoogle.com.hk"),
+        ("google.com.*", "www.google.com.hk"),
+        ("*.google.com.*", "notgoogle.com.hk"),
+    ] {
+        assert!(!hits(pattern, host), "{pattern} must not match {host}");
+    }
+}
+
+#[test]
+fn a_dot_star_after_numbers_is_still_an_address() {
+    assert!(!terms::valid_domain_term("142.250.140.*"));
+    assert!(!terms::valid_domain_term("google.com.*.*"));
+    assert!(terms::valid_domain_term("google.com.*"));
+    assert!(terms::valid_domain_term("*.google.co.*"));
 }

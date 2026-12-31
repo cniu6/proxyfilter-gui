@@ -22,6 +22,7 @@
   "rule_state_summary": "{proto} · {state} · التطابقات: {hits}",
   "disabled": "معطّلة",
   "editing": "قيد التحرير",
+  "full_editor": "المحرر الكامل",
   "first": "الأولى بالفعل",
   "last": "الأخيرة بالفعل",
   "select_rule": "حدّد قاعدة أولًا",

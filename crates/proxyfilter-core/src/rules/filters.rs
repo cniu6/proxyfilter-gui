@@ -45,6 +45,47 @@ pub(super) enum Domain {
     Exact(Box<str>),
     Suffix(Box<str>),
     Keyword(Box<str>),
+    /// `name.*`: the name followed by one regional ending, such as `.hk` or
+    /// `.co.jp`; with `*.` in front, its subdomains too.
+    Regional {
+        name: Box<str>,
+        subdomains: bool,
+    },
+}
+
+/// Second levels that countries register names under, as in `.co.uk`.
+const SECOND_LEVELS: [&str; 9] = ["ac", "co", "com", "edu", "gov", "ne", "net", "or", "org"];
+
+/// What `host` is without its regional ending, in every reading it has: a
+/// two-letter country code (`name.hk`), or a second level and a country code
+/// (`name.co.jp`). Nothing else counts as an ending, so `name.evil.example`
+/// has no reading at all.
+pub(super) fn regional_names(host: &str) -> impl Iterator<Item = &str> {
+    let one = host.rsplit_once('.').and_then(|(name, country)| {
+        (country.len() == 2 && country.bytes().all(|b| b.is_ascii_alphabetic())).then_some(name)
+    });
+    // One ending only: after `com.*` the second level is already written out.
+    let two = one.and_then(|name| {
+        let (name, second) = name.rsplit_once('.')?;
+        let written = name.rsplit('.').next().unwrap_or(name);
+        (SECOND_LEVELS.contains(&second) && !SECOND_LEVELS.contains(&written)).then_some(name)
+    });
+    one.into_iter().chain(two)
+}
+
+/// The name and whether subdomains count, when `text` is a `name.*` pattern.
+/// A name ending in a number is the start of an address, not of a domain.
+fn regional(text: &str) -> Option<(&str, bool)> {
+    let name = text.strip_suffix(".*")?;
+    let (name, subdomains) = match name.strip_prefix("*.").or_else(|| name.strip_prefix('.')) {
+        Some(name) => (name, true),
+        None => (name, false),
+    };
+    let numbered = name
+        .rsplit('.')
+        .next()
+        .is_some_and(|label| label.bytes().all(|b| b.is_ascii_digit()));
+    (valid_domain(name) && !numbered).then_some((name, subdomains))
 }
 
 fn rootless(value: &str) -> &str {
@@ -66,7 +107,12 @@ fn valid_domain(value: &str) -> bool {
 impl Domain {
     fn parse(pattern: &str) -> Result<Self> {
         let text = rootless(pattern.trim());
-        if let Some(value) = text.strip_prefix("*.").or_else(|| text.strip_prefix('.')) {
+        if let Some((name, subdomains)) = regional(text) {
+            Ok(Self::Regional {
+                name: name.to_lowercase().into_boxed_str(),
+                subdomains,
+            })
+        } else if let Some(value) = text.strip_prefix("*.").or_else(|| text.strip_prefix('.')) {
             ensure!(valid_domain(value), Issue::DomainSuffix);
             Ok(Self::Suffix(value.to_lowercase().into_boxed_str()))
         } else if let Some(value) = text.strip_prefix('*').and_then(|s| s.strip_suffix('*')) {
@@ -93,6 +139,13 @@ impl Domain {
                 .strip_suffix(&**value)
                 .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.')),
             Self::Keyword(value) => host.contains(&**value),
+            Self::Regional { name, subdomains } => regional_names(host).any(|base| {
+                base == &**name
+                    || (*subdomains
+                        && base
+                            .strip_suffix(&**name)
+                            .is_some_and(|prefix| prefix.ends_with('.')))
+            }),
         }
     }
 }
@@ -531,6 +584,39 @@ pub fn program_matches(patterns: &[String], name: &str, path: &str) -> bool {
     });
     let patterns: Vec<String> = patterns.iter().map(|p| normalized_path(p.trim())).collect();
     process_match(patterns.iter().map(String::as_str), &norm)
+}
+
+/// The process patterns of several rules, made ready once so that many
+/// programs can be compared with them.
+pub struct ProgramPatterns(Vec<Vec<String>>);
+
+impl ProgramPatterns {
+    pub fn new<'a>(rules: impl IntoIterator<Item = &'a [String]>) -> Self {
+        let ready = |set: &[String]| set.iter().map(|p| normalized_path(p.trim())).collect();
+        Self(rules.into_iter().map(ready).collect())
+    }
+
+    /// Which of the sets, by position, name the program.
+    pub fn naming<'a>(&'a self, name: &str, path: &str) -> impl Iterator<Item = usize> + 'a {
+        let norm = Normalized::new(&FlowQuery {
+            process_name: name,
+            process_path: path,
+            dst_domain: None,
+            dst_ip: None,
+            dst_port: 0,
+            protocol: TransportProtocol::Any,
+        });
+        let name = norm.name.into_owned();
+        let path = norm.path.into_owned();
+        self.0.iter().enumerate().filter_map(move |(at, set)| {
+            let norm = Normalized {
+                name: Cow::Borrowed(&name),
+                path: Cow::Borrowed(&path),
+                domain: None,
+            };
+            process_match(set.iter().map(String::as_str), &norm).then_some(at)
+        })
+    }
 }
 
 /// Whether any process pattern fits: patterns with a `/` compare the full

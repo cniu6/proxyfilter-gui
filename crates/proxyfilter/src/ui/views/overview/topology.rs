@@ -16,6 +16,7 @@ use crate::ui::app_icons;
 use crate::ui::components::{card, hint, section_header};
 use crate::ui::palette;
 use crate::ui::tokens::{CAPTION, SUBCARD_RADIUS, TABLE_TEXT};
+use crate::ui::widgets::chips::{program_tooltip, ProgramLine};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -263,18 +264,21 @@ fn column(
         .map(|(i, (n, (top, h)))| {
             let accent = color(n.kind, cx);
             // Built once on hover, so no live speed here: the box shows it.
-            let mut tip = if n.kind == Kind::Block {
+            let tip = if n.kind == Kind::Block {
                 tr::topology_tip_blocked(n.label.clone(), n.conns)
             } else {
                 tr::topology_tip(n.label.clone(), format_bytes(n.bytes), n.conns)
             };
-            for name in n.members.iter().take(TIP_NAMES) {
-                tip.push('\n');
-                tip.push_str(name);
-            }
-            if n.members.len() > TIP_NAMES {
-                tip.push_str("\n…");
-            }
+            let members: Vec<ProgramLine> = n
+                .members
+                .iter()
+                .zip(&n.member_icons)
+                .map(|(label, (path, name))| ProgramLine {
+                    path: path.clone(),
+                    name: name.clone(),
+                    label: label.clone(),
+                })
+                .collect();
             // The folded applications open on a click.
             let opens = n.other && n.kind == Kind::App;
             let lead = match (&n.icon, n.kind) {
@@ -306,7 +310,17 @@ fn column(
                 .border_color(accent.opacity(0.38))
                 .bg(accent.opacity(if n.kind == Kind::App { 0.08 } else { 0.14 }))
                 .text_size(TABLE_TEXT)
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .map(|b| {
+                    if members.is_empty() {
+                        b.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    } else {
+                        b.tooltip(program_tooltip(
+                            Some(tip.clone()),
+                            members.clone(),
+                            TIP_NAMES,
+                        ))
+                    }
+                })
                 .when(opens, |b| {
                     b.cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_other_apps(cx)))

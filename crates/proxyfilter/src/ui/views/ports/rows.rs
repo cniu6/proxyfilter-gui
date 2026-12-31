@@ -82,7 +82,7 @@ pub(in crate::ui) fn render(
             );
         row = body(row, port, index, route_label(port, nics, cfg), &stats, cx);
         row = actions(row, port, index, total, port.enabled, cx);
-        row = attach_drag(row, port, index, app.core.config_revision(), cx);
+        row = attach_drag(row, port, index, app.core.config_revision(), selected, cx);
         rows = rows.child(row);
     }
     rows

@@ -75,14 +75,61 @@ pub fn text_chip(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(div().min_w_0().truncate().child(text.into()))
 }
 
+/// What a program condition reads its icon from. A wildcard names no one
+/// program, so it gets the plain fallback.
+pub fn term_icon(term: &str) -> (&str, &str) {
+    if term.contains(['*', '?']) {
+        ("", "")
+    } else {
+        (term, term)
+    }
+}
+
+/// A condition's file name and, when it is written as a path, the folder that
+/// holds the file: that is what tells two files of one name apart in a narrow
+/// chip. Anything else is shown as written.
+pub fn short_term(term: &str) -> (&str, Option<&str>) {
+    let Some(cut) = term.rfind(['\\', '/']) else {
+        return (term, None);
+    };
+    let name = &term[cut + 1..];
+    if name.is_empty() || name.contains(['*', '?']) {
+        return (term, None);
+    }
+    let folder = term[..cut]
+        .rsplit(['\\', '/'])
+        .next()
+        .filter(|folder| !folder.is_empty());
+    (name, folder)
+}
+
+/// The words of a program chip: the file name, then its folder in grey.
+pub fn term_label(term: &str, cx: &App) -> Div {
+    let (name, folder) = short_term(term);
+    h_flex()
+        .min_w_0()
+        .gap_1()
+        .text_size(CAPTION)
+        .child(
+            div()
+                .flex_shrink_0()
+                .max_w_full()
+                .truncate()
+                .child(name.to_owned()),
+        )
+        .children(folder.map(|folder| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(cx.theme().muted_foreground)
+                .child(folder.to_owned())
+        }))
+}
+
 /// Single bordered app chip that embeds the real native `.exe` icon when
 /// resolved, or a crisp themed fallback badge for wildcards/uninstalled apps.
 pub fn app_chip(app: &str, cx: &App) -> Div {
-    let icon = if app.contains('*') || app.contains('?') {
-        app_icons::app_icon("", "", 13., cx)
-    } else {
-        app_icons::app_icon(app, app, 13., cx)
-    };
+    let (path, name) = term_icon(app);
     h_flex()
         .h(px(21.))
         .items_center()
@@ -94,36 +141,33 @@ pub fn app_chip(app: &str, cx: &App) -> Div {
         .max_w_full()
         .min_w_0()
         .overflow_hidden()
-        .child(icon)
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(CAPTION)
-                .child(app.to_owned()),
-        )
+        .child(app_icons::app_icon(path, name, 13., cx))
+        .child(term_label(app, cx))
 }
 
 /// Longest list a hover tooltip shows before it says how many are left.
-const TOOLTIP_ITEMS: usize = 40;
+pub const TOOLTIP_ITEMS: usize = 40;
 
-/// A hover tooltip listing `items` one per line, wrapped to a readable width,
-/// so a long list never runs off the window as a single line.
-pub fn list_tooltip(items: Vec<String>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+/// A hover tooltip listing `items` one per line under an optional `header`,
+/// wrapped to a readable width, so a long list never runs off the window as a
+/// single line.
+fn capped_tooltip<T: Clone + 'static>(
+    header: Option<String>,
+    items: Vec<T>,
+    cap: usize,
+    line: fn(&T, &App) -> AnyElement,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |window, cx| {
+        let header = header.clone();
         let items = items.clone();
         Tooltip::element(move |_, cx| {
-            let more = items.len().saturating_sub(TOOLTIP_ITEMS);
+            let more = items.len().saturating_sub(cap);
             v_flex()
                 .max_w(px(360.))
                 .gap_0p5()
                 .py_0p5()
-                .children(items.iter().take(TOOLTIP_ITEMS).map(|item| {
-                    div()
-                        .whitespace_normal()
-                        .text_size(CAPTION)
-                        .child(item.clone())
-                }))
+                .children(header.clone().map(|header| div().child(header)))
+                .children(items.iter().take(cap).map(|item| line(item, cx)))
                 .when(more > 0, |list| {
                     list.child(
                         div()
@@ -137,12 +181,76 @@ pub fn list_tooltip(items: Vec<String>) -> impl Fn(&mut Window, &mut App) -> Any
     }
 }
 
+fn text_line(item: &SharedString, _: &App) -> AnyElement {
+    div()
+        .whitespace_normal()
+        .text_size(CAPTION)
+        .child(item.clone())
+        .into_any_element()
+}
+
+fn list_tooltip(items: Vec<String>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let items: Vec<SharedString> = items.into_iter().map(SharedString::from).collect();
+    capped_tooltip(None, items, TOOLTIP_ITEMS, text_line)
+}
+
+/// One program in a hover list: where its icon comes from and what to call it.
+#[derive(Clone)]
+pub struct ProgramLine {
+    pub path: String,
+    pub name: String,
+    pub label: String,
+}
+
+impl ProgramLine {
+    /// A rule's program condition, shown whole.
+    pub fn term(term: &str) -> Self {
+        let (path, name) = term_icon(term);
+        Self {
+            path: path.to_owned(),
+            name: name.to_owned(),
+            label: term.to_owned(),
+        }
+    }
+}
+
+fn program_line(item: &ProgramLine, cx: &App) -> AnyElement {
+    h_flex()
+        .gap_1p5()
+        .items_center()
+        .min_w_0()
+        .child(app_icons::app_icon(&item.path, &item.name, 14., cx))
+        .child(
+            div()
+                .min_w_0()
+                .whitespace_normal()
+                .text_size(CAPTION)
+                .child(item.label.clone()),
+        )
+        .into_any_element()
+}
+
+/// A hover list of programs, each with its icon.
+pub fn program_tooltip(
+    header: Option<String>,
+    programs: Vec<ProgramLine>,
+    cap: usize,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    capped_tooltip(header, programs, cap, program_line)
+}
+
+/// A hover list of a rule's program conditions.
+pub fn term_tooltip(terms: &[String]) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let programs = terms.iter().map(|term| ProgramLine::term(term)).collect();
+    program_tooltip(None, programs, TOOLTIP_ITEMS)
+}
+
 /// Compact single-line overflow pill (`… +N`) with full hover tooltip so table rows
 /// always maintain identical uniform height regardless of how many items a rule has.
 fn ellipsis_overflow_badge(
     id: SharedString,
     hidden: usize,
-    items: Vec<String>,
+    tooltip: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
     cx: &App,
 ) -> Stateful<Div> {
     let theme = cx.theme();
@@ -158,16 +266,20 @@ fn ellipsis_overflow_badge(
         .border_color(theme.border)
         .text_size(BADGE_TEXT)
         .text_color(theme.muted_foreground)
-        .tooltip(list_tooltip(items))
+        .tooltip(tooltip)
         .child(format!("… +{hidden}"))
 }
 
 /// A chip cuts long text off; hovering it shows the whole of it.
-fn hover_full(id: &SharedString, text: String, chip: Div) -> Stateful<Div> {
+fn hover_full(
+    id: &SharedString,
+    tooltip: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    chip: Div,
+) -> Stateful<Div> {
     div()
         .id(SharedString::from(format!("{id}-first")))
         .min_w_0()
-        .tooltip(list_tooltip(vec![text]))
+        .tooltip(tooltip)
         .child(chip)
 }
 
@@ -183,11 +295,13 @@ pub fn app_chip_single_line(id: impl Into<SharedString>, items: &[String], cx: &
         .items_center()
         .overflow_hidden();
     if let Some(first) = items.first() {
-        row = row.child(hover_full(&id, first.clone(), app_chip(first, cx)));
+        let tooltip = term_tooltip(std::slice::from_ref(first));
+        row = row.child(hover_full(&id, tooltip, app_chip(first, cx)));
     }
     let hidden = overflow_count(items.len(), 1);
     if hidden > 0 {
-        row = row.child(ellipsis_overflow_badge(id, hidden, items.to_vec(), cx));
+        let tooltip = term_tooltip(items);
+        row = row.child(ellipsis_overflow_badge(id, hidden, tooltip, cx));
     }
     row
 }
@@ -203,12 +317,13 @@ pub fn host_chip_single_line(id: impl Into<SharedString>, items: &[HostItem], cx
         .items_center()
         .overflow_hidden();
     if let Some(first) = items.first() {
-        row = row.child(hover_full(&id, first.text.clone(), host_chip(first, cx)));
+        let tooltip = list_tooltip(vec![first.text.clone()]);
+        row = row.child(hover_full(&id, tooltip, host_chip(first, cx)));
     }
     let hidden = overflow_count(items.len(), 1);
     if hidden > 0 {
         let all = items.iter().map(|h| h.text.clone()).collect();
-        row = row.child(ellipsis_overflow_badge(id, hidden, all, cx));
+        row = row.child(ellipsis_overflow_badge(id, hidden, list_tooltip(all), cx));
     }
     row
 }
@@ -221,8 +336,15 @@ pub fn app_chip_list(items: &[String], limit: usize, cx: &App) -> Div {
         .gap_1()
         .flex_wrap()
         .items_center();
-    for item in items.iter().take(limit) {
-        row = row.child(app_chip(item, cx));
+    for (ix, item) in items.iter().take(limit).enumerate() {
+        row = row.child(
+            div()
+                .id(("app-chip", ix))
+                .min_w_0()
+                .max_w_full()
+                .tooltip(term_tooltip(std::slice::from_ref(item)))
+                .child(app_chip(item, cx)),
+        );
     }
     let hidden = overflow_count(items.len(), limit);
     if hidden > 0 {
@@ -299,6 +421,18 @@ mod tests {
         }
         assert_eq!(host_prefix(HostKind::Domain), "域");
         assert_eq!(host_prefix(HostKind::Wildcard), "配");
+    }
+
+    #[test]
+    fn a_path_condition_keeps_its_folder_and_name() {
+        use super::short_term;
+        assert_eq!(short_term("Devin.exe"), ("Devin.exe", None));
+        assert_eq!(
+            short_term(r"C:\Apps\Devin\bin\devin.exe"),
+            ("devin.exe", Some("bin"))
+        );
+        assert_eq!(short_term("/usr/bin/curl"), ("curl", Some("bin")));
+        assert_eq!(short_term(r"C:\Games\*"), (r"C:\Games\*", None));
     }
 
     #[test]

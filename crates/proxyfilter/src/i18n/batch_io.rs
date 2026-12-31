@@ -12,6 +12,7 @@ crate::i18n::catalog! {
     mode_replace;
     paste_hint;
     clipboard_empty;
+    not_rules;
     nothing_to_copy;
     apply;
     copied_rules(count);

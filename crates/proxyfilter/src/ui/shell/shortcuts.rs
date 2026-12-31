@@ -34,6 +34,7 @@ const LISTS: &[Entry] = &[
     (&["home", "end", "pageup", "pagedown"], tr::k_ends),
     (&["secondary-a"], tr::k_all),
     (&["secondary-c"], tr::k_copy),
+    (&["secondary-v"], tr::k_paste_rules),
     (&["space"], tr::k_tick),
     (&["enter"], tr::k_open),
     (&["left", "right"], tr::k_fold),

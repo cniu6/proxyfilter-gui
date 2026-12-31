@@ -65,7 +65,7 @@
   "reversed_ports": "포트 범위의 시작이 끝보다 큽니다.",
   "domain_suffix": "유효한 도메인 접미사를 입력하세요.",
   "domain_keyword": "유효한 도메인 키워드를 입력하세요.",
-  "domain": "정확한 도메인, .suffix, *.suffix 또는 *keyword* 형식을 사용하세요.",
+  "domain": "정확한 도메인, .suffix, *.suffix, *keyword* 형식을 사용하거나 끝에 .*를 붙여 모든 지역 접미사와 일치시키세요.",
   "process_pattern": "유효한 프로세스 이름 또는 경로를 입력하세요.",
   "network_range": "주소 범위를 확인하고 네트워크 수를 줄이세요.",
   "via_nic_id": "유효한 출구 네트워크 인터페이스를 선택하세요.",

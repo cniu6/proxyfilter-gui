@@ -22,6 +22,7 @@
   "rule_state_summary": "{proto} · {state} · срабатываний: {hits}",
   "disabled": "Отключено",
   "editing": "Правка",
+  "full_editor": "Полный редактор",
   "first": "Уже первое",
   "last": "Уже последнее",
   "select_rule": "Сначала выберите правило",

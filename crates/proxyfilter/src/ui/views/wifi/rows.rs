@@ -448,7 +448,10 @@ fn network_row(
     let can_drop_adapter = adapter.id.clone();
     let over_adapter = adapter.id.clone();
     let saved_for_keys = saved_all.clone();
-    let saved_for_drop = saved_all;
+    let saved_for_drop = saved_all.clone();
+    let saved_for_top = saved_all;
+    let top_adapter = adapter.id.clone();
+    let line_adapter = adapter.id.clone();
     let focus_ring = theme.ring;
     let hover_bg = theme.secondary_hover;
     let grip_cell = if active {
@@ -521,9 +524,26 @@ fn network_row(
                 })
                 .on_drop::<Drag>(cx.listener(move |app, drag: &Drag, _, cx| {
                     if drag.adapter == adapter_key && drag.id != target {
-                        reorder(app, &adapter_key, &drag.id, at, &saved_for_drop, cx);
+                        let to = reorder::landing(drag.from, at + 1);
+                        reorder(app, &adapter_key, &drag.id, to, &saved_for_drop, cx);
                     }
                 }))
+        })
+        .map(|row| match position.filter(|_| active) {
+            Some(at) => reorder::drop_zones::<Drag>(
+                row,
+                at == 0,
+                move |drag| {
+                    let lands = drag.adapter == line_adapter && drag.from != at;
+                    lands.then_some(reorder::Line::Below)
+                },
+                cx.listener(move |app, drag: &Drag, _, cx| {
+                    if drag.adapter == top_adapter {
+                        reorder(app, &top_adapter, &drag.id, 0, &saved_for_top, cx);
+                    }
+                }),
+            ),
+            None => row,
         })
         .child(grip_cell)
         .child(

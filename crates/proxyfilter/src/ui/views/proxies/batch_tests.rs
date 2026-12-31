@@ -406,32 +406,40 @@ fn probing_a_selection_measures_selected_chains_end_to_end() {
 fn dropping_on_a_same_kind_row_reorders_and_carries_the_selection() {
     let mut cfg = config();
     // Down: the dragged node lands after the target, where the line shows.
-    assert!(apply_move_to(&mut cfg, "node-a", "node-b", &[]));
+    assert!(apply_move_to(&mut cfg, "node-a", "node-b", false, &[]));
     let ids =
         |cfg: &AppConfig| -> Vec<String> { cfg.proxies.iter().map(|n| n.id.clone()).collect() };
     assert_eq!(ids(&cfg), ["node-b", "node-a", "node-c"]);
-    // Up with a selected block: both selected nodes move before the target.
-    let selected = strings(&["node-a", "node-c"]);
-    assert!(apply_move_to(&mut cfg, "node-c", "node-b", &selected));
-    assert_eq!(ids(&cfg), ["node-a", "node-c", "node-b"]);
+    // Up with a selected block: both selected nodes land below the target too.
+    let selected = strings(&["node-b", "node-c"]);
+    assert!(apply_move_to(
+        &mut cfg, "node-c", "node-a", false, &selected
+    ));
+    assert_eq!(ids(&cfg), ["node-a", "node-b", "node-c"]);
+    // The top half of the first row is the one place above a row.
+    assert!(apply_move_to(&mut cfg, "node-c", "node-a", true, &selected));
+    assert_eq!(ids(&cfg), ["node-b", "node-c", "node-a"]);
     // An unselected drag moves alone even when other rows are selected.
     assert!(apply_move_to(
         &mut cfg,
         "node-b",
         "node-a",
+        false,
         &strings(&["node-c"])
     ));
-    assert_eq!(ids(&cfg), ["node-b", "node-a", "node-c"]);
+    assert_eq!(ids(&cfg), ["node-c", "node-a", "node-b"]);
     // Different kinds, a target inside the moving block, or itself: no-op.
-    assert!(!apply_move_to(&mut cfg, "node-a", "grp-a", &[]));
-    assert!(!apply_move_to(&mut cfg, "node-a", "node-a", &[]));
+    assert!(!apply_move_to(&mut cfg, "node-a", "grp-a", false, &[]));
+    assert!(!apply_move_to(&mut cfg, "node-a", "node-a", false, &[]));
     assert!(!apply_move_to(
         &mut cfg,
         "node-a",
         "node-c",
+        false,
         &strings(&["node-a", "node-c"])
     ));
-    assert!(apply_move_to(&mut cfg, "grp-b", "grp-a", &[]));
+    assert!(!apply_move_to(&mut cfg, "grp-b", "grp-a", false, &[]));
+    assert!(apply_move_to(&mut cfg, "grp-b", "grp-a", true, &[]));
     assert_eq!(cfg.proxy_groups[0].id, "grp-b");
 }
 
@@ -453,7 +461,14 @@ fn repin_revision_keeps_selection_aligned_with_post_reorder_revision() {
 fn reorder_member_moves_member_inside_its_group() {
     let mut cfg = config();
     cfg.proxy_groups[0].members.push("node-c".into());
-    assert!(apply_reorder_member(&mut cfg, "grp-a", "node-c", "node-a"));
+    assert!(apply_reorder_member(
+        &mut cfg,
+        "grp-a",
+        "node-c",
+        "node-a",
+        true,
+        &[]
+    ));
     assert_eq!(
         cfg.proxy_groups
             .iter()
@@ -462,8 +477,35 @@ fn reorder_member_moves_member_inside_its_group() {
             .members,
         vec!["node-c", "node-a"]
     );
-    assert!(!apply_reorder_member(&mut cfg, "grp-a", "node-a", "node-a"));
     assert!(!apply_reorder_member(
-        &mut cfg, "missing", "node-a", "node-c"
+        &mut cfg,
+        "grp-a",
+        "node-a",
+        "node-a",
+        false,
+        &[]
     ));
+    assert!(!apply_reorder_member(
+        &mut cfg,
+        "missing",
+        "node-a",
+        "node-c",
+        false,
+        &[]
+    ));
+}
+
+#[test]
+fn selected_group_members_are_dragged_together() {
+    let mut cfg = config();
+    cfg.proxy_groups[0].members = ["a", "b", "c", "d", "e"].map(String::from).to_vec();
+    let picked = ["b".to_owned(), "d".to_owned()];
+    assert!(apply_reorder_member(
+        &mut cfg, "grp-a", "d", "e", false, &picked
+    ));
+    assert_eq!(cfg.proxy_groups[0].members, ["a", "c", "e", "b", "d"]);
+    assert!(apply_reorder_member(
+        &mut cfg, "grp-a", "b", "a", false, &picked
+    ));
+    assert_eq!(cfg.proxy_groups[0].members, ["a", "b", "d", "c", "e"]);
 }

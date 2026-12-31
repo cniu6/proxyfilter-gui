@@ -23,7 +23,7 @@ use gpui_kit::*;
 use proxyfilter_core::{Move, RuleAction};
 
 pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFilterApp>) -> Div {
-    let draft = app.rule.is_some();
+    let draft = app.rules_locked(cx);
     let screen = &app.rule_screen;
     let search = screen.search.text(cx);
     let is_default_selected = screen.selected.as_deref() == Some(DEFAULT_RULE_ID);
@@ -32,6 +32,7 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
         .find(|r| screen.selected.as_deref() == Some(r.id.as_str()));
     let state = ActionState::for_selection(
         app,
+        cx,
         selected.map(|r| r.position.saturating_sub(1)),
         app.core.config.read().rules.len() + 1,
         &search,

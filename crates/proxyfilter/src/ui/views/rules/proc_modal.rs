@@ -13,6 +13,7 @@ mod folder;
 mod host;
 mod recent;
 mod rows;
+mod ruled;
 mod running;
 pub(in crate::ui) mod select;
 mod target;
@@ -90,6 +91,8 @@ pub(in crate::ui) struct ProcModalState {
     recent: Vec<recent::RecentItem>,
     connections: Vec<connections::ConnRow>,
     ticks: Ticks,
+    /// Which saved rule names each listed program.
+    marks: ruled::Marks,
     conn_picks: Vec<ConnPick>,
     conn_anchor: Option<String>,
     include_apps: bool,
@@ -154,6 +157,7 @@ impl ProcModalState {
             recent,
             connections: Vec::new(),
             ticks,
+            marks: ruled::Marks::read(&app.core.config.read().rules),
             conn_picks: Vec::new(),
             conn_anchor: None,
             include_apps: target != ProcModalTarget::DraftHosts,
@@ -244,9 +248,9 @@ impl ProcModalState {
                     let still_used = self
                         .conn_picks
                         .iter()
-                        .any(|c| c.program.key() == pick.program.key());
+                        .any(|c| c.program.same(&pick.program));
                     if !still_used {
-                        self.ticks.remove(&pick.program.name);
+                        self.ticks.remove(&pick.program);
                     }
                 }
             }
@@ -288,9 +292,9 @@ impl ProcModalState {
                         let still_used = self
                             .conn_picks
                             .iter()
-                            .any(|c| c.program.key() == item.program.key());
+                            .any(|c| c.program.same(&item.program));
                         if !still_used {
-                            self.ticks.remove(&item.program.name);
+                            self.ticks.remove(&item.program);
                         }
                     }
                 }
@@ -303,7 +307,7 @@ impl ProcModalState {
             let list = self.visible(cx);
             if all {
                 for program in &list {
-                    self.ticks.remove(&program.name);
+                    self.ticks.remove(program);
                 }
             } else {
                 for program in list {
@@ -339,6 +343,10 @@ impl ProcModalState {
     }
 }
 
+/// About as many rows as the dialog shows without scrolling.
+#[cfg(not(target_arch = "wasm32"))]
+const FIRST_ICONS: usize = 32;
+
 /// Read the system again. Ticks stay: a program the user chose does not stop
 /// being their choice because it has exited meanwhile.
 fn capture(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
@@ -351,6 +359,7 @@ fn capture(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
         return;
     };
     modal.recent = recent_rows;
+    modal.marks = ruled::Marks::read(&app.core.config.read().rules);
     modal.loading = true;
     let generation = modal.generation;
     #[cfg(target_arch = "wasm32")]
@@ -364,6 +373,7 @@ fn capture(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
             let table = table_fut.await.unwrap_or_default();
             let nics = nics_fut.await.unwrap_or_default();
             let nodes = nodes_fut.await;
+            let processes = select::every_process(processes, &nodes);
             let items = build_app_snapshot(&processes, &table, &nics, &telemetry);
             let connections = connections::rows_from(&table, &nodes);
             let snapshot = Snapshot {
@@ -402,12 +412,20 @@ fn capture(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let task = cx.background_executor().spawn(async move {
-            let processes = list_running_processes();
+            let nodes = list_process_nodes();
+            let processes = select::every_process(list_running_processes(), &nodes);
             let table = list_system_connections().unwrap_or_default();
             let items =
                 build_app_snapshot(&processes, &table, &list_system_interfaces(), &telemetry);
-            let nodes = list_process_nodes();
             let connections = connections::rows_from(&table, &nodes);
+            // Reading these from the program files is slow the first time, and
+            // the list asks for them while it draws.
+            for item in &items {
+                let _ = crate::ui::app_names::friendly(&item.path);
+            }
+            for item in items.iter().take(FIRST_ICONS) {
+                let _ = app_icons::resolve(&item.path, &item.name);
+            }
             Snapshot {
                 items,
                 nodes,

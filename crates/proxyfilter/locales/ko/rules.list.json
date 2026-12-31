@@ -22,6 +22,7 @@
   "rule_state_summary": "{proto} · {state} · 적중 {hits}",
   "disabled": "사용 안 함",
   "editing": "편집 중",
+  "full_editor": "전체 편집",
   "first": "이미 첫 번째입니다",
   "last": "이미 마지막입니다",
   "select_rule": "먼저 규칙을 선택하세요",

@@ -33,7 +33,7 @@
   "running": "실행 중",
   "unavailable": "구현되지 않음",
   "degraded": "이상",
-  "stopped": "중지됨",
+  "stopped": "꺼짐",
   "applying": "구성 적용 중…",
   "switching": "모드 전환 중…",
   "starting": "시작 중…",

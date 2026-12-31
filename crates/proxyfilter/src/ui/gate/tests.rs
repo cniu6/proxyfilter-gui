@@ -119,3 +119,42 @@ fn returning_to_a_tab_or_replaying_a_same_revision_frame_is_not_a_new_click() {
     assert!(!gate.allows(current, Idle, 7));
     assert!(gate.allows(gate.frame(7), Idle, 7));
 }
+
+#[test]
+fn only_an_edit_that_leaves_the_engines_alone_keeps_the_page() {
+    use super::engines_stay;
+    use proxyfilter_core::{AppConfig, EngineMode, RoutingRule};
+
+    let old = AppConfig::default();
+    let mut new = old.clone();
+    new.rules.push(RoutingRule::default());
+    assert!(engines_stay(&old, &new));
+    new.active_engine = EngineMode::Tun;
+    new.stacked_engines.clear();
+    assert!(!engines_stay(&old, &new));
+    let mut moved = old.clone();
+    moved.mixed_listen_addr = "127.0.0.1:1".into();
+    assert!(!engines_stay(&old, &moved));
+
+    let mut gate = Gate::default();
+    let (id, ()) = gate
+        .submit(
+            gate.frame(7),
+            Idle,
+            7,
+            AppCommand::Apply(Box::default()),
+            |_, _| Ok(()),
+        )
+        .unwrap()
+        .unwrap();
+    assert!(
+        gate.swaps_engines(),
+        "a new operation covers the page by default"
+    );
+    gate.keep_page();
+    assert!(!gate.swaps_engines());
+    // Controls stay shut while the page is up.
+    assert!(!gate.allows(gate.frame(7), Idle, 7));
+    gate.finish(id, Idle, 8, Ok(8)).unwrap();
+    assert!(!gate.swaps_engines());
+}

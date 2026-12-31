@@ -42,6 +42,7 @@ fn only_routed_applications_are_named_until_the_rest_is_opened() {
     let folded = graph(&flows);
     assert_eq!(labels(&folded), ["browser", "curl", "other-apps"]);
     assert_eq!(folded.apps[2].members, ["download", "updater"]);
+    assert_eq!(folded.apps[2].member_icons.len(), 2);
     assert_eq!((folded.app_count, folded.apps[2].bytes), (4, 905));
     let open = graph_of(&flows, true);
     assert_eq!(labels(&open), ["browser", "curl", "download", "updater"]);

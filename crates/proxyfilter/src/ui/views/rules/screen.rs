@@ -31,6 +31,14 @@ impl RulePopover {
 /// A rule list popover set aside while the node page is visited.
 pub(in crate::ui) struct StashedPopover(Option<RulePopover>);
 
+/// The conditions of the selected rule being edited in its details.
+#[derive(Debug, Clone, Copy, Default)]
+pub(in crate::ui) struct InlineFields {
+    pub(super) apps: bool,
+    pub(super) hosts: bool,
+    pub(super) ports: bool,
+}
+
 /// The visible surface can change without dropping any draft or field entities.
 pub(in crate::ui) struct Screen {
     pub(super) editor: Option<model::Page>,
@@ -42,6 +50,12 @@ pub(in crate::ui) struct Screen {
     /// Measured outer width of the rules table so drag previews match the full row.
     pub(super) table_width: Rc<Cell<Pixels>>,
     pub(super) selected: Option<String>,
+    /// Times the waiting draft was pointed out, and that count when its
+    /// editor last opened.
+    pub(super) reminders: u32,
+    pub(super) reminders_seen: u32,
+    /// Set while the open draft is edited in the details, not in the editor.
+    pub(in crate::ui) inline: Option<InlineFields>,
     pub(super) proto: TransportProtocol,
     pub(super) target_filter: Option<String>,
     pub(super) tag_filter: Option<String>,
@@ -66,6 +80,9 @@ impl Screen {
             scroll: UniformListScrollHandle::new(),
             table_width: Rc::new(Cell::new(px(0.))),
             selected: None,
+            reminders: 0,
+            reminders_seen: 0,
+            inline: None,
             proto: TransportProtocol::Any,
             target_filter: None,
             tag_filter: None,

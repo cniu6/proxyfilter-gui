@@ -33,7 +33,7 @@
   "running": "Running",
   "unavailable": "Not implemented",
   "degraded": "Degraded",
-  "stopped": "Stopped",
+  "stopped": "Off",
   "applying": "Applying configuration…",
   "switching": "Switching mode…",
   "starting": "Starting…",

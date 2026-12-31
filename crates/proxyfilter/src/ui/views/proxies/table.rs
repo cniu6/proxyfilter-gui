@@ -279,6 +279,8 @@ struct DragProxy {
     index: usize,
     id: String,
     name: String,
+    /// Whether the grabbed entry is part of the selection, which moves with it.
+    picked: bool,
 }
 
 #[derive(Clone)]
@@ -422,24 +424,39 @@ fn build_entries(app: &ProxyFilterApp, rows: &[ProxyRow]) -> Vec<TableEntry> {
     out
 }
 
-struct DraggedProxy(DragProxy);
+struct DraggedProxy(Vec<String>);
 
 impl Render for DraggedProxy {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 外框与所有拖动排序的预览一致（握把 + 名称）。
-        reorder::preview_frame(cx).child(
-            h_flex()
-                .min_w(px(160.))
-                .h(px(30.))
-                .px_2()
-                .gap_2()
-                .items_center()
-                .text_size(tokens::BODY)
-                .text_color(cx.theme().foreground)
-                .child(reorder::grip(cx))
-                .child(self.0.name.clone()),
-        )
+        reorder::preview_names(&self.0, cx)
     }
+}
+
+/// The names a drag of `grabbed` carries: the whole selection, in list order,
+/// when the grabbed entry is part of it.
+fn carried(app: &ProxyFilterApp, grabbed: &DragProxy) -> Vec<String> {
+    if !app.node_batch.is_selected(&grabbed.id) {
+        return vec![grabbed.name.clone()];
+    }
+    let cfg = app.core.config.read();
+    let picked = |id: &str| app.node_batch.is_selected(id);
+    let nodes = cfg
+        .proxies
+        .iter()
+        .filter(|n| picked(&n.id))
+        .map(|n| &n.name);
+    let groups = cfg
+        .proxy_groups
+        .iter()
+        .filter(|g| picked(&g.id))
+        .map(|g| &g.name);
+    let chains = cfg
+        .proxy_chains
+        .iter()
+        .filter(|c| picked(&c.id))
+        .map(|c| &c.name);
+    nodes.chain(groups).chain(chains).cloned().collect()
 }
 
 /// The refresh button in the two address headings: it asks for the ticked
@@ -747,6 +764,8 @@ fn row_el(
     // 每行都能拖：落在同类行上是排序（与其他列表同样的上下落点线），
     // 节点或代理链落在代理组上是加入该组（整行描边，表示“放进去”）。
     let member_of_drag = member_of.map(str::to_owned);
+    let app_handle = cx.entity();
+    let picked = app.node_batch.is_selected(&row.id);
     line = line.on_drag(
         DragProxy {
             revision: app.core.config_revision(),
@@ -755,8 +774,12 @@ fn row_el(
             index,
             id: row.id.clone(),
             name: row.name.clone(),
+            picked,
         },
-        move |drag, _, _, cx| cx.new(|_| DraggedProxy(drag.clone())),
+        move |drag, _, _, cx| {
+            let names = carried(app_handle.read(cx), drag);
+            cx.new(|_| DraggedProxy(names))
+        },
     );
     if kind == Kind::Group {
         let label = tr::group_drop_a11y(row.name.clone());
@@ -766,29 +789,21 @@ fn row_el(
     let target_over = target.clone();
     let target_group = member_of.map(str::to_owned);
     let target_group_over = target_group.clone();
-    line = line
-        .drag_over::<DragProxy>(move |style, dragged, _, cx| {
-            if dragged.id == target_over {
-                return style;
-            }
-            let same_member_group = target_group_over.is_some()
-                && dragged.member_of.as_deref() == target_group_over.as_deref();
-            if same_member_group
-                || (target_group_over.is_none()
-                    && dragged.member_of.is_none()
-                    && dragged.kind == kind)
-            {
-                reorder::drop_style(style, dragged.index, index, cx)
-            } else if kind == Kind::Group || target_group_over.is_some() {
-                style
-                    .border_2()
-                    .border_color(cx.theme().primary)
-                    .bg(cx.theme().primary.opacity(0.10))
-            } else {
-                style
-            }
-        })
-        .on_drop::<DragProxy>(cx.listener(move |this, dragged: &DragProxy, window, cx| {
+    // Whether dropping `dragged` here changes the order, not a group.
+    let reorders = move |dragged: &DragProxy| {
+        if target_group_over.is_some() {
+            dragged.member_of.as_deref() == target_group_over.as_deref()
+        } else {
+            dragged.member_of.is_none() && dragged.kind == kind
+        }
+    };
+    let into_group = kind == Kind::Group || target_group.is_some();
+    let drop = std::rc::Rc::new(
+        move |this: &mut ProxyFilterApp,
+              dragged: &DragProxy,
+              top: bool,
+              window: &mut Window,
+              cx: &mut Context<ProxyFilterApp>| {
             if dragged.revision != this.core.config_revision()
                 || this.active_tab != crate::ui::NavTab::Proxies
                 || dragged.id == target
@@ -797,7 +812,7 @@ fn row_el(
             }
             if let Some(gid) = target_group.as_deref() {
                 if dragged.member_of.as_deref() == Some(gid) {
-                    this.run_reorder_member(gid, &dragged.id, &target, window, cx);
+                    this.run_reorder_member(gid, &dragged.id, &target, top, window, cx);
                 } else {
                     this.node_batch.sync_revision(this.core.config_revision());
                     let ids = if this.node_batch.is_selected(&dragged.id) {
@@ -808,7 +823,7 @@ fn row_el(
                     this.add_ids_to_group(&ids, gid, window, cx);
                 }
             } else if dragged.kind == kind && dragged.member_of.is_none() {
-                this.run_move_to(&dragged.id, &target, window, cx);
+                this.run_move_to(&dragged.id, &target, top, window, cx);
             } else if kind == Kind::Group {
                 this.node_batch.sync_revision(this.core.config_revision());
                 let ids = if this.node_batch.is_selected(&dragged.id) {
@@ -818,7 +833,47 @@ fn row_el(
                 };
                 this.add_ids_to_group(&ids, &target, window, cx);
             }
+        },
+    );
+    let drop_top = drop.clone();
+    let over_id = target_over.clone();
+    let over = reorders.clone();
+    line = line
+        .drag_over::<DragProxy>(move |style, dragged, _, cx| {
+            if dragged.id == over_id {
+                return style;
+            }
+            if over(dragged) {
+                // Dropping a selection onto one of its own rows moves nothing.
+                if dragged.picked && picked {
+                    style
+                } else {
+                    reorder::drop_style(style, dragged.index, index, cx)
+                }
+            } else if into_group {
+                style
+                    .border_2()
+                    .border_color(cx.theme().primary)
+                    .bg(cx.theme().primary.opacity(0.10))
+            } else {
+                style
+            }
+        })
+        .on_drop::<DragProxy>(cx.listener(move |this, dragged: &DragProxy, window, cx| {
+            drop(this, dragged, false, window, cx);
         }));
+    line = reorder::drop_zones::<DragProxy>(
+        line,
+        index == 0,
+        move |dragged| {
+            let lands =
+                dragged.id != target_over && reorders(dragged) && !(dragged.picked && picked);
+            lands.then_some(reorder::Line::Below)
+        },
+        cx.listener(move |this, dragged: &DragProxy, window, cx| {
+            drop_top(this, dragged, true, window, cx);
+        }),
+    );
     let is_member = member_of.is_some();
     for &(field, shown) in cols {
         let mut slot = dt::cell(shown.col);

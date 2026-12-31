@@ -2,6 +2,7 @@
 use crate::core::{AppCommand, CommandState};
 use crate::{i18n::shell, problem::Problem};
 use anyhow::{ensure, Result};
+use proxyfilter_core::AppConfig;
 
 /// A button belongs to the page visit and operation that displayed it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,6 +24,8 @@ struct Pending {
     id: u64,
     source: Frame,
     state: CommandState,
+    /// An edit that leaves the engines alone, so the page stays on screen.
+    in_place: bool,
 }
 
 pub(super) struct Delivery {
@@ -97,8 +100,23 @@ impl Gate {
             id,
             source: frame,
             state,
+            in_place: false,
         });
         Ok(Some((id, task)))
+    }
+
+    /// Mark the pending operation as one that leaves the engines running.
+    pub(super) fn keep_page(&mut self) {
+        if let Some(pending) = &mut self.pending {
+            pending.in_place = true;
+        }
+    }
+
+    /// Whether the window's own pending operation replaces what engines do.
+    pub(super) fn swaps_engines(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| !pending.in_place)
     }
 
     /// A stale delivery must never consume a newer operation's slot.
@@ -134,6 +152,14 @@ impl Gate {
             result,
         })
     }
+}
+
+/// Whether an edit leaves every engine and its listener where they are: rules,
+/// nodes, forwards and switches that are swapped into what already runs.
+pub(super) fn engines_stay(old: &AppConfig, new: &AppConfig) -> bool {
+    old.active_engine == new.active_engine
+        && old.stacked_engines == new.stacked_engines
+        && old.mixed_listen_addr == new.mixed_listen_addr
 }
 
 #[cfg(test)]
