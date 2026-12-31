@@ -437,7 +437,8 @@ pub(crate) fn compute_udp_fingerprint(
         )
         .rule_id
             != outcome.rule_id;
-    let dns_hijack = dns_svc.is_some() && dns_hijack_applies(&outcome, dst.port());
+    let dns_hijack =
+        dns_svc.is_some() && dns_hijack_applies(&outcome, dst.port(), is_dns_gateway, dns);
 
     fingerprint_from_outcome(
         snapshot,

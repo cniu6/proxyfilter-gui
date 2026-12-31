@@ -1,6 +1,7 @@
 //! Built-in DNS resolver with FakeIP. It answers only clients that are pointed
 //! at it (the TUN engine's captured port-53 traffic, or the optional loopback
-//! listener). It never edits the host's DNS settings.
+//! listener). This module never edits the host's DNS settings; pointing
+//! Windows at it is the TUN engine's opt-in (`tun::system_dns`).
 
 mod node;
 mod pool;

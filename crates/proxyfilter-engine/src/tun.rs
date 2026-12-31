@@ -11,6 +11,7 @@ mod ipv6_tests;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) mod nat_table;
 pub mod stack;
+pub(crate) mod system_dns;
 #[cfg(windows)]
 mod system_stack;
 #[cfg(unix)]
@@ -123,6 +124,16 @@ struct RunningTun {
     adapter_name: String,
     /// Built-in resolver for DNS captured in the tunnel; unpublished on stop.
     _dns: Option<crate::dns::DnsRuntime>,
+    /// The system's DNS pointed at that resolver, when asked for.
+    system_dns: Arc<Mutex<Option<system_dns::SystemDns>>>,
+}
+
+struct ReleaseOnExit(Arc<Mutex<Option<system_dns::SystemDns>>>);
+
+impl Drop for ReleaseOnExit {
+    fn drop(&mut self) {
+        let _released = self.0.lock().take();
+    }
 }
 
 /// Real Layer-3 virtual TUN engine with dynamic signed driver loading and `smoltcp 0.14`.
@@ -141,6 +152,59 @@ impl TunEngine {
         Self {
             state: Mutex::new(None),
         }
+    }
+
+    /// Point the system's DNS at the tunnel's resolver when the profile asks
+    /// for it. `Ok(None)` leaves the system as it was.
+    #[cfg(windows)]
+    fn take_over_system_dns(
+        ctx: &EngineContext,
+        adapter: &str,
+        resolver_running: bool,
+    ) -> Result<Option<system_dns::SystemDns>> {
+        let dns = ctx.dns_cfg.load();
+        if !(resolver_running && dns.takes_over_system_dns()) {
+            system_dns::SystemDns::clear(adapter);
+            return Ok(None);
+        }
+        let (v4, v6) = system_dns::resolver_addresses(&dns.server, ctx.tun_ipv6)?;
+        // Local proxy cores keep asking their own servers: they are exempt
+        // from the tunnel already, and a blocked lookup would cut them off.
+        let cores: Vec<String> = if dns.auto_exempt_proxy_cores {
+            crate::process::list_running_processes()
+                .into_iter()
+                .filter(|p| {
+                    p.is_proxy_core
+                        || dns
+                            .exempt_process_names
+                            .iter()
+                            .any(|name| proxyfilter_core::same_program(&p.name, name))
+                })
+                .map(|p| p.path)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        system_dns::SystemDns::apply(adapter, v4, v6, &cores)
+            .context("接管系统 DNS 失败，可在防护页关闭该开关")
+            .map(Some)
+    }
+
+    #[cfg(not(windows))]
+    fn take_over_system_dns(
+        ctx: &EngineContext,
+        _adapter: &str,
+        _resolver_running: bool,
+    ) -> Result<Option<system_dns::SystemDns>> {
+        if ctx.dns_cfg.load().takes_over_system_dns() {
+            ctx.telemetry.mem_logs().push(
+                MemLogLevel::Warn,
+                MemLogCategory::Engine,
+                "tun",
+                "接管系统 DNS 目前只支持 Windows / Taking over system DNS is Windows-only",
+            );
+        }
+        Ok(None)
     }
 
     fn verify_prerequisites(ctx: &EngineContext) -> Result<()> {
@@ -342,10 +406,16 @@ impl TrafficEngine for TunEngine {
         let gave_up = Arc::clone(&fault);
         let capture = ctx.loop_guard.capture(cfg.outbound_guard);
 
+        // Filled once the resolver runs; released when the stack stops, for
+        // whatever reason, so that DNS is never left pointing at nobody.
+        let system_dns = Arc::new(Mutex::new(None));
+        let release_dns = ReleaseOnExit(Arc::clone(&system_dns));
+
         let thread = thread::Builder::new()
             .name("tun-smoltcp-worker".into())
             .spawn(move || {
                 let _capture = capture;
+                let _release_dns = release_dns;
                 // The global DNS sends its queries past the tunnel too.
                 let _outbound = crate::dns::OutboundScope::enter(cfg_worker.outbound_guard);
                 // This thread spends its life in the blocking smoltcp loop and
@@ -440,6 +510,15 @@ impl TrafficEngine for TunEngine {
             }
         };
 
+        match Self::take_over_system_dns(&ctx, &adapter_name, dns.is_some()) {
+            Ok(held) => *system_dns.lock() = held,
+            Err(err) => {
+                let _ = shutdown.send(true);
+                let _ = thread.join();
+                return Err(err);
+            }
+        }
+
         ctx.telemetry.mem_logs().push(
             MemLogLevel::Info,
             MemLogCategory::Engine,
@@ -463,6 +542,7 @@ impl TrafficEngine for TunEngine {
             fault,
             adapter_name,
             _dns: dns,
+            system_dns,
         });
         Ok(())
     }
@@ -509,6 +589,8 @@ impl TrafficEngine for TunEngine {
             return Ok(());
         };
         running.bypass_sync_gen.fetch_add(1, Ordering::AcqRel);
+        // Before the tunnel goes: nothing must still be sent to its resolver.
+        drop(ReleaseOnExit(running.system_dns));
         let telemetry = running.ctx_swap.load().telemetry.clone();
         let name = running.adapter_name;
         let _ = running.shutdown.send(true);

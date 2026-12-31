@@ -1745,7 +1745,7 @@ fn start_udp_flow_with_dns(
         eval_dst,
         TransportProtocol::Udp,
     );
-    let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
+    let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port(), is_dns_gateway, &dns));
     let node = match &outcome.action {
         RuleAction::Proxy(id) => snapshot.lookup_route_for(id, TransportProtocol::Udp),
         _ => None,
@@ -2166,7 +2166,9 @@ pub(super) fn decide_tcp(
         eval_dst,
         TransportProtocol::Tcp,
     );
-    let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
+    let dns_cfg = ctx.dns_cfg.load();
+    let hijack =
+        dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port(), is_dns_gateway, &dns_cfg));
     let node = match &outcome.action {
         RuleAction::Proxy(id) => snapshot.lookup_route(id),
         _ => None,
@@ -2303,13 +2305,26 @@ pub(crate) fn build_tcp_reset(syn: &[u8]) -> Option<Vec<u8>> {
 
 /// DNS sent into the tunnel is answered by the built-in resolver unless a rule
 /// blocks it or the sender is exempt (proxy cores, our own process).
-pub(super) fn dns_hijack_applies(outcome: &MatchOutcome, port: u16) -> bool {
+pub(super) fn dns_hijack_applies(
+    outcome: &MatchOutcome,
+    port: u16,
+    // The query is addressed to the resolver itself.
+    to_resolver: bool,
+    dns: &DnsAndLeakConfig,
+) -> bool {
+    let dns_client =
+        || outcome.rule_name == proxyfilter_core::AutoBypassReason::DnsCacheLoop.labels().0;
     port == 53
-        && outcome.rule_source != RuleSource::LoopGuard
         && !matches!(
             outcome.action,
             RuleAction::Block | RuleAction::AdaptiveGroup { .. }
         )
+        // The loop guard keeps our own programs and the DNS Client service out
+        // of the hijack. A query sent to the resolver can only be answered by
+        // it, and taking over system DNS means answering the service too.
+        && (outcome.rule_source != RuleSource::LoopGuard
+            || to_resolver
+            || (dns.takes_over_system_dns() && dns_client()))
 }
 
 /// Mask out a FakeIP address while keeping the family and port so CIDR rules
@@ -2803,6 +2818,38 @@ mod tests {
             dns_cfg,
             AdvancedProtectionConfig::default(),
         )
+    }
+
+    #[test]
+    fn a_query_from_the_dns_client_is_answered_when_nothing_else_can_or_when_asked() {
+        let mut dns = DnsAndLeakConfig::default();
+        dns.server.enabled = true;
+        let ctx = make_ctx(RuleAction::Direct, dns.clone());
+        let snapshot = ctx.rules.snapshot();
+        let from_dns_client = |server: &str| {
+            preview_flow_target(
+                &dns,
+                &snapshot,
+                &ctx.loop_guard,
+                (900, "svchost.exe", r"C:\Windows\System32\svchost.exe"),
+                None,
+                server.parse().unwrap(),
+                TransportProtocol::Udp,
+            )
+        };
+        // By default the service's own queries go where it sent them.
+        let elsewhere = from_dns_client("8.8.8.8:53");
+        assert!(!dns_hijack_applies(&elsewhere, 53, false, &dns));
+        // Sent to the built-in resolver, only the resolver can answer.
+        let to_resolver = from_dns_client("198.18.0.1:53");
+        assert!(dns_hijack_applies(&to_resolver, 53, true, &dns));
+        // Taking over system DNS answers the service wherever it asks.
+        let mut takeover = dns.clone();
+        takeover.server.takeover_system_dns = true;
+        assert!(dns_hijack_applies(&elsewhere, 53, false, &takeover));
+        // Without the built-in resolver the switch does nothing.
+        takeover.server.enabled = false;
+        assert!(!dns_hijack_applies(&elsewhere, 53, false, &takeover));
     }
 
     fn proxy_node(

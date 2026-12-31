@@ -96,6 +96,7 @@ fn skip_fake_ip(name: &str) -> bool {
             | "time.apple.com"
             | "pool.ntp.org"
             | "msftconnecttest.com"
+            | "dns.msftncsi.com"
             | "captive.apple.com"
     ) {
         return true;

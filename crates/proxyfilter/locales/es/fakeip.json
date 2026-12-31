@@ -3,6 +3,8 @@
   "summary": "Un pequeño resolvedor que solo responde a las apps que lo usan. Nunca cambia el DNS del sistema.",
   "enabled": "Activar DNS integrado",
   "enabled_detail": "Se inicia con el motor TUN o Mixed y se aplica al reiniciar el motor.",
+  "takeover_dns": "Controlar el DNS del sistema",
+  "takeover_dns_detail": "Solo TUN en Windows. Las consultas del propio sistema van al resolutor integrado y se bloquea el puerto 53 fuera del túnel. Los nombres de equipos locales pueden dejar de resolverse. Se aplica al reiniciar el motor.",
   "mode": "Modo",
   "mode_fake": "FakeIP",
   "mode_normal": "Reenviar a upstream",

@@ -13,15 +13,17 @@ use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FwpmEngineClose0, FwpmEngineOpen0, FwpmFilterAdd0, FwpmFilterDeleteById0, FwpmFreeMemory0,
     FwpmGetAppIdFromFileName0, FwpmSubLayerAdd0, FwpmTransactionAbort0, FwpmTransactionBegin0,
-    FwpmTransactionCommit0, FWPM_ACTION0, FWPM_CONDITION_ALE_APP_ID, FWPM_CONDITION_IP_LOCAL_PORT,
-    FWPM_CONDITION_IP_PROTOCOL, FWPM_CONDITION_IP_REMOTE_ADDRESS, FWPM_CONDITION_IP_REMOTE_PORT,
-    FWPM_DISPLAY_DATA0, FWPM_FILTER0, FWPM_FILTER_CONDITION0, FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+    FwpmTransactionCommit0, FWPM_ACTION0, FWPM_CONDITION_ALE_APP_ID, FWPM_CONDITION_FLAGS,
+    FWPM_CONDITION_IP_LOCAL_INTERFACE, FWPM_CONDITION_IP_LOCAL_PORT, FWPM_CONDITION_IP_PROTOCOL,
+    FWPM_CONDITION_IP_REMOTE_ADDRESS, FWPM_CONDITION_IP_REMOTE_PORT, FWPM_DISPLAY_DATA0,
+    FWPM_FILTER0, FWPM_FILTER_CONDITION0, FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
     FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
     FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, FWPM_SESSION0,
-    FWPM_SESSION_FLAG_DYNAMIC, FWPM_SUBLAYER0, FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_BLOB,
-    FWP_BYTE_BLOB_TYPE, FWP_CONDITION_VALUE0, FWP_DATA_TYPE, FWP_MATCH_EQUAL, FWP_MATCH_RANGE,
-    FWP_RANGE0, FWP_RANGE_TYPE, FWP_UINT16, FWP_UINT64, FWP_UINT8, FWP_V4_ADDR_AND_MASK,
-    FWP_V4_ADDR_MASK, FWP_V6_ADDR_AND_MASK, FWP_V6_ADDR_MASK, FWP_VALUE0,
+    FWPM_SESSION_FLAG_DYNAMIC, FWPM_SUBLAYER0, FWP_ACTION_BLOCK, FWP_ACTION_PERMIT,
+    FWP_ACTION_TYPE, FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE, FWP_CONDITION_FLAG_IS_LOOPBACK,
+    FWP_CONDITION_VALUE0, FWP_DATA_TYPE, FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_ALL_SET, FWP_MATCH_RANGE,
+    FWP_RANGE0, FWP_RANGE_TYPE, FWP_UINT16, FWP_UINT32, FWP_UINT64, FWP_UINT8,
+    FWP_V4_ADDR_AND_MASK, FWP_V4_ADDR_MASK, FWP_V6_ADDR_AND_MASK, FWP_V6_ADDR_MASK, FWP_VALUE0,
 };
 use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
 
@@ -215,6 +217,97 @@ impl WfpSession {
             }
         }
         Ok(session)
+    }
+
+    /// Block port 53 everywhere but on the tunnel interface `tun_luid`, on
+    /// loopback, and for this program and `apps`. Lives in its own dynamic
+    /// sublayer, so Windows drops it if the process dies.
+    pub fn block_outside_dns(tun_luid: u64, apps: &[String]) -> Result<Self> {
+        const PERMIT_WEIGHT: u8 = 12;
+        const BLOCK_WEIGHT: u8 = 10;
+        let mut session = Self::open_sublayer(unique_relay_sublayer_guid(), u16::MAX)?;
+        let exe = std::env::current_exe()?.to_string_lossy().into_owned();
+        let own = AppIdBlob::of(&exe).context("无法取得本程序的 WFP 标识")?;
+        let others: Vec<AppIdBlob> = apps.iter().filter_map(|path| AppIdBlob::of(path)).collect();
+        let mut luid = tun_luid;
+
+        let port_53 = || {
+            let mut port = condition(FWPM_CONDITION_IP_REMOTE_PORT, FWP_UINT16);
+            port.conditionValue.Anonymous.uint16 = 53;
+            port
+        };
+        for layer in [
+            FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+            FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+        ] {
+            for app in std::iter::once(&own).chain(&others) {
+                let mut program = condition(FWPM_CONDITION_ALE_APP_ID, FWP_BYTE_BLOB_TYPE);
+                program.conditionValue.Anonymous.byteBlob = app.0;
+                session.add_dns_filter(layer, &mut [program, port_53()], None, PERMIT_WEIGHT)?;
+            }
+
+            let mut tunnel = condition(FWPM_CONDITION_IP_LOCAL_INTERFACE, FWP_UINT64);
+            tunnel.conditionValue.Anonymous.uint64 = &mut luid;
+            session.add_dns_filter(layer, &mut [tunnel, port_53()], None, PERMIT_WEIGHT)?;
+
+            let mut loopback = FWPM_FILTER_CONDITION0 {
+                fieldKey: FWPM_CONDITION_FLAGS,
+                matchType: FWP_MATCH_FLAGS_ALL_SET,
+                conditionValue: FWP_CONDITION_VALUE0 {
+                    r#type: FWP_UINT32,
+                    ..Default::default()
+                },
+            };
+            loopback.conditionValue.Anonymous.uint32 = FWP_CONDITION_FLAG_IS_LOOPBACK;
+            session.add_dns_filter(layer, &mut [loopback, port_53()], None, PERMIT_WEIGHT)?;
+
+            session.add_dns_filter(
+                layer,
+                &mut [port_53()],
+                Some(FWP_ACTION_BLOCK),
+                BLOCK_WEIGHT,
+            )?;
+        }
+        Ok(session)
+    }
+
+    fn add_dns_filter(
+        &mut self,
+        layer: GUID,
+        conditions: &mut [FWPM_FILTER_CONDITION0],
+        block: Option<FWP_ACTION_TYPE>,
+        weight: u8,
+    ) -> Result<()> {
+        let mut name = wide("ProxyFilterGUI system DNS");
+        let mut class = FWP_VALUE0 {
+            r#type: FWP_UINT8,
+            ..Default::default()
+        };
+        class.Anonymous.uint8 = weight;
+        let filter = FWPM_FILTER0 {
+            displayData: FWPM_DISPLAY_DATA0 {
+                name: PWSTR(name.as_mut_ptr()),
+                description: PWSTR::null(),
+            },
+            layerKey: layer,
+            subLayerKey: self.sublayer,
+            weight: class,
+            numFilterConditions: conditions.len() as u32,
+            filterCondition: conditions.as_mut_ptr(),
+            action: FWPM_ACTION0 {
+                r#type: block.unwrap_or(FWP_ACTION_PERMIT),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut id = 0u64;
+        let rc = unsafe { FwpmFilterAdd0(self.handle.0, &filter, None, Some(&mut id)) };
+        ensure!(
+            rc == ERROR_SUCCESS.0,
+            "添加 DNS 防泄漏筛选器失败 (code 0x{rc:08X})"
+        );
+        self.filter_ids.push(id);
+        Ok(())
     }
 
     fn permit_inbound(

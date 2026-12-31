@@ -123,7 +123,7 @@ WinDivert 被系统拒绝时（错误 577 或 1275）报 PF1054 或 PF1055，不
 
 ## 内置 DNS 与 FakeIP
 
-TUN 引擎启用内置 DNS 时，进入隧道的 UDP/TCP 53 由内置解析器应答；FakeIP 模式下，目的地址在池内的流量先还原为域名再评估规则，直连用上游解析器取得真实地址，代理节点收到域名。Mixed 引擎可额外提供回环 DNS 监听，并对 CONNECT/SOCKS5 目标中的 FakeIP 做同样还原。池内未映射的地址一律拒绝。详见[内置 DNS 与 FakeIP](ADVANCED_PROTECTION.md#内置-dns-与-fakeip)。
+TUN 引擎启用内置 DNS 时，进入隧道的 UDP/TCP 53 由内置解析器应答（Windows 系统自己的查询要打开「接管系统 DNS」才交给它）；FakeIP 模式下，目的地址在池内的流量先还原为域名再评估规则，直连用上游解析器取得真实地址，代理节点收到域名。Mixed 引擎可额外提供回环 DNS 监听，并对 CONNECT/SOCKS5 目标中的 FakeIP 做同样还原。池内未映射的地址一律拒绝。详见[内置 DNS 与 FakeIP](ADVANCED_PROTECTION.md#内置-dns-与-fakeip)。
 
 ## 路由判定
 
