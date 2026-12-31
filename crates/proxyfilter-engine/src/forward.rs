@@ -13,7 +13,7 @@ use proxyfilter_core::issue::Issue;
 use proxyfilter_core::telemetry::PortMeter;
 use proxyfilter_core::{
     ConnectionRecord, ConnectionState, EngineMode, FlowQuery, MemLogCategory, MemLogLevel,
-    NicMissingPolicy, PortForward, RuleAction, RuleSource, TransportProtocol,
+    NicMissingPolicy, PortForward, RuleAction, RuleSource, TransportProtocol, UpstreamRoute,
 };
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -281,12 +281,14 @@ fn decide_target(
                 out.nic_missing_policy,
             )
         } else if let Some(id) = &fwd.proxy_id {
+            // A group or chain is resolved to what this flow dials.
+            let (action, via_nic) = snapshot.pinned_target(id, protocol, true);
             (
-                RuleAction::Proxy(id.clone()),
+                action,
                 format!("forward:{}", fwd.name),
                 RuleSource::User,
                 0,
-                None,
+                via_nic,
                 NicMissingPolicy::default(),
             )
         } else {
@@ -303,7 +305,7 @@ fn decide_target(
         via_nic = Some(nic.clone());
     }
     let node = match &action {
-        RuleAction::Proxy(id) => snapshot.lookup_route(id),
+        RuleAction::Proxy(id) => snapshot.lookup_route_for(id, protocol),
         _ => None,
     };
     let nic = match &action {
@@ -483,12 +485,7 @@ fn spawn_udp(
 ) -> Option<mpsc::Sender<Vec<u8>>> {
     let req = decide_target(fwd, ctx, peer, TransportProtocol::Udp, meter)?;
     let proxied = matches!(req.action, RuleAction::Proxy(_));
-    if proxied
-        && !req
-            .node
-            .as_ref()
-            .is_some_and(crate::transparent::udp::carries_udp)
-    {
+    if proxied && !req.node.as_ref().is_some_and(UpstreamRoute::carries_udp) {
         if !req.flow.block() {
             return None;
         }

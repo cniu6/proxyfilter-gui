@@ -2,7 +2,7 @@
   "filter_chains": "代理链",
   "add_chain": "添加代理链",
   "editor_title": "代理链",
-  "editor_hint": "流量按顺序经过每一跳，最后一跳连接目标网站，每一跳只看到下一跳。仅支持 TCP，发往代理链的 UDP 和 QUIC 会被阻断。",
+  "editor_hint": "流量按顺序经过每一跳，最后一跳连接目标网站，每一跳只看到下一跳。只有每一跳都是开启了 UDP 的 SOCKS5 或 Shadowsocks 时，UDP 和 QUIC 才能通过；否则会被阻断。",
   "name": "代理链名称",
   "notes": "备注",
   "hops": "跳点顺序（入口 → 出口）",

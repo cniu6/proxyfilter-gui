@@ -46,7 +46,7 @@
   "no_upstreams": "アップストリームがありません。「プロキシ」ページで追加すると、戻った際にこの下書きが保持されます。",
   "proxy_nodes": "プロキシノード",
   "udp_upstream_nodes": "UDP / QUIC アップストリームノード",
-  "udp_node_hint": "UDP を中継できるのは SOCKS5 と Shadowsocks だけです。HTTP、SOCKS4a、プロキシチェーンは TCP のみです。「UDP オフ」のノードも選択できます。",
+  "udp_node_hint": "UDP を中継できるのは SOCKS5 と Shadowsocks だけです。HTTP と SOCKS4a は TCP のみです。プロキシチェーンはすべてのホップで UDP が必要です。「UDP オフ」のノードも選択できます。",
   "egress_nic": "出力アダプター",
   "select_nic": "アダプターを指定",
   "system_default": "システム既定",
@@ -93,7 +93,7 @@
   "udp_will_enable": "保存後に UDP オン",
   "udp_enable_note": "ルールを保存すると、選択したノードの「ノードが UDP に対応」がオンになります。UDP が TCP に従う他のルールは今は TCP のみプロキシして UDP をブロックしていますが、保存後はその UDP もこのノードを経由します。プロキシサーバーが UDP に対応していることを確認してください。",
   "udp_unsupported_protocol": "UDP 非対応プロトコル",
-  "udp_unsupported_chain": "チェーンは TCP のみ",
+  "udp_unsupported_chain": "UDP 非対応のホップあり",
   "udp_bad_credentials": "認証情報が不完全",
   "udp_empty_group": "グループに UDP ノードなし"
 }

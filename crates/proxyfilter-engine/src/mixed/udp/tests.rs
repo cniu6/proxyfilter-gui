@@ -239,3 +239,31 @@ async fn pending_quic_hello_reloads_policy_before_expiring_to_address_route() {
     assert_eq!(snap.blocked_connections, 1);
     assert_eq!(snap.error_connections, 0);
 }
+
+#[tokio::test]
+async fn a_socks5_client_reaches_its_destination_through_a_chain() {
+    let (ctx, counts) = crate::udp_chain::tests::chain_ctx().await;
+    let echo = crate::udp_chain::tests::echo().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (_stop, rx) = watch::channel(false);
+    tokio::spawn(serve_listener(listener, ctx, rx));
+    let mut control = TcpStream::connect(addr).await.unwrap();
+    control.write_all(&[5, 1, 0]).await.unwrap();
+    control
+        .write_all(&[5, 3, 0, 1, 0, 0, 0, 0, 0, 0])
+        .await
+        .unwrap();
+    let mut reply = [0u8; 12];
+    control.read_exact(&mut reply).await.unwrap();
+    let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let relay = u16::from_be_bytes([reply[10], reply[11]]);
+    udp.connect(("127.0.0.1", relay)).await.unwrap();
+
+    let framed = [&wire::header(echo), &b"ping"[..]].concat();
+    udp.send(&framed).await.unwrap();
+    assert_eq!(receive(&udp).await.0, framed);
+    for count in counts {
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+}

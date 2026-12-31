@@ -165,15 +165,10 @@ fn classify_udp_domain(
     let proxied = match &outcome.action {
         RuleAction::Block | RuleAction::AdaptiveGroup { .. } => return UdpDomainKind::Block,
         RuleAction::Proxy(id) => {
-            let Some(route) = snapshot.lookup_route(id) else {
+            let Some(route) = snapshot.lookup_route_for(id, TransportProtocol::Udp) else {
                 return UdpDomainKind::Block;
             };
-            let n = &route.exit;
-            if route.is_chain()
-                || !n.supports_udp
-                || !n.protocol.supports_mixed_udp()
-                || n.auth_issue().is_some()
-            {
+            if !route.carries_udp() {
                 return UdpDomainKind::Block;
             }
             true
