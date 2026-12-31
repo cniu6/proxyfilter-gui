@@ -129,15 +129,30 @@ pub(crate) fn is_window_hidden_or_minimized(window: &gpui_kit::Window) -> bool {
 /// Open a folder in the file manager. Failure is reported, never panics.
 pub(crate) fn open_folder(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
-    let opener = "explorer";
-    #[cfg(target_os = "macos")]
-    let opener = "/usr/bin/open";
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let opener = "xdg-open";
-    std::process::Command::new(opener)
-        .arg(path)
-        .spawn()
-        .map(|_| ())
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer splits an unquoted argument at ',' and '=', and then opens
+        // another folder. A Windows path cannot contain a quote.
+        if path.as_os_str().as_encoded_bytes().contains(&b'"') {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        std::process::Command::new("explorer")
+            .raw_arg(format!("\"{}\"", path.display()))
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(not(windows))]
+    {
+        let opener = if cfg!(target_os = "macos") {
+            "/usr/bin/open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(opener)
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+    }
 }
 
 /// Outcome of attempting to request OS location access for Wi-Fi scanning.
