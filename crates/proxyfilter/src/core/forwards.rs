@@ -128,8 +128,17 @@ impl Lifecycle {
                 prev_ctx: None,
             });
         }
-        let worker = PortForwardWorker::start(config.clone(), Arc::clone(base), Arc::clone(&meter))
-            .context(notices::RESERVE)?;
+        // A change of protocols on the same address keeps the sockets open.
+        let running = old
+            .filter(|e| e.running())
+            .and_then(|e| e.worker.as_deref());
+        let worker = PortForwardWorker::start_after(
+            config.clone(),
+            Arc::clone(base),
+            Arc::clone(&meter),
+            running,
+        )
+        .context(notices::RESERVE)?;
         Ok(Entry {
             config: config.clone(),
             meter,
