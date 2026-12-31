@@ -257,12 +257,36 @@ pub(super) fn ports_of(items: &[AppProcessSnapshot], ticks: &Ticks) -> String {
         .join("; ")
 }
 
-pub(super) fn seed_name(names: &[String]) -> String {
+fn seed_name(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [only] => only.clone(),
         [first, second] => format!("{first} / {second}"),
         [first, rest @ ..] => format!("{first} (+{})", rest.len()),
+    }
+}
+
+/// The name a new rule starts with: the picked programs without their `.exe`,
+/// or the picked hosts when no program was picked. Matching keeps the full name.
+pub(super) fn rule_name(programs: &[String], hosts: &[String]) -> String {
+    if programs.is_empty() {
+        return seed_name(hosts);
+    }
+    let short: Vec<String> = programs
+        .iter()
+        .map(|name| without_exe(name).to_owned())
+        .collect();
+    seed_name(&short)
+}
+
+fn without_exe(name: &str) -> &str {
+    match name.len().checked_sub(4) {
+        Some(at)
+            if at > 0 && name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(".exe") =>
+        {
+            &name[..at]
+        }
+        _ => name,
     }
 }
 
@@ -307,6 +331,24 @@ mod tests {
 
     fn ticked(ticks: &Ticks) -> Vec<&str> {
         ticks.items().iter().map(|p| p.name.as_str()).collect()
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_new_rule_is_named_after_its_programs_without_exe() {
+        let named = |programs: &[&str], hosts: &[&str]| {
+            let owned = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            rule_name(&owned(programs), &owned(hosts))
+        };
+        assert_eq!(named(&["Gemini.exe"], &[]), "Gemini");
+        assert_eq!(named(&["Weixin.EXE", "helper.exe"], &[]), "Weixin / helper");
+        assert_eq!(named(&["a.exe", "b.exe", "c.exe"], &[]), "a (+2)");
+        // Only the ending goes; other names stay as they are.
+        assert_eq!(named(&["firefox"], &[]), "firefox");
+        assert_eq!(named(&["setup.exe.bak"], &[]), "setup.exe.bak");
+        assert_eq!(named(&[".exe"], &[]), ".exe");
+        assert_eq!(named(&["微信.exe"], &[]), "微信");
+        assert_eq!(named(&["程序"], &[]), "程序");
+        assert_eq!(named(&[], &["example.com"]), "example.com");
     }
 
     #[::core::prelude::v1::test]

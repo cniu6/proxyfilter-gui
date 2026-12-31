@@ -1,5 +1,5 @@
 //! The footer: what is ticked and what to do with it.
-use super::select::{ports_of, seed_name};
+use super::select::{ports_of, rule_name};
 use super::{ProcModalState, ProcModalTarget};
 use crate::i18n::rules::{pickers as ptr, programs as tr};
 use crate::i18n::{common, rule_editor, rules as rtr};
@@ -525,11 +525,7 @@ fn open_draft(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<Pr
     if names.is_empty() && hosts.is_empty() {
         return;
     }
-    let name = if !names.is_empty() {
-        seed_name(&names)
-    } else {
-        seed_name(&hosts)
-    };
+    let name = rule_name(&names, &hosts);
     let action = default_proxy_target(app).map_or(RuleAction::Direct, RuleAction::Proxy);
     let seed = RuleSeed {
         name,
@@ -596,15 +592,11 @@ fn create_rule(
         .max()
         .map(|max_p| max_p.saturating_add(10))
         .unwrap_or(10);
-    let rule_name = if !names.is_empty() {
-        seed_name(&names)
-    } else {
-        seed_name(&hosts)
-    };
+    let name = rule_name(&names, &hosts);
     let match_any_host = !domains.is_empty() && !cidrs.is_empty();
     let rule = RoutingRule {
         id: rule_id.clone(),
-        name: rule_name,
+        name,
         enabled: true,
         priority,
         processes,
