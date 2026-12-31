@@ -31,6 +31,7 @@
 | [分段控件](../crates/proxyfilter/src/ui/widgets/segmented.rs)与[搜索框](../crates/proxyfilter/src/ui/components.rs) | 分段控件高 32（选中块 26，内缩 2，边框 1）。照 Argus 的做法，选中块是带 1 px 描边的浮起块（浅色主题另加 1 px 下移、2 px 模糊、8% 黑的阴影），不再在文字下画强调色条，文字和图标落在控件中线上。搜索框一律用 `search_input`：带放大镜前缀，高 32，与同一行的分段控件对齐。分段文字与按钮同为 13 |
 | [控件家族](../crates/proxyfilter/src/ui/widgets/control.rs) | 按钮、下拉触发器、输入框、分段控件、选项按钮和下拉菜单项只用两档高度：页面、工具栏和对话框里一律 `CONTROL_H` 32，30 高的表格行或列表行里用 `CONTROL_DENSE_H` 24（`.dense()`）。弹窗、编辑面板和详情面板的关闭与返回按钮、表单里的快捷值按钮、侧栏的导航与主题按钮都不在行内，一律 32；弹窗标题用 `SECTION_TITLE`。文字一律 `BODY` 13（`.text_label()`，库默认是 14）。按钮、下拉、菜单项、分段和选项按钮的文字都用 [`widgets::label`](../crates/proxyfilter/src/ui/widgets/label.rs) 画：GPUI 把一行的基线放在半行距加上行内所有字体（含回退字体）最大的上升处，中文会带上 CJK 字体更大的上升和下降，比控件中线低 1 到 2 px，而旁边的图标是居中的。`label` 按实际排出的字形算出字形框（拉丁字母从基线到该字体的大写高度，汉字从基线下 0.07 em 到基线上 0.83 em，不计 g、p 等下伸部分），再把整行移到字形框居中。输入框由库的编辑器绘制，没法移动单行，改为上内边距少 1 px、下内边距多 1 px，前缀图标再下移回中线。次要按钮只有一种填充样式，不再混用描边与填充；主按钮悬停和按下分别加深到 90% 与 80%。下拉一律 `control::picker` 加 `.picker_menu()`：菜单左对齐触发器，宽度不小于触发器且不小于 `MENU_MIN_W` 160，菜单项用 `control::menu_item`，高 `MENU_ITEM_H` 32、文字 13，禁用项为次要色。输入框用 `control::input`，不要再写 `.small()`、`.xsmall()`、`.outline()` 或零散高度 |
 | [网卡选择](../crates/proxyfilter/src/ui/widgets/nic_picker.rs) | 任何选网卡的地方都用 `nic_picker`，不要另写下拉、小标签或整行列表。固定 264 宽的卡片自动换行，悬停看完整信息；第一张可以是“系统默认”或“本机回环”；出口网卡用它上层的 `egress_picker`（可多选、标序号、「叠加网速」开关）；离线网卡灰显，保存过但已不在列表里的网卡单独显示一张说明 |
+| [节点与代理链下拉](../crates/proxyfilter/src/ui/widgets/upstream_picker/mod.rs) | 任何选代理节点、代理组或代理链的地方都用 `upstream_picker`，不要另写菜单、按钮组或整列行。表单字段用 `single_field`，其他触发器用 `dropdown` 加 `Panel`，多选设 `multi`。面板带搜索，按代理组、代理链、节点分组；每行两行字（行高 46，是列表行不是控件）：名称、类型、TCP/UDP、延迟，下面是出口和服务器的地址、国旗与归属地。分组标题、名称和底栏文字左边对齐，对勾放右侧。行里的数据只取节点页已经查到的结果，打开下拉不发任何查询（归属地用 `known_place`，不用 `ip_place`） |
 | [拖动排序](../crates/proxyfilter/src/ui/widgets/reorder.rs) | 所有有先后顺序的列表共用：`reorder::grip` 六点握把、`reorder::drop_style` 落点线、`reorder::preview_frame` 拖动预览、`reorder::move_item` 取出再插入。编辑器内的短列表直接用 `reorder::attach` 接上拖动。规则见下节“有顺序的列表一律拖动排序” |
 | [详情面板](../crates/proxyfilter/src/ui/widgets/side_panel.rs) | 表格右侧的详情一律用 `side_panel::beside`，几页共用一个宽度，拖左边缘改宽，双击恢复 |
 | [搜索词](../crates/proxyfilter/src/ui/search.rs) | 列表搜索用 `Terms`：用竖线分隔几个词，命中任意一个即可，大小写不敏感 |
@@ -54,6 +55,10 @@
 - 现在开不了的模式（缺驱动、缺组件、系统不支持、尚未实装）不隐藏：整块底色压暗、文字和图标淡出，原因保持清晰可读（[`availability`](../crates/proxyfilter/src/ui/views/engines/availability.rs)）。只缺管理员权限不算开不了。
 - 缺的东西能在软件里装上时（Linux 的 iproute2、nftables、tun 模块，Windows 的 wintun、WinDivert、WinpkFilter 安装包），那一行和说明块里给一个“安装”按钮，点了先弹确认框。确认框只说装什么，不写命令；安装过程在同一处的深色终端框里实时显示，可“复制全部”，失败可重试。关掉框不中断安装，按钮改为“查看进度”。需要厂商签名的部件（macOS 网络扩展）只写明装不了，不放按钮。
 - 引擎页不用标签堆状态，写成一行文字。
+
+## 从下拉跳到节点页再返回
+
+下拉里每行右侧的箭头打开节点页并指出这一项，底栏「管理节点」只打开节点页。跳转前打开着的编辑页、选择程序弹窗和下拉原样收起（[returns.rs](../crates/proxyfilter/src/ui/shell/returns.rs)），页面栏出现「返回…」按钮，`Alt+←` 和鼠标后退键同样有效，一次跳转退一步。节点页里新打开的编辑器先关闭（有改动先确认），再退回。自己点导航换页即放弃返回路径，收起的编辑页仍留在原页面上。收起的节点、代理组、代理链编辑页对应的条目若在此期间被改过或删掉，不再恢复，并提示。
 
 ## 有顺序的列表一律拖动排序
 

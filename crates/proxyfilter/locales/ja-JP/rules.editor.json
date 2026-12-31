@@ -47,7 +47,6 @@
   "proxy_nodes": "プロキシノード",
   "udp_upstream_nodes": "UDP / QUIC アップストリームノード",
   "udp_node_hint": "UDP を中継できるのは SOCKS5 と Shadowsocks だけです。HTTP、SOCKS4a、プロキシチェーンは TCP のみです。「UDP オフ」のノードも選択できます。",
-  "unprobed": "未計測",
   "egress_nic": "出力アダプター",
   "select_nic": "アダプターを指定",
   "system_default": "システム既定",

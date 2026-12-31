@@ -142,5 +142,15 @@
   "node_dns": "Bu düğümün DNS'i (virgülle ayrılmış, boşsa genel ayar)",
   "node_dns_placeholder": "örn. https://1.1.1.1/dns-query, 8.8.8.8",
   "node_dns_hint": "Site adları bu düğüm üzerinden sorulur, başka DNS'e geçilmez. Düğümün sunucu adresi de önce bunları, buradan ulaşılamazsa genel DNS'i kullanır. HTTP düğümlerinde https:// adresleri kullanın.",
-  "node_dns_error": "Her giriş IP, IP:port veya https:// adresi olmalı, en fazla 4."
+  "node_dns_error": "Her giriş IP, IP:port veya https:// adresi olmalı, en fazla 4.",
+  "picker_open_node": "Düğüm sayfasında göster",
+  "picker_manage": "Düğümleri yönet",
+  "picker_back": "{page} sayfasına dön",
+  "picker_choose": "Düğüm, grup veya zincir seçin",
+  "picker_done": "Bitti",
+  "picker_add_hop": "Atlama ekle",
+  "picker_choose_members": "Üyeleri seç",
+  "picker_stale": "Kayıt başka bir yerde değiştirildiği için kaydedilen sürüm gösteriliyor",
+  "picker_now": "Şu an {name}",
+  "picker_chain_editor": "Proxy zinciri düzenleyici"
 }

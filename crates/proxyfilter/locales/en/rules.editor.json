@@ -47,7 +47,6 @@
   "proxy_nodes": "Proxy nodes",
   "udp_upstream_nodes": "UDP / QUIC upstream nodes",
   "udp_node_hint": "Only SOCKS5 and Shadowsocks can proxy UDP; HTTP, SOCKS4a and proxy chains carry TCP only. Nodes marked “UDP off” can be picked.",
-  "unprobed": "Unprobed",
   "egress_nic": "Egress adapter",
   "select_nic": "Select adapter",
   "system_default": "System default",

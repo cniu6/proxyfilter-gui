@@ -31,6 +31,11 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+/// Scroll the node table to `id`.
+pub(in crate::ui) fn reveal(app: &ProxyFilterApp, id: &str) {
+    table::reveal(app, id);
+}
+
 pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     if let Some(draft) = &app.node {
         return editor::render(app, draft, cx);

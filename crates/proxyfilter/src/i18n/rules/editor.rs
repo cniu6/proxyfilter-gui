@@ -49,7 +49,6 @@ crate::i18n::catalog! {
     proxy_nodes;
     udp_upstream_nodes;
     udp_node_hint;
-    unprobed;
     egress_nic;
     select_nic;
     system_default;

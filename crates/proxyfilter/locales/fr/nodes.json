@@ -142,5 +142,15 @@
   "node_dns": "DNS de ce nœud (séparés par des virgules, vide suit le global)",
   "node_dns_placeholder": "ex. https://1.1.1.1/dns-query, 8.8.8.8",
   "node_dns_hint": "Les noms de sites sont interrogés à travers ce nœud, sans repli. Son adresse de serveur les utilise aussi d'abord, puis le DNS global s'ils sont injoignables d'ici. Pour les nœuds HTTP, utilisez des adresses https://.",
-  "node_dns_error": "Chaque entrée doit être une IP, IP:port ou adresse https://, 4 au maximum."
+  "node_dns_error": "Chaque entrée doit être une IP, IP:port ou adresse https://, 4 au maximum.",
+  "picker_open_node": "Afficher sur la page des nœuds",
+  "picker_manage": "Gérer les nœuds",
+  "picker_back": "Retour à {page}",
+  "picker_choose": "Choisir un nœud, un groupe ou une chaîne",
+  "picker_done": "Terminé",
+  "picker_add_hop": "Ajouter un saut",
+  "picker_choose_members": "Choisir les membres",
+  "picker_stale": "L’entrée a été modifiée ailleurs ; la version enregistrée est affichée",
+  "picker_now": "Actuel : {name}",
+  "picker_chain_editor": "Éditeur de chaîne de proxys"
 }

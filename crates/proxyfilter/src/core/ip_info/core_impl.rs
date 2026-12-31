@@ -149,6 +149,16 @@ impl UnifiedCore {
         cache.place(ip, providers::language(crate::i18n::current()))
     }
 
+    /// Where an address is, if it is local or some page has already asked.
+    /// Unlike [`Self::ip_place`] this never sends a lookup.
+    pub(crate) fn known_place(&self, ip: IpAddr) -> Option<Place> {
+        let ip = ip.to_canonical();
+        local_place(ip).or_else(|| {
+            let lang = providers::language(crate::i18n::current());
+            self.lifecycle.ip_info.kept_place(ip, lang)
+        })
+    }
+
     /// The user refreshed these nodes' servers, so ask where they are again.
     pub(crate) fn relocate_servers(&self, ids: &[String]) -> Result<()> {
         let addresses: Vec<IpAddr> = ids

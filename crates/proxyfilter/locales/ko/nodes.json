@@ -142,5 +142,15 @@
   "node_dns": "이 노드의 DNS (쉼표로 구분, 비우면 전역 설정)",
   "node_dns_placeholder": "예: https://1.1.1.1/dns-query, 8.8.8.8",
   "node_dns_hint": "사이트 이름은 이 노드를 거쳐 조회하며 다른 DNS로 바꾸지 않습니다. 노드 서버 주소에도 먼저 사용하고, 여기에서 직접 연결할 수 없으면 전역 DNS를 씁니다. HTTP 노드에는 https:// 주소를 사용하세요.",
-  "node_dns_error": "각 항목은 IP, IP:포트 또는 https:// 주소이며 최대 4개입니다."
+  "node_dns_error": "각 항목은 IP, IP:포트 또는 https:// 주소이며 최대 4개입니다.",
+  "picker_open_node": "노드 페이지에서 보기",
+  "picker_manage": "노드 관리",
+  "picker_back": "{page}(으)로 돌아가기",
+  "picker_choose": "노드, 그룹 또는 체인 선택",
+  "picker_done": "완료",
+  "picker_add_hop": "홉 추가",
+  "picker_choose_members": "구성원 선택",
+  "picker_stale": "항목이 다른 곳에서 변경되어 저장된 버전을 표시합니다",
+  "picker_now": "현재 {name}",
+  "picker_chain_editor": "프록시 체인 편집"
 }

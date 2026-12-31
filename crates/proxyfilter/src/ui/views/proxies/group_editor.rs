@@ -2,6 +2,7 @@
 use super::egress;
 use crate::i18n::{common, nodes as tr};
 use crate::ui::tokens::{BODY, CAPTION};
+use crate::ui::widgets::upstream_picker::{self, collect_rows, Panel};
 use crate::ui::widgets::{control::ControlExt, reorder};
 use crate::ui::{
     components::{card, hint, section_header, setting_switch_row},
@@ -12,7 +13,6 @@ use crate::ui::{
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    checkbox::Checkbox,
     h_flex,
     theme::ActiveTheme,
     v_flex, IconName, StyledExt,
@@ -21,6 +21,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::ProxyGroupStrategy;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 pub(super) fn strategy_label(strategy: ProxyGroupStrategy) -> &'static str {
     match strategy {
@@ -44,7 +45,6 @@ pub(super) fn render(
         ProxyGroupStrategy::LoadBalance,
         ProxyGroupStrategy::Random,
     ];
-    let editing_id = draft.original.as_ref().map(|g| g.id.clone());
     let (nodes, groups, chains) = {
         let cfg = app.core.config.read();
         (
@@ -180,93 +180,7 @@ pub(super) fn render(
         }
     }
 
-    let mut available_grid = h_flex().gap_2().flex_wrap();
-    for (i, n) in nodes.iter().enumerate() {
-        let nid = n.id.clone();
-        let checked = draft.members.contains(&nid);
-        let suffix = if n.healthy {
-            n.latency_ms
-                .map(|v| format!(" · {}", crate::i18n::nodes::measured(v)))
-                .unwrap_or_default()
-        } else {
-            String::new()
-        };
-        available_grid = available_grid.child(
-            Checkbox::new(("grp-pick-node", i))
-                .checked(checked)
-                .label(format!("{}{}", n.name, suffix))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(g) = &mut this.group {
-                        if let Some(pos) = g.members.iter().position(|x| x == &nid) {
-                            g.members.remove(pos);
-                            if g.selected_member.as_deref() == Some(nid.as_str()) {
-                                g.selected_member = g.members.first().cloned();
-                            }
-                        } else {
-                            g.members.push(nid.clone());
-                            if g.selected_member.is_none() {
-                                g.selected_member = Some(nid.clone());
-                            }
-                        }
-                    }
-                    cx.notify();
-                })),
-        );
-    }
-    for (i, g) in groups.iter().enumerate() {
-        if editing_id.as_deref() == Some(g.id.as_str()) {
-            continue;
-        }
-        let gid = g.id.clone();
-        let checked = draft.members.contains(&gid);
-        available_grid = available_grid.child(
-            Checkbox::new(("grp-pick-sub", i))
-                .checked(checked)
-                .label(format!("{} ({})", g.name, strategy_label(g.strategy)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(grp) = &mut this.group {
-                        if let Some(pos) = grp.members.iter().position(|x| x == &gid) {
-                            grp.members.remove(pos);
-                            if grp.selected_member.as_deref() == Some(gid.as_str()) {
-                                grp.selected_member = grp.members.first().cloned();
-                            }
-                        } else {
-                            grp.members.push(gid.clone());
-                            if grp.selected_member.is_none() {
-                                grp.selected_member = Some(gid.clone());
-                            }
-                        }
-                    }
-                    cx.notify();
-                })),
-        );
-    }
-
-    for (i, chain) in chains.iter().enumerate() {
-        let cid = chain.id.clone();
-        let checked = draft.members.contains(&cid);
-        available_grid = available_grid.child(
-            Checkbox::new(("grp-pick-chain", i))
-                .checked(checked)
-                .label(crate::i18n::chains::badge(&chain.name))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(grp) = &mut this.group {
-                        if let Some(pos) = grp.members.iter().position(|x| x == &cid) {
-                            grp.members.remove(pos);
-                            if grp.selected_member.as_deref() == Some(cid.as_str()) {
-                                grp.selected_member = grp.members.first().cloned();
-                            }
-                        } else {
-                            grp.members.push(cid.clone());
-                            if grp.selected_member.is_none() {
-                                grp.selected_member = Some(cid.clone());
-                            }
-                        }
-                    }
-                    cx.notify();
-                })),
-        );
-    }
+    let members = member_select(app, draft, cx);
 
     let close_btn = Button::new("close-group-editor")
         .ghost()
@@ -322,7 +236,7 @@ pub(super) fn render(
                 })
                 .child(selected_list)
                 .child(hint(tr::available_members(), cx))
-                .child(available_grid),
+                .child(members),
         )
         .child(
             h_flex()
@@ -389,4 +303,79 @@ pub(super) fn render(
                         })),
                 ),
         )
+}
+
+/// Members are added and removed in the shared node dropdown.
+fn member_select(app: &ProxyFilterApp, draft: &GroupDraft, cx: &Context<ProxyFilterApp>) -> Div {
+    let trigger = Button::new("group-members-select")
+        .dropdown_caret(true)
+        .text_label(format!(
+            "{} · {}",
+            crate::i18n::nodes::picker_choose_members(),
+            tr::selected_count(draft.members.len())
+        ));
+    let dropdown = upstream_picker::dropdown(
+        app,
+        "group-members",
+        trigger,
+        false,
+        |app, _, _| {
+            let editing = app
+                .group
+                .as_ref()
+                .and_then(|g| g.original.as_ref())
+                .map(|g| g.id.clone());
+            let mut rows = collect_rows(&app.core.config.read());
+            // A group cannot hold itself.
+            rows.retain(|row| Some(&row.id) != editing.as_ref());
+            let mut panel = Panel::new(
+                rows,
+                Rc::new(|this, row, _, _, cx| {
+                    if let Some(group) = &mut this.group {
+                        toggle_member(&mut group.members, &mut group.selected_member, &row.id);
+                    }
+                    cx.notify();
+                }),
+            );
+            panel.multi = true;
+            if let Some(group) = &app.group {
+                panel.selected = group.members.clone();
+            }
+            panel
+        },
+        cx,
+    );
+    h_flex().child(dropdown)
+}
+
+/// Add or remove one member, keeping an active member chosen while any is left.
+fn toggle_member(members: &mut Vec<String>, active: &mut Option<String>, id: &str) {
+    if let Some(at) = members.iter().position(|m| m == id) {
+        members.remove(at);
+        if active.as_deref() == Some(id) {
+            *active = members.first().cloned();
+        }
+    } else {
+        members.push(id.to_owned());
+        if active.is_none() {
+            *active = Some(id.to_owned());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::toggle_member;
+
+    #[test]
+    fn the_first_member_becomes_active_and_removing_it_hands_on() {
+        let (mut members, mut active) = (Vec::new(), None);
+        toggle_member(&mut members, &mut active, "a");
+        toggle_member(&mut members, &mut active, "b");
+        assert_eq!(active.as_deref(), Some("a"));
+        toggle_member(&mut members, &mut active, "a");
+        assert_eq!((members.len(), active.as_deref()), (1, Some("b")));
+        toggle_member(&mut members, &mut active, "b");
+        assert_eq!((members.len(), active), (0, None));
+    }
 }

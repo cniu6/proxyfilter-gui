@@ -501,6 +501,14 @@ impl UnifiedCore {
         self.seen.read().node_ip_problems.get(id).cloned()
     }
 
+    /// The place the server has already answered with, if any.
+    pub(crate) fn known_place(&self, ip: IpAddr) -> Option<Place> {
+        match self.ip_place(ip) {
+            Place::Pending => None,
+            place => Some(place),
+        }
+    }
+
     pub(crate) fn ip_place(&self, ip: IpAddr) -> Place {
         if let Some(place) = self.seen.read().places.get(&ip) {
             return place.clone();

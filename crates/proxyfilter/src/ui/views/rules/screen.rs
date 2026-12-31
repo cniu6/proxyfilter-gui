@@ -28,6 +28,9 @@ impl RulePopover {
     }
 }
 
+/// A rule list popover set aside while the node page is visited.
+pub(in crate::ui) struct StashedPopover(Option<RulePopover>);
+
 /// The visible surface can change without dropping any draft or field entities.
 pub(in crate::ui) struct Screen {
     pub(super) editor: Option<model::Page>,
@@ -79,6 +82,21 @@ impl Screen {
 
     /// Every picker drops its metadata and invalidates late reads: leaving
     /// the page, opening or closing the editor all land here.
+    pub(in crate::ui) fn stash_popover(&mut self) -> StashedPopover {
+        StashedPopover(self.popover.take())
+    }
+
+    /// Put back what a visit set aside. A batch popover is not: leaving the
+    /// page dropped the ticked rows it would have changed.
+    pub(in crate::ui) fn restore_popover(&mut self, stashed: StashedPopover, revision: u64) {
+        self.popover = stashed.0.and_then(|popover| match popover {
+            RulePopover::Action(mut state) => {
+                state.rebase(revision).then_some(RulePopover::Action(state))
+            }
+            _ => None,
+        });
+    }
+
     pub(in crate::ui) fn clear_pickers(&mut self) {
         self.popover = None;
     }

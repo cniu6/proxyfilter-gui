@@ -47,7 +47,6 @@
   "proxy_nodes": "Proxy düğümleri",
   "udp_upstream_nodes": "UDP / QUIC üst düğümleri",
   "udp_node_hint": "UDP’yi yalnızca SOCKS5 ve Shadowsocks aktarabilir; HTTP, SOCKS4a ve proxy zincirleri yalnızca TCP taşır. “UDP kapalı” işaretli düğümler seçilebilir.",
-  "unprobed": "Test edilmedi",
   "egress_nic": "Çıkış bağdaştırıcısı",
   "select_nic": "Bağdaştırıcı seç",
   "system_default": "Sistem varsayılanı",
