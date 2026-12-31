@@ -278,7 +278,8 @@ pub(crate) fn render(
         view = view.child(
             v_flex()
                 .gap_0p5()
-                .px_2()
+                // Level with the text inside the rows below.
+                .px(px(9.))
                 .when_some(panel.title, |head, title| {
                     head.child(
                         div()
@@ -329,7 +330,7 @@ pub(crate) fn render(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .px_2()
+                    .px(px(9.))
                     .truncate()
                     .text_size(CAPTION)
                     .text_color(theme.muted_foreground)
@@ -391,8 +392,10 @@ fn row(shared: &Rc<Shared>, index: usize, cx: &App) -> AnyElement {
     } else {
         TagTone::Neutral
     };
+    let node = row.kind == TargetKind::Node;
     let meta = match &facts.member {
         Some(member) => format!("{} · {}", row.protocol, n_tr::picker_now(member.clone())),
+        None if node => short_protocol(&row.protocol).to_owned(),
         None => row.protocol.clone(),
     };
     let spoken = format!("{} · {meta} · {tag} · {}", row.name, facts.status);
@@ -405,7 +408,15 @@ fn row(shared: &Rc<Shared>, index: usize, cx: &App) -> AnyElement {
         .gap_1p5()
         .child(
             div()
-                .max_w(relative(0.5))
+                // A node's protocol is short and stays whole; a long name
+                // gives way to it.
+                .map(|d| {
+                    if node {
+                        d.min_w_0()
+                    } else {
+                        d.max_w(relative(0.5))
+                    }
+                })
                 .truncate()
                 .text_size(BODY)
                 .when(picked, |d| d.font_medium())
@@ -413,13 +424,18 @@ fn row(shared: &Rc<Shared>, index: usize, cx: &App) -> AnyElement {
         )
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
+                .map(|d| {
+                    if node {
+                        d.flex_shrink_0()
+                    } else {
+                        d.flex_1().min_w_0().truncate()
+                    }
+                })
                 .text_size(CAPTION)
                 .text_color(theme.muted_foreground)
                 .child(meta),
         )
+        .when(node, |line| line.child(div().flex_1()))
         .child(tag_pill(tag, tone, cx))
         .child(status(&facts, cx))
         .when_some(extra, |line, extra| {
@@ -545,6 +561,12 @@ fn status(facts: &Facts, cx: &App) -> Div {
                 })
                 .child(facts.status.clone()),
         )
+}
+
+/// A node's protocol without the transports in brackets: the pill beside it
+/// already says whether it carries TCP or UDP.
+fn short_protocol(label: &str) -> &str {
+    label.split(" (").next().unwrap_or(label)
 }
 
 /// "Exit IP 203.0.113.7 [flag] country region city", or why there is none.
