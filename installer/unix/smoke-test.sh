@@ -141,8 +141,23 @@ for f in /opt/proxyfiltergui/proxyfilter /opt/proxyfiltergui/agent-readme.md /op
          /usr/share/applications/proxyfiltergui.desktop; do
   grep -qx "$f" "$tmp/rpm-list" || fail "rpm misses $f"
 done
-[ -z "$(rpm -qp --scripts "$rpmfile" 2>/dev/null)" ] || fail "rpm has install scripts"
 ok "real rpmbuild package layout and metadata"
+
+# Both packages close the program and look after its service, and nothing else.
+rpm -qp --scripts "$rpmfile" 2>/dev/null > "$tmp/rpm-scripts"
+dpkg-deb -e "$deb" "$tmp/deb-control"
+for script in preinst postinst prerm; do
+  [ -x "$tmp/deb-control/$script" ] || fail ".deb misses $script"
+  sh -n "$tmp/deb-control/$script" || fail "$script does not parse"
+done
+for scripts in "$tmp/rpm-scripts" "$tmp/deb-control/preinst"; do
+  grep -q '^pf_stop_app() {' "$scripts" || fail "scripts do not close the program"
+  if grep -qE 'HOME|\.local|/home/|rm -r' "$scripts"; then fail "a package script touches user data"; fi
+done
+grep -q -- '--refresh-boot-service' "$tmp/rpm-scripts" || fail "rpm does not update the service"
+grep -q -- '--refresh-boot-service' "$tmp/deb-control/postinst" || fail ".deb does not update the service"
+if grep -q '__PACKAGE_FUNCTIONS__' "$tmp/rpm-scripts"; then fail "rpm scripts were not filled in"; fi
+ok "package scripts"
 
 # The AppImage needs the pinned tools from fetch-appimage-tools.sh. Without
 # PF_APPIMAGETOOL and PF_APPIMAGE_RUNTIME this check only confirms the two

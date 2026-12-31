@@ -178,6 +178,51 @@ pub(super) fn program(source: &Path) -> Result<PathBuf, ServiceError> {
     Ok(target)
 }
 
+/// Where the service's copy of the program lives, when it runs a copy.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) fn program_copy() -> Option<PathBuf> {
+    dir().map(|dir| dir.join(PROGRAM))
+}
+
+/// Replace the service's copy with `source` after an upgrade. The startup
+/// scripts, and what was recorded about them, are left as they are: taking
+/// newly edited ones needs the user to apply them.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) fn update_program(source: &Path) -> Result<(), ServiceError> {
+    let dir = prepare_dir()?;
+    replace(source, &dir.join(PROGRAM)).map_err(ServiceError::Io)?;
+    #[cfg(windows)]
+    if let Some(parent) = source.parent() {
+        // Drivers of an older version go; one still loaded cannot, and is
+        // then compared and overwritten by the copy below.
+        let _ = fs::remove_dir_all(dir.join("drivers"));
+        copy_drivers(&parent.join("drivers"), &dir.join("drivers")).map_err(ServiceError::Io)?;
+    }
+    let stamp = dir.join(STAMP_FILE);
+    if let Ok(applied) = fs::read_to_string(&stamp) {
+        fs::write(&stamp, with_program(&applied, &file_stamp(source))).map_err(ServiceError::Io)?;
+    }
+    Ok(())
+}
+
+/// `applied` with its program line naming the program of `stamp`.
+#[cfg_attr(
+    not(any(windows, target_os = "linux", target_os = "macos")),
+    allow(dead_code)
+)]
+fn with_program(applied: &str, stamp: &str) -> String {
+    applied
+        .lines()
+        .map(|line| {
+            if line.starts_with("program ") {
+                format!("program {stamp}\n")
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect()
+}
+
 /// Copy `source` over `target` through a new file, so a running copy is never
 /// written into. Rolls back the moved-aside previous binary if the final
 /// rename fails.
@@ -406,6 +451,14 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).unwrap(), "new");
         assert!(!target.with_extension("new").exists());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_refreshed_program_keeps_what_was_applied_of_the_scripts() {
+        assert_eq!(
+            with_program("scripts 10 1\nprogram 20 2\n", "30 3"),
+            "scripts 10 1\nprogram 30 3\n"
+        );
     }
 
     #[test]

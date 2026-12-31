@@ -309,9 +309,47 @@ impl Download {
         // Keep rollback backups beside standalone portable binaries, but never
         // leave `.proxyfilter-backup-*` directories inside a macOS `.app` bundle.
         if !(cfg!(target_os = "macos") && in_macos_app_bundle(exe)) {
-            let _ = stage.keep();
+            let kept = stage.keep();
+            remove_older_backups(parent, &kept, original_name);
         }
         Ok(())
+    }
+}
+
+/// One rollback copy is enough: drop those of earlier updates. A folder is only
+/// removed when all it holds is what an update of this program puts there, so a
+/// folder somebody added files to stays.
+fn remove_older_backups(parent: &Path, keep: &Path, program: &std::ffi::OsStr) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let folder = entry.path();
+        if folder == keep
+            || !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".proxyfilter-backup-")
+            || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            continue;
+        }
+        let Ok(files) = fs::read_dir(&folder).and_then(Iterator::collect::<io::Result<Vec<_>>>)
+        else {
+            continue;
+        };
+        let ours = !files.is_empty()
+            && files.iter().all(|file| {
+                let name = file.file_name();
+                (name == program || name == "candidate" || name == "incoming")
+                    && file.file_type().is_ok_and(|kind| kind.is_file())
+            });
+        if ours {
+            for file in files {
+                let _ = fs::remove_file(file.path());
+            }
+            let _ = fs::remove_dir(&folder);
+        }
     }
 }
 

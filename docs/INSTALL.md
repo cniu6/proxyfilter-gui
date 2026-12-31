@@ -73,11 +73,14 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 
 `.pkg` 安装包本身被拦时，同样到“隐私与安全性”点“仍要打开”，或者按住 Control 点 `.pkg` 选“打开”。
 
+**覆盖安装：** 直接装新版即可，配置、档案和日志保留。`.pkg` 会先退出正在运行的旧版、删掉旧应用包再写入新的（装较旧的版本也可以，用于回退），已开启的开机服务换成新程序。用 `.dmg` 拖拽覆盖时请先退出程序，在访达里选“替换”；开机服务需要在设置里重新应用一次。
+
 **更新和卸载：** “设置 → 关于”检查更新。放在“应用程序”里的版本下载新 `.pkg` 交给系统向导安装；其他位置的免安装版直接替换程序，下次启动生效。卸载前先在设置里关闭“开机自动启动”，否则开机服务会继续在后台运行；再把 `ProxyFilterGUI.app` 拖到废纸篓；用 `.pkg` 装的还可以在终端执行 `pkgutil --forget com.proxyfiltergui.desktop` 清掉安装记录。配置在 `~/Library/Application Support/ProxyFilterGUI`，需要彻底清除时手动删掉这个文件夹。
 
 ### Windows
 
 - **安装版** `windows-setup.exe`：双击安装，按当前用户安装，不需要管理员。首次安装会弹出语言选择框（14 种，含简体和繁体中文），默认选中系统语言，可以改；升级时沿用上次的选择。
+- **覆盖安装**：直接运行新版安装包。它先关闭正在运行的旧版（并还原代理设置），删掉旧版的程序文件，再装新版；`%LOCALAPPDATA%\ProxyFilterGUI` 里的配置、档案和日志不动。换了安装目录时，旧目录里的程序文件、快捷方式和开机启动项一并处理，你自己放进去的文件保留。开了开机服务的话会请求一次管理员权限，把服务换成新程序。卸载时默认保留数据，只有在弹窗里选“是”才删除。
 - **便携版** `-portable.zip`（Windows 7 版为 `-web-portable.zip`）：解压后运行 `proxyfilter.exe`，不用安装。
 - **单文件版** `-portable.exe` / `-web-portable.exe`：下载后直接运行。只有 x64 单文件版内置了驱动；ARM64 和 Windows 7 单文件版不带驱动文件，要用 TUN 或 WinDivert 请用 ZIP 版或安装版。
 - 未签名时 SmartScreen 会提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”。
@@ -92,6 +95,8 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 | `-portable.tar.gz`（免安装） | `tar -xzf` 解压后运行目录里的 `./proxyfilter` |
 
 `.deb` 和 `.rpm` 装到 `/opt/proxyfiltergui`，在应用菜单里出现，并在 `/usr/bin/proxyfilter` 放一个链接，命令行可以直接输入 `proxyfilter`。AppImage 和 `.tar.gz` 使用系统自带的图形和字体库，需要 glibc 2.35 或更新（Ubuntu 22.04、Debian 12、Fedora 36 及以后）。Alpine 等 musl 系统不能直接运行这些包，需要从源码构建。
+
+**覆盖安装**：用同样的命令装新版即可，用户目录里的配置和日志保留。安装时会让正在运行的已装版本正常退出（还原它改过的系统设置），重新打开就是新版；已开启的开机服务换成新程序，原来停着的仍然停着。卸载 `.deb` / `.rpm` 会同时移除运行它的开机服务，配置仍保留。
 
 缺 `iproute2`、`nftables` 时，引擎页点“安装”即可，支持 apt、dnf、yum、pacman、zypper、apk、xbps、emerge、eopkg。过程显示在框里的终端中，可整段复制。BusyBox 自带的 `ip` 功能不够，会按缺少 `iproute2` 处理。系统没有 pkexec 且软件不是 root 时，框里给出一行可复制的命令。
 
@@ -155,11 +160,14 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 
 If the `.pkg` itself is blocked, use Open Anyway in Privacy & Security the same way, or Control-click the `.pkg` and choose Open.
 
+**Installing over an earlier version:** just install the new one; settings, profiles and logs are kept. The `.pkg` closes the running app, removes the old bundle before writing the new one (an older version installs too, for rolling back), and moves an installed boot service to the new program. With the `.dmg`, quit the app first and choose Replace in Finder; apply the boot service again in Settings.
+
 **Updates and removal:** Settings → About checks for updates. A copy in Applications hands the new `.pkg` to the macOS installer; a portable copy elsewhere replaces its program, which takes effect at the next launch. To remove it, drag `ProxyFilterGUI.app` to the Trash; after a `.pkg` install you can also run `pkgutil --forget com.proxyfiltergui.desktop`. Settings live in `~/Library/Application Support/ProxyFilterGUI`; delete that folder for a full clean-up.
 
 ### Windows
 
 - **Installer** `windows-setup.exe`: installs for the current user, no administrator rights needed. The first run asks for a language (14, including Simplified and Traditional Chinese) with the system language preselected; upgrades keep your choice.
+- **Installing over an earlier version**: run the new installer. It closes the running copy (restoring proxy settings), removes the old version's program files and installs the new ones; settings, profiles and logs in `%LOCALAPPDATA%\ProxyFilterGUI` are not touched. If you pick another folder, the old one's program files, shortcuts and sign-in entry are taken care of, and files you put there yourself stay. With the boot service on, it asks for administrator rights once to move the service to the new program. Uninstalling keeps your data unless you answer Yes to deleting it.
 - **Portable ZIP** `-portable.zip` (`-web-portable.zip` for Windows 7): unzip and run `proxyfilter.exe`; nothing is installed.
 - **Single file** `-portable.exe` / `-web-portable.exe`: download and run. Only the x64 one has the drivers built in; the ARM64 and Windows 7 ones ship without them, so use the ZIP or the installer for TUN or WinDivert.
 - While unsigned, SmartScreen shows "Windows protected your PC"; click More info → Run anyway.
@@ -174,6 +182,8 @@ If the `.pkg` itself is blocked, use Open Anyway in Privacy & Security the same 
 | `-portable.tar.gz` (no install) | Extract with `tar -xzf` and run `./proxyfilter` in the folder |
 
 `.deb` and `.rpm` install into `/opt/proxyfiltergui`, add a menu entry and link `/usr/bin/proxyfilter`, so `proxyfilter` works from a terminal. The AppImage and `.tar.gz` use the system's graphics and font libraries and need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). They do not run as they are on musl systems such as Alpine; build from source there.
+
+**Installing over an earlier version**: install the new package with the same command; settings and logs in your home folder are kept. A running installed copy is asked to quit (it restores the system settings it changed), so open it again to get the new version. An installed boot service moves to the new program, and a stopped one stays stopped. Removing the `.deb` or `.rpm` also removes a boot service that runs it; your settings stay.
 
 When `iproute2` or `nftables` is missing, press Install on the engine page. apt, dnf, yum, pacman, zypper, apk, xbps, emerge and eopkg are supported, and the run is shown in a terminal inside the dialog that you can copy. BusyBox's `ip` lacks features the engines need, so it counts as missing `iproute2`. Without pkexec, and when the app is not root, the dialog gives one command to copy instead.
 
