@@ -144,8 +144,11 @@ impl PortForward {
         {
             return true;
         }
-        bare.parse::<IpAddr>()
-            .is_ok_and(|ip| ip.to_canonical() == listen.ip())
+        bare.parse::<IpAddr>().is_ok_and(|ip| {
+            let ip = ip.to_canonical();
+            // Connecting to 0.0.0.0 or :: reaches this computer's loopback.
+            ip == listen.ip() || (ip.is_unspecified() && listen.ip().is_loopback())
+        })
     }
 }
 
@@ -330,5 +333,18 @@ mod tests {
                 "expected rejection for {bad}"
             );
         }
+    }
+
+    #[test]
+    fn an_unspecified_target_on_the_listening_port_loops_back() {
+        let listen = "127.0.0.1:9000".parse().unwrap();
+        for host in ["127.0.0.1", "localhost", "0.0.0.0", "::"] {
+            assert!(
+                sample("a", "127.0.0.1:9000", host, 9000).loops_to_self(listen),
+                "{host}"
+            );
+            assert!(!sample("a", "127.0.0.1:9000", host, 9001).loops_to_self(listen));
+        }
+        assert!(!sample("a", "127.0.0.1:9000", "192.0.2.1", 9000).loops_to_self(listen));
     }
 }
