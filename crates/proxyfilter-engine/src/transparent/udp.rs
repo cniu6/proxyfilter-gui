@@ -242,15 +242,6 @@ async fn wait_for_hello(
     }
 }
 
-/// Whether an upstream path can relay datagrams.
-pub(crate) fn carries_udp(route: &UpstreamRoute) -> bool {
-    let node = &route.exit;
-    !route.is_chain()
-        && node.supports_udp
-        && node.protocol.supports_mixed_udp()
-        && node.auth_issue().is_none()
-}
-
 fn refused() -> Slot {
     Slot::Pending(Arc::new(Mutex::new(Pending {
         buffered: Vec::new(),
@@ -279,7 +270,10 @@ fn open_session(
     let req = decision.target;
     let proxied = matches!(req.action, RuleAction::Proxy(_));
     // A DNS question behind a node without UDP is asked over TCP by `run_udp`.
-    if proxied && flow.dst.port() != 53 && !req.node.as_ref().is_some_and(carries_udp) {
+    if proxied
+        && flow.dst.port() != 53
+        && !req.node.as_ref().is_some_and(UpstreamRoute::carries_udp)
+    {
         req.flow.block();
         ctx.telemetry.mem_logs().push(
             MemLogLevel::Warn,

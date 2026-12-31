@@ -471,18 +471,7 @@ impl CompiledRuleSnapshot {
             let (action, via_nic) = if self.invalid {
                 (RuleAction::Block, None)
             } else if let Some(id) = port.proxy_id.as_ref() {
-                let route = policy::resolve_with_groups(
-                    &RuleAction::Proxy(id.clone()),
-                    query.protocol,
-                    &self.proxies,
-                    &self.groups,
-                    &self.chains,
-                    count.then_some(self.rr.as_ref()),
-                );
-                match route.action {
-                    RuleAction::Proxy(_) => (route.action, route.via_nic),
-                    _ => (RuleAction::Block, None),
-                }
+                self.pinned_target(id, query.protocol, count)
             } else {
                 (RuleAction::Direct, None)
             };
@@ -507,6 +496,30 @@ impl CompiledRuleSnapshot {
             decision.nic_missing_policy = NicMissingPolicy::Block;
         }
         decision
+    }
+
+    /// What a listener pinned to the node, group or chain `id` dials for one
+    /// flow of `proto`: a concrete node or chain ID and the adapter a group
+    /// binds it to, or [`RuleAction::Block`]. A pinned flow never goes direct.
+    /// `count` advances round-robin groups.
+    pub fn pinned_target(
+        &self,
+        id: &str,
+        proto: TransportProtocol,
+        count: bool,
+    ) -> (RuleAction, Option<String>) {
+        let route = policy::resolve_with_groups(
+            &RuleAction::Proxy(id.to_owned()),
+            proto,
+            &self.proxies,
+            &self.groups,
+            &self.chains,
+            count.then_some(self.rr.as_ref()),
+        );
+        match route.action {
+            RuleAction::Proxy(_) => (route.action, route.via_nic),
+            _ => (RuleAction::Block, None),
+        }
     }
 
     /// Return the rules as they were given; see [`Self::reachable_rules`] for
@@ -558,11 +571,20 @@ impl CompiledRuleSnapshot {
     /// Concrete upstream path for a resolved proxy target: a node, or every
     /// hop of a proxy chain with group hops resolved as the decision did.
     pub fn lookup_route(&self, id: &str) -> Option<UpstreamRoute> {
+        self.lookup_route_for(id, TransportProtocol::Tcp)
+    }
+
+    /// [`Self::lookup_route`] for a flow of `proto`: for datagrams a chain's
+    /// group hops pick members that relay UDP. A chain that can't carry them is
+    /// returned as TCP dials it, for DNS questions asked over TCP, so check
+    /// [`UpstreamRoute::carries_udp`].
+    pub fn lookup_route_for(&self, id: &str, proto: TransportProtocol) -> Option<UpstreamRoute> {
         if let Some(node) = self.proxies.get(id) {
             return Some(UpstreamRoute::direct(node.clone()));
         }
         let chain = self.chains.get(id)?;
-        let (mut nodes, _) = chains::hop_nodes(chain, &self.proxies, &self.groups)?;
+        let hops = |proto| chains::hop_nodes(chain, proto, &self.proxies, &self.groups);
+        let (mut nodes, _) = hops(proto).or_else(|| hops(TransportProtocol::Tcp))?;
         let exit = nodes.pop()?.clone();
         Some(UpstreamRoute {
             via: nodes.into_iter().cloned().collect(),

@@ -2,7 +2,7 @@
   "filter_chains": "프록시 체인",
   "add_chain": "체인 추가",
   "editor_title": "프록시 체인",
-  "editor_hint": "트래픽은 모든 홉을 순서대로 거치며 마지막 홉이 사이트에 연결합니다. 각 홉은 다음 홉만 알 수 있습니다. TCP 전용이며 체인으로 보낸 UDP와 QUIC은 차단됩니다.",
+  "editor_hint": "트래픽은 모든 홉을 순서대로 거치며 마지막 홉이 사이트에 연결합니다. 각 홉은 다음 홉만 알 수 있습니다. UDP와 QUIC은 모든 홉이 UDP를 켠 SOCKS5 또는 Shadowsocks일 때만 통과하며, 그 외에는 차단됩니다.",
   "name": "체인 이름",
   "notes": "메모",
   "hops": "홉 순서(입구 → 출구)",

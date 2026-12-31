@@ -2,7 +2,7 @@
   "filter_chains": "Proxy zincirleri",
   "add_chain": "Zincir ekle",
   "editor_title": "Proxy zinciri",
-  "editor_hint": "Trafik tüm atlamalardan sırayla geçer ve siteye son atlama bağlanır. Her atlama yalnızca bir sonrakini görür. Yalnızca TCP: zincire gönderilen UDP ve QUIC engellenir.",
+  "editor_hint": "Trafik tüm atlamalardan sırayla geçer ve siteye son atlama bağlanır. Her atlama yalnızca bir sonrakini görür. UDP ve QUIC yalnızca her atlama UDP’si açık bir SOCKS5 veya Shadowsocks ise geçer; aksi halde engellenir.",
   "name": "Zincir adı",
   "notes": "Notlar",
   "hops": "Atlamalar, girişten çıkışa",

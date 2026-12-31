@@ -1115,7 +1115,7 @@ mod win_worker {
             && protection.dns_ip_leak_protection
             && dns.ipv6_policy == proxyfilter_core::Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4
             && matches!(&outcome.action, RuleAction::Proxy(id) if snapshot
-            .lookup_route(id)
+            .lookup_route_for(id, transport)
             .is_some_and(|route| {
                 crate::chain::bare_host(&route.entry().host)
                     .parse::<IpAddr>()

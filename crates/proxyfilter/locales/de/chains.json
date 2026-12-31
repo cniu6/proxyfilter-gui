@@ -2,7 +2,7 @@
   "filter_chains": "Proxy-Ketten",
   "add_chain": "Neue Kette",
   "editor_title": "Proxy-Kette",
-  "editor_hint": "Der Traffic durchläuft alle Hops der Reihe nach, der letzte Hop verbindet zum Ziel. Jeder Hop sieht nur den nächsten. Nur TCP: UDP und QUIC an eine Kette werden blockiert.",
+  "editor_hint": "Der Traffic durchläuft alle Hops der Reihe nach, der letzte Hop verbindet zum Ziel. Jeder Hop sieht nur den nächsten. UDP und QUIC gehen nur durch, wenn jeder Hop SOCKS5 oder Shadowsocks mit aktiviertem UDP ist; sonst werden sie blockiert.",
   "name": "Kettenname",
   "notes": "Notizen",
   "hops": "Hops, vom Eingang zum Ausgang",

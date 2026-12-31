@@ -2,7 +2,7 @@
   "filter_chains": "Proxy chains",
   "add_chain": "Add chain",
   "editor_title": "Proxy chain",
-  "editor_hint": "Traffic passes every hop in order and the last hop connects to the site. Each hop only sees the next one. TCP only: UDP and QUIC sent to a chain are blocked.",
+  "editor_hint": "Traffic passes every hop in order and the last hop connects to the site. Each hop only sees the next one. UDP and QUIC go through only when every hop is SOCKS5 or Shadowsocks with UDP on; otherwise they are blocked.",
   "name": "Chain name",
   "notes": "Notes",
   "hops": "Hops, from entry to exit",

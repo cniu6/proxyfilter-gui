@@ -74,4 +74,17 @@ impl UpstreamRoute {
     pub fn is_chain(&self) -> bool {
         !self.via.is_empty()
     }
+
+    /// Whether datagrams can take this route. Every hop has to relay them
+    /// itself: one that can't would leave them to go around it.
+    pub fn carries_udp(&self) -> bool {
+        self.via
+            .iter()
+            .chain(std::iter::once(&self.exit))
+            .all(|node| {
+                node.supports_udp
+                    && node.protocol.supports_mixed_udp()
+                    && node.auth_issue().is_none()
+            })
+    }
 }
