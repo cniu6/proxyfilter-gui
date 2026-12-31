@@ -39,6 +39,7 @@
   "k_ends": "Inicio, fin o una pantalla",
   "k_all": "Seleccionar todas las filas",
   "k_copy": "Copiar las filas seleccionadas",
+  "k_paste_rules": "Pegar las reglas copiadas (página Reglas)",
   "k_tick": "Marcar o desmarcar",
   "k_open": "Abrir detalles o desplegar el grupo",
   "k_fold": "Plegar / desplegar un grupo",

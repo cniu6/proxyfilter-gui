@@ -42,6 +42,7 @@ crate::i18n::catalog! {
     k_ends;
     k_all;
     k_copy;
+    k_paste_rules;
     k_tick;
     k_open;
     k_fold;

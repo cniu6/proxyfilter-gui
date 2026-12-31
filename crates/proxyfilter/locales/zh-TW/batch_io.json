@@ -10,6 +10,7 @@
   "mode_replace": "取代全部",
   "paste_hint": "貼上或讀取 TOML / JSON 文字。預覽僅顯示數量，不回顯位址或憑證。",
   "clipboard_empty": "剪貼簿為空或不含文字",
+  "not_rules": "剪貼簿裡的內容不是規則",
   "nothing_to_copy": "目前沒有可複製的項目",
   "apply": "確認匯入",
   "copied_rules": "已複製 {count} 條規則（TOML）",

@@ -10,6 +10,7 @@
   "mode_replace": "Replace all",
   "paste_hint": "Paste TOML or JSON text here. Previews show counts only and never echo addresses or credentials.",
   "clipboard_empty": "Clipboard is empty or has no text.",
+  "not_rules": "The clipboard does not hold rules",
   "nothing_to_copy": "Nothing to copy.",
   "apply": "Import",
   "copied_rules": "Copied {count} rule(s) as TOML.",

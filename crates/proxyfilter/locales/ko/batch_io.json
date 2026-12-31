@@ -10,6 +10,7 @@
   "mode_replace": "모두 바꾸기",
   "paste_hint": "TOML 또는 JSON 텍스트를 여기에 붙여넣으세요. 미리 보기에는 개수만 표시되며 주소나 자격 증명은 표시되지 않습니다.",
   "clipboard_empty": "클립보드가 비어 있거나 텍스트가 없습니다.",
+  "not_rules": "클립보드 내용이 규칙이 아닙니다",
   "nothing_to_copy": "복사할 항목이 없습니다.",
   "apply": "가져오기",
   "copied_rules": "규칙 {count}개를 TOML로 복사했습니다.",

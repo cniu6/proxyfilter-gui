@@ -10,6 +10,7 @@
   "mode_replace": "Alle ersetzen",
   "paste_hint": "TOML- oder JSON-Text hier einfügen. Die Vorschau zeigt nur Anzahlen, nie Adressen oder Zugangsdaten.",
   "clipboard_empty": "Die Zwischenablage ist leer oder enthält keinen Text.",
+  "not_rules": "Die Zwischenablage enthält keine Regeln",
   "nothing_to_copy": "Nichts zu kopieren.",
   "apply": "Importieren",
   "copied_rules": "Als TOML kopierte Regeln: {count}.",

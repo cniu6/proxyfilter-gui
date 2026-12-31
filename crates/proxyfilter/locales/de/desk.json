@@ -39,6 +39,7 @@
   "k_ends": "Erste, letzte oder eine Seite weiter",
   "k_all": "Alle gelisteten Zeilen auswählen",
   "k_copy": "Ausgewählte Zeilen kopieren",
+  "k_paste_rules": "Kopierte Regeln einfügen (Regelseite)",
   "k_tick": "An- oder abhaken",
   "k_open": "Details öffnen oder Gruppe aufklappen",
   "k_fold": "Gruppe auf-/zuklappen",

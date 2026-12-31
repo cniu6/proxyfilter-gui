@@ -10,6 +10,7 @@
   "mode_replace": "Reemplazar todo",
   "paste_hint": "Pega aquí texto TOML o JSON. La vista previa solo muestra recuentos, nunca direcciones ni credenciales.",
   "clipboard_empty": "El portapapeles está vacío o no contiene texto.",
+  "not_rules": "El portapapeles no contiene reglas",
   "nothing_to_copy": "No hay nada que copiar.",
   "apply": "Importar",
   "copied_rules": "Reglas copiadas como TOML: {count}.",
