@@ -1,6 +1,6 @@
 # Proxifier v4.14 静态分析记录与 WFP 驱动方案对照
 
-[文档索引](INDEX.md) · [一手资料](REFERENCES.md) · [引擎清理记录](ENGINE_CLEANUP_2026-12.md) · [引擎与分流](ENGINES_AND_ROUTING.md)
+[文档索引](../INDEX.md) · [一手资料](../REFERENCES.md) · [引擎清理记录](../ENGINE_CLEANUP_2026-12.md) · [引擎与分流](../ENGINES_AND_ROUTING.md)
 
 记录日期：2027-01-01。本页留存对 Proxifier Windows v4.14 标准版流量接管机制的静态分析结果、与本仓库历史自研驱动 `proxyfilter_redirect.sys` 的逐项对比，以及未来若重启自研 WFP Callout 驱动时的参考方案。
 
@@ -21,7 +21,7 @@
 静态分析未发现 `Wintun`、`TAP`、`WinDivert`、`NDIS LWF`、`WSC*`（Winsock LSP）或远程进程注入 API 调用；代码中仅有的 `SetWindowsHookExW` 调用全部来自 MFC 框架自身的界面钩子（`_AfxCbtFilterHook`、`_AfxMsgFilterHook`、`CMFCToolBar::ToolBarMouseHookProc`、`CDialogImpl::DialogMouseHookProc`）。
 
 - **Windows 标准版 v4.14**：打开内核设备 `\\.\ProxifierDrv`（WFP Callout 驱动），由用户态类 `CNetFltEngineDrvApi` 通过重叠 `DeviceIoControl` 驱动事件队列与重定向决策。
-- **Windows 便携版**：官方说明使用独立便携引擎（非内核驱动），见[一手资料](REFERENCES.md)。
+- **Windows 便携版**：官方说明使用独立便携引擎（非内核驱动），见[一手资料](../REFERENCES.md)。
 - **macOS 版**：官方基于苹果 `NETransparentProxyProvider`（Network Extension 流级透明代理），同样不是 `utun` 包级 TUN。容易与 TUN 混淆通常源于：把 Clash/mihomo、sing-box、v2rayN 等工具的 TUN 模式记串；把 macOS 系统扩展的 VPN 样式配置口语称为 TUN；或在本项目文档里与替代默认引擎 Wintun TUN 并列对照。
 
 ```mermaid
@@ -62,7 +62,7 @@ flowchart LR
 
 ## 与本仓库历史驱动 `proxyfilter_redirect.sys` 的对比
 
-本仓库曾在提交 `406b26f4` 新增过完整的自研 Windows WFP Callout 重定向驱动 `windows/wfp-redirect/`（11 个文件，经 `44e9622c` 将 `FAST_MUTEX` 换为 `ERESOURCE` 并启用 `NonPagedPoolNx`、`d23cb425` 加固后，于 `3e91fdbf` 随 `ProcessHook` 一并删除，删前 1402 行，详见[引擎清理记录](ENGINE_CLEANUP_2026-12.md)）。
+本仓库曾在提交 `406b26f4` 新增过完整的自研 Windows WFP Callout 重定向驱动 `windows/wfp-redirect/`（11 个文件，经 `44e9622c` 将 `FAST_MUTEX` 换为 `ERESOURCE` 并启用 `NonPagedPoolNx`、`d23cb425` 加固后，于 `3e91fdbf` 随 `ProcessHook` 一并删除，删前 1402 行，详见[引擎清理记录](../ENGINE_CLEANUP_2026-12.md)）。
 
 | 维度 | 历史 `proxyfilter_redirect.sys` | Proxifier v4.14 `ProxifierDrv.sys` |
 | --- | --- | --- |
@@ -74,7 +74,7 @@ flowchart LR
 
 ## 方案取舍与未来重启参考
 
-当前仍维持[引擎清理记录](ENGINE_CLEANUP_2026-12.md)的决定：**不重启自研 WFP 内核重定向驱动**。Windows 10/11 默认拒绝未签名驱动，微软认证/WHQL 签名需要公司或个体户 EV 代码签名证书、硬件开发者账号与 HLK/WHCP 测试，且 2026 年 4 月起的策略收紧了旧交叉签名信任。现阶段 Windows 侧继续以 `TUN`（WHQL 签名 `wintun.dll`；远端 `origin/main` 已合入 `system_stack.rs` 以绕开用户态 `smoltcp` TCP 瓶颈）、`WinDivert`（批量收发优化）与 `NDIS`（WinpkFilter，仅非商业）配合零驱动 `WfpFirewall`（仅拦截）覆盖主场景。
+当前仍维持[引擎清理记录](../ENGINE_CLEANUP_2026-12.md)的决定：**不重启自研 WFP 内核重定向驱动**。Windows 10/11 默认拒绝未签名驱动，微软认证/WHQL 签名需要公司或个体户 EV 代码签名证书、硬件开发者账号与 HLK/WHCP 测试，且 2026 年 4 月起的策略收紧了旧交叉签名信任。现阶段 Windows 侧继续以 `TUN`（WHQL 签名 `wintun.dll`；远端 `origin/main` 已合入 `system_stack.rs` 以绕开用户态 `smoltcp` TCP 瓶颈）、`WinDivert`（批量收发优化）与 `NDIS`（WinpkFilter，仅非商业）配合零驱动 `WfpFirewall`（仅拦截）覆盖主场景。
 
 未来若具备 EV 签名、硬件开发者账号与 HLK 测试条件并决定重新立项 WFP Callout 驱动，参考方案要点如下：
 
