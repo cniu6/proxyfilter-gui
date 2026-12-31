@@ -64,7 +64,7 @@
 
 ### 1. 빌드
 
-현재 **테스트 사전 릴리스** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3)(정식 버전 아님, 파일명 버전 `0.01`)를 제공합니다. 받을 파일과 검증 방법은 [다운로드와 설치](../INSTALL.md)를 참고하세요. 소스에서 직접 빌드할 수도 있습니다:
+**버전 0.01**이 나왔습니다: [`v0.01` 릴리스 페이지](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). 보통 [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe)(Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg)(Apple Silicon, [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) 또는 [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb)(Debian / Ubuntu x64)을 받습니다. 설치 파일은 서명되지 않았습니다. 전체 파일과 검증 방법은 [다운로드와 설치](../INSTALL.md)를 참고하세요. 소스에서 직접 빌드할 수도 있습니다:
 
 최신 stable Rust가 필요합니다(`rustup update stable`). Windows는 MSVC 빌드 도구, macOS는 Xcode가 필요합니다.
 

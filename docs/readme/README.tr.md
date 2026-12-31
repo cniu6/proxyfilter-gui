@@ -64,7 +64,7 @@ Tarayıcı Hong Kong'dan, müzik Tokyo'dan, ofis ağı doğrudan, reklam alan ad
 
 ### 1. Derleyin
 
-Bir **test ön sürümü** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) (resmî sürüm değil; dosya sürümü `0.01`, imzasız) mevcuttur. Hangi dosyayı alacağınızı ve doğrulamayı [İndirme ve kurulum](../INSTALL.md) anlatır. Kaynaktan da derleyebilirsiniz:
+**0.01 sürümü** yayında: [`v0.01` sürüm sayfası](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). Genellikle [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) veya [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) (Debian / Ubuntu x64) indirilir. Kurulum dosyaları imzasızdır. Tüm dosyalar ve doğrulama için [İndirme ve kurulum](../INSTALL.md) sayfasına bakın. Kaynaktan da derleyebilirsiniz:
 
 En güncel stable Rust'ı kurun (`rustup update stable`). Windows'ta MSVC derleme araçları, macOS'ta Xcode gerekir.
 

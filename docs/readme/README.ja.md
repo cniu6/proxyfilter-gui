@@ -64,7 +64,7 @@
 
 ### 1. ビルドする
 
-現在、**テスト用プレリリース** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3)（正式版ではありません。アセット名は `0.01`）を公開しています。ファイルの選び方は [ダウンロードとインストール](../INSTALL.md) を参照してください。ソースからもビルドできます：
+**バージョン 0.01** を公開しました：[`v0.01` リリースページ](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01)。通常は [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe)（Windows）、[macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg)（Apple Silicon、[Intel 版](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)）、[linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb)（Debian / Ubuntu x64）を選びます。インストーラーは未署名です。全ファイルと SHA-256 の確認方法は [ダウンロードとインストール](../INSTALL.md) を参照してください。ソースからもビルドできます：
 
 最新の stable Rust を用意します（`rustup update stable`）。Windows は MSVC ビルドツール、macOS は Xcode が必要です。
 

@@ -66,7 +66,7 @@
 
 ### 1. בנייה
 
-זמינה **גרסת טרום-שחרור לבדיקה** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) (לא גרסה רשמית; גרסת קבצים `0.01`, לא חתומה). [הורדה והתקנה](../INSTALL.md) מסביר איזה קובץ לבחור ואיך לאמת אותו. אפשר גם לבנות מקוד המקור:
+**גרסה 0.01** זמינה: [דף הגרסה `v0.01`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). בדרך כלל מורידים את [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) (Windows), את [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) או את [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) (Debian / Ubuntu x64). קובצי ההתקנה לא חתומים. כל הקבצים ואופן האימות מפורטים ב[הורדה והתקנה](../INSTALL.md). אפשר גם לבנות מקוד המקור:
 
 התקינו Rust stable עדכני (`rustup update stable`). ב-Windows נדרשים כלי MSVC, ב-macOS נדרש Xcode.
 
