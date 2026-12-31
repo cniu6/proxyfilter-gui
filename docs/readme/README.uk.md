@@ -64,7 +64,7 @@
 
 ### 1. Збирання
 
-Доступний **тестовий пререліз** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) (не офіційний реліз; версія файлів `0.01`, без підпису). Потрібний файл і перевірку підкаже [Завантаження та встановлення](../INSTALL.md). Також можна зібрати із сирців:
+Вийшла **версія 0.01**: [сторінка релізу `v0.01`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). Зазвичай беруть [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) або [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) (Debian / Ubuntu x64). Інсталятори не підписані. Усі файли та перевірка — у розділі [Завантаження та встановлення](../INSTALL.md). Також можна зібрати з вихідного коду:
 
 Встановіть свіжий stable Rust (`rustup update stable`). Для Windows потрібні інструменти MSVC, для macOS потрібен Xcode.
 

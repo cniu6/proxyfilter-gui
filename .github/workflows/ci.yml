@@ -576,7 +576,7 @@ jobs:
           find artifacts -type f \( -name 'ProxyFilterGUI-*' -o -name SHA256SUMS.txt -o -name agent-readme.md \) \
             -exec mv -t dist {} +
           cd dist
-          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 27 ]
+          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 29 ]
           sha256sum -c --strict SHA256SUMS.txt
       - id: tag
         name: Check the tag matches the workspace version

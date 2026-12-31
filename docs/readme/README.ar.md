@@ -66,7 +66,7 @@
 
 ### 1. البناء
 
-يتوفر **إصدار تجريبي أولي** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) (ليس إصدارًا رسميًا؛ رقم الملفات `0.01`، غير موقّع). يوضّح [التنزيل والتثبيت](../INSTALL.md) الملف المناسب وطريقة التحقق، ويمكنك أيضًا البناء من المصدر:
+**الإصدار 0.01** متاح: [صفحة الإصدار `v0.01`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). يختار معظم المستخدمين [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) (Windows) أو [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) (Apple Silicon؛ [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) أو [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) (Debian / Ubuntu x64). المثبّتات غير موقّعة. يعرض [التنزيل والتثبيت](../INSTALL.md) كل الملفات وطريقة التحقق، ويمكنك أيضًا البناء من المصدر:
 
 ثبّت أحدث إصدار stable من Rust ‏(`rustup update stable`). يحتاج Windows أدوات MSVC ويحتاج macOS برنامج Xcode.
 
