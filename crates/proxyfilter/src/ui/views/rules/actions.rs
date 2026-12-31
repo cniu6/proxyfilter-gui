@@ -16,7 +16,7 @@ pub(super) fn open_default_editor(
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    if app.rule.is_some() {
+    if !app.give_up_untouched_rule(cx) {
         return;
     }
     let (action, enabled) = {

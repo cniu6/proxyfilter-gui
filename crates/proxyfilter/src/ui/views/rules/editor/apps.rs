@@ -16,6 +16,15 @@ const CHIP_LIMIT: usize = 24;
 
 pub(super) fn render(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
     let (title, subtitle) = plan::heading(plan::Section::Apps, draft.is_default);
+    v_flex()
+        .gap_2()
+        .child(section_header(title, subtitle, None, cx))
+        .child(fields(draft, cx))
+}
+
+/// The field, its chips and its checks, without the section heading: the
+/// whole editor adds one, the list's details already say which line this is.
+pub(in crate::ui::views::rules) fn fields(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
     let raw = draft.apps.text(cx);
     let mut body =
         v_flex()
@@ -39,8 +48,5 @@ pub(super) fn render(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
         false,
         cx,
     )));
-    v_flex()
-        .gap_2()
-        .child(section_header(title, subtitle, None, cx))
-        .child(chips::annotate(body, draft, Slot::Apps, cx))
+    chips::annotate(body, draft, Slot::Apps, cx)
 }

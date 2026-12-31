@@ -318,7 +318,7 @@ pub(in crate::ui::views::rules) fn render(
         app.rule_screen.proto,
         &search,
     );
-    let reorder_ok = !filtered && app.rule.is_none();
+    let reorder_ok = !filtered && !app.rules_locked(cx);
     let heads = cols
         .iter()
         .map(|(field, _)| Head {
@@ -441,7 +441,7 @@ fn group_header_el(
         },
         app.rule_screen.proto,
         &search,
-    ) && app.rule.is_none();
+    ) && !app.rules_locked(cx);
     let all_selected = !info.all_group_ids.is_empty()
         && info
             .all_group_ids
@@ -461,7 +461,7 @@ fn group_header_el(
             } else {
                 tr::select_group()
             })
-            .disabled(app.rule.is_some())
+            .disabled(app.rules_locked(cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.rule.is_some() {
                     return;
@@ -496,7 +496,7 @@ fn group_header_el(
                 name: info.name.clone(),
                 ids: info.all_group_ids.clone(),
             },
-            app.rule.is_some(),
+            app.rules_locked(cx),
             cx,
         )
         .max_w(px(160.)),
@@ -507,7 +507,7 @@ fn group_header_el(
         Switch::new(format!("rule-group-enabled-{ix}"))
             .checked(info.all_enabled)
             .xsmall()
-            .disabled(app.rule.is_some())
+            .disabled(app.rules_locked(cx))
             .tooltip(rules_tr::group_toggle_all())
             .accessibility_label(format!("{} · {}", info.name, rules_tr::group_toggle_all()))
             .on_change(cx.listener(move |this, val, window, cx| {
@@ -527,7 +527,7 @@ fn group_header_el(
             },
         )
         .when(is_filtered_to, |b| b.primary())
-        .disabled(app.rule.is_some())
+        .disabled(app.rules_locked(cx))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.rule_group_filter = if is_filtered_to {
                 None
@@ -550,8 +550,8 @@ fn group_header_el(
             AssetIcon::SquarePen,
             rules_tr::group_manage_tooltip(),
         )
-        .disabled(app.rule.is_some()),
-        app.rule.is_some(),
+        .disabled(app.rules_locked(cx)),
+        app.rules_locked(cx),
         cx,
     ));
 
@@ -664,7 +664,7 @@ fn row_el(
         app.rule_screen.proto,
         &search,
     );
-    let can_drag = reorder_ok && app.rule.is_none();
+    let can_drag = reorder_ok && !app.rules_locked(cx);
     let id = row.id.clone();
     let is_default = row.is_default;
     let theme = cx.theme();
@@ -760,7 +760,7 @@ fn row_el(
     let state = cells::Ctx {
         hit,
         can_drag,
-        draft: app.rule.is_some(),
+        draft: app.rules_locked(cx),
     };
     for &(field, shown) in cols {
         el = el.child(dt::cell(shown.col).child(cells::cell(app, row, field, state, cx)));

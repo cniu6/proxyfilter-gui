@@ -240,7 +240,7 @@ impl Render for ProxyFilterApp {
             let showing = format!(
                 "page-{}-{}{}{}{}",
                 self.page_epoch,
-                u8::from(self.rule.is_some()),
+                u8::from(!self.rules_listed()),
                 u8::from(self.node.is_some()),
                 u8::from(self.group.is_some()),
                 u8::from(self.chain.is_some()),

@@ -1414,6 +1414,7 @@ fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
     if app.profiles_pending || app.busy().is_some() {
         return;
     }
+    app.drop_untouched_editors(cx);
     let has_proxy_draft = app.node.is_some() || app.group.is_some() || app.chain.is_some();
     let has_pending_import =
         app.batch_io.is_some() || app.pending_bundle.is_some() || app.ports.editing();

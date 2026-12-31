@@ -1586,6 +1586,25 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
+    /// An editor nobody changed is nothing to protect: close it ahead of a
+    /// step that needs none open. Edited ones stay and block that step.
+    pub(in crate::ui) fn drop_untouched_editors(&mut self, cx: &mut Context<Self>) {
+        if self.rule.is_some() && !self.rule_holds_work(cx) {
+            self.close_rule_editor();
+        }
+        if self.node.as_ref().is_some_and(|d| !d.is_dirty(cx)) {
+            self.node = None;
+            self.interfaces = None;
+        }
+        if self.group.as_ref().is_some_and(|d| !d.is_dirty(cx)) {
+            self.group = None;
+            self.interfaces = None;
+        }
+        if self.chain.as_ref().is_some_and(|d| !d.is_dirty(cx)) {
+            self.chain = None;
+        }
+    }
+
     pub(in crate::ui) fn request_close_rule_editor(&mut self, cx: &mut Context<Self>) {
         let dirty = self.rule.as_ref().is_some_and(|d| d.is_dirty(cx));
         if dirty {

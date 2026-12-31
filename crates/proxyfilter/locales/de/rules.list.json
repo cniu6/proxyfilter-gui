@@ -22,6 +22,7 @@
   "rule_state_summary": "{proto} · {state} · Treffer {hits}",
   "disabled": "Deaktiviert",
   "editing": "In Bearbeitung",
+  "full_editor": "Voller Editor",
   "first": "Bereits ganz vorn",
   "last": "Bereits ganz hinten",
   "select_rule": "Zuerst eine Regel wählen",

@@ -22,6 +22,7 @@
   "rule_state_summary": "{proto} · {state} · eşleşme {hits}",
   "disabled": "Devre dışı",
   "editing": "Düzenleniyor",
+  "full_editor": "Tam düzenleyici",
   "first": "Zaten ilk sırada",
   "last": "Zaten son sırada",
   "select_rule": "Önce bir kural seçin",

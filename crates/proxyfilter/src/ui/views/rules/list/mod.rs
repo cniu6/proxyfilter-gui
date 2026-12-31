@@ -149,7 +149,11 @@ pub(super) fn attach_rule_drag(
 }
 
 /// Read-only saved-rules panel shown beside the editor on wide windows.
-pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div {
+pub(super) fn context(
+    app: &ProxyFilterApp,
+    page: &model::Page,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
     let selected = app
         .rule
         .as_ref()
@@ -206,13 +210,8 @@ pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div
             if let Some(rule) = maybe_rule {
                 let active = selected == Some(rule.id.as_str());
                 let action = model::action_with_groups(&rule.action, &nodes, &groups, &chains);
-                h_flex()
-                    .h(tokens::TABLE_ROW_H)
-                    .rounded(ROW_RADIUS)
-                    .px_2()
-                    .gap_2()
-                    .items_center()
-                    .text_size(tokens::TABLE_TEXT)
+                let id = rule.id.clone();
+                side_row(SharedString::from(format!("side-rule-{id}")), id, cx)
                     .when(!rule.enabled, |row| row.opacity(0.55))
                     .when(active, |row| {
                         row.bg(cx.theme().primary.opacity(0.12))
@@ -241,13 +240,8 @@ pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div
                             }),
                     )
             } else {
-                h_flex()
-                    .h(tokens::TABLE_ROW_H)
-                    .rounded(ROW_RADIUS)
-                    .px_2()
-                    .gap_2()
-                    .items_center()
-                    .text_size(tokens::TABLE_TEXT)
+                let id = proxyfilter_core::DEFAULT_RULE_ID.to_owned();
+                side_row("side-rule-default".into(), id, cx)
                     .bg(if editing_default {
                         cx.theme().primary.opacity(0.12)
                     } else {
@@ -284,6 +278,27 @@ pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div
                             }),
                     )
             }
+        }))
+}
+
+/// One row of the saved list beside the editor; clicking it opens that rule.
+fn side_row(element: SharedString, id: String, cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
+    let hover = cx.theme().primary.opacity(0.07);
+    h_flex()
+        .id(element)
+        .role(Role::Button)
+        .tab_index(0)
+        .h(tokens::TABLE_ROW_H)
+        .flex_shrink_0()
+        .rounded(ROW_RADIUS)
+        .px_2()
+        .gap_2()
+        .items_center()
+        .text_size(tokens::TABLE_TEXT)
+        .cursor_pointer()
+        .hover(move |row| row.bg(hover))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.open_beside_editor(&id, window, cx);
         }))
 }
 

@@ -22,6 +22,7 @@
   "rule_state_summary": "{proto} · {state} · aciertos {hits}",
   "disabled": "Desactivada",
   "editing": "Editando",
+  "full_editor": "Editor completo",
   "first": "Ya es la primera",
   "last": "Ya es la última",
   "select_rule": "Selecciona primero una regla",

@@ -268,7 +268,7 @@ pub(super) fn confirm(
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    if app.rule.is_some() || app.active_tab != crate::ui::NavTab::Rules {
+    if app.active_tab != crate::ui::NavTab::Rules || !app.give_up_untouched_rule(cx) {
         app.rule_screen.popover = None;
         cx.notify();
         return;

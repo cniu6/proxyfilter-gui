@@ -22,6 +22,7 @@
   "rule_state_summary": "{proto} · {state} · התאמות: {hits}",
   "disabled": "מושבת",
   "editing": "בעריכה",
+  "full_editor": "העורך המלא",
   "first": "כבר ראשון",
   "last": "כבר אחרון",
   "select_rule": "בחרו תחילה כלל",
