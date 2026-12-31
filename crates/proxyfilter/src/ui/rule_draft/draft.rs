@@ -190,6 +190,17 @@ impl RuleDraft {
         }
     }
 
+    /// Whether closing the draft would lose something. Looking at a saved
+    /// rule loses nothing until a field changes; a new rule a picker or a
+    /// template filled in holds its content even before it is touched.
+    pub fn holds_work(&self, saved: bool, cx: &App) -> bool {
+        worth_keeping(self.is_dirty(cx), saved, self.is_default, || {
+            [&self.name, &self.apps, &self.hosts, &self.ports]
+                .iter()
+                .any(|field| !field.text(cx).trim().is_empty())
+        })
+    }
+
     /// Repaint the placeholders that carry copy; values, IME and undo state
     /// are untouched, so switching language never clears an edit.
     pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
@@ -245,5 +256,42 @@ impl RuleDraft {
             nic_missing_policy: self.nic_missing_policy,
             legacy_and_accepted: self.legacy_and_accepted,
         }
+    }
+}
+
+/// An edited draft is kept, and so is a new one that already has content.
+/// A saved rule that was only looked at is not.
+fn worth_keeping(
+    dirty: bool,
+    saved: bool,
+    is_default: bool,
+    has_content: impl FnOnce() -> bool,
+) -> bool {
+    dirty || (!saved && !is_default && has_content())
+}
+
+#[cfg(test)]
+mod work_tests {
+    use super::worth_keeping;
+
+    #[test]
+    fn only_a_change_or_new_content_holds_a_draft() {
+        assert!(
+            !worth_keeping(false, true, false, || true),
+            "looked at only"
+        );
+        assert!(worth_keeping(true, true, false, || true), "edited");
+        assert!(
+            worth_keeping(false, false, false, || true),
+            "filled by a picker"
+        );
+        assert!(
+            !worth_keeping(false, false, false, || false),
+            "empty new rule"
+        );
+        assert!(
+            !worth_keeping(false, false, true, || true),
+            "default rule viewed"
+        );
     }
 }

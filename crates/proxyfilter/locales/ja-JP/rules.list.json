@@ -22,6 +22,7 @@
   "rule_state_summary": "{proto} · {state} · ヒット {hits} 回",
   "disabled": "無効",
   "editing": "編集中",
+  "full_editor": "詳細編集",
   "first": "すでに先頭です",
   "last": "すでに末尾です",
   "select_rule": "先にルールを選択してください",

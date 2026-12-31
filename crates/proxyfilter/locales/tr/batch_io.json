@@ -10,6 +10,7 @@
   "mode_replace": "Tümünü değiştir",
   "paste_hint": "TOML veya JSON metnini buraya yapıştırın. Önizleme yalnızca sayıları gösterir; adresler ve kimlik bilgileri hiçbir zaman gösterilmez.",
   "clipboard_empty": "Pano boş veya metin içermiyor.",
+  "not_rules": "Panoda kural yok",
   "nothing_to_copy": "Kopyalanacak bir şey yok.",
   "apply": "İçe aktar",
   "copied_rules": "{count} kural TOML olarak kopyalandı.",

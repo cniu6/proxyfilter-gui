@@ -318,3 +318,37 @@ fn replace_clears_elevated_default_priority_and_append_remaps_multiple_defaults(
     assert_eq!(cfg.rules.len(), 3);
     assert!(cfg.rules.iter().all(|r| r.id != DEFAULT_RULE_ID));
 }
+
+/// What "copy selected" writes must paste back as the same rules, whatever
+/// their exit is: Ctrl+V on the rules page relies on it.
+#[test]
+fn copied_rules_paste_back_unchanged_beside_the_originals() {
+    let node = sample_node("n1", "HK");
+    let mut apps = sample_rule("r1", "Weixin", None, &[]);
+    apps.processes = vec!["Weixin.exe".into(), "crashpad_handler.exe".into()];
+    apps.domains = vec![];
+    apps.ports = vec![];
+    let mut proxied = sample_rule("r2", "浏览器", Some("常用"), &["办公"]);
+    proxied.action = RuleAction::Proxy("n1".into());
+    proxied.udp_action = Some(RuleAction::Block);
+    proxied.enabled = false;
+
+    let mut cfg = AppConfig::default();
+    cfg.proxies.push(node);
+    cfg.rules = vec![apps, proxied];
+    let text = export_rules_batch(&cfg.rules).unwrap();
+
+    let pasted = parse_rules_batch(&text).unwrap();
+    let added = apply_rules_batch(&mut cfg, pasted, BatchImportMode::Append, gen()).unwrap();
+    assert_eq!(added, 2);
+    let body = |rule: &RoutingRule| {
+        let mut rule = rule.clone();
+        rule.id.clear();
+        rule.priority = 0;
+        rule.hit_count = 0;
+        serde_json::to_value(&rule).unwrap()
+    };
+    assert_eq!(body(&cfg.rules[2]), body(&cfg.rules[0]));
+    assert_eq!(body(&cfg.rules[3]), body(&cfg.rules[1]));
+    assert!(cfg.rules[2].id != "r1" && cfg.rules[3].id != "r2");
+}

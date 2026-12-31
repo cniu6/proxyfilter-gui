@@ -11,7 +11,7 @@ pub(in crate::ui::views::rules) fn menu(
     app: &ProxyFilterApp,
     cx: &Context<ProxyFilterApp>,
 ) -> impl IntoElement {
-    let has_draft = app.rule.is_some();
+    let has_draft = app.rules_locked(cx);
     let items = templates::menu(app);
     let entity = cx.entity().downgrade();
     control::picker("rule-templates-button")

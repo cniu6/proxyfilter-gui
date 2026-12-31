@@ -30,7 +30,7 @@ use crate::model::{
 };
 use anyhow::Result;
 use arc_swap::ArcSwap;
-pub use filters::{program_matches, rule_networks};
+pub use filters::{program_matches, rule_networks, ProgramPatterns};
 use index::RuleIndex;
 pub use order::{
     evaluation_order, evaluation_order_with_default, insert_rule_with_default, move_entry,

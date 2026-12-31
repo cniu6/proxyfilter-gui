@@ -10,6 +10,7 @@
   "mode_replace": "すべて置換",
   "paste_hint": "TOML または JSON テキストを貼り付けてください。プレビューは件数のみ表示し、アドレスや認証情報は表示しません。",
   "clipboard_empty": "クリップボードが空か、テキストがありません。",
+  "not_rules": "クリップボードの内容はルールではありません",
   "nothing_to_copy": "コピーする項目がありません。",
   "apply": "インポート",
   "copied_rules": "{count} 件のルールをコピーしました（TOML）。",

@@ -1,6 +1,7 @@
 //! Tab 正在运行: every running program with its live rate, ports and adapter.
 use super::rows::{self, column, Cell, Layout, Sheet};
-use super::select::{filtered_items, format_ports, process_counts, sort_items, ProcSort, Program};
+use super::ruled;
+use super::select::{filtered_items, format_ports, sort_items, ProcSort, Program};
 use super::ProcModalState;
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::rules as rtr;
@@ -19,6 +20,7 @@ const LAYOUT: Layout = Layout {
     columns: &[
         column("program", Col::grow_by(210., 1.5), 0),
         column("path", Col::grow_by(130., 1.1), 1),
+        column("has_rule", Col::grow_by(120., 0.8), 1),
         column("traffic", Col::fixed(136.), 3),
         column("ports", Col::fixed(160.), 2),
         column("nic", Col::fixed(96.), 4),
@@ -120,6 +122,7 @@ pub(super) fn table(
     let titles = [
         tr::col_program(),
         tr::col_path(),
+        tr::col_has_rule(),
         rtr::proc_col_rate(),
         rtr::proc_col_ports(),
         rtr::proc_col_nic(),
@@ -130,6 +133,7 @@ pub(super) fn table(
     let sorted_by = [
         Some(ProcSort::Program),
         Some(ProcSort::Path),
+        None,
         Some(ProcSort::Traffic),
         None,
         None,
@@ -157,7 +161,6 @@ pub(super) fn table(
         cx,
         |modal, query, range, shown, cx| {
             let items = listed(modal, query);
-            let counts = process_counts(&modal.nodes);
             range
                 .filter_map(|ix| Some((ix, *items.get(ix)?)))
                 .map(|(ix, item)| {
@@ -170,14 +173,12 @@ pub(super) fn table(
                     let cells: Vec<Cell> = vec![
                         rows::name_cell(
                             &program,
-                            counts
-                                .get(&item.name.to_lowercase())
-                                .copied()
-                                .unwrap_or(item.pids.len()),
+                            item.pids.len(),
                             item.proxy_core.then_some("CORE"),
                             cx,
                         ),
                         rows::path_cell(&item.path, cx),
+                        ruled::cell(modal, &program, cx),
                         rate_cell(Some(item), cx),
                         ports_cell(Some(item), cx),
                         div().truncate().child(nics).into_any_element(),

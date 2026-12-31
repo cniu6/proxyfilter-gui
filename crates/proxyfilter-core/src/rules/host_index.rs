@@ -9,7 +9,7 @@
 //! rule's full filter and taken in priority order, so the winner is the same
 //! one the linear scan would pick.
 
-use super::filters::{best_trigram, Domain, Filters, Normalized};
+use super::filters::{best_trigram, regional_names, Domain, Filters, Normalized};
 use ipnet::IpNet;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -137,6 +137,9 @@ pub(super) struct HostIndex {
     exact: HashMap<Box<str>, Ranks>,
     suffix: HashMap<Box<str>, Ranks>,
     keywords: HashMap<[u8; 3], Ranks>,
+    /// `name.*` rules, by name; the second table also covers subdomains.
+    regional: HashMap<Box<str>, Ranks>,
+    regional_suffix: HashMap<Box<str>, Ranks>,
     v4: Prefixes<u32>,
     v6: Prefixes<u128>,
     /// Sorted ranks of rules with no destination condition or a `<3`-char/non-ASCII keyword.
@@ -160,6 +163,14 @@ impl HostIndex {
                 match domain {
                     Domain::Exact(name) => file_str(&mut self.exact, name, rank),
                     Domain::Suffix(name) => file_str(&mut self.suffix, name, rank),
+                    Domain::Regional { name, subdomains } => {
+                        let table = if *subdomains {
+                            &mut self.regional_suffix
+                        } else {
+                            &mut self.regional
+                        };
+                        file_str(table, name, rank);
+                    }
                     Domain::Keyword(kw) => match best_trigram(kw) {
                         Some(tri) => file_trigram(&mut self.keywords, tri, rank),
                         None => push(&mut self.always, rank),
@@ -189,6 +200,12 @@ impl HostIndex {
         for r in self.keywords.values_mut() {
             r.shrink();
         }
+        for r in self.regional.values_mut() {
+            r.shrink();
+        }
+        for r in self.regional_suffix.values_mut() {
+            r.shrink();
+        }
         self.v4.shrink();
         self.v6.shrink();
         self.always.shrink_to_fit();
@@ -216,6 +233,23 @@ impl HostIndex {
                     match rest.split_once('.') {
                         Some((_, tail)) => rest = tail,
                         None => break,
+                    }
+                }
+            }
+            if !self.regional.is_empty() || !self.regional_suffix.is_empty() {
+                for name in regional_names(host) {
+                    if let Some(ranks) = self.regional.get(name) {
+                        visit(ranks.as_slice());
+                    }
+                    let mut rest = name;
+                    loop {
+                        if let Some(ranks) = self.regional_suffix.get(rest) {
+                            visit(ranks.as_slice());
+                        }
+                        match rest.split_once('.') {
+                            Some((_, tail)) => rest = tail,
+                            None => break,
+                        }
                     }
                 }
             }

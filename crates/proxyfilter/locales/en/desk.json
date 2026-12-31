@@ -39,6 +39,7 @@
   "k_ends": "First, last, or one screen",
   "k_all": "Select all listed rows",
   "k_copy": "Copy the selected rows",
+  "k_paste_rules": "Paste copied rules (Rules page)",
   "k_tick": "Tick or untick",
   "k_open": "Open details, or unfold the group",
   "k_fold": "Fold / unfold a group",

@@ -16,6 +16,9 @@ crate::i18n::catalog! {
     direct_nic;
     block;
     resume;
+    unsaved(name);
+    unsaved_new;
+    discard_changes;
     hide_preview;
     show_preview;
     disabled;

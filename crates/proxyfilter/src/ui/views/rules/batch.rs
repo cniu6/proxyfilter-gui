@@ -439,20 +439,59 @@ pub(in crate::ui) fn apply_move_to(cfg: &mut AppConfig, ids: &[String], to_id: &
     )
 }
 
-/// Drag-and-drop a multi-rule selection from `dragged` onto `to_id`: inserts
-/// before `to_id` when dragging upward and after `to_id` when dragging downward,
-/// matching the top/bottom drop indicator line drawn by `reorder::drop_style`.
+/// Drop a dragged selection right below `to_id`, where the line is drawn; a
+/// trailing fallback stays last.
 pub(in crate::ui) fn apply_drag_move_to(
     cfg: &mut AppConfig,
     dragged: &str,
     to_id: &str,
     ids: &[String],
 ) -> usize {
-    use proxyfilter_core::{evaluation_order_with_default, OrderEntry};
-    let selected: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
-    if dragged == to_id || selected.contains(to_id) {
+    if dragged == to_id || ids.iter().any(|id| id == to_id) {
         return 0;
     }
+    apply_gather_after(cfg, to_id, ids)
+}
+
+/// Drop one entry, a rule or the fallback, right below `to_id`.
+pub(in crate::ui) fn apply_drop_below(
+    cfg: &mut AppConfig,
+    dragged: &str,
+    to_id: &str,
+) -> anyhow::Result<bool> {
+    use proxyfilter_core::{evaluation_order_with_default, OrderEntry};
+    let order: Vec<String> = evaluation_order_with_default(&cfg.rules, cfg.default_rule_priority)
+        .iter()
+        .map(|entry| match entry {
+            OrderEntry::Default => DEFAULT_RULE_ID.to_owned(),
+            OrderEntry::Rule(idx) => cfg.rules[*idx].id.clone(),
+        })
+        .collect();
+    let at = |id: &str| order.iter().position(|x| x == id);
+    // `move_entry_to` takes the slot of its target: going down that is below
+    // `to_id`, going up it is the slot of the entry after `to_id`. An id that
+    // is gone is passed through, for the core to report.
+    let target = match (at(dragged), at(to_id)) {
+        (Some(from), Some(to)) if from > to => order[to + 1].as_str(),
+        _ => to_id,
+    };
+    proxyfilter_core::move_entry_to(
+        &mut cfg.rules,
+        &mut cfg.default_rule_priority,
+        dragged,
+        target,
+    )
+}
+
+/// Bring `ids` together right behind `anchor` in evaluation order, keeping
+/// their order; `anchor` may be one of them. The trailing fallback stays last.
+pub(in crate::ui) fn apply_gather_after(
+    cfg: &mut AppConfig,
+    anchor: &str,
+    ids: &[String],
+) -> usize {
+    use proxyfilter_core::{evaluation_order_with_default, OrderEntry};
+    let selected: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
     let order = evaluation_order_with_default(&cfg.rules, cfg.default_rule_priority);
     let entry_id = |entry: &OrderEntry| -> &str {
         match entry {
@@ -460,26 +499,17 @@ pub(in crate::ui) fn apply_drag_move_to(
             OrderEntry::Rule(idx) => cfg.rules[*idx].id.as_str(),
         }
     };
-    let Some(from_pos) = order.iter().position(|e| entry_id(e) == dragged) else {
+    let Some(at) = order.iter().position(|e| entry_id(e) == anchor) else {
         return 0;
     };
-    let Some(to_pos) = order.iter().position(|e| entry_id(e) == to_id) else {
-        return 0;
-    };
-    if from_pos > to_pos {
-        return apply_move_to(cfg, ids, to_id);
-    }
     let end = order.len() - usize::from(order.last() == Some(&OrderEntry::Default));
-    if to_pos >= end {
-        return apply_move(cfg, ids, Move::Bottom);
-    }
-    let next_unselected = order[to_pos + 1..end]
+    let next_unselected = order[(at + 1).min(end)..end]
         .iter()
         .map(entry_id)
         .find(|id| !selected.contains(*id))
         .map(str::to_owned);
     match next_unselected {
-        Some(after_id) => apply_move_to(cfg, ids, &after_id),
+        Some(before) => apply_move_to(cfg, ids, &before),
         None => apply_move(cfg, ids, Move::Bottom),
     }
 }

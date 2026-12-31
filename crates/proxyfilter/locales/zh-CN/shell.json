@@ -33,7 +33,7 @@
   "running": "运行中",
   "unavailable": "未实现",
   "degraded": "异常",
-  "stopped": "已停止",
+  "stopped": "未开启",
   "applying": "正在应用配置…",
   "switching": "正在切换模式…",
   "starting": "正在启动…",

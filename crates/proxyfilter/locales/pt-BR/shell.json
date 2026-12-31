@@ -33,7 +33,7 @@
   "running": "Em execução",
   "unavailable": "Não implementado",
   "degraded": "Degradado",
-  "stopped": "Parado",
+  "stopped": "Desligado",
   "applying": "Aplicando configuração…",
   "switching": "Trocando de modo…",
   "starting": "Iniciando…",

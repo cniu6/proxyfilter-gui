@@ -9,6 +9,7 @@ mod batch_popovers;
 mod batch_tests;
 mod decision;
 mod detail;
+mod draft_bar;
 mod editor;
 mod filter;
 mod list;
@@ -26,7 +27,7 @@ mod toolbar;
 pub(in crate::ui) use batch::BatchState;
 pub(in crate::ui) use preview::TestFlow;
 pub(in crate::ui) use rows::{classify_host, ActionKind, HostItem, HostKind};
-pub(in crate::ui) use screen::{Screen, StashedPopover};
+pub(in crate::ui) use screen::{InlineFields, Screen, StashedPopover};
 
 use crate::i18n::rules as tr;
 use crate::ui::tokens::{TABLE_HEADER_H, TABLE_ROW_H};
@@ -67,6 +68,7 @@ impl ProxyFilterApp {
     }
 
     pub(in crate::ui) fn open_rule_editor(&mut self) {
+        self.rule_screen.reminders_seen = self.rule_screen.reminders;
         self.rule_screen.clear_pickers();
         self.rule_screen.alternate = ScrollHandle::new();
         self.show_rule_editor(true);
@@ -92,8 +94,109 @@ impl ProxyFilterApp {
         }
     }
 
+    pub(in crate::ui) fn begin_inline_edit(&mut self) {
+        self.rule_screen.clear_pickers();
+        self.rule_screen.inline = Some(InlineFields::default());
+        self.rule_screen.reminders_seen = self.rule_screen.reminders;
+    }
+
+    /// Whether the list's controls stay off for the open draft. Details
+    /// opened for editing and not yet changed hold nothing back.
+    pub(in crate::ui) fn rules_locked(&self, cx: &App) -> bool {
+        self.rule.is_some() && (self.rule_screen.inline.is_none() || self.rule_holds_work(cx))
+    }
+
+    /// Whether the open draft has work another action must not drop.
+    pub(in crate::ui) fn rule_holds_work(&self, cx: &App) -> bool {
+        self.rule
+            .as_ref()
+            .is_some_and(|draft| draft.holds_work(self.saved_original(draft).is_some(), cx))
+    }
+
+    /// Make room for another draft: one with nothing to lose just closes.
+    /// `false` when an edited draft stays, and the way back is pointed out.
+    pub(in crate::ui) fn give_up_untouched_rule(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.rule.is_none() {
+            return true;
+        }
+        if self.rule_holds_work(cx) {
+            self.remind_of_draft(cx);
+            return false;
+        }
+        self.close_rule_editor();
+        true
+    }
+
+    pub(in crate::ui) fn remind_of_draft(&mut self, cx: &mut Context<Self>) {
+        self.rule_screen.reminders = self.rule_screen.reminders.wrapping_add(1);
+        cx.notify();
+    }
+
+    /// Back to the list: a draft with changes waits there, any other is gone.
+    pub(in crate::ui) fn leave_rule_editor(&mut self, cx: &mut Context<Self>) {
+        if self.rule_holds_work(cx) {
+            self.show_rule_editor(false);
+            self.remind_of_draft(cx);
+        } else {
+            self.close_rule_editor();
+        }
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn resume_rule_editor(&mut self, cx: &mut Context<Self>) {
+        // A draft from the details moves into the editor as it is.
+        self.rule_screen.inline = None;
+        self.show_rule_editor(true);
+        cx.notify();
+    }
+
+    /// A row of the saved list beside the editor was clicked.
+    pub(in crate::ui) fn open_beside_editor(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = &self.rule else {
+            return;
+        };
+        let open = if draft.is_default {
+            id == DEFAULT_RULE_ID
+        } else {
+            draft.original_id() == Some(id)
+        };
+        if open {
+            return;
+        }
+        // The bar in the editor says why; the selection stays with the draft.
+        if self.rule_holds_work(cx) {
+            self.remind_of_draft(cx);
+            return;
+        }
+        if id == DEFAULT_RULE_ID {
+            self.edit_default_rule(window, cx);
+            return;
+        }
+        let rule = self
+            .core
+            .config
+            .read()
+            .rules
+            .iter()
+            .find(|r| r.id == id)
+            .cloned();
+        if let Some(rule) = rule {
+            self.rule_screen.selected = Some(rule.id.clone());
+            self.edit_rule(rule, window, cx);
+        }
+    }
+
     /// Only successful publication or a separately confirmed discard closes the draft.
     pub(in crate::ui) fn close_rule_editor(&mut self) {
+        if self.rule_screen.inline.take().is_some() {
+            self.rule_screen.clear_pickers();
+            self.proc_modal = None;
+        }
         self.show_rule_editor(false);
         self.rule = None;
     }
@@ -179,17 +282,22 @@ impl ProxyFilterApp {
         &mut self,
         from_id: &str,
         to_id: &str,
+        top: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if from_id == to_id || from_id.is_empty() || to_id.is_empty() {
+        if (from_id == to_id && !top) || from_id.is_empty() || to_id.is_empty() {
             return;
         }
         if self.rule_batch.is_selected(from_id) && self.rule_batch.len() > 1 {
             let dragged = from_id.to_owned();
             let target = to_id.to_owned();
             self.apply_selected_rules(window, cx, tr::reorder_message(), false, move |cfg, ids| {
-                batch::apply_drag_move_to(cfg, &dragged, &target, ids)
+                if top {
+                    batch::apply_move(cfg, ids, proxyfilter_core::Move::Top)
+                } else {
+                    batch::apply_drag_move_to(cfg, &dragged, &target, ids)
+                }
             });
             return;
         }
@@ -201,12 +309,16 @@ impl ProxyFilterApp {
             window,
             cx,
             move |cfg| {
-                proxyfilter_core::move_entry_to(
-                    &mut cfg.rules,
-                    &mut cfg.default_rule_priority,
-                    &source_id,
-                    &target_id,
-                )
+                if top {
+                    proxyfilter_core::move_entry(
+                        &mut cfg.rules,
+                        &mut cfg.default_rule_priority,
+                        &source_id,
+                        proxyfilter_core::Move::Top,
+                    )
+                } else {
+                    batch::apply_drop_below(cfg, &source_id, &target_id)
+                }
                 .map(|_| ())
             },
             move |app, ok, cx| {
@@ -262,7 +374,7 @@ impl ProxyFilterApp {
         clear_after: bool,
         edit: impl FnOnce(&mut proxyfilter_core::AppConfig, &[String]) -> usize,
     ) {
-        if self.rule.is_some() || self.active_tab != NavTab::Rules {
+        if self.active_tab != NavTab::Rules || !self.give_up_untouched_rule(cx) {
             return;
         }
         let revision = self.rule_revision();
@@ -305,7 +417,7 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.rule.is_some() || ids.is_empty() {
+        if ids.is_empty() || !self.give_up_untouched_rule(cx) {
             return;
         }
         let frame = self.frame();
@@ -369,7 +481,7 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.rule.is_some() || self.active_tab != NavTab::Rules {
+        if self.active_tab != NavTab::Rules || !self.give_up_untouched_rule(cx) {
             return;
         }
         let revision = self.rule_revision();
@@ -419,7 +531,7 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.rule.is_some() {
+        if !self.give_up_untouched_rule(cx) {
             return;
         }
         let frame = self.frame();
@@ -459,7 +571,7 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.rule.is_some() {
+        if !self.give_up_untouched_rule(cx) {
             return;
         }
         let frame = self.frame();
@@ -500,7 +612,7 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.rule.is_some() || from_id.is_empty() || from_id == DEFAULT_RULE_ID {
+        if from_id.is_empty() || from_id == DEFAULT_RULE_ID || !self.give_up_untouched_rule(cx) {
             return;
         }
         let revision = self.rule_revision();
@@ -518,11 +630,7 @@ impl ProxyFilterApp {
         }
         let mut candidate = self.core.config.read().clone();
         let changed = batch::apply_assign_group(&mut candidate, &ids, Some(group_name.to_owned()));
-        let moved = if !after_id.is_empty() && !ids.iter().any(|id| id == after_id) {
-            batch::apply_drag_move_to(&mut candidate, from_id, after_id, &ids)
-        } else {
-            0
-        };
+        let moved = batch::apply_gather_after(&mut candidate, after_id, &ids);
         if changed == 0 && moved == 0 {
             return;
         }
@@ -576,7 +684,7 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.rule.is_some() || self.active_tab != NavTab::Rules {
+        if !self.give_up_untouched_rule(cx) || self.active_tab != NavTab::Rules {
             return;
         }
         match intent {
@@ -619,12 +727,38 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         };
     }
     let all = list::visible(app, cx);
+    // A press on the list first settles an open draft: an untouched one
+    // closes, an edited one stays, swallows the press and is pointed out.
+    let settle = || {
+        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+            if !this.give_up_untouched_rule(cx) {
+                cx.stop_propagation();
+            }
+        })
+    };
+    let (settle_table, settle_batch) = (settle(), settle());
+    // The bar above the table only lets an untouched draft from the details go.
+    let settle_bar = cx.listener(|this, _: &MouseDownEvent, _, cx| {
+        if this.rule_screen.inline.is_some() && !this.rule_holds_work(cx) {
+            this.close_rule_editor();
+            cx.notify();
+        }
+    });
+    let inline = detail::editing_inline(app);
     let mut view = v_flex()
         .flex_1()
         .min_h_0()
         .gap_2p5()
-        .child(bar::render(app, toolbar::render(app, &all, cx), cx))
+        .child(
+            div()
+                .flex_shrink_0()
+                .capture_any_mouse_down(settle_bar)
+                .child(bar::render(app, toolbar::render(app, &all, cx), cx)),
+        )
         .child(toolbar::filters(app, &all, cx));
+    if app.rule.is_some() && !inline {
+        view = view.child(draft_bar::over_list(app, cx));
+    }
     if app.rule_screen.preview {
         view = view.child(preview::render(app, cx));
     }
@@ -632,18 +766,30 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     // When the page scrolls as a whole (preview open) the table
     // keeps a comfortable height of its own instead of filling the window.
     let table = if app.rules_fill_viewport() {
-        // Keep at least eight rows on screen whatever opens below the list.
-        table.min_h(TABLE_HEADER_H + TABLE_ROW_H * 8.)
+        // Keep some rows on screen whatever opens below the list.
+        let rows = if inline && !details_beside(app) {
+            3.
+        } else {
+            8.
+        };
+        table.min_h(TABLE_HEADER_H + TABLE_ROW_H * rows)
     } else {
-        table.flex_none().h(px(420.))
+        // The page scrolls here: a shorter table keeps the details in sight.
+        let height = match (detail::wanted(app), inline) {
+            (false, _) => 420.,
+            (true, false) => 300.,
+            (true, true) => 220.,
+        };
+        table.flex_none().h(px(height))
     };
+    let table = table.capture_any_mouse_down(settle_table);
     let beside = details_beside(app);
     view = if beside && detail::wanted(app) {
         let details = div()
             .id("rule-details")
             .size_full()
             .overflow_y_scroll()
-            .child(detail::render(app, &all, cx).min_h_full());
+            .child(detail::render(app, &all, false, cx).min_h_full());
         view.child(
             h_flex()
                 .flex_1()
@@ -675,8 +821,12 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     // Below the list, so ticking the first box never moves the rows under the
     // pointer (a following Shift-click lands on the intended row). The batch
     // and detail bars share what the list leaves and scroll inside it.
-    let batch = batch_bar::render(app, &all, cx);
     let below = !beside && detail::wanted(app);
+    // While a condition is edited below the list, the batch bar gives the
+    // details its room.
+    let batch = batch_bar::render(app, &all, cx)
+        .filter(|_| !(below && inline))
+        .map(|bar| div().capture_any_mouse_down(settle_batch).child(bar));
     if batch.is_some() || below {
         view = view.child(
             // Keep the batch bar (and its delete confirmation) whole up to a
@@ -684,13 +834,20 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             div()
                 .id("rules-below")
                 .flex_shrink_0()
-                .max_h(relative(BELOW_MAX_SHARE))
+                .max_h(relative(if inline {
+                    BELOW_EDIT_SHARE
+                } else {
+                    BELOW_MAX_SHARE
+                }))
                 .overflow_y_scroll()
                 .child(
                     v_flex()
                         .gap_2p5()
-                        .children(batch)
-                        .when(below, |column| column.child(detail::render(app, &all, cx))),
+                        // Right under the row they describe.
+                        .when(below, |column| {
+                            column.child(detail::render(app, &all, true, cx))
+                        })
+                        .children(batch),
                 ),
         );
     }
@@ -716,6 +873,8 @@ fn details_room(app: &ProxyFilterApp) -> Pixels {
 /// Share of the page the batch and detail bars take below the table before
 /// they scroll.
 const BELOW_MAX_SHARE: f32 = 0.45;
+/// The same while a condition is edited there.
+const BELOW_EDIT_SHARE: f32 = 0.68;
 
 impl ProxyFilterApp {
     /// The id of the saved rule a draft edits. A clone carries a fresh id that

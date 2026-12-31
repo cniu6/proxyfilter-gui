@@ -48,6 +48,13 @@ pub fn classify_host(text: &str) -> HostKind {
     {
         return HostKind::Wildcard;
     }
+    // `name.*` names one domain whatever its regional ending.
+    let regional = t
+        .strip_suffix(".*")
+        .is_some_and(|name| !name.contains('*') && name.chars().any(char::is_alphabetic));
+    if regional {
+        return HostKind::Domain;
+    }
     if t.contains('*') {
         return HostKind::Keyword;
     }

@@ -65,6 +65,15 @@ fn quick_ports(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
 
 pub(super) fn render(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
     let (title, subtitle) = plan::heading(plan::Section::Ports, draft.is_default);
+    v_flex()
+        .gap_2()
+        .child(section_header(title, subtitle, None, cx))
+        .child(fields(draft, cx))
+}
+
+/// The field, its chips and its checks, without the section heading: the
+/// whole editor adds one, the list's details already say which line this is.
+pub(in crate::ui::views::rules) fn fields(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
     let raw = draft.ports.text(cx);
     let mut body = v_flex()
         .gap_1()
@@ -84,7 +93,6 @@ pub(super) fn render(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
     }
     v_flex()
         .gap_2()
-        .child(section_header(title, subtitle, None, cx))
         .child(chips::annotate(body, draft, Slot::Ports, cx))
         .child(quick_ports(draft, cx))
 }

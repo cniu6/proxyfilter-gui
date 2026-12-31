@@ -79,6 +79,7 @@ pub(in crate::ui) fn submit_form(
     };
     let kind = form.kind.clone();
     // A draft may have opened after the form did.
+    app.drop_untouched_editors(cx);
     let has_open_draft =
         app.rule.is_some() || app.node.is_some() || app.group.is_some() || app.chain.is_some();
     if matches!(kind, FormKind::SaveCurrent) && has_open_draft {
@@ -143,6 +144,7 @@ pub(in crate::ui) fn switch_profile(
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
+    app.drop_untouched_editors(cx);
     let has_proxy_draft = app.node.is_some() || app.group.is_some() || app.chain.is_some();
     let has_live_toml_draft = app
         .profile_modal

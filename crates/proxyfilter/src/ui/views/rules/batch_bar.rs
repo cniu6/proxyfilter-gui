@@ -100,7 +100,7 @@ pub(in crate::ui) fn render(
     let selectable = rows.iter().any(|row| row.id != nav_state::DEFAULT_RULE_ID);
     let invert = Button::new("rule-batch-invert")
         .text_label(tr::batch_invert_visible())
-        .disabled(app.rule.is_some() || !selectable)
+        .disabled(app.rules_locked(cx) || !selectable)
         .on_click(cx.listener(|this, _, _, cx| {
             if this.rule.is_some() || this.active_tab != crate::ui::NavTab::Rules {
                 return;
@@ -127,13 +127,13 @@ pub(in crate::ui) fn render(
 
     let enable = Button::new("rule-batch-enable")
         .text_label(tr::batch_enable())
-        .disabled(app.rule.is_some())
+        .disabled(app.rules_locked(cx))
         .on_click(cx.listener(|this, _, window, cx| {
             this.batch_set_enabled(true, window, cx);
         }));
     let disable = Button::new("rule-batch-disable")
         .text_label(tr::batch_disable())
-        .disabled(app.rule.is_some())
+        .disabled(app.rules_locked(cx))
         .on_click(cx.listener(|this, _, window, cx| {
             this.batch_set_enabled(false, window, cx);
         }));
@@ -163,7 +163,7 @@ pub(in crate::ui) fn render(
             .icon(icon)
             .tooltip(tip)
             .accessibility_label(label)
-            .disabled(app.rule.is_some() || !reorder_ok)
+            .disabled(app.rules_locked(cx) || !reorder_ok)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.batch_move(how, window, cx);
             }));
@@ -178,16 +178,16 @@ pub(in crate::ui) fn render(
         app,
         Button::new("rule-batch-action")
             .text_label(tr::batch_change_action())
-            .disabled(app.rule.is_some() || is_default_only),
+            .disabled(app.rules_locked(cx) || is_default_only),
         action_popover::PopoverSlot::Batch,
         action_popover::PopoverTarget::Selection,
-        app.rule.is_some() || is_default_only,
+        app.rules_locked(cx) || is_default_only,
         cx,
     );
     let proto_entity = cx.entity().downgrade();
     let change_proto = control::picker("rule-batch-proto")
         .text_label(tr::batch_change_proto())
-        .disabled(app.rule.is_some() || is_default_only)
+        .disabled(app.rules_locked(cx) || is_default_only)
         .picker_menu(move |menu, _, _| {
             let mut menu = menu;
             for (proto, label) in [
@@ -209,22 +209,22 @@ pub(in crate::ui) fn render(
         Button::new("rule-batch-group")
             .dropdown_caret(true)
             .text_label(tr::batch_move_group())
-            .disabled(app.rule.is_some() || is_default_only),
-        app.rule.is_some() || is_default_only,
+            .disabled(app.rules_locked(cx) || is_default_only),
+        app.rules_locked(cx) || is_default_only,
         cx,
     );
     let manage_tags = batch_popovers::batch_tags_trigger(
         app,
         Button::new("rule-batch-tags")
             .text_label(tr::batch_manage_tags())
-            .disabled(app.rule.is_some() || is_default_only),
-        app.rule.is_some() || is_default_only,
+            .disabled(app.rules_locked(cx) || is_default_only),
+        app.rules_locked(cx) || is_default_only,
         cx,
     );
     let copy_selected = Button::new("rule-batch-copy")
         .icon(IconName::Copy)
         .text_label(crate::i18n::batch_io::copy_selected())
-        .disabled(app.rule.is_some() || is_default_only)
+        .disabled(app.rules_locked(cx) || is_default_only)
         .on_click(cx.listener(|this, _, _, cx| {
             crate::ui::views::batch_io::request_copy(
                 this,
@@ -241,7 +241,7 @@ pub(in crate::ui) fn render(
         } else {
             tr::batch_delete_title()
         })
-        .disabled(app.rule.is_some() || is_default_only)
+        .disabled(app.rules_locked(cx) || is_default_only)
         .on_click(cx.listener(|this, _, _, cx| {
             this.rule_batch.request_delete();
             cx.notify();

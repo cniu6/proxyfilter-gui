@@ -61,20 +61,6 @@ pub fn build_app_snapshot(
 ) -> Vec<AppProcessSnapshot> {
     let ip_to_nic = build_ip_nic_map(interfaces);
 
-    let mut telemetry_map: HashMap<String, (u64, u64, u64, u64)> =
-        HashMap::with_capacity(telemetry_apps.len());
-    for app in telemetry_apps {
-        let key = app.process_name.trim().to_ascii_lowercase();
-        if key.is_empty() {
-            continue;
-        }
-        let entry = telemetry_map.entry(key).or_default();
-        entry.0 = entry.0.saturating_add(app.down_bps);
-        entry.1 = entry.1.saturating_add(app.up_bps);
-        entry.2 = entry.2.saturating_add(app.down_bytes);
-        entry.3 = entry.3.saturating_add(app.up_bytes);
-    }
-
     struct SocketAgg {
         count: usize,
         ports: BTreeSet<AppPortEntry>,
@@ -119,18 +105,30 @@ pub fn build_app_snapshot(
         socket_count: usize,
         ports: BTreeSet<AppPortEntry>,
         nics: BTreeSet<String>,
+        /// Down and up rate, then down and up total.
+        traffic: [u64; 4],
     }
-    let mut order: Vec<String> = Vec::new();
-    let mut apps: HashMap<String, AppAcc> = HashMap::new();
+    // One row per program file. Processes whose file the system will not tell
+    // come last, to join a copy of the same name when there is one.
+    let mut apps: Vec<AppAcc> = Vec::new();
+    let mut place: HashMap<(String, String), usize> = HashMap::new();
+    let mut by_name: HashMap<String, usize> = HashMap::new();
+    let (known, unknown): (Vec<_>, Vec<_>) = processes.iter().partition(|p| !p.path.is_empty());
 
-    for p in processes {
-        let key = p.name.trim().to_ascii_lowercase();
-        if key.is_empty() {
+    for p in known.into_iter().chain(unknown) {
+        let name = p.name.trim().to_ascii_lowercase();
+        if name.is_empty() {
             continue;
         }
-        let acc = apps.entry(key.clone()).or_insert_with(|| {
-            order.push(key);
-            AppAcc {
+        let key = (name.clone(), file_key(&p.path));
+        let found = place.get(&key).copied().or_else(|| {
+            p.path
+                .is_empty()
+                .then(|| by_name.get(&name).copied())
+                .flatten()
+        });
+        let at = found.unwrap_or_else(|| {
+            apps.push(AppAcc {
                 name: p.name.clone(),
                 path: p.path.clone(),
                 pids: Vec::new(),
@@ -138,11 +136,13 @@ pub fn build_app_snapshot(
                 socket_count: 0,
                 ports: BTreeSet::new(),
                 nics: BTreeSet::new(),
-            }
+                traffic: [0; 4],
+            });
+            place.insert(key, apps.len() - 1);
+            by_name.entry(name).or_insert(apps.len() - 1);
+            apps.len() - 1
         });
-        if acc.path.is_empty() && !p.path.is_empty() {
-            acc.path = p.path.clone();
-        }
+        let acc = &mut apps[at];
         acc.proxy_core |= p.is_proxy_core;
         if !acc.pids.contains(&p.pid) {
             acc.pids.push(p.pid);
@@ -162,17 +162,31 @@ pub fn build_app_snapshot(
         }
     }
 
-    let mut rows: Vec<AppProcessSnapshot> = order
+    // Traffic goes to the file it was counted for, else to one copy of the name,
+    // so no byte shows twice.
+    for app in telemetry_apps {
+        let name = app.process_name.trim().to_ascii_lowercase();
+        let Some(at) = place
+            .get(&(name.clone(), file_key(&app.process_path)))
+            .or_else(|| by_name.get(&name))
+        else {
+            continue;
+        };
+        let add = [app.down_bps, app.up_bps, app.down_bytes, app.up_bytes];
+        for (total, more) in apps[*at].traffic.iter_mut().zip(add) {
+            *total = total.saturating_add(more);
+        }
+    }
+
+    let mut rows: Vec<AppProcessSnapshot> = apps
         .into_iter()
-        .filter_map(|key| {
-            let acc = apps.remove(&key)?;
-            let (down_bps, up_bps, down_bytes, up_bytes) =
-                telemetry_map.get(&key).copied().unwrap_or_default();
+        .map(|acc| {
+            let [down_bps, up_bps, down_bytes, up_bytes] = acc.traffic;
             // Sort non-listening remote ports before local listen ports.
             let mut ports: Vec<AppPortEntry> = acc.ports.into_iter().collect();
             ports.sort_by_key(|e| (e.is_listen, e.port));
             ports.truncate(16);
-            Some(AppProcessSnapshot {
+            AppProcessSnapshot {
                 name: acc.name,
                 path: acc.path,
                 pids: acc.pids,
@@ -184,7 +198,7 @@ pub fn build_app_snapshot(
                 socket_count: acc.socket_count,
                 ports,
                 interfaces: acc.nics.into_iter().collect(),
-            })
+            }
         })
         .collect();
 
@@ -195,8 +209,14 @@ pub fn build_app_snapshot(
             .then_with(|| b.socket_count.cmp(&a.socket_count))
             .then_with(|| b.proxy_core.cmp(&a.proxy_core))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| file_key(&a.path).cmp(&file_key(&b.path)))
     });
     rows
+}
+
+/// A program file as rules compare it: no case, either slash.
+fn file_key(path: &str) -> String {
+    path.trim().to_lowercase().replace('\\', "/")
 }
 
 fn build_ip_nic_map(interfaces: &[NetworkInterfaceInfo]) -> HashMap<IpAddr, String> {
@@ -347,5 +367,51 @@ mod tests {
         assert_eq!(rows[1].interfaces, vec!["Loopback", "WLAN"]);
         assert_eq!(rows[1].ports[0].port, 443);
         assert_eq!(rows[1].ports[0].protocol, TransportProtocol::Tcp);
+    }
+
+    #[test]
+    fn two_files_of_one_name_are_two_rows_and_no_traffic_shows_twice() {
+        let proc = |pid: u32, path: &str| RunningProcessInfo {
+            pid,
+            name: "devin.exe".into(),
+            path: path.into(),
+            is_proxy_core: false,
+        };
+        let app = r"C:\Programs\Devin\Devin.exe";
+        let tool = r"C:\Programs\devin\bin\devin.exe";
+        // The second process of the app holds the socket, and one process will
+        // not tell its file.
+        let procs = [proc(1, ""), proc(2, app), proc(3, app), proc(4, tool)];
+        let conns = ConnectionTable {
+            items: vec![SystemConnection {
+                protocol: TransportProtocol::Tcp,
+                local: "127.0.0.1:50000".parse().unwrap(),
+                remote: Some("127.0.0.1:443".parse().unwrap()),
+                state: Some(SocketState::Established),
+                pid: 3,
+                process: "Devin.exe".into(),
+            }],
+            truncated: false,
+            unknown_owners: 0,
+        };
+        let used = |path: &str, down_bytes: u64| AppUsageSummary {
+            process_name: "devin.exe".into(),
+            process_path: path.into(),
+            active_conns: 1,
+            total_conns: 1,
+            up_bytes: 0,
+            down_bytes,
+            up_bps: 0,
+            down_bps: 0,
+            primary_action: "Direct".into(),
+        };
+        let rows = build_app_snapshot(&procs, &conns, &[], &[used(tool, 50), used("", 7)]);
+        assert_eq!(rows.len(), 2);
+        let row = |path: &str| rows.iter().find(|r| r.path == path).unwrap();
+        assert_eq!(row(app).pids, [2, 3, 1]);
+        assert_eq!(row(app).socket_count, 1);
+        assert_eq!(row(tool).pids, [4]);
+        assert_eq!(rows.iter().map(|r| r.down_bytes).sum::<u64>(), 57);
+        assert_eq!(row(tool).down_bytes, 50);
     }
 }

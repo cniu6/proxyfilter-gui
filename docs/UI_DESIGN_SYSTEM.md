@@ -32,7 +32,7 @@
 | [控件家族](../crates/proxyfilter/src/ui/widgets/control.rs) | 按钮、下拉触发器、输入框、分段控件、选项按钮和下拉菜单项只用两档高度：页面、工具栏和对话框里一律 `CONTROL_H` 32，30 高的表格行或列表行里用 `CONTROL_DENSE_H` 24（`.dense()`）。弹窗、编辑面板和详情面板的关闭与返回按钮、表单里的快捷值按钮、侧栏的导航与主题按钮都不在行内，一律 32；弹窗标题用 `SECTION_TITLE`。文字一律 `BODY` 13（`.text_label()`，库默认是 14）。按钮、下拉、菜单项、分段和选项按钮的文字都用 [`widgets::label`](../crates/proxyfilter/src/ui/widgets/label.rs) 画：GPUI 把一行的基线放在半行距加上行内所有字体（含回退字体）最大的上升处，中文会带上 CJK 字体更大的上升和下降，比控件中线低 1 到 2 px，而旁边的图标是居中的。`label` 按实际排出的字形算出字形框（拉丁字母从基线到该字体的大写高度，汉字从基线下 0.07 em 到基线上 0.83 em，不计 g、p 等下伸部分），再把整行移到字形框居中。输入框由库的编辑器绘制，没法移动单行，改为上内边距少 1 px、下内边距多 1 px，前缀图标再下移回中线。次要按钮只有一种填充样式，不再混用描边与填充；主按钮悬停和按下分别加深到 90% 与 80%。下拉一律 `control::picker` 加 `.picker_menu()`：菜单左对齐触发器，宽度不小于触发器且不小于 `MENU_MIN_W` 160，菜单项用 `control::menu_item`，高 `MENU_ITEM_H` 32、文字 13，禁用项为次要色。输入框用 `control::input`，不要再写 `.small()`、`.xsmall()`、`.outline()` 或零散高度 |
 | [网卡选择](../crates/proxyfilter/src/ui/widgets/nic_picker.rs) | 任何选网卡的地方都用 `nic_picker`，不要另写下拉、小标签或整行列表。固定 264 宽的卡片自动换行，悬停看完整信息；第一张可以是“系统默认”或“本机回环”；出口网卡用它上层的 `egress_picker`（可多选、标序号、「叠加网速」开关）；离线网卡灰显，保存过但已不在列表里的网卡单独显示一张说明 |
 | [节点与代理链下拉](../crates/proxyfilter/src/ui/widgets/upstream_picker/mod.rs) | 任何选代理节点、代理组或代理链的地方都用 `upstream_picker`，不要另写菜单、按钮组或整列行。表单字段用 `single_field`，其他触发器用 `dropdown` 加 `Panel`，多选设 `multi`。面板带搜索，按代理组、代理链、节点分组；每行两行字（行高 46，是列表行不是控件）：名称、类型、TCP/UDP、延迟，下面是出口和服务器的地址、国旗与归属地。分组标题、名称和底栏文字左边对齐，对勾放右侧。行里的数据只取节点页已经查到的结果，打开下拉不发任何查询（归属地用 `known_place`，不用 `ip_place`） |
-| [拖动排序](../crates/proxyfilter/src/ui/widgets/reorder.rs) | 所有有先后顺序的列表共用：`reorder::grip` 六点握把、`reorder::drop_style` 落点线、`reorder::preview_frame` 拖动预览、`reorder::move_item` 取出再插入。编辑器内的短列表直接用 `reorder::attach` 接上拖动。规则见下节“有顺序的列表一律拖动排序” |
+| [拖动排序](../crates/proxyfilter/src/ui/widgets/reorder.rs) | 所有有先后顺序的列表共用：`reorder::grip` 六点握把、`reorder::drop_zones` 落点线、`reorder::preview_frame` 拖动预览、`reorder::move_item` 取出再插入。编辑器内的短列表直接用 `reorder::attach` 接上拖动。规则见下节“有顺序的列表一律拖动排序” |
 | [详情面板](../crates/proxyfilter/src/ui/widgets/side_panel.rs) | 表格右侧的详情一律用 `side_panel::beside`，几页共用一个宽度，拖左边缘改宽，双击恢复 |
 | [搜索词](../crates/proxyfilter/src/ui/search.rs) | 列表搜索用 `Terms`：用竖线分隔几个词，命中任意一个即可，大小写不敏感 |
 | [输入补全](../crates/proxyfilter/src/ui/widgets/suggest/mod.rs) | 域名/IP 与端口输入框用 `Field::new_host` / `Field::new_port`，其他无空格单值输入用 `Field::new_no_space`，纯整数输入用 `Field::new_uint` / `Field::new_int`（均保留输入法组合态与光标位置）。`widgets::suggest` 挂载浮层实时补全列表：支持域名/IP 与端口（已有节点、常用地址与端口、协议自适应排序、`host:port` 拆分填入），以及 [`suggest::net`](../crates/proxyfilter/src/ui/widgets/suggest/net.rs) 的监听地址（选中局域网网卡地址时同步 `listen_nic_id`）、节点/全局 DNS 与 DoH 逗号列表、DNS 监听端口和 FakeIP 网段补全 |
@@ -41,7 +41,7 @@
 
 [滚动容器](../crates/proxyfilter/src/ui/shell/scroll.rs)为每个导航目标保存独立的 `ScrollHandle`。首次进入从顶部开始，返回时恢复原位置。单靠内部元素 ID 无法保证 GPUI 跨页恢复。侧栏、正文与提示区分别滚动，采样刷新不能重置位置或输入草稿。
 
-[处理中的视图](../crates/proxyfilter/src/ui/shell/busy.rs)替代普通页头、正文和滚动容器，保留侧栏与主题切换。核心仍工作或窗口尚未收到结果时，[定时刷新](../crates/proxyfilter/src/ui/mod.rs)仅通知重绘，不读取可能阻塞的诊断或遥测快照。后台计量继续。响应旧按钮前还须单独核对来源和版本，不能依赖页面已隐藏。
+[处理中的视图](../crates/proxyfilter/src/ui/shell/busy.rs)替代普通页头、正文和滚动容器，保留侧栏与主题切换。只用于启动、停止、切换引擎、换监听地址和整套配置替换；规则、节点、端口转发和开关这类不动引擎的改动保留原页面，避免整张表闪动和重新滑入，期间控件由 `Gate` 挡住。核心仍工作或窗口尚未收到结果时，[定时刷新](../crates/proxyfilter/src/ui/mod.rs)仅通知重绘，不读取可能阻塞的诊断或遥测快照。后台计量继续。响应旧按钮前还须单独核对来源和版本，不能依赖页面已隐藏。
 
 [总览](../crates/proxyfilter/src/ui/views/overview.rs)顶部是一整条[概况带](../crates/proxyfilter/src/ui/views/overview/band.rs)：实时下行、实时上行、活跃连接、规则耗时四格相连，曲线贴底，右上角写本段峰值。连接页用同一条，可设为总显示、总收起或窗口矮时收起（默认）。宽窗右侧为 288 逻辑像素累计区，紧凑布局把累计区移到趋势图下方。实时速率、采样趋势、累计字节分别标注，样本少于两次或没有转发时显示具体原因。`<其他>` 汇总项优先识别为合并统计，不反查同名节点。
 
@@ -66,7 +66,7 @@
 
 1. **不放上移/下移按钮。** 行内不出现 ▲▼、↑↓ 或“上移”“下移”按钮。规则页和节点页工具栏的“置顶/置底”是对选中项的一步到位操作，可以保留，但不能再加逐格移动的按钮。
 2. **握把在行首。** 每个可拖的行最左侧放 `reorder::grip`（2×3 六点，鼠标变抓手），整行都能按住拖起。不要换成箭头图标或别的握把。
-3. **落点线说明位置。** 拖到目标行时用 `reorder::drop_style`：往上拖，目标行顶部出现 2 px 主色线；往下拖，线在底部；目标行再铺 10% 主色底。线所在的位置就是松手后被拖项的位置。
+3. **落到目标行下面。** 所有列表一致：拖到哪一行，松手就插到那一行下面，该行底边出现 3 px 主色线（`reorder::drop_zones`），行上铺 10% 主色底（`reorder::drop_style`）。只有第一行的上半例外：线在顶边，落到最前。线所在的位置就是松手后被拖项的位置。多选拖动时预览逐行列出一起移动的项（`reorder::preview_names`，最多 10 行，其余报条数）；整行宽的预览挂在指针下方，不盖住落点线。
 4. **预览外框一致。** 拖动时跟随鼠标的预览用 `reorder::preview_frame`（96% 弹层底色、1 px 主色边框、大阴影），里面放握把和名称；规则行可以放整行内容。
 5. **移动语义一致。** 松手后把被拖项从原位取出、插入到目标位置（`reorder::move_item`，与规则的 `move_entry_to` 相同）。同一列表用 `DragItem.scope` 区分，别的列表的项不能拖进来。
 6. **行内按钮不触发拖动。** 行里的移除、设为当前、开关等控件用 `reorder::shield` 包起来，按下按钮不会拖起或选中整行。

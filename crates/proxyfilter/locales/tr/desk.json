@@ -39,6 +39,7 @@
   "k_ends": "İlk, son veya bir ekran",
   "k_all": "Listelenen tüm satırları seç",
   "k_copy": "Seçili satırları kopyala",
+  "k_paste_rules": "Kopyalanan kuralları yapıştır (Kurallar sayfası)",
   "k_tick": "İşaretle veya işareti kaldır",
   "k_open": "Ayrıntıları aç veya grubu genişlet",
   "k_fold": "Grubu daralt / genişlet",

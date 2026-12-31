@@ -1,12 +1,12 @@
 //! The editor never replaces another draft. Leaving for the saved list is
 //! reversible; the form is one card of sections plus a repeated save bar.
 mod action;
-mod apps;
+pub(super) mod apps;
 mod basic;
 mod chips;
-mod hosts;
+pub(super) mod hosts;
 mod plan;
-mod ports;
+pub(super) mod ports;
 
 use self::plan::Section;
 use super::model::Page;
@@ -86,7 +86,7 @@ fn close_icon_button(cx: &Context<ProxyFilterApp>) -> Button {
         }))
 }
 
-fn top_bar(_app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
+fn top_bar(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
     h_flex()
         .items_center()
         .justify_between()
@@ -102,10 +102,13 @@ fn top_bar(_app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp
                         .ghost()
                         .icon(IconName::ArrowLeft)
                         .accessibility_label(tr::back_list())
-                        .tooltip(tr::keep_draft())
+                        .tooltip(if app.rule_holds_work(cx) {
+                            tr::keep_draft()
+                        } else {
+                            tr::back_list()
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_rule_editor(false);
-                            cx.notify();
+                            this.leave_rule_editor(cx);
                         })),
                 )
                 .child(
@@ -152,6 +155,10 @@ pub(super) fn render(
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let mut panel = card(cx).child(top_bar(app, draft, cx));
+    let reminded = app.rule_screen.reminders != app.rule_screen.reminders_seen;
+    if reminded && app.rule_holds_work(cx) {
+        panel = panel.child(super::draft_bar::in_editor(app, cx));
+    }
     if app.compact {
         panel = panel.child(hint(
             tr::draft_back(page.summary(app.rule_filter, app.saved_original(draft))),

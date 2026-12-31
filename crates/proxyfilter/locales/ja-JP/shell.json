@@ -33,7 +33,7 @@
   "running": "実行中",
   "unavailable": "未実装",
   "degraded": "異常",
-  "stopped": "停止済み",
+  "stopped": "未起動",
   "applying": "設定を適用中…",
   "switching": "モードを切り替え中…",
   "starting": "開始中…",
