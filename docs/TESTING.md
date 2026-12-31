@@ -15,6 +15,7 @@
 | `cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings` | 通过（0 告警） |
 | `cargo check --locked -p proxyfilter` | 通过（桌面 GPUI 编译检查通过） |
 
+- **合入前复查补的两处**：刷新出口时把 `0.0.0.0/1`、`128.0.0.0/1` 这类分半默认路由也算进去（否则第三方 VPN 的出站会在 2 秒后改走物理网卡）；同一网卡换网络（网关变、接口号不变）时也重指 `/32`、`/128` 绕过路由。单元测试见 `windows_egress_tests.rs` 与 `windows_wintun.rs`，实机切网与 VPN 并存仍未验。
 - **本机对照实测（Python，未改系统设置与用户配置）**：在 `ProxyFiter-TUN` 与 `ProxifierDrv` 同时运行下，未绑定 TCP 仅设 `IP_UNICAST_IF`（`14`/`22`）连接 `223.5.5.5:53` 或 `8.8.8.8:53` 必报 `10049`；同时 `bind` 物理网卡首选单播 IP 后均直连物理网卡并收到完整 DNS 应答。
 - **未覆盖**：管理员权限下用新版可执行文件重启实机 `ProxyFiter-TUN` 与真实 `ProxifierDrv` 联调抓包、运行中拔插网线/切换 Wi-Fi 实测 `retarget_bypass`、真实 IPv6 默认出口切换与 `proxyfilter` 桌面端实窗回归。
 

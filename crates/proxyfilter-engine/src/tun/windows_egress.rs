@@ -6,10 +6,12 @@
 //! and trigger `WSAEADDRNOTAVAIL` (10049), while tracking route and address
 //! changes across adapter switches and DHCP renewals without restarting TUN.
 
+use super::device::beats_split_routes;
 use super::windows_wintun::{
     is_network_card, resolve_route_index, sockaddr_ip, sockaddr_v4, sockaddr_v6,
 };
 use parking_lot::RwLock;
+use std::cmp::Reverse;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -52,17 +54,30 @@ pub(crate) struct EgressSnapshot {
 pub(crate) struct EgressCandidate {
     pub if_index: u32,
     pub luid: u64,
+    /// 0 for a default route, 1 for one half of a split default.
+    pub prefix_len: u8,
     pub cost: u32,
     pub is_hardware: bool,
     pub source: IpAddr,
     pub next_hop: Option<IpAddr>,
 }
 
-/// Choose the lowest-cost live egress, preferring hardware NICs on ties.
+/// Whether a route to `prefix/len` is a default or split default that carries
+/// `probe`. More specific routes say nothing about where the internet is.
+pub(crate) fn covers_probe(prefix: IpAddr, len: u8, probe: IpAddr) -> bool {
+    let top = |ip: IpAddr| match ip {
+        IpAddr::V4(v4) => v4.octets()[0] & 0x80,
+        IpAddr::V6(v6) => v6.octets()[0] & 0x80,
+    };
+    !beats_split_routes(len) && (len == 0 || top(prefix) == top(probe))
+}
+
+/// Choose the egress Windows itself would use without the tunnel: longest
+/// prefix first, then cost, preferring hardware NICs on ties.
 pub(crate) fn select_best_egress(candidates: &[EgressCandidate]) -> Option<PhysicalEgress> {
     candidates
         .iter()
-        .min_by_key(|c| (c.cost, !c.is_hardware, c.if_index))
+        .min_by_key(|c| (Reverse(c.prefix_len), c.cost, !c.is_hardware, c.if_index))
         .map(|c| PhysicalEgress {
             if_index: c.if_index,
             luid: c.luid,
@@ -306,8 +321,14 @@ fn discover_live_default(
     };
     let probe = probe_sockaddr(family);
     let mut candidates = Vec::new();
+    let probe_ip = sockaddr_ip(&probe);
     for row in rows {
-        if row.DestinationPrefix.PrefixLength != 0 {
+        let prefix_len = row.DestinationPrefix.PrefixLength;
+        let (Some(prefix), Some(to)) = (sockaddr_ip(&row.DestinationPrefix.Prefix), probe_ip)
+        else {
+            continue;
+        };
+        if !covers_probe(prefix, prefix_len, to) {
             continue;
         }
         let Some(if_index) = resolve_route_index(row, ours_luid) else {
@@ -347,6 +368,7 @@ fn discover_live_default(
         candidates.push(EgressCandidate {
             if_index,
             luid: unsafe { row.InterfaceLuid.Value },
+            prefix_len,
             cost: row.Metric.saturating_add(ip_if.Metric),
             is_hardware: is_network_card(if_index),
             source,

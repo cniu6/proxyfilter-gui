@@ -5,7 +5,7 @@
 use super::device::{
     active_tun_ipv4, beats_split_routes, OutboundGuard, TunConfig, TunDevice, WakeControl, Waker,
 };
-use super::windows_egress::{self, EgressRegistration, PhysicalEgress};
+use super::windows_egress::{self, EgressRegistration, EgressSnapshot, PhysicalEgress};
 use crate::embedded_drivers::DriverLibrary;
 use anyhow::{ensure, Context, Result};
 use parking_lot::Mutex;
@@ -213,6 +213,25 @@ pub(super) fn sockaddr_ip(addr: &SOCKADDR_INET) -> Option<IpAddr> {
             _ => None,
         }
     }
+}
+
+/// Next hop a bypass route to `ip` takes through `egress`.
+fn bypass_next_hop(ip: IpAddr, egress: PhysicalEgress) -> IpAddr {
+    match (ip, egress.next_hop) {
+        (IpAddr::V4(_), Some(hop @ IpAddr::V4(_))) | (IpAddr::V6(_), Some(hop @ IpAddr::V6(_))) => {
+            hop
+        }
+        (IpAddr::V4(_), _) => Ipv4Addr::UNSPECIFIED.into(),
+        (IpAddr::V6(_), _) => Ipv6Addr::UNSPECIFIED.into(),
+    }
+}
+
+/// Whether a bypass row already leaves the way `egress` does. A card that joins
+/// another network keeps its LUID but gets a new gateway.
+fn bypass_is_current(row: &MIB_IPFORWARD_ROW2, ip: IpAddr, egress: PhysicalEgress) -> bool {
+    // SAFETY: every member of the LUID union is the same 64 bits.
+    let luid = unsafe { row.InterfaceLuid.Value };
+    luid == egress.luid && sockaddr_ip(&row.NextHop) == Some(bypass_next_hop(ip, egress))
 }
 
 struct RouteGuard {
@@ -491,7 +510,7 @@ impl RouteGuard {
                 next.push((ip, old_row));
                 continue;
             };
-            if unsafe { old_row.InterfaceLuid.Value } == egress.luid {
+            if bypass_is_current(&old_row, ip, egress) {
                 next.push((ip, old_row));
                 continue;
             }
@@ -502,22 +521,16 @@ impl RouteGuard {
                 IpAddr::V4(v4) => {
                     new_row.DestinationPrefix.Prefix = sockaddr_v4(v4);
                     new_row.DestinationPrefix.PrefixLength = 32;
-                    let nh = match egress.next_hop {
-                        Some(IpAddr::V4(g)) => g,
-                        _ => Ipv4Addr::UNSPECIFIED,
-                    };
-                    new_row.NextHop = sockaddr_v4(nh);
                 }
                 IpAddr::V6(v6) => {
                     new_row.DestinationPrefix.Prefix = sockaddr_v6(v6);
                     new_row.DestinationPrefix.PrefixLength = 128;
-                    let nh = match egress.next_hop {
-                        Some(IpAddr::V6(g)) => g,
-                        _ => Ipv6Addr::UNSPECIFIED,
-                    };
-                    new_row.NextHop = sockaddr_v6(nh);
                 }
             }
+            new_row.NextHop = match bypass_next_hop(ip, egress) {
+                IpAddr::V4(hop) => sockaddr_v4(hop),
+                IpAddr::V6(hop) => sockaddr_v6(hop),
+            };
             new_row.Metric = 1;
             let rc = unsafe { CreateIpForwardEntry2(&new_row) };
             if rc == ERROR_SUCCESS {
@@ -738,7 +751,7 @@ pub struct WintunDevice {
     guard: OutboundGuard,
     routes: Mutex<Option<RouteGuard>>,
     egress: Option<EgressRegistration>,
-    last_egress: Mutex<(u32, Option<IpAddr>, Option<u32>)>,
+    last_egress: Mutex<EgressSnapshot>,
     egress_notice: Mutex<Option<String>>,
     /// This adapter's interface index, and when a rival was last looked for.
     index: u32,
@@ -829,11 +842,10 @@ impl WintunDevice {
             }
         }
         let egress = EgressRegistration::register(index, luid, initial_v4, initial_v6);
-        let last_egress = (
-            initial_v4.if_index,
-            initial_v4.source,
-            initial_v6.map(|v| v.if_index),
-        );
+        let last_egress = EgressSnapshot {
+            v4: initial_v4,
+            v6: initial_v6,
+        };
         let read_event = unsafe { (api.get_read_wait_event)(session) };
 
         Ok(Self {
@@ -887,24 +899,14 @@ impl TunDevice for WintunDevice {
 
         let live = windows_egress::refresh_if_needed();
         if let Some(snap) = live {
-            let next_key = (
-                snap.v4.if_index,
-                snap.v4.source,
-                snap.v6.map(|v| v.if_index),
-            );
-            let old_key = {
+            let changed = {
                 let mut last = self.last_egress.lock();
-                let prev = *last;
-                if prev != next_key {
-                    *last = next_key;
-                }
-                prev
+                std::mem::replace(&mut *last, snap) != snap
             };
-            if old_key != next_key {
-                if old_key.0 != next_key.0 || old_key.2 != next_key.2 {
-                    if let Some(routes) = self.routes.lock().as_mut() {
-                        routes.retarget_bypass(Some(snap.v4), snap.v6);
-                    }
+            if changed {
+                // Rows that already match are left alone.
+                if let Some(routes) = self.routes.lock().as_mut() {
+                    routes.retarget_bypass(Some(snap.v4), snap.v6);
                 }
                 let src = snap
                     .v4
@@ -1002,10 +1004,11 @@ impl TunDevice for WintunDevice {
 #[cfg(test)]
 mod tests {
     use super::{
-        accept_physical_route, best_route, bypass_via, discover_physical_default_v4,
-        resolve_route_index, routed_around_tunnel, sockaddr_ip,
+        accept_physical_route, best_route, bypass_is_current, bypass_via,
+        discover_physical_default_v4, resolve_route_index, routed_around_tunnel, sockaddr_ip,
+        sockaddr_v4, PhysicalEgress,
     };
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
     use windows::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2;
     use windows::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 
@@ -1051,6 +1054,35 @@ mod tests {
         let via = bypass_via(public, 0, default).expect("needs a bypass route");
         assert_eq!(via.if_index, default.if_index);
         assert!(!routed_around_tunnel(public));
+    }
+
+    #[test]
+    fn a_bypass_route_follows_a_new_gateway_on_the_same_card() {
+        let server = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
+        let old_gateway = Ipv4Addr::new(192, 0, 2, 1);
+        let mut row = MIB_IPFORWARD_ROW2 {
+            InterfaceLuid: NET_LUID_LH { Value: 7 },
+            ..Default::default()
+        };
+        row.NextHop = sockaddr_v4(old_gateway);
+        let egress = PhysicalEgress {
+            if_index: 3,
+            luid: 7,
+            source: None,
+            next_hop: Some(IpAddr::V4(old_gateway)),
+        };
+        assert!(bypass_is_current(&row, server, egress));
+
+        let roamed = PhysicalEgress {
+            next_hop: Some(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1))),
+            ..egress
+        };
+        assert!(!bypass_is_current(&row, server, roamed));
+        assert!(!bypass_is_current(
+            &row,
+            server,
+            PhysicalEgress { luid: 8, ..egress }
+        ));
     }
 
     #[test]

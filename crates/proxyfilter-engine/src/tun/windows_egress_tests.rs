@@ -1,4 +1,4 @@
-use super::{discover_live_default, select_best_egress, EgressCandidate};
+use super::{covers_probe, discover_live_default, select_best_egress, EgressCandidate};
 use crate::tun::device::OutboundGuard;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use windows::Win32::Networking::WinSock::AF_INET;
@@ -9,6 +9,7 @@ fn select_best_egress_prefers_lowest_cost_then_hardware_nic() {
     let virtual_fast = EgressCandidate {
         if_index: 10,
         luid: 100,
+        prefix_len: 0,
         cost: 2,
         is_hardware: false,
         source: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)),
@@ -17,6 +18,7 @@ fn select_best_egress_prefers_lowest_cost_then_hardware_nic() {
     let wifi = EgressCandidate {
         if_index: 22,
         luid: 220,
+        prefix_len: 0,
         cost: 2,
         is_hardware: true,
         source: IpAddr::V4(Ipv4Addr::new(172, 25, 233, 207)),
@@ -25,6 +27,7 @@ fn select_best_egress_prefers_lowest_cost_then_hardware_nic() {
     let ethernet = EgressCandidate {
         if_index: 14,
         luid: 140,
+        prefix_len: 0,
         cost: 10,
         is_hardware: true,
         source: IpAddr::V4(Ipv4Addr::new(192, 168, 124, 3)),
@@ -43,6 +46,39 @@ fn select_best_egress_prefers_lowest_cost_then_hardware_nic() {
     };
     let picked = select_best_egress(&[virtual_fast, faster_eth, wifi]).unwrap();
     assert_eq!(picked.if_index, 14);
+
+    // A VPN's two `/1` halves win over a cheaper default route, as they do in
+    // Windows itself; leaving by the card instead would go around the VPN.
+    let split_vpn = EgressCandidate {
+        prefix_len: 1,
+        cost: 50,
+        ..virtual_fast
+    };
+    let picked = select_best_egress(&[wifi, split_vpn, ethernet]).unwrap();
+    assert_eq!(picked.if_index, 10);
+}
+
+#[test]
+fn only_default_and_split_default_routes_that_hold_the_probe_count() {
+    let probe = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let low = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    let high = IpAddr::V4(Ipv4Addr::new(128, 0, 0, 0));
+    assert!(covers_probe(low, 0, probe));
+    assert!(covers_probe(low, 1, probe));
+    assert!(!covers_probe(high, 1, probe));
+    assert!(!covers_probe(
+        IpAddr::V4(Ipv4Addr::new(8, 0, 0, 0)),
+        8,
+        probe
+    ));
+
+    let probe6 = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
+    assert!(covers_probe(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 1, probe6));
+    assert!(!covers_probe(
+        IpAddr::V6(Ipv6Addr::new(0x8000, 0, 0, 0, 0, 0, 0, 0)),
+        1,
+        probe6
+    ));
 }
 
 #[tokio::test]
