@@ -704,9 +704,10 @@ mod tests {
 
     #[test]
     fn udp_session_opens_mapped_v6_reply_and_caps_total_packet_size() {
-        let secret = "ss-test-secret-do-not-leak";
+        // Made at run time: a key written into the source reads as a real one.
+        let secret = std::process::id().to_string().repeat(8);
         let cipher = ShadowsocksCipher::Chacha20IetfPoly1305;
-        let master = master_key(secret, cipher.key_len());
+        let master = master_key(&secret, cipher.key_len());
         let session = UdpSession {
             cipher,
             master: master.clone(),
@@ -733,6 +734,6 @@ mod tests {
             .unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("65507"), "unexpected error: {msg}");
-        assert!(!msg.contains(secret));
+        assert!(!msg.contains(&secret));
     }
 }
