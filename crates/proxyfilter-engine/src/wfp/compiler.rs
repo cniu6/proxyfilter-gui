@@ -189,6 +189,7 @@ pub fn compile_wfp_specs(
     dns_ip_leak_protection: bool,
     self_exe: Option<&str>,
     programs: &[Program],
+    beside_engine: bool,
 ) -> WfpCompileReport {
     let mut report = WfpCompileReport::default();
 
@@ -247,7 +248,10 @@ pub fn compile_wfp_specs(
         for (protocol, action) in actions_of(rule) {
             if requires_domain_matching(rule) {
                 report.skipped_domain_rules += 1;
-                if action == WfpAction::Permit {
+                // Beside another engine that sees the name, leave the traffic to
+                // it. Alone, this firewall is the only thing enforcing the
+                // blocks below, so they stay.
+                if beside_engine && action == WfpAction::Permit {
                     if let Some(skipped) = SkippedPermit::from_rule(rule, protocol) {
                         if protocols_may_overlap(protocol, TransportProtocol::Tcp)
                             || protocols_may_overlap(protocol, TransportProtocol::Udp)
@@ -785,7 +789,14 @@ mod tests {
             ..Default::default()
         };
 
-        let report = compile_wfp_specs(&snap, &dns, true, Some(r"C:\App\proxyfilter.exe"), &[]);
+        let report = compile_wfp_specs(
+            &snap,
+            &dns,
+            true,
+            Some(r"C:\App\proxyfilter.exe"),
+            &[],
+            false,
+        );
         assert_eq!(report.skipped_domain_rules, 1);
         assert_eq!(report.unmatched_apps, 1);
         assert!(!report.truncated);
@@ -852,7 +863,7 @@ mod tests {
             ..Default::default()
         }];
         let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
-        let report = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), true, None, &[]);
+        let report = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), true, None, &[], false);
         let icmp_specs: Vec<_> = report
             .specs
             .iter()
@@ -904,7 +915,7 @@ mod tests {
             },
         ];
         let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
-        let report = compile_wfp_specs(&snap, &dns, false, None, &[]);
+        let report = compile_wfp_specs(&snap, &dns, false, None, &[], false);
         assert!(!report
             .specs
             .iter()
@@ -975,7 +986,7 @@ mod tests {
 
     fn rule_specs(rules: Vec<RoutingRule>) -> Vec<WfpFilterSpec> {
         let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
-        compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), false, None, &[])
+        compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), false, None, &[], false)
             .specs
             .into_iter()
             .filter(|s| s.weight == RULE_WEIGHT)
@@ -1069,7 +1080,7 @@ mod tests {
             quic_policy: QuicFallbackPolicy::DropUdp443ToForceTcp,
             ..Default::default()
         };
-        let specs = compile_wfp_specs(&snap, &dns, false, None, &[]).specs;
+        let specs = compile_wfp_specs(&snap, &dns, false, None, &[], false).specs;
         let of = |name: &str| {
             let spec = specs.iter().find(|s| s.name.contains(name)).unwrap();
             spec.full_weight()
@@ -1096,7 +1107,7 @@ mod tests {
             program(r"C:\Windows\System32\svchost.exe"),
         ];
         let snap = CompiledRuleSnapshot::compile(1, rules, vec![], default);
-        compile_wfp_specs(&snap, dns, false, None, &programs)
+        compile_wfp_specs(&snap, dns, false, None, &programs, false)
     }
 
     #[test]
@@ -1215,7 +1226,7 @@ mod tests {
             ..block("explicit")
         };
         let snap = CompiledRuleSnapshot::compile(1, vec![rule], vec![], RuleAction::Block);
-        let mut report = compile_wfp_specs(&snap, &dns, true, None, &[]);
+        let mut report = compile_wfp_specs(&snap, &dns, true, None, &[], false);
         assert!(report.specs.iter().any(|s| s.weight == DEFAULT_WEIGHT));
         assert!(report.specs.iter().any(|s| s.weight == LEAK_WEIGHT));
 
@@ -1230,7 +1241,7 @@ mod tests {
     }
 
     #[test]
-    fn skipped_domain_permit_suppresses_overlapping_lower_priority_blocks() {
+    fn beside_an_engine_a_skipped_domain_permit_suppresses_overlapping_blocks() {
         let permit_domain = RoutingRule {
             id: "allow-dom".into(),
             name: "Allow Domain".into(),
@@ -1251,13 +1262,22 @@ mod tests {
             vec![],
             RuleAction::Block,
         );
-        let report = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), false, None, &[]);
+        let report = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), false, None, &[], true);
         assert_eq!(report.skipped_domain_rules, 1);
         assert!(
             !report.specs.iter().any(|s| s.action == WfpAction::Block),
             "must not emit broad or default block beneath a skipped domain permit: {:?}",
             report.specs
         );
+
+        // With nothing else running, the firewall is all that enforces the
+        // blocks: a rule it cannot read must not open them.
+        let alone = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), false, None, &[], false);
+        assert!(alone.specs.iter().any(|s| s.name.ends_with("broad-block")));
+        assert!(alone
+            .specs
+            .iter()
+            .any(|s| s.name.ends_with("Default: block")));
 
         // Disjoint protocol/process blocks remain active.
         let p1 = proxyfilter_core::ProxyNode {
@@ -1305,7 +1325,8 @@ mod tests {
             vec![p1],
             RuleAction::Direct,
         );
-        let report2 = compile_wfp_specs(&snap2, &DnsAndLeakConfig::default(), false, None, &[]);
+        let report2 =
+            compile_wfp_specs(&snap2, &DnsAndLeakConfig::default(), false, None, &[], true);
         assert_eq!(report2.skipped_domain_rules, 1);
         assert!(report2
             .specs

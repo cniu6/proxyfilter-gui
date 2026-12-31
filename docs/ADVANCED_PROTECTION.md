@@ -56,7 +56,7 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 
 `dns_ip_leak_protection` 与 `BlockIpv6WhenProxyIsV4` 同时开启时，对已知 IPv6 目标经 IPv4 上游的请求作限制。远端解析域名所得地址可能不可见。`DualStack` 与 `DirectIpv6` 均不强制将代理请求改为直连。
 
-在 Windows WFP 伴随模式下，编译器会剔除与主数据面重复的 `LEAK_WEIGHT` 硬封锁（由主引擎按流判定），避免误杀直连 IPv6 与非 QUIC 的 UDP:443；同时当更高优先级的带域名 `Permit` 规则（`Direct`/`Proxy`/`DirectNic`）因 WFP 连接层看不到域名而被跳过时，会抑制与其重叠的低优先级 `Block` 规则及默认阻断，防止误拦本应放行的流量。
+在 Windows WFP 伴随模式下，编译器会剔除与主数据面重复的 `LEAK_WEIGHT` 硬封锁（由主引擎按流判定），避免误杀直连 IPv6 与非 QUIC 的 UDP:443；更高优先级的带域名 `Permit` 规则（`Direct`/`Proxy`/`DirectNic`）因 WFP 连接层看不到域名而被跳过时，伴随模式还会抑制与其重叠的低优先级 `Block` 规则及默认阻断，由主引擎按域名判定。单独使用 WFP 模式时不抑制：它是唯一的拦截层，宁可误拦也不因读不到的规则放开阻断。
 
 ## 异常退出后的清理
 
