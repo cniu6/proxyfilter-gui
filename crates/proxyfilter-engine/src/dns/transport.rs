@@ -142,12 +142,37 @@ async fn addresses(
 }
 
 async fn udp(resolver: SocketAddr, packet: &[u8], guard: OutboundGuard) -> Result<Vec<u8>> {
-    let bind: SocketAddr = if resolver.is_ipv4() {
-        ([0, 0, 0, 0], 0).into()
+    let fallback: IpAddr = if resolver.is_ipv4() {
+        [0, 0, 0, 0].into()
     } else {
-        ([0u16; 8], 0).into()
+        [0u16; 8].into()
     };
-    let socket = UdpSocket::bind(bind).await?;
+    let socket = if let Some(src) = guard.preferred_bind_ip(resolver) {
+        match UdpSocket::bind((src, 0)).await {
+            Ok(sock) => sock,
+            Err(err) if err.kind() == std::io::ErrorKind::AddrNotAvailable => {
+                #[cfg(windows)]
+                {
+                    crate::tun::windows_egress::invalidate();
+                    if let Some(fresh) = guard.preferred_bind_ip(resolver) {
+                        match UdpSocket::bind((fresh, 0)).await {
+                            Ok(sock) => sock,
+                            Err(_) => UdpSocket::bind((fallback, 0)).await?,
+                        }
+                    } else {
+                        UdpSocket::bind((fallback, 0)).await?
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    UdpSocket::bind((fallback, 0)).await?
+                }
+            }
+            Err(err) => return Err(err.into()),
+        }
+    } else {
+        UdpSocket::bind((fallback, 0)).await?
+    };
     guard.protect(&socket, resolver)?;
     socket.connect(resolver).await?;
     socket.send(packet).await?;
@@ -172,7 +197,26 @@ async fn connect(server: SocketAddr, guard: OutboundGuard) -> Result<TcpStream> 
         TcpSocket::new_v6()?
     };
     guard.protect(&socket, server)?;
-    let stream = socket.connect(server).await?;
+    let first = socket.connect(server).await;
+    #[cfg(windows)]
+    let stream = if matches!(guard, OutboundGuard::WindowsUnicastIf { .. })
+        && first
+            .as_ref()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrNotAvailable)
+    {
+        crate::tun::windows_egress::invalidate();
+        let retry = if server.is_ipv4() {
+            TcpSocket::new_v4()?
+        } else {
+            TcpSocket::new_v6()?
+        };
+        guard.protect(&retry, server)?;
+        retry.connect(server).await?
+    } else {
+        first?
+    };
+    #[cfg(not(windows))]
+    let stream = first?;
     let _ = stream.set_nodelay(true);
     Ok(stream)
 }

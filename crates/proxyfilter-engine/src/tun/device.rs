@@ -230,10 +230,7 @@ impl OutboundGuard {
         socket: &impl std::os::windows::io::AsRawSocket,
         target: SocketAddr,
     ) -> std::io::Result<()> {
-        use windows::Win32::Networking::WinSock::{
-            setsockopt, WSAGetLastError, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, IP_UNICAST_IF,
-            SOCKET, SOCKET_ERROR,
-        };
+        use windows::Win32::Networking::WinSock::SOCKET;
 
         let ip = target.ip().to_canonical();
         if matches!(
@@ -253,36 +250,8 @@ impl OutboundGuard {
                 if super::windows_wintun::routed_around_tunnel(ip) {
                     return Ok(());
                 }
-                // Winsock's IPv4 IP_UNICAST_IF expects a DWORD in network byte order;
-                // IPV6_UNICAST_IF expects host byte order (matching `nic/windows_nic.rs`).
-                let (level, option, bytes) = match ip {
-                    IpAddr::V4(_) => {
-                        if v4 == 0 {
-                            return Err(std::io::Error::new(
-                                std::io::ErrorKind::InvalidInput,
-                                "无效的 IPv4 物理网卡接口索引",
-                            ));
-                        }
-                        (IPPROTO_IP.0, IP_UNICAST_IF, v4.to_be_bytes())
-                    }
-                    IpAddr::V6(_) => match v6 {
-                        Some(0) => {
-                            return Err(std::io::Error::new(
-                                std::io::ErrorKind::InvalidInput,
-                                "无效的 IPv6 物理网卡接口索引",
-                            ));
-                        }
-                        Some(v6_if) => (IPPROTO_IPV6.0, IPV6_UNICAST_IF, v6_if.to_ne_bytes()),
-                        None => return Ok(()),
-                    },
-                };
                 let handle = SOCKET(socket.as_raw_socket() as usize);
-                // SAFETY: `handle` is borrowed from a live WinSock socket and `bytes` is a 4-byte DWORD.
-                if unsafe { setsockopt(handle, level, option, Some(&bytes)) } == SOCKET_ERROR {
-                    let code = unsafe { WSAGetLastError().0 };
-                    return Err(std::io::Error::from_raw_os_error(code));
-                }
-                Ok(())
+                super::windows_egress::protect_socket(handle, v4, v6, target)
             }
             Self::FwMark(_) | Self::BoundInterface(_) | Self::MacBoundInterfaces { .. } => {
                 Err(std::io::Error::new(
@@ -291,6 +260,23 @@ impl OutboundGuard {
                 ))
             }
         }
+    }
+
+    /// Preferred physical local IP to pre-bind on Windows TUN outbound UDP sockets.
+    pub fn preferred_bind_ip(&self, target: SocketAddr) -> Option<IpAddr> {
+        #[cfg(windows)]
+        {
+            let ip = target.ip().to_canonical();
+            if ip.is_loopback() || super::windows_wintun::routed_around_tunnel(ip) {
+                return None;
+            }
+            if let Self::WindowsUnicastIf { v4, v6 } = *self {
+                return super::windows_egress::bind_source_ip(v4, v6, target);
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = target;
+        None
     }
 
     /// Fallback no-op on targets that are neither Unix nor Windows.
@@ -413,6 +399,10 @@ pub trait TunDevice: Send + Sync {
     /// stack then steps aside. Cheap enough to ask on every turn.
     fn displaced(&self) -> bool {
         false
+    }
+    /// Take one pending informational notice (such as a physical egress switch).
+    fn take_egress_notice(&self) -> Option<String> {
+        None
     }
     /// Guard the stack must put on its own outbound sockets for this device.
     fn outbound_guard(&self) -> OutboundGuard {
