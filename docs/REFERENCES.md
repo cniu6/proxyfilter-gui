@@ -8,7 +8,7 @@
 
 | 来源 | 可核对的事实 | 对本项目的影响 |
 | --- | --- | --- |
-| Proxifier Windows v4 的[标准版驱动](https://www.proxifier.com/docs/win-v4/install.html)、[便携版引擎](https://www.proxifier.com/docs/win-v4/engines.html)、[分流规则](https://www.proxifier.com/docs/win-v4/rules.html) | 标准版明确使用 WFP callout 驱动，便携版单独说明引擎。规则包含应用、目标和端口条件；v4.14 静态分析与本仓库历史 WFP 驱动对比见[Proxifier WFP 分析记录](PROXIFIER_WFP_ANALYSIS.md) | 区分系统级接管和显式代理。按多个条件联合预览路由 |
+| Proxifier Windows v4 的[标准版驱动](https://www.proxifier.com/docs/win-v4/install.html)、[便携版引擎](https://www.proxifier.com/docs/win-v4/engines.html)、[分流规则](https://www.proxifier.com/docs/win-v4/rules.html) | 标准版明确使用 WFP callout 驱动，便携版单独说明引擎。规则包含应用、目标和端口条件；v4.14 静态分析与本仓库历史 WFP 驱动对比见[Proxifier WFP 分析记录](archive/PROXIFIER_WFP_ANALYSIS.md) | 区分系统级接管和显式代理。按多个条件联合预览路由 |
 | Proxifier v4 的[连接循环](https://www.proxifier.com/docs/win-v4/loop.html)、[名称解析](https://www.proxifier.com/docs/win-v4/dns.html) | 官方区分连接循环与名称解析循环，并说明经代理解析和本地解析的切换 | 分开记录两类诊断，不把所有重复请求都归因于解析器 |
 | [ProxyBridge 官方仓库](https://github.com/InterceptSuite/ProxyBridge) | 项目说明按进程路由、TCP/UDP 和系统级接管。Windows 实现注明 WinDivert | 单独保留 WinDivert 入口，不能将本机代理端口描述为透明接管 |
 | [Mihomo TUN 文档](https://wiki.metacubex.one/config/inbound/tun/)与 [sing-box TUN 文档](https://sing-box.sagernet.org/configuration/inbound/tun/) | 两者把 TUN、路由和 DNS 分开配置，并列出平台相关行为。Mihomo 还说明多出口和局域网 DNS 的限制 | 将网卡选择、DNS、虚拟网卡按不同场景验收。不将某个内核的选项推广到所有 Clash 客户端 |
