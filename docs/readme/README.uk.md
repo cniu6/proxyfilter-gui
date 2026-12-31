@@ -64,7 +64,7 @@
 
 ### 1. Збирання
 
-Вийшла **версія 0.01**: [сторінка релізу `v0.01`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). Зазвичай беруть [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) або [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) (Debian / Ubuntu x64). Інсталятори не підписані. Усі файли та перевірка — у розділі [Завантаження та встановлення](../INSTALL.md). Також можна зібрати з вихідного коду:
+Вийшла **версія 0.02**: [сторінка релізу `v0.02`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.02). Зазвичай беруть [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-x64.dmg)) або [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-linux-x64.deb) (Debian / Ubuntu x64). Інсталятори не підписані. Усі файли та перевірка — у розділі [Завантаження та встановлення](../INSTALL.md). Також можна зібрати з вихідного коду:
 
 Встановіть свіжий stable Rust (`rustup update stable`). Для Windows потрібні інструменти MSVC, для macOS потрібен Xcode.
 
@@ -199,7 +199,7 @@ proxyfilter --headless
 
 ## Стан
 
-Версія 0.01, у розробці. Перехоплення WinDivert, розширення macOS і робота з кількома картами не перевірені на реальному обладнанні. Усі переклади, крім китайського, англійського та японського, машинні й не вичитані.
+Версія 0.02, у розробці. Перехоплення WinDivert, розширення macOS і робота з кількома картами не перевірені на реальному обладнанні. Усі переклади, крім китайського, англійського та японського, машинні й не вичитані.
 
 ## Документація
 
