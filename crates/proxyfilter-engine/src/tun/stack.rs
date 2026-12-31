@@ -1738,6 +1738,8 @@ pub(crate) fn udp_policy_block_reason(
     None
 }
 
+// Linux has no caller outside tests: its paths log the reason instead.
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) fn udp_policy_rejects(
     protection: &AdvancedProtectionConfig,
     dns: &DnsAndLeakConfig,
