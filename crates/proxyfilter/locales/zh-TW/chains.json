@@ -2,7 +2,7 @@
   "filter_chains": "代理鏈",
   "add_chain": "新增代理鏈",
   "editor_title": "代理鏈",
-  "editor_hint": "流量依序經過每一跳，最後一跳連線目標網站，每一跳只看到下一跳。僅支援 TCP，送往代理鏈的 UDP 與 QUIC 會被阻擋。",
+  "editor_hint": "流量依序經過每一跳，最後一跳連線目標網站，每一跳只看到下一跳。只有每一跳都是已啟用 UDP 的 SOCKS5 或 Shadowsocks 時，UDP 與 QUIC 才能通過；否則會被阻擋。",
   "name": "代理鏈名稱",
   "notes": "備註",
   "hops": "跳點順序（入口 → 出口）",

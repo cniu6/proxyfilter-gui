@@ -614,7 +614,7 @@ mod tests {
             name: id.into(),
             protocol: String::new(),
             kind,
-            fit: RowFit::Chain,
+            fit: RowFit::Chain(false),
             tags: Vec::new(),
         }
     }

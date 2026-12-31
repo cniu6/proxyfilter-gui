@@ -46,7 +46,7 @@
   "no_upstreams": "아직 업스트림이 없습니다. 프록시 페이지에서 추가한 후 돌아오면 이 초안을 이어서 편집할 수 있습니다.",
   "proxy_nodes": "프록시 노드",
   "udp_upstream_nodes": "UDP / QUIC 업스트림 노드",
-  "udp_node_hint": "UDP는 SOCKS5와 Shadowsocks만 프록시할 수 있습니다. HTTP, SOCKS4a, 프록시 체인은 TCP만 전달합니다. ‘UDP 꺼짐’ 표시 노드도 선택할 수 있습니다.",
+  "udp_node_hint": "UDP는 SOCKS5와 Shadowsocks만 프록시할 수 있습니다. HTTP와 SOCKS4a는 TCP만 전달합니다. 프록시 체인은 모든 홉에 UDP가 필요합니다. ‘UDP 꺼짐’ 표시 노드도 선택할 수 있습니다.",
   "egress_nic": "출구 어댑터",
   "select_nic": "어댑터 선택",
   "system_default": "시스템 기본값",
@@ -93,7 +93,7 @@
   "udp_will_enable": "저장하면 UDP 켜짐",
   "udp_enable_note": "규칙을 저장하면 선택한 노드의 ‘노드가 UDP 지원’이 켜집니다. UDP가 TCP를 따르는 다른 규칙은 지금 TCP만 프록시하고 UDP를 차단하지만, 저장 후에는 그 UDP도 이 노드를 거칩니다. 프록시 서버가 UDP를 지원하는지 확인하세요.",
   "udp_unsupported_protocol": "UDP 미지원 프로토콜",
-  "udp_unsupported_chain": "체인은 TCP만 전달",
+  "udp_unsupported_chain": "UDP 미지원 홉 있음",
   "udp_bad_credentials": "인증 정보 불완전",
   "udp_empty_group": "그룹에 UDP 노드 없음"
 }

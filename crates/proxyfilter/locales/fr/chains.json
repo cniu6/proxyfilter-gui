@@ -2,7 +2,7 @@
   "filter_chains": "Chaînes",
   "add_chain": "Nouvelle chaîne",
   "editor_title": "Chaîne de proxys",
-  "editor_hint": "Le trafic traverse chaque saut dans l’ordre et le dernier se connecte au site. Chaque saut ne voit que le suivant. TCP uniquement : UDP et QUIC envoyés à une chaîne sont bloqués.",
+  "editor_hint": "Le trafic traverse chaque saut dans l’ordre et le dernier se connecte au site. Chaque saut ne voit que le suivant. UDP et QUIC ne passent que si chaque saut est un SOCKS5 ou Shadowsocks avec UDP activé ; sinon ils sont bloqués.",
   "name": "Nom de la chaîne",
   "notes": "Notes",
   "hops": "Sauts, de l’entrée à la sortie",

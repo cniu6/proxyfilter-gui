@@ -133,7 +133,7 @@ fn engine(groups: Vec<ProxyGroup>, chains: Vec<ProxyChain>, nodes: Vec<ProxyNode
 }
 
 #[test]
-fn chain_target_resolves_ordered_route_for_tcp_only() {
+fn chain_target_resolves_ordered_route() {
     let mut entry = node("a", ProxyProtocol::Http, 1001);
     entry.bind_nic_id = Some("eth9".into());
     let engine = engine(
@@ -164,9 +164,63 @@ fn chain_target_resolves_ordered_route_for_tcp_only() {
     // A single node has no onward hop: dialers must not tunnel it to itself.
     assert_eq!(single.onward().count(), 0);
     assert_eq!(single.entry().id, "a");
-    // UDP never takes a chain: it is blocked rather than leaking past front hops.
+    // The HTTP entry relays no UDP: blocked rather than leaking past it.
     let udp = engine.evaluate(&query(TransportProtocol::Udp));
     assert_eq!(udp.action, RuleAction::Block);
+}
+
+#[test]
+fn udp_takes_a_chain_when_every_hop_relays_it() {
+    let mut no_udp = node("tcp", ProxyProtocol::Socks5, 1004);
+    no_udp.supports_udp = false;
+    let mut entry = node("a", ProxyProtocol::Socks5, 1001);
+    entry.bind_nic_id = Some("eth9".into());
+    let engine = engine(
+        vec![group("g", &["tcp", "b"])],
+        vec![chain("ch", &["a", "g", "c"])],
+        vec![
+            entry,
+            node("b", ProxyProtocol::Socks5, 1002),
+            node("c", ProxyProtocol::Socks5, 1003),
+            no_udp,
+        ],
+    );
+    let udp = engine.evaluate(&query(TransportProtocol::Udp));
+    assert_eq!(udp.action, RuleAction::Proxy("ch".into()));
+    assert_eq!(udp.via_nic.as_deref(), Some("eth9"));
+    let snap = engine.snapshot();
+    // For datagrams the group hop takes the member that relays them.
+    let route = snap
+        .lookup_route_for("ch", TransportProtocol::Udp)
+        .expect("route");
+    let ids: Vec<_> = route.via.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b"]);
+    assert!(route.carries_udp());
+    let tcp = snap.lookup_route("ch").expect("route");
+    assert_eq!(tcp.via[1].id, "tcp");
+    assert!(!tcp.carries_udp());
+}
+
+#[test]
+fn pinned_target_names_the_node_or_chain_a_group_picks() {
+    let engine = engine(
+        vec![group("g", &["ch"]), group("h", &["b"])],
+        vec![chain("ch", &["a", "b"])],
+        nodes(),
+    );
+    let snap = engine.snapshot();
+    for (id, picked) in [("g", "ch"), ("h", "b"), ("ch", "ch"), ("c", "c")] {
+        assert_eq!(
+            snap.pinned_target(id, TransportProtocol::Tcp, false).0,
+            RuleAction::Proxy(picked.into()),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        snap.pinned_target("missing", TransportProtocol::Tcp, false)
+            .0,
+        RuleAction::Block
+    );
 }
 
 #[test]

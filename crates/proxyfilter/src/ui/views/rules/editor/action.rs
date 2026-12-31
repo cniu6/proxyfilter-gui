@@ -149,7 +149,15 @@ fn tcp_lacks_udp_capability(app: &ProxyFilterApp, draft: &RuleDraft) -> bool {
                 return !udp_node_ok(node);
             }
             if cfg.proxy_chains.iter().any(|c| c.id == id) {
-                return true;
+                return proxyfilter_core::preview_group_resolution_with_chains(
+                    id,
+                    TransportProtocol::Udp,
+                    &cfg.proxies,
+                    &cfg.proxy_groups,
+                    &cfg.proxy_chains,
+                )
+                .resolved_node_id
+                .is_none();
             }
             if let Some(group) = cfg.proxy_groups.iter().find(|g| g.id == id) {
                 return !group.members.is_empty()

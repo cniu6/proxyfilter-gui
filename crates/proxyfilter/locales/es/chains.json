@@ -2,7 +2,7 @@
   "filter_chains": "Cadenas",
   "add_chain": "Añadir cadena",
   "editor_title": "Cadena de proxies",
-  "editor_hint": "El tráfico pasa por cada salto en orden y el último se conecta al sitio. Cada salto solo ve al siguiente. Solo TCP: se bloquea el UDP y QUIC enviado a una cadena.",
+  "editor_hint": "El tráfico pasa por cada salto en orden y el último se conecta al sitio. Cada salto solo ve al siguiente. UDP y QUIC solo pasan si todos los saltos son SOCKS5 o Shadowsocks con UDP activado; si no, se bloquean.",
   "name": "Nombre",
   "notes": "Notas",
   "hops": "Saltos, de la entrada a la salida",

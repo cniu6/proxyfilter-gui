@@ -56,6 +56,7 @@
 | 想了解什么 | 从这里开始 |
 | --- | --- |
 | 选型依据、产品差异与用户工单 | [一手资料](REFERENCES.md) |
+| Proxifier v4.14 静态分析、与历史 WFP 驱动对比及未来参考方案 | [Proxifier WFP 分析记录](archive/PROXIFIER_WFP_ANALYSIS.md) |
 | 桌面改版、本地化和诊断怎么做、每批由谁交付 | [第二阶段执行计划](archive/NEXT_PHASE_PLAN.md) |
 | 为什么像 Windows 11、Argus 做法与剩余工作 | [界面风格研究与剩余工作](archive/STYLE_STUDY_AND_REMAINING_WORK.md) |
 | 逐项对照 Argus：它怎么做、我们原来怎样、现在怎样、哪些不做 | [Argus 界面对照表](archive/ARGUS_UI_REVIEW.md) |
