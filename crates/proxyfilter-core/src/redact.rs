@@ -62,6 +62,7 @@ fn mask_url_sign_in(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::made_up;
     use crate::{PortAuth, ProxyNode, ProxyPort, ProxyProtocol};
 
     fn node(password: &str) -> ProxyNode {
@@ -91,16 +92,11 @@ mod tests {
         })
     }
 
-    /// A made-up password, built at run time so none is written in the source.
-    fn made_up(tag: &str) -> String {
-        format!("{tag}-{}", std::process::id())
-    }
-
     #[test]
     fn passwords_of_nodes_and_ports_are_masked() {
-        let short = made_up("node");
+        let short = made_up();
         let long = format!("{short}-more");
-        let (main, port) = (made_up("main"), made_up("port"));
+        let (main, port) = (made_up(), made_up());
         let config = AppConfig {
             proxies: vec![node(&short), node(&long)],
             mixed_auth: auth(&main),

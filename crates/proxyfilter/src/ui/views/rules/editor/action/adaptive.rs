@@ -1,7 +1,7 @@
-//! Adaptive-group controls: candidate multi-select (the shared node list in
+//! Adaptive-group controls: candidate multi-select (the shared dropdown in
 //! multi mode), latency bound and the fallback-direct switch.
 use super::super::plan;
-use super::nodes::{form, form_ref, node_list, Side};
+use super::nodes::{form, form_ref, node_select, Side};
 use crate::i18n::rules::editor as tr;
 use crate::ui::{
     components::{hint, setting_switch_row},
@@ -25,7 +25,7 @@ pub(super) fn adaptive_picker(
     let mut body = v_flex()
         .gap_2()
         .child(hint(tr::candidate_nodes(), cx))
-        .child(node_list(app, draft, side, true, cx))
+        .child(node_select(app, draft, side, true, cx))
         .child(current.adaptive.max_latency.render(tr::latency_limit(), cx));
     if side.carries_udp(draft) {
         // Stored ids may predate the UDP filter; report them honestly.

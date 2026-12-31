@@ -372,18 +372,23 @@ mod tests {
 
     #[test]
     fn a_password_is_stored_hashed_and_a_short_one_is_refused() {
-        assert_eq!(hash_password("").unwrap(), "");
-        assert_eq!(hash_password("1234567"), Err(Some(Invalid::Password)));
+        let none = String::new();
+        assert_eq!(hash_password(&none).unwrap(), "");
+        let seven = &crate::web::made_up()[..7];
+        assert_eq!(hash_password(seven), Err(Some(Invalid::Password)));
         assert_eq!(
             hash_password(&"a".repeat(1025)),
             Err(Some(Invalid::Password))
         );
-        let stored = hash_password("八个字符的密码哦").unwrap();
-        assert!(!stored.contains("密码"));
-        assert!(proxyfilter_core::password::verify_password(
-            "八个字符的密码哦",
-            &stored
-        ));
+        // Eight characters of three bytes each: the limit counts characters.
+        let eight: String = crate::web::made_up()
+            .chars()
+            .take(8)
+            .filter_map(|digit| char::from_u32(0x4e00 + u32::from(digit)))
+            .collect();
+        let stored = hash_password(&eight).unwrap();
+        assert!(!stored.contains(&eight));
+        assert!(proxyfilter_core::password::verify_password(&eight, &stored));
     }
 
     #[cfg(unix)]

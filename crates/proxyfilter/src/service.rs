@@ -23,6 +23,8 @@ pub(crate) use protected::{admin_only, dir as protected_dir};
 /// the elevated copy of the program is started with to change the service.
 pub(crate) const INSTALL_FLAG: &str = "--install-boot-service";
 pub(crate) const UNINSTALL_FLAG: &str = "--uninstall-boot-service";
+/// What an installer runs after it has replaced the program.
+pub(crate) const REFRESH_FLAG: &str = "--refresh-boot-service";
 
 #[cfg(windows)]
 pub(crate) const SERVICE_NAME: &str = "ProxyFilterService";
@@ -456,16 +458,56 @@ fn manual_command(program: &Path, flag: &str, data_dir: &Path) -> String {
     )
 }
 
+/// Bring an installed service up to this program after an upgrade: replace its
+/// copy, or restart it when it runs this very file. Its data folder, startup
+/// scripts and whether it is running stay as they are. Does nothing when no
+/// service is installed or it runs some other program.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn refresh() -> Result<(), ServiceError> {
+    let exe = std::env::current_exe().map_err(ServiceError::Io)?;
+    let copy = protected::program_copy().ok_or(ServiceError::Unsupported)?;
+    let copied = imp::runs(&copy);
+    if !copied && !imp::runs(&exe) {
+        return Ok(());
+    }
+    let running = matches!(
+        query_status(),
+        ServiceState::Running | ServiceState::Pending
+    );
+    if running {
+        imp::stop_for_update()?;
+    }
+    let replaced = if copied && exe != copy {
+        protected::update_program(&exe)
+    } else {
+        Ok(())
+    };
+    // The old copy is still there when replacing it failed: run that one.
+    if running {
+        imp::start()?;
+    }
+    replaced
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn refresh() -> Result<(), ServiceError> {
+    Ok(())
+}
+
 /// `--install-boot-service <data folder>` installs and starts the service,
-/// `--uninstall-boot-service <data folder>` removes it. Both need administrator
-/// or root rights and touch nothing of the calling account's.
+/// `--uninstall-boot-service <data folder>` removes it, and
+/// `--refresh-boot-service` updates it in place. All need administrator or root
+/// rights and touch nothing of the calling account's.
 pub(crate) fn run_admin_command(args: &[std::ffi::OsString]) -> Option<anyhow::Result<()>> {
-    let [flag, data_dir] = args else { return None };
-    let outcome = match flag.to_str()? {
-        INSTALL_FLAG => std::path::absolute(data_dir)
-            .map_err(ServiceError::Io)
-            .and_then(|dir| install_and_start(&dir)),
-        UNINSTALL_FLAG => uninstall(),
+    let outcome = match args {
+        [flag] if flag == REFRESH_FLAG => refresh(),
+        [flag, data_dir] => match flag.to_str()? {
+            INSTALL_FLAG => std::path::absolute(data_dir)
+                .map_err(ServiceError::Io)
+                .and_then(|dir| install_and_start(&dir)),
+            UNINSTALL_FLAG => uninstall(),
+            _ => return None,
+        },
         _ => return None,
     };
     Some(outcome.map_err(|error| {
@@ -987,7 +1029,54 @@ mod imp {
         }
     }
 
-    fn start() -> Result<(), ServiceError> {
+    /// Whether the registered service starts `program`.
+    pub(super) fn runs(program: &Path) -> bool {
+        let Some(command) = registered_command() else {
+            return false;
+        };
+        let wanted = super::quote_windows_arg(&program.to_string_lossy());
+        command.to_lowercase().starts_with(&wanted.to_lowercase())
+    }
+
+    /// The command line the service manager holds for the service.
+    fn registered_command() -> Option<String> {
+        let scm = open_manager(SC_MANAGER_CONNECT).ok()?;
+        let svc = open_service(&scm, SERVICE_QUERY_CONFIG).ok()??;
+        let mut needed = 0u32;
+        // SAFETY: probing required buffer size with null output and 0 length.
+        unsafe { QueryServiceConfigW(svc.0, std::ptr::null_mut(), 0, &mut needed) };
+        if needed == 0 || needed as usize > 64 * 1024 {
+            return None;
+        }
+        let words = (needed as usize).div_ceil(std::mem::size_of::<u64>());
+        let mut buf = vec![0u64; words];
+        let cfg_ptr = buf.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
+        // SAFETY: `buf` is 8-byte aligned and at least `needed` bytes long.
+        if unsafe { QueryServiceConfigW(svc.0, cfg_ptr, needed, &mut needed) } == 0 {
+            return None;
+        }
+        // SAFETY: the call initialized the struct, whose path is NUL-terminated
+        // and points into `buf`.
+        unsafe {
+            let text = (*cfg_ptr).lpBinaryPathName;
+            if text.is_null() {
+                return None;
+            }
+            let mut len = 0;
+            while *text.add(len) != 0 {
+                len += 1;
+            }
+            Some(String::from_utf16_lossy(std::slice::from_raw_parts(
+                text, len,
+            )))
+        }
+    }
+
+    pub(super) fn stop_for_update() -> Result<(), ServiceError> {
+        stop_and_wait()
+    }
+
+    pub(super) fn start() -> Result<(), ServiceError> {
         let scm = open_manager(SC_MANAGER_CONNECT)?;
         let Some(svc) = open_service(&scm, SERVICE_START | SERVICE_QUERY_STATUS)? else {
             return Err(ServiceError::Io(io::Error::from(io::ErrorKind::NotFound)));
@@ -1339,7 +1428,26 @@ mod imp {
         start()
     }
 
-    fn start() -> Result<(), ServiceError> {
+    /// Whether the installed unit starts `program`.
+    pub(super) fn runs(program: &Path) -> bool {
+        let wanted = format!(
+            "\nExecStart={} ",
+            super::quote_systemd_arg(&program.to_string_lossy())
+        );
+        std::fs::read_to_string(SYSTEMD_UNIT_PATH).is_ok_and(|unit| unit.contains(&wanted))
+    }
+
+    pub(super) fn stop_for_update() -> Result<(), ServiceError> {
+        require_root()?;
+        let (status, _) = systemctl(&["stop", SYSTEMD_UNIT_NAME], ACTION_TIMEOUT, false)
+            .map_err(ServiceError::Io)?;
+        if !status.success() {
+            return Err(ServiceError::Io(io::Error::other("systemctl stop failed")));
+        }
+        Ok(())
+    }
+
+    pub(super) fn start() -> Result<(), ServiceError> {
         require_root()?;
         if !has_systemd() {
             return Err(ServiceError::Unsupported);
@@ -1476,12 +1584,47 @@ mod imp {
 
     pub(crate) fn install_and_start(data_dir: &Path) -> Result<(), ServiceError> {
         install(data_dir)?;
-        let target = service_target();
-        let _ = launchctl(&["bootout", &target], ACTION_TIMEOUT, false);
+        unload()?;
         start()
     }
 
-    fn start() -> Result<(), ServiceError> {
+    /// Take the job out of launchd and wait until it is gone. `bootout` can
+    /// return, or outlast our patience, while the program is still leaving, and
+    /// a `bootstrap` made meanwhile fails.
+    fn unload() -> Result<(), ServiceError> {
+        let target = service_target();
+        let _ = launchctl(&["bootout", &target], ACTION_TIMEOUT, false);
+        // launchd kills what has not left after 20 seconds.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while launchctl(&["print", &target], QUERY_TIMEOUT, false)
+            .is_ok_and(|(status, _)| status.success())
+        {
+            if std::time::Instant::now() >= deadline {
+                return Err(ServiceError::Io(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "timed out waiting for the service to stop",
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        Ok(())
+    }
+
+    /// Whether the installed LaunchDaemon starts `program`.
+    pub(super) fn runs(program: &Path) -> bool {
+        let wanted = format!(
+            "<string>{}</string>",
+            super::xml_escape(&program.to_string_lossy())
+        );
+        std::fs::read_to_string(LAUNCHD_PLIST_PATH).is_ok_and(|plist| plist.contains(&wanted))
+    }
+
+    pub(super) fn stop_for_update() -> Result<(), ServiceError> {
+        require_root()?;
+        unload()
+    }
+
+    pub(super) fn start() -> Result<(), ServiceError> {
         require_root()?;
         let (status, _) = launchctl(
             &["bootstrap", "system", LAUNCHD_PLIST_PATH],

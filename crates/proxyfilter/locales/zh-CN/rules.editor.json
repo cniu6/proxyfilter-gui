@@ -47,7 +47,6 @@
   "proxy_nodes": "代理节点",
   "udp_upstream_nodes": "UDP / QUIC 上游节点",
   "udp_node_hint": "只有 SOCKS5 和 Shadowsocks 能代理 UDP；HTTP、SOCKS4a 和代理链只能走 TCP。标着“未开启 UDP”的节点可以直接选。",
-  "unprobed": "未探测",
   "egress_nic": "出口网卡",
   "select_nic": "指定网卡",
   "system_default": "系统默认",

@@ -47,7 +47,6 @@
   "proxy_nodes": "عُقد الوكيل",
   "udp_upstream_nodes": "عُقد المنبع لـ UDP / QUIC",
   "udp_node_hint": "وحدهما SOCKS5 وShadowsocks يمكنهما توكيل UDP؛ أما HTTP وSOCKS4a وسلاسل الوكلاء فتنقل TCP فقط. يمكن اختيار العقد المعلّمة بـ «UDP متوقف».",
-  "unprobed": "لم يُفحص",
   "egress_nic": "محوّل الخروج",
   "select_nic": "اختيار محوّل",
   "system_default": "افتراضي النظام",

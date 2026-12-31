@@ -1,0 +1,108 @@
+name: Upgrade check
+
+# 实装覆盖升级：先装已发布的旧版，再装本次打出的新安装包，检查旧程序被关闭、
+# 旧版文件被清掉、开机服务换成新程序、用户数据原样保留。新包里放的是无桌面界面
+# 的程序（构建快，安装与服务行为相同）。只在安装相关代码改动时或手动触发。
+'on':
+  pull_request:
+    branches: [main]
+    paths:
+      - installer/**
+      - crates/proxyfilter/src/service.rs
+      - crates/proxyfilter/src/service/**
+      - crates/proxyfilter/src/quit.rs
+      - .github/workflows/upgrade-check.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The published release every upgrade starts from.
+  OLD_RELEASE: https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test2
+
+jobs:
+  unix:
+    name: Upgrade (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x64
+          - os: macos-15
+            target: macos-arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust-cached
+        with:
+          cache-key: upgrade-check
+          extra-key: ${{ matrix.target }}
+          save-cache: 'false'
+      - name: Build the new packages
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends rpm
+          fi
+          cargo +stable build --locked --release -p proxyfilter --no-default-features --bin proxyfilter
+          mkdir -p bin/${{ matrix.target }}
+          cp target/release/proxyfilter bin/${{ matrix.target }}/
+          for version in 0.03 0.02; do
+            bash installer/build-unix.sh --target ${{ matrix.target }} --binary-dir bin --version "$version" --out "dist/$version"
+          done
+      - name: Upgrade from the published release
+        run: |
+          mkdir old
+          if [ "$RUNNER_OS" = Linux ]; then
+            for kind in deb rpm; do
+              file=ProxyFilterGUI-0.01-linux-x64.$kind
+              curl -fsSL --retry 3 -o old/$file "$OLD_RELEASE/$file"
+              bash installer/check-upgrade.sh old/$file dist/0.02/ProxyFilterGUI-0.02-linux-x64.$kind
+            done
+          else
+            file=ProxyFilterGUI-0.01-macos-arm64.pkg
+            curl -fsSL --retry 3 -o old/$file "$OLD_RELEASE/$file"
+            bash installer/check-upgrade.sh old/$file \
+              dist/0.03/ProxyFilterGUI-0.03-macos-arm64.pkg dist/0.02/ProxyFilterGUI-0.02-macos-arm64.pkg
+          fi
+
+  windows:
+    name: Upgrade (windows-x64)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust-cached
+        with:
+          cache-key: upgrade-check
+          extra-key: windows-x64
+          save-cache: 'false'
+      - name: Build the new installer
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --release -p proxyfilter --no-default-features --bin proxyfilter
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pay = New-Item -ItemType Directory -Force payload
+          Copy-Item target\release\proxyfilter.exe, agent-readme.md, THIRD-PARTY-NOTICES.txt $pay
+          Copy-Item LICENSE "$pay\LICENSE.txt"
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          & $makensis /INPUTCHARSET UTF8 /DVERSION=0.02 /DNUMERIC_VERSION=0.0.2 "/DGUI_X64=$($pay.FullName)" "/DOUT_FILE=$PWD\new-setup.exe" installer\ProxyFilterGUI.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upgrade from the published release
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "$env:OLD_RELEASE/ProxyFilterGUI-0.01-windows-setup.exe" -OutFile old-setup.exe
+          ./installer/check-upgrade.ps1 -Old "$PWD\old-setup.exe" -New "$PWD\new-setup.exe"

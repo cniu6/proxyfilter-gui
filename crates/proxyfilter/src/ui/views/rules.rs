@@ -26,7 +26,7 @@ mod toolbar;
 pub(in crate::ui) use batch::BatchState;
 pub(in crate::ui) use preview::TestFlow;
 pub(in crate::ui) use rows::{classify_host, ActionKind, HostItem, HostKind};
-pub(in crate::ui) use screen::Screen;
+pub(in crate::ui) use screen::{Screen, StashedPopover};
 
 use crate::i18n::rules as tr;
 use crate::ui::tokens::{TABLE_HEADER_H, TABLE_ROW_H};

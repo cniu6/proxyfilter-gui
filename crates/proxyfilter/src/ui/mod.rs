@@ -315,6 +315,12 @@ pub struct ProxyFilterApp {
     pub(in crate::ui) proxies_frozen_bytes: Option<HashMap<String, u64>>,
     conn_search: Field,
     _conn_search_sub: Subscription,
+    /// The open node dropdown, if any.
+    upstream_menu: Option<widgets::upstream_picker::Menu>,
+    /// The way back from visits to the node page.
+    returns: Vec<shell::returns::Origin>,
+    /// The entry a visit to the node page points out.
+    proxy_spot: Option<String>,
     proxy_search: Field,
     /// Text of `proxy_search`, for code that has no app context.
     proxy_terms: String,
@@ -743,6 +749,9 @@ impl ProxyFilterApp {
             proxies_frozen_bytes: None,
             conn_search,
             _conn_search_sub,
+            upstream_menu: None,
+            returns: Vec::new(),
+            proxy_spot: None,
             proxy_search,
             proxy_terms: String::new(),
             _proxy_search_sub,
@@ -1078,6 +1087,7 @@ impl ProxyFilterApp {
                 NavTab::Settings => self.log_pick.clear(),
                 _ => {}
             }
+            self.forget_returns();
             self.gate.navigate();
             self.page_direction = if (next as usize) > (self.active_tab as usize) {
                 1.0
@@ -1194,6 +1204,9 @@ impl ProxyFilterApp {
         self.conn_search.refresh(window, cx);
         self.proxy_search.refresh(window, cx);
         self.rule_screen.refresh_language(window, cx);
+        if let Some(menu) = &self.upstream_menu {
+            menu.panel.refresh_language(window, cx);
+        }
         self.sync_tray_labels();
         cx.refresh_windows();
     }

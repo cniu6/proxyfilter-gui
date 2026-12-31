@@ -111,5 +111,6 @@
   "process_action_failed": "Action failed: {reason}",
   "process_protected": "Protected system process or ProxyFilter itself",
   "process_missing_exe": "Executable path unavailable; cannot restart",
-  "process_unknown_pid": "Process ID unavailable"
+  "process_unknown_pid": "Process ID unavailable",
+  "k_back": "Back to the page before a visit to the node page"
 }

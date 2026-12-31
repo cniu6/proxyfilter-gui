@@ -124,14 +124,15 @@ mod tests {
     use super::*;
     use crate::ProxyPort;
 
-    fn account(tag: u8) -> PortAuth {
+    fn account() -> PortAuth {
         PortAuth {
             username: "me".into(),
-            password: format!("pw-{tag}"),
+            password: crate::made_up(),
         }
     }
 
-    fn config() -> AppConfig {
+    /// The first account on the shared port and on "a", the second on "b".
+    fn config_with(one: &PortAuth, two: &PortAuth) -> AppConfig {
         let port = |id: &str, auth| ProxyPort {
             id: id.into(),
             name: id.into(),
@@ -139,19 +140,24 @@ mod tests {
             ..Default::default()
         };
         AppConfig {
-            mixed_auth: Some(account(1)),
+            mixed_auth: Some(one.clone()),
             proxy_ports: vec![
-                port("a", Some(account(1))),
-                port("b", Some(account(2))),
+                port("a", Some(one.clone())),
+                port("b", Some(two.clone())),
                 port("c", None),
             ],
             ..Default::default()
         }
     }
 
+    fn config() -> AppConfig {
+        config_with(&account(), &account())
+    }
+
     #[test]
     fn a_shared_account_is_listed_once_and_changes_everywhere_on_request() {
-        let mut cfg = config();
+        let (one, two, new, own) = (account(), account(), account(), account());
+        let mut cfg = config_with(&one, &two);
         let users: Vec<_> = cfg.accounts().into_iter().map(|(_, u)| u).collect();
         assert_eq!(
             users,
@@ -159,17 +165,17 @@ mod tests {
         );
         assert_eq!(cfg.sharing_account(Some("a")), [None]);
 
-        cfg.set_listener_auth(Some("a"), Some(account(3)), true);
-        assert_eq!(cfg.mixed_auth, Some(account(3)));
-        assert_eq!(cfg.listener_auth(Some("b")), Some(&account(2)));
+        cfg.set_listener_auth(Some("a"), Some(new.clone()), true);
+        assert_eq!(cfg.mixed_auth, Some(new.clone()));
+        assert_eq!(cfg.listener_auth(Some("b")), Some(&two));
 
-        cfg.set_listener_auth(Some("a"), Some(account(4)), false);
-        assert_eq!(cfg.mixed_auth, Some(account(3)));
+        cfg.set_listener_auth(Some("a"), Some(own.clone()), false);
+        assert_eq!(cfg.mixed_auth, Some(new.clone()));
 
         // Removing a password never reaches past the one listener.
         cfg.set_listener_auth(None, None, true);
         assert_eq!(cfg.mixed_auth, None);
-        assert_eq!(cfg.listener_auth(Some("a")), Some(&account(4)));
+        assert_eq!(cfg.listener_auth(Some("a")), Some(&own));
     }
 
     #[test]

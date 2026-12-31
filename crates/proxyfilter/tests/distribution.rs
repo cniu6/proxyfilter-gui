@@ -52,7 +52,8 @@ fn windows_packaging_ships_the_guide_and_removes_only_its_own_copy() {
     assert!(setup.contains(r#"File /r "${${DEFINE}}\*.*""#));
     let win7 = include_str!("../../../installer/build-win7.sh");
     assert!(win7.contains(r#"cp "$root/agent-readme.md""#));
-    assert!(setup.contains(r#"Delete "$INSTDIR\agent-readme.md""#));
+    assert!(setup.contains(r#"Delete "${DIR}\agent-readme.md""#));
+    assert!(setup.contains(r#"!insertmacro DeleteProgramFiles "$INSTDIR""#));
     let build = include_str!("../../../installer/build.ps1");
     assert!(build.contains("agent-readme.md"));
     assert!(build.contains("PROXYFILTER_EMBED_DRIVERS"));
@@ -149,7 +150,7 @@ fn windows7_browser_installers_pin_the_browser_and_are_checked_before_listing() 
     assert!(build.contains("sha256sum -c -"));
     // The installer removes only a browser folder it marked itself.
     assert!(build.contains("proxyfilter-bundled.txt"));
-    assert!(nsis.contains("$INSTDIR\\browser\\proxyfilter-bundled.txt"));
+    assert!(nsis.contains("${DIR}\\browser\\proxyfilter-bundled.txt"));
     // The bundled browser reaches this computer only.
     assert!(shell.contains("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"));
     // Both installers are installed and checked before any file is listed.
@@ -446,4 +447,34 @@ fn windows_programs_carry_an_icon_every_windows_can_draw() {
     // The release job looks into the programs it packs and the installer it made.
     let setup = include_str!("../../../installer/build-setup.sh");
     assert_eq!(setup.matches("check-windows-icon.py").count(), 2);
+}
+
+#[test]
+fn an_install_over_an_older_one_replaces_the_program_and_keeps_the_data() {
+    let nsis = include_str!("../../../installer/ProxyFilterGUI.nsi");
+    assert!(nsis.contains("Call RemovePreviousVersion"));
+    assert!(nsis.contains("Call RefreshBootService"));
+    // The data folder is removed in one place only: the uninstaller, after a
+    // question whose default is to keep it, and never silently.
+    let data = r#"RMDir /r "$LOCALAPPDATA\ProxyFilterGUI""#;
+    assert_eq!(nsis.matches(data).count(), 1);
+    let (_, uninstall) = nsis.split_once("Section \"Uninstall\"").unwrap();
+    assert!(uninstall.contains(data));
+    assert!(uninstall.contains("MB_DEFBUTTON2 \"$(KEEP_DATA)\" IDNO keep"));
+
+    // The Unix packages close the program and update its service the same way.
+    let service = include_str!("../src/service.rs");
+    assert!(service.contains("\"--refresh-boot-service\""));
+    for script in [
+        nsis,
+        include_str!("../../../installer/unix/linux/package.sh"),
+        include_str!("../../../installer/unix/macos/postinstall"),
+    ] {
+        assert!(script.contains("--refresh-boot-service"));
+    }
+    let components = include_str!("../../../installer/unix/macos/component.plist");
+    for key in ["BundleIsRelocatable", "BundleIsVersionChecked"] {
+        let (_, rest) = components.split_once(&format!("<key>{key}</key>")).unwrap();
+        assert!(rest.trim_start().starts_with("<false/>"), "{key}");
+    }
 }

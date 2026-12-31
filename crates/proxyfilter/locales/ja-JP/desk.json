@@ -111,5 +111,6 @@
   "process_action_failed": "操作に失敗しました: {reason}",
   "process_protected": "保護されたシステムプロセスまたは本アプリ自身のため操作できません",
   "process_missing_exe": "実行ファイルのパスが不明なため再起動できません",
-  "process_unknown_pid": "プロセス ID を取得できません"
+  "process_unknown_pid": "プロセス ID を取得できません",
+  "k_back": "ノードページから元の画面に戻る"
 }

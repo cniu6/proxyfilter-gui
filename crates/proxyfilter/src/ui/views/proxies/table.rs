@@ -20,10 +20,12 @@ use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::widgets::hold::pointer_watch;
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::widgets::reorder;
+use crate::ui::widgets::upstream_picker::{self, collect_rows, Panel};
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp, ProxyKindFilter};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
-    h_flex, theme::ActiveTheme, tooltip::Tooltip, Disableable, Icon, IconName, Sizable, StyledExt,
+    button::Button, h_flex, theme::ActiveTheme, tooltip::Tooltip, Disableable, Icon, IconName,
+    Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -31,6 +33,7 @@ use proxyfilter_core::ProxyGroup;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::rc::Rc;
 
 #[derive(Clone, Copy)]
 enum Field {
@@ -250,6 +253,18 @@ pub(super) fn visible(app: &ProxyFilterApp) -> Vec<ProxyRow> {
         .collect();
     }
     rows
+}
+
+/// Scroll the table to `id`; a node listed in several groups shows the first.
+pub(super) fn reveal(app: &ProxyFilterApp, id: &str) {
+    let rows = visible(app);
+    let found = build_entries(app, &rows)
+        .iter()
+        .position(|entry| matches!(entry, TableEntry::Row { row, .. } if row.id == id));
+    if let Some(index) = found {
+        app.proxy_scroll
+            .scroll_to_item(index, gpui_kit::ScrollStrategy::Center);
+    }
 }
 
 /// Payload for dragging a row. Dropped on a row of the same kind it reorders
@@ -683,6 +698,12 @@ fn row_el(
         false,
         cx,
     )
+    // A visit from a picker points its entry out until a row is clicked.
+    .when(app.proxy_spot.as_deref() == Some(row.id.as_str()), |line| {
+        line.bg(theme.primary.opacity(0.18))
+            .border_1()
+            .border_color(theme.primary)
+    })
     .role(Role::CheckBox)
     .aria_label(aria.clone())
     .aria_toggled(Toggled::from(selected))
@@ -701,6 +722,7 @@ fn row_el(
         }
     }))
     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+        this.proxy_spot = None;
         let ids = if this.proxy_filter == ProxyKindFilter::All {
             visual_ids(this, &visible(this))
         } else {
@@ -992,9 +1014,12 @@ fn cell(
                 .max_w_full()
                 .into_any_element()
         }
-        Field::Target if !row.choices.is_empty() => {
-            member_picker(row, member_of, cx).into_any_element()
-        }
+        Field::Target if !row.choices.is_empty() => reorder::shield(
+            div()
+                .min_w_0()
+                .child(member_picker(app, row, member_of, cx)),
+        )
+        .into_any_element(),
         Field::Target if row.kind == Kind::Node => {
             // The host is often cut off; the panel has it whole, to copy.
             let listed = vec![TipRow {
@@ -1225,49 +1250,49 @@ fn status(row: &ProxyRow, cx: &App) -> Div {
         )
 }
 
-/// Manual groups: the member is chosen right in the row, from a dropdown
-/// that matches every other picker in the app.
+/// Manual groups: the member is chosen right in the row, from the dropdown
+/// every node choice in the app uses.
 fn member_picker(
+    app: &ProxyFilterApp,
     row: &ProxyRow,
     member_of: Option<&str>,
     cx: &Context<ProxyFilterApp>,
-) -> impl IntoElement {
+) -> Div {
     let label = row
         .chosen
         .as_ref()
         .and_then(|id| row.choices.iter().find(|(m, _)| m == id))
         .map_or_else(|| row.target.clone(), |(_, l)| l.clone());
-    let choices = row.choices.clone();
+    let members: Vec<String> = row.choices.iter().map(|(id, _)| id.clone()).collect();
     let chosen = row.chosen.clone();
     let group_id = row.id.clone();
-    let entity = cx.entity().downgrade();
-    div().min_w_0().child(
-        control::picker(format!(
-            "proxy-member-{}-{}",
-            member_of.unwrap_or("root"),
-            row.id
-        ))
+    let key = format!("proxy-member-{}-{}", member_of.unwrap_or("root"), row.id);
+    let trigger = Button::new(SharedString::from(format!("{key}-trigger")))
         .dense()
+        .dropdown_caret(true)
         .text_label(label)
-        .tooltip(tr::set_active())
-        .picker_menu(move |menu, _, _| {
-            let mut menu = menu;
-            for (member, label) in &choices {
-                let member = member.clone();
-                let gid = group_id.clone();
-                let entity = entity.clone();
-                menu = menu.item(
-                    control::menu_item(label.clone())
-                        .checked(chosen.as_deref() == Some(member.as_str()))
-                        .on_click(move |_, window, cx| {
-                            let _ = entity.update(cx, |this, cx| {
-                                this.select_group_member(gid.clone(), member.clone(), window, cx);
-                            });
-                        }),
-                );
-            }
-            menu
-        }),
+        .tooltip(tr::set_active());
+    upstream_picker::dropdown(
+        app,
+        key,
+        trigger,
+        false,
+        move |app, _, _| {
+            let mut rows = collect_rows(&app.core.config.read());
+            rows.retain(|row| members.contains(&row.id));
+            let gid = group_id.clone();
+            let mut panel = Panel::new(
+                rows,
+                Rc::new(move |this, row, _, window, cx| {
+                    this.upstream_menu = None;
+                    this.select_group_member(gid.clone(), row.id.clone(), window, cx);
+                    cx.notify();
+                }),
+            );
+            panel.selected = chosen.iter().cloned().collect();
+            panel
+        },
+        cx,
     )
 }
 

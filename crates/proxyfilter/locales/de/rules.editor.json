@@ -47,7 +47,6 @@
   "proxy_nodes": "Proxy-Knoten",
   "udp_upstream_nodes": "UDP-/QUIC-Upstream-Knoten",
   "udp_node_hint": "Nur SOCKS5 und Shadowsocks können UDP weiterleiten; HTTP, SOCKS4a und Proxy-Ketten übertragen nur TCP. Knoten mit „UDP aus“ sind wählbar.",
-  "unprobed": "Nicht getestet",
   "egress_nic": "Ausgangsadapter",
   "select_nic": "Adapter wählen",
   "system_default": "Systemstandard",

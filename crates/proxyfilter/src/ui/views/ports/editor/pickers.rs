@@ -174,7 +174,11 @@ pub(super) fn outbound_grid(
     )
 }
 
-pub(super) fn route_picker(draft: &Draft, cfg: &AppConfig, cx: &Context<ProxyFilterApp>) -> Div {
+pub(super) fn route_picker(
+    app: &ProxyFilterApp,
+    draft: &Draft,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Kind {
         FollowRules,
@@ -210,12 +214,11 @@ pub(super) fn route_picker(draft: &Draft, cfg: &AppConfig, cx: &Context<ProxyFil
         cx,
     ));
     if let RouteChoice::Proxy(selected_id) = &draft.route {
-        block = block.child(upstream_picker::single_picker(
+        block = block.child(upstream_picker::single_field(
+            app,
             "ports-upstream",
-            cfg,
             (!selected_id.is_empty()).then_some(selected_id.as_str()),
             false,
-            &draft.route_scroll,
             |this, id| {
                 if let Some(draft) = &mut this.ports.draft {
                     draft.route = RouteChoice::Proxy(id);

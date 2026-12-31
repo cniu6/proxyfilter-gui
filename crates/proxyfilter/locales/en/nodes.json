@@ -142,5 +142,15 @@
   "node_dns": "DNS for this node (comma separated, empty follows global)",
   "node_dns_placeholder": "e.g. https://1.1.1.1/dns-query, 8.8.8.8",
   "node_dns_hint": "Site names are asked through this node, with no fallback. The node's server address uses these too, then the global DNS if they cannot be reached from here. For HTTP nodes use https:// addresses.",
-  "node_dns_error": "Each entry must be an IP, IP:port or https:// address, at most 4."
+  "node_dns_error": "Each entry must be an IP, IP:port or https:// address, at most 4.",
+  "picker_open_node": "Show on the node page",
+  "picker_manage": "Manage nodes",
+  "picker_back": "Back to {page}",
+  "picker_choose": "Choose a node, group or chain",
+  "picker_done": "Done",
+  "picker_add_hop": "Add a hop",
+  "picker_choose_members": "Choose members",
+  "picker_stale": "The entry was changed elsewhere, so the saved version is shown",
+  "picker_now": "Now {name}",
+  "picker_chain_editor": "Proxy chain editor"
 }

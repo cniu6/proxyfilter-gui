@@ -21,6 +21,23 @@ explains why each connection took its path. Installed at
 
 %build
 
+# What runs around install, upgrade and removal (see linux/package.sh). $1 is
+# the number of versions installed once this step is over: 0 means removal.
+%pre
+__PACKAGE_FUNCTIONS__
+pf_stop_app
+exit 0
+
+%post
+__PACKAGE_FUNCTIONS__
+pf_refresh_service
+exit 0
+
+%preun
+__PACKAGE_FUNCTIONS__
+if [ "$1" -eq 0 ]; then pf_stop_app; pf_remove_service; fi
+exit 0
+
 %install
 mkdir -p "%{buildroot}"
 cp -a "%{pf_root}/opt" "%{pf_root}/usr" "%{buildroot}/"

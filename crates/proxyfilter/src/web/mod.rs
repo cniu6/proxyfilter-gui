@@ -434,6 +434,15 @@ impl UnifiedCore {
     }
 }
 
+/// A value made up at run time, so that the tests keep no password in the source.
+#[cfg(test)]
+pub(crate) fn made_up() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    let part = || RandomState::new().build_hasher().finish().to_string();
+    [part(), part()].concat()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,6 +526,7 @@ mod tests {
 
     #[test]
     fn a_password_is_kept_when_other_settings_are_saved() {
+        let (chosen, other, wrong) = (made_up(), made_up(), made_up());
         let dir = tempfile::tempdir().unwrap();
         let control = WebControl::default();
         let wanted = WebSettings {
@@ -528,16 +538,14 @@ mod tests {
             .apply(dir.path(), wanted, Arc::new(Nothing))
             .unwrap();
         assert!(matches!(
-            control.set_password(dir.path(), None, "short"),
+            control.set_password(dir.path(), None, &chosen[..5]),
             Err(WebError::Invalid(Invalid::Password))
         ));
-        control
-            .set_password(dir.path(), None, "open sesame")
-            .unwrap();
+        control.set_password(dir.path(), None, &chosen).unwrap();
         let hash = control.settings().password;
-        assert!(hash.starts_with("argon2id$"), "{hash}");
+        assert!(hash.starts_with("argon2id$"));
         let file = std::fs::read_to_string(dir.path().join("web.json")).unwrap();
-        assert!(!file.contains("open sesame"));
+        assert!(!file.contains(&chosen));
 
         // The page sends back what it was given, which is not the hash.
         let token = control.settings().token;
@@ -562,14 +570,15 @@ mod tests {
 
         // A browser elsewhere has to know the current password.
         assert!(matches!(
-            control.set_password(dir.path(), Some("wrong"), "another one"),
+            control.set_password(dir.path(), Some(&wrong), &other),
             Err(WebError::Invalid(Invalid::CurrentPassword))
         ));
         control
-            .set_password(dir.path(), Some("open sesame"), "another one")
+            .set_password(dir.path(), Some(&chosen), &other)
             .unwrap();
         assert_ne!(control.settings().password, hash);
-        control.set_password(dir.path(), None, "").unwrap();
+        let none = String::new();
+        control.set_password(dir.path(), None, &none).unwrap();
         assert_eq!(control.settings().password, "");
         control.stop();
     }

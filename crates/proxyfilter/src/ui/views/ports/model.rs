@@ -148,7 +148,6 @@ pub(in crate::ui) struct Draft {
     pub listen_nic_id: Option<String>,
     pub more_listen: Vec<PortListen>,
     pub route: RouteChoice,
-    pub route_scroll: UniformListScrollHandle,
     pub outbound_nic_id: Option<String>,
     pub enabled: bool,
     pub auth: Option<AuthDraft>,
@@ -187,7 +186,6 @@ impl Draft {
             listen_nic_id: base.listen_nic_id.clone(),
             more_listen: base.more_listen.clone(),
             route,
-            route_scroll: UniformListScrollHandle::new(),
             outbound_nic_id: base.outbound_nic_id.clone(),
             enabled: base.enabled,
             auth: base

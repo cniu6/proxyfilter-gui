@@ -95,6 +95,15 @@ impl NodeDraft {
         }
     }
 
+    /// The saved node changed or went away since the editor opened.
+    pub(in crate::ui) fn outdated(&self, cfg: &proxyfilter_core::AppConfig) -> bool {
+        crate::ui::shell::returns::changed(
+            self.original.as_ref(),
+            self.editing_id()
+                .and_then(|id| cfg.proxies.iter().find(|n| n.id == id)),
+        )
+    }
+
     /// ID of the existing node being edited, if any.
     pub(in crate::ui) fn editing_id(&self) -> Option<&str> {
         self.original.as_ref().map(|n| n.id.as_str())
@@ -410,6 +419,16 @@ impl GroupDraft {
         for field in [&self.name, &self.max_latency, &self.tolerance, &self.notes] {
             field.refresh(window, cx);
         }
+    }
+
+    /// The saved group changed or went away since the editor opened.
+    pub(in crate::ui) fn outdated(&self, cfg: &proxyfilter_core::AppConfig) -> bool {
+        crate::ui::shell::returns::changed(
+            self.original.as_ref(),
+            self.original
+                .as_ref()
+                .and_then(|old| cfg.proxy_groups.iter().find(|g| g.id == old.id)),
+        )
     }
 
     pub(in crate::ui) fn is_dirty(&self, cx: &App) -> bool {

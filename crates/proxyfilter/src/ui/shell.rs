@@ -8,6 +8,7 @@ pub(super) mod keys;
 mod navbar;
 pub(super) mod overlay;
 pub(super) mod pagebar;
+pub(super) mod returns;
 mod ripple;
 mod scroll;
 mod shortcuts;
@@ -285,6 +286,11 @@ impl Render for ProxyFilterApp {
                     window.blur(cx);
                 }
             })
+            // The mouse's back button leaves a visit to the node page.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, window, cx| this.go_back(window, cx)),
+            )
             .child(self.titlebar(window, cx))
             .when(on_top, |root| root.child(self.navbar(window, cx)))
             .child(
