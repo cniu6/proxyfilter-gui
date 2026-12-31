@@ -406,6 +406,7 @@ impl Device for QueuePhy {
         let mut caps = DeviceCapabilities::default();
         caps.medium = Medium::Ip;
         caps.max_transmission_unit = self.mtu;
+        caps.checksum.tcp = smoltcp::phy::Checksum::Tx;
         caps
     }
 }
