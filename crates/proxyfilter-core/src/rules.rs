@@ -105,10 +105,16 @@ pub struct Tables {
 #[derive(Debug)]
 pub struct CompiledRuleSnapshot {
     pub version: u64,
+    /// Monotonic identifier inherited across hot reloads of the same rule engine lineage.
+    pub lineage_id: u64,
+    /// Monotonic epoch incremented only when the set of proxy `(id, host, port)` endpoints changes.
+    pub endpoints_epoch: u64,
     rules: Vec<RoutingRule>,
     index: Arc<RuleIndex>,
     hits: Arc<HashMap<String, Arc<AtomicU64>>>,
     default_hits: Arc<AtomicU64>,
+    node_obs: Arc<HashMap<String, Arc<AtomicU64>>>,
+    chain_obs: Arc<HashMap<String, Arc<AtomicU64>>>,
     proxies: HashMap<String, ProxyNode>,
     groups: HashMap<String, ProxyGroup>,
     chains: HashMap<String, ProxyChain>,
@@ -116,6 +122,70 @@ pub struct CompiledRuleSnapshot {
     default_action: RuleAction,
     default_policy: DefaultRulePolicy,
     invalid: bool,
+}
+
+const OBS_HEALTHY: u64 = 1 << 0;
+const OBS_HAS_LATENCY: u64 = 1 << 1;
+
+#[inline]
+pub(super) fn encode_obs(healthy: bool, latency_ms: Option<u32>) -> u64 {
+    let mut bits = u64::from(healthy);
+    if let Some(ms) = latency_ms {
+        bits |= OBS_HAS_LATENCY | ((ms as u64) << 32);
+    }
+    bits
+}
+
+#[inline]
+pub(super) fn decode_obs(bits: u64) -> (bool, Option<u32>) {
+    let healthy = (bits & OBS_HEALTHY) != 0;
+    let latency_ms = ((bits & OBS_HAS_LATENCY) != 0).then_some((bits >> 32) as u32);
+    (healthy, latency_ms)
+}
+
+fn next_lineage_id() -> u64 {
+    static NEXT_LINEAGE_ID: AtomicU64 = AtomicU64::new(1);
+    NEXT_LINEAGE_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+fn same_proxy_endpoints(old: &HashMap<String, ProxyNode>, new: &[ProxyNode]) -> bool {
+    old.len() == new.len()
+        && new.iter().all(|node| {
+            old.get(&node.id)
+                .is_some_and(|prev| prev.host == node.host && prev.port == node.port)
+        })
+}
+
+fn build_obs<'a>(
+    previous: Option<&Arc<HashMap<String, Arc<AtomicU64>>>>,
+    items: impl Iterator<Item = (&'a str, bool, Option<u32>)> + Clone,
+    len: usize,
+) -> Arc<HashMap<String, Arc<AtomicU64>>> {
+    if let Some(old) = previous {
+        if old.len() == len
+            && items.clone().all(|(id, healthy, latency_ms)| {
+                old.get(id).is_some_and(|slot| {
+                    slot.load(Ordering::Acquire) == encode_obs(healthy, latency_ms)
+                })
+            })
+        {
+            return Arc::clone(old);
+        }
+    }
+    let mut next = HashMap::with_capacity(len);
+    for (id, healthy, latency_ms) in items {
+        let encoded = encode_obs(healthy, latency_ms);
+        // Reuse slots whose observation is unchanged, but allocate a fresh slot when the
+        // new snapshot carries a different value so a failed forked candidate or an older
+        // pinned snapshot never has its live observations overwritten.
+        let slot = previous
+            .and_then(|old| old.get(id))
+            .filter(|slot| slot.load(Ordering::Acquire) == encoded)
+            .cloned()
+            .unwrap_or_else(|| Arc::new(AtomicU64::new(encoded)));
+        next.insert(id.to_owned(), slot);
+    }
+    Arc::new(next)
 }
 
 impl CompiledRuleSnapshot {
@@ -178,16 +248,24 @@ impl CompiledRuleSnapshot {
         default_policy: DefaultRulePolicy,
     ) -> Self {
         Self::build(version, tables, default_action, default_policy, None)
-            .unwrap_or_else(|_| Self::blocked(version))
+            .unwrap_or_else(|_| Self::blocked(version, None))
     }
 
-    fn blocked(version: u64) -> Self {
+    fn blocked(version: u64, previous: Option<&Self>) -> Self {
         Self {
             version,
+            lineage_id: previous.map_or_else(next_lineage_id, |old| old.lineage_id),
+            endpoints_epoch: match previous {
+                None => 1,
+                Some(old) if old.proxies.is_empty() => old.endpoints_epoch,
+                Some(old) => old.endpoints_epoch.saturating_add(1),
+            },
             rules: Vec::new(),
             index: Arc::default(),
             hits: Arc::default(),
             default_hits: Arc::default(),
+            node_obs: Arc::default(),
+            chain_obs: Arc::default(),
             proxies: HashMap::new(),
             groups: HashMap::new(),
             chains: HashMap::new(),
@@ -212,6 +290,12 @@ impl CompiledRuleSnapshot {
             chains,
         } = tables;
         policy::validate_actions(&rules, &proxies, &groups, &chains, &default_action)?;
+        let lineage_id = previous.map_or_else(next_lineage_id, |old| old.lineage_id);
+        let endpoints_epoch = match previous {
+            None => 1,
+            Some(old) if same_proxy_endpoints(&old.proxies, &proxies) => old.endpoints_epoch,
+            Some(old) => old.endpoints_epoch.saturating_add(1),
+        };
         let previous = previous.filter(|old| !old.invalid);
         let index = match previous {
             Some(old) if RuleIndex::reusable(&old.rules, &rules) => Arc::clone(&old.index),
@@ -235,13 +319,31 @@ impl CompiledRuleSnapshot {
         let default_hits = previous
             .map(|old| Arc::clone(&old.default_hits))
             .unwrap_or_default();
+        let node_obs = build_obs(
+            previous.map(|old| &old.node_obs),
+            proxies
+                .iter()
+                .map(|p| (p.id.as_str(), p.healthy, p.latency_ms)),
+            proxies.len(),
+        );
+        let chain_obs = build_obs(
+            previous.map(|old| &old.chain_obs),
+            chains
+                .iter()
+                .map(|c| (c.id.as_str(), c.healthy, c.latency_ms)),
+            chains.len(),
+        );
         let rr = previous.map(|old| Arc::clone(&old.rr)).unwrap_or_default();
         Ok(Self {
             version,
+            lineage_id,
+            endpoints_epoch,
             rules,
             index,
             hits,
             default_hits,
+            node_obs,
+            chain_obs,
             proxies: proxies.into_iter().map(|p| (p.id.clone(), p)).collect(),
             groups: groups.into_iter().map(|g| (g.id.clone(), g)).collect(),
             chains: chains.into_iter().map(|c| (c.id.clone(), c)).collect(),
@@ -250,6 +352,45 @@ impl CompiledRuleSnapshot {
             default_policy,
             invalid: false,
         })
+    }
+
+    fn hydrated_proxy(&self, node: &ProxyNode) -> ProxyNode {
+        let mut out = node.clone();
+        if let Some(slot) = self.node_obs.get(&node.id) {
+            let (healthy, latency_ms) = decode_obs(slot.load(Ordering::Acquire));
+            out.healthy = healthy;
+            out.latency_ms = latency_ms;
+        }
+        out
+    }
+
+    /// Return whether changing `id`'s probe observation to `(new_healthy, new_latency_ms)`
+    /// could alter routing for any enabled rule, default rule, non-Manual proxy group,
+    /// `AdaptiveGroup`, or proxy chain, without mutating any atomic observation slot.
+    pub fn observation_changes_routing(
+        &self,
+        id: &str,
+        is_chain: bool,
+        new_healthy: bool,
+        new_latency_ms: Option<u32>,
+    ) -> bool {
+        if self.invalid {
+            return false;
+        }
+        policy::observation_changes_routing(
+            &self.rules,
+            &self.proxies,
+            &self.groups,
+            &self.chains,
+            &self.node_obs,
+            &self.chain_obs,
+            &self.default_action,
+            self.default_policy,
+            id,
+            is_chain,
+            new_healthy,
+            new_latency_ms,
+        )
     }
 
     /// Whether the user rule identified by `rule_id` explicitly targets at
@@ -417,12 +558,14 @@ impl CompiledRuleSnapshot {
                 NicMissingPolicy::Block,
             )
         };
+        let obs = policy::Observations::live(&self.node_obs, &self.chain_obs);
         let resolved = policy::resolve_with_groups(
             stored,
             resolve,
             &self.proxies,
             &self.groups,
             &self.chains,
+            &obs,
             count.then_some(self.rr.as_ref()),
         );
         let mut action = resolved.action;
@@ -508,12 +651,14 @@ impl CompiledRuleSnapshot {
         proto: TransportProtocol,
         count: bool,
     ) -> (RuleAction, Option<String>) {
+        let obs = policy::Observations::live(&self.node_obs, &self.chain_obs);
         let route = policy::resolve_with_groups(
             &RuleAction::Proxy(id.to_owned()),
             proto,
             &self.proxies,
             &self.groups,
             &self.chains,
+            &obs,
             count.then_some(self.rr.as_ref()),
         );
         match route.action {
@@ -530,7 +675,10 @@ impl CompiledRuleSnapshot {
 
     /// Return all configured upstream proxy nodes in this snapshot.
     pub fn proxies(&self) -> Vec<ProxyNode> {
-        self.proxies.values().cloned().collect()
+        self.proxies
+            .values()
+            .map(|node| self.hydrated_proxy(node))
+            .collect()
     }
 
     /// The rules that can still decide something, highest priority first:
@@ -565,7 +713,13 @@ impl CompiledRuleSnapshot {
 
     /// Look up the upstream in the exact policy version that selected its ID.
     pub fn lookup_proxy(&self, id: &str) -> Option<ProxyNode> {
-        self.proxies.get(id).cloned()
+        self.proxies.get(id).map(|node| self.hydrated_proxy(node))
+    }
+
+    /// Health and latency last probed for the chain `id`.
+    pub fn chain_observation(&self, id: &str) -> Option<(bool, Option<u32>)> {
+        let chain = self.chains.get(id)?;
+        Some(policy::Observations::live(&self.node_obs, &self.chain_obs).chain(chain))
     }
 
     /// Concrete upstream path for a resolved proxy target: a node, or every
@@ -580,14 +734,18 @@ impl CompiledRuleSnapshot {
     /// [`UpstreamRoute::carries_udp`].
     pub fn lookup_route_for(&self, id: &str, proto: TransportProtocol) -> Option<UpstreamRoute> {
         if let Some(node) = self.proxies.get(id) {
-            return Some(UpstreamRoute::direct(node.clone()));
+            return Some(UpstreamRoute::direct(self.hydrated_proxy(node)));
         }
         let chain = self.chains.get(id)?;
-        let hops = |proto| chains::hop_nodes(chain, proto, &self.proxies, &self.groups);
+        let obs = policy::Observations::live(&self.node_obs, &self.chain_obs);
+        let hops = |proto| chains::hop_nodes(chain, proto, &self.proxies, &self.groups, &obs);
         let (mut nodes, _) = hops(proto).or_else(|| hops(TransportProtocol::Tcp))?;
-        let exit = nodes.pop()?.clone();
+        let exit = self.hydrated_proxy(nodes.pop()?);
         Some(UpstreamRoute {
-            via: nodes.into_iter().cloned().collect(),
+            via: nodes
+                .into_iter()
+                .map(|node| self.hydrated_proxy(node))
+                .collect(),
             exit,
         })
     }
@@ -764,9 +922,41 @@ impl RuleEngine {
             default_policy,
             Some(&current),
         )
-        .unwrap_or_else(|_| CompiledRuleSnapshot::blocked(version));
+        .unwrap_or_else(|_| CompiledRuleSnapshot::blocked(version, Some(&current)));
         self.snapshot.store(Arc::new(next));
         version
+    }
+
+    /// Atomically update a node's live health and latency in place without advancing version.
+    /// Returns `true` when the node exists in the current snapshot.
+    pub fn update_node_observation(
+        &self,
+        id: &str,
+        healthy: bool,
+        latency_ms: Option<u32>,
+    ) -> bool {
+        let snap = self.snapshot.load();
+        let Some(slot) = snap.node_obs.get(id) else {
+            return false;
+        };
+        slot.store(encode_obs(healthy, latency_ms), Ordering::Release);
+        true
+    }
+
+    /// Atomically update a chain's live health and latency in place without advancing version.
+    /// Returns `true` when the chain exists in the current snapshot.
+    pub fn update_chain_observation(
+        &self,
+        id: &str,
+        healthy: bool,
+        latency_ms: Option<u32>,
+    ) -> bool {
+        let snap = self.snapshot.load();
+        let Some(slot) = snap.chain_obs.get(id) else {
+            return false;
+        };
+        slot.store(encode_obs(healthy, latency_ms), Ordering::Release);
+        true
     }
 
     /// Return live hit count for the built-in Default rule.

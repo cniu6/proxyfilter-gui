@@ -50,6 +50,7 @@ impl ActiveWfp {
         );
         if self.ctx.stack.companion {
             report.drop_default_block();
+            report.drop_leak_guards();
         }
         if appeared || report.specs != self.report.specs {
             self.installed_filters = self.session.apply_specs(&report.specs)?;

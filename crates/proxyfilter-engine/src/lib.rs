@@ -49,6 +49,8 @@ pub(crate) mod transparent;
 pub mod tun;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod udp_chain;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod udp_socket;
 #[cfg(unix)]
 mod unix_command;
 #[cfg(not(target_arch = "wasm32"))]

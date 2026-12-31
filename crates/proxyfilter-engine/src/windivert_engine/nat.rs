@@ -137,6 +137,8 @@ pub struct DivertedFlow {
     pub pid: u32,
     pub process_name: String,
     pub process_path: String,
+    /// Winning rule identifier (used by `eim::fingerprint_from_outcome` for sticky groups).
+    pub rule_id: String,
     pub rule_name: String,
     pub rule_source: proxyfilter_core::RuleSource,
     pub action: RuleAction,
@@ -412,6 +414,29 @@ pub fn ip_packet_len(bytes: &[u8]) -> Option<usize> {
         _ => return None,
     };
     (len >= 20 && len <= bytes.len()).then_some(len)
+}
+
+/// Return `true` when `pkt` is an IPv4 fragment (`MF` or non-zero offset) or
+/// an IPv6 fragment (`Next Header == 44`). Callers should reassemble fragments
+/// before inspecting L4 headers with [`inspect_packet`].
+#[inline]
+pub fn is_ip_fragment(pkt: &[u8]) -> bool {
+    match pkt.first().map(|b| b >> 4) {
+        Some(4) => pkt.len() >= 20 && (u16::from_be_bytes([pkt[6], pkt[7]]) & 0x3FFF) != 0,
+        Some(6) => pkt.len() >= 48 && pkt[6] == 44,
+        _ => false,
+    }
+}
+
+/// Return `true` when the packet prohibits in-flight fragmentation (IPv4 `DF=1`
+/// or any IPv6 packet, where PMTUD always applies).
+#[inline]
+pub fn packet_df_set(pkt: &[u8]) -> bool {
+    match pkt.first().map(|b| b >> 4) {
+        Some(4) => pkt.len() >= 20 && (pkt[6] & 0x40) != 0,
+        Some(6) => pkt.len() >= 40,
+        _ => false,
+    }
 }
 
 /// Inspect raw IPv4/IPv6 TCP or UDP packet headers without allocating.
@@ -974,6 +999,7 @@ mod tests {
             pid: 42,
             process_name: "app.exe".into(),
             process_path: "C:\\app.exe".into(),
+            rule_id: "rule".into(),
             rule_name: "rule".into(),
             rule_source: proxyfilter_core::RuleSource::User,
             action: RuleAction::Proxy("p1".into()),
@@ -1108,6 +1134,41 @@ mod tests {
         pkt[6] = 0x00;
         pkt[7] = 0x01;
         assert!(inspect_packet(&pkt).is_none());
+    }
+
+    #[test]
+    fn is_ip_fragment_and_df_flag_detect_v4_and_v6() {
+        let src: SocketAddr = "192.168.1.50:53000".parse().unwrap();
+        let dst: SocketAddr = "1.1.1.1:53".parse().unwrap();
+        let mut v4 = build_udp_reply_packet(dst, src, b"hello").unwrap();
+        assert!(!is_ip_fragment(&v4));
+        assert!(!packet_df_set(&v4));
+
+        // Set IPv4 DF bit only.
+        v4[6] = 0x40;
+        assert!(!is_ip_fragment(&v4));
+        assert!(packet_df_set(&v4));
+
+        // Set IPv4 MF bit.
+        v4[6] = 0x20;
+        assert!(is_ip_fragment(&v4));
+        assert!(inspect_packet(&v4).is_none());
+
+        // Set IPv4 non-zero fragment offset.
+        v4[6] = 0x00;
+        v4[7] = 0x01;
+        assert!(is_ip_fragment(&v4));
+        assert!(inspect_packet(&v4).is_none());
+
+        // IPv6 normal vs Fragment extension header (Next Header = 44).
+        let src6: SocketAddr = "[2001:db8::1]:53000".parse().unwrap();
+        let dst6: SocketAddr = "[2001:db8::2]:53".parse().unwrap();
+        let mut v6 = build_udp_reply_packet(dst6, src6, b"hello").unwrap();
+        assert!(!is_ip_fragment(&v6));
+        assert!(packet_df_set(&v6));
+        v6[6] = 44;
+        assert!(is_ip_fragment(&v6));
+        assert!(inspect_packet(&v6).is_none());
     }
 
     #[test]

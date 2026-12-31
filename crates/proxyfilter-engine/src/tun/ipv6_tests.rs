@@ -409,3 +409,103 @@ async fn tun_udp_policy_invalidation_detects_in_place_protection_updates() {
     );
     assert_eq!(ctx.telemetry.snapshot(4).blocked_connections, 1);
 }
+
+#[tokio::test]
+async fn pmtud_ipv6_udp_probe_emits_icmpv6_packet_too_big() {
+    let socks_tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let socks_addr = socks_tcp.local_addr().unwrap();
+    let node = proxyfilter_core::ProxyNode {
+        id: "socks-v6-pmtud".into(),
+        name: "socks-v6-pmtud".into(),
+        protocol: proxyfilter_core::ProxyProtocol::Socks5,
+        host: socks_addr.ip().to_string(),
+        port: socks_addr.port(),
+        username: None,
+        password: None,
+        cipher: None,
+        tls_skip_verify: false,
+        supports_udp: true,
+        bind_nic_id: None,
+        dns: Vec::new(),
+        tags: Vec::new(),
+        latency_ms: None,
+        healthy: true,
+    };
+    let ctx = make_test_context(
+        RuleAction::Proxy("socks-v6-pmtud".into()),
+        DnsAndLeakConfig::default(),
+        true,
+    );
+    ctx.rules.hot_reload(
+        vec![],
+        vec![node],
+        RuleAction::Proxy("socks-v6-pmtud".into()),
+    );
+    let cfg = TunConfig {
+        ipv6_enabled: true,
+        mtu: 1500,
+        ..TunConfig::default()
+    };
+    let mock = MockTunDevice::new(1500);
+    let mut stack = TunStack::new(&cfg);
+    let handle = tokio::runtime::Handle::current();
+
+    // 40B IPv6 + 8B UDP + 1432B payload = 1480B > SOCKS5 IPv6 effective MTU (1440B).
+    let src: SocketAddr = "[fd00:198:18::2]:41555".parse().unwrap();
+    let dst: SocketAddr = "[2001:db8::99]:19132".parse().unwrap();
+    let probe = build_udp_packet(src, dst, &[0xAB; 1432]).unwrap();
+    assert_eq!(probe.len(), 1480);
+
+    mock.inject_from_host(probe);
+    stack.step(&mock, &ctx, &handle);
+
+    let icmp = mock
+        .take_to_host()
+        .expect("oversized IPv6 UDP probe must trigger ICMPv6 Packet Too Big");
+    assert_eq!(icmp[0] >> 4, 6);
+    assert_eq!(icmp[6], 58, "Next Header must be ICMPv6");
+    assert_eq!(icmp[40], 2, "ICMPv6 Type must be Packet Too Big (2)");
+    assert_eq!(icmp[41], 0, "ICMPv6 Code must be 0");
+    assert_eq!(
+        u32::from_be_bytes([icmp[44], icmp[45], icmp[46], icmp[47]]),
+        1440,
+        "ICMPv6 MTU must advertise SOCKS5 IPv6 effective MTU (1440)"
+    );
+    assert!(icmp.len() <= 1280);
+    let pseudo: u32 = icmp[8..40]
+        .chunks(2)
+        .map(|c| u32::from(u16::from_be_bytes([c[0], c[1]])))
+        .sum::<u32>()
+        + 58
+        + (icmp.len() - 40) as u32;
+    assert_eq!(super::stack::internet_checksum(pseudo, &icmp[40..]), 0);
+}
+
+#[test]
+fn ipv6_fragments_are_recognized_and_reassembled() {
+    let src: SocketAddr = "[2001:db8::2]:42000".parse().unwrap();
+    let dst: SocketAddr = "[2001:db8::1]:19132".parse().unwrap();
+    let payload: Vec<u8> = (0..2600).map(|i| (i % 251) as u8).collect();
+    let whole = build_udp_packet(src, dst, &payload).unwrap();
+    let parts = super::fragments::split(whole, 1400, 0xCAFE_BABE);
+    assert!(parts.len() >= 2);
+
+    #[cfg(windows)]
+    for part in &parts {
+        assert!(
+            super::system_stack::is_ip_fragment(part),
+            "system_stack must recognize IPv6 fragments (Next Header 44)"
+        );
+    }
+
+    let mut reassembler = super::fragments::Reassembler::default();
+    let mut done = None;
+    for part in parts {
+        done = reassembler.accept(part);
+    }
+    let reassembled = done.expect("all IPv6 fragments must reassemble");
+    let parsed = parse_ip_packet(&reassembled).unwrap();
+    assert_eq!(parsed.src, src);
+    assert_eq!(parsed.dst, dst);
+    assert_eq!(parsed.payload, payload.as_slice());
+}

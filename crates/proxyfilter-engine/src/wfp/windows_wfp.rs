@@ -144,9 +144,17 @@ impl WfpSession {
         Self::admit_relay_ports(&[port])
     }
 
-    /// Permit inbound connections to every non-zero port in `ports` using a
-    /// unique dynamic sublayer so concurrent relays never conflict.
+    /// Permit inbound connections to every non-zero port in `ports` as well as
+    /// unprivileged inbound UDP packets (`1024..=65535`) addressed to this
+    /// process (so Windows Firewall cannot degrade Full-Cone EIF direct UDP
+    /// replies into Port-Restricted Cone, while privileged ports such as DNS
+    /// port 53 remain unaffected), using a unique dynamic sublayer so
+    /// concurrent relays never conflict and BFE removes every filter
+    /// automatically on exit or crash.
     pub fn admit_relay_ports(ports: &[u16]) -> Result<Self> {
+        const IPPROTO_UDP: u8 = 17;
+        const UNPRIVILEGED_PORT_MIN: u16 = 1024;
+
         let mut unique = Vec::with_capacity(ports.len());
         for &port in ports {
             if port != 0 && !unique.contains(&port) {
@@ -156,6 +164,43 @@ impl WfpSession {
         let mut session = Self::open_sublayer(unique_relay_sublayer_guid(), u16::MAX)?;
         let exe = std::env::current_exe()?;
         let app = AppIdBlob::of(&exe.to_string_lossy()).context("无法取得本程序的 WFP 标识")?;
+
+        let mut low = FWP_VALUE0 {
+            r#type: FWP_UINT16,
+            ..Default::default()
+        };
+        low.Anonymous.uint16 = UNPRIVILEGED_PORT_MIN;
+        let mut high = FWP_VALUE0 {
+            r#type: FWP_UINT16,
+            ..Default::default()
+        };
+        high.Anonymous.uint16 = u16::MAX;
+        let mut udp_port_range = FWP_RANGE0 {
+            valueLow: low,
+            valueHigh: high,
+        };
+
+        for layer in [
+            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
+            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+        ] {
+            let mut program = condition(FWPM_CONDITION_ALE_APP_ID, FWP_BYTE_BLOB_TYPE);
+            program.conditionValue.Anonymous.byteBlob = app.0;
+            let mut protocol = condition(FWPM_CONDITION_IP_PROTOCOL, FWP_UINT8);
+            protocol.conditionValue.Anonymous.uint8 = IPPROTO_UDP;
+            let mut local_ports = FWPM_FILTER_CONDITION0 {
+                fieldKey: FWPM_CONDITION_IP_LOCAL_PORT,
+                matchType: FWP_MATCH_RANGE,
+                conditionValue: FWP_CONDITION_VALUE0 {
+                    r#type: FWP_RANGE_TYPE,
+                    ..Default::default()
+                },
+            };
+            local_ports.conditionValue.Anonymous.rangeValue = &mut udp_port_range;
+            let mut conditions = [program, protocol, local_ports];
+            session.permit_inbound(layer, &mut conditions, "ProxyFilterGUI relay UDP")?;
+        }
+
         for port in unique {
             for layer in [
                 FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
@@ -166,34 +211,44 @@ impl WfpSession {
                 let mut local_port = condition(FWPM_CONDITION_IP_LOCAL_PORT, FWP_UINT16);
                 local_port.conditionValue.Anonymous.uint16 = port;
                 let mut conditions = [program, local_port];
-                let mut name = wide("ProxyFilterGUI relay");
-                let filter = FWPM_FILTER0 {
-                    displayData: FWPM_DISPLAY_DATA0 {
-                        name: PWSTR(name.as_mut_ptr()),
-                        description: PWSTR::null(),
-                    },
-                    // Without the right to override it, the permit is final.
-                    flags: FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
-                    layerKey: layer,
-                    subLayerKey: session.sublayer,
-                    numFilterConditions: conditions.len() as u32,
-                    filterCondition: conditions.as_mut_ptr(),
-                    action: FWPM_ACTION0 {
-                        r#type: FWP_ACTION_PERMIT,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                };
-                let mut id = 0u64;
-                let rc = unsafe { FwpmFilterAdd0(session.handle.0, &filter, None, Some(&mut id)) };
-                ensure!(
-                    rc == ERROR_SUCCESS.0,
-                    "添加中继放行筛选器失败 (code 0x{rc:08X})"
-                );
-                session.filter_ids.push(id);
+                session.permit_inbound(layer, &mut conditions, "ProxyFilterGUI relay")?;
             }
         }
         Ok(session)
+    }
+
+    fn permit_inbound(
+        &mut self,
+        layer: GUID,
+        conditions: &mut [FWPM_FILTER_CONDITION0],
+        label: &str,
+    ) -> Result<()> {
+        let mut name = wide(label);
+        let filter = FWPM_FILTER0 {
+            displayData: FWPM_DISPLAY_DATA0 {
+                name: PWSTR(name.as_mut_ptr()),
+                description: PWSTR::null(),
+            },
+            // Without the right to override it, the permit is final.
+            flags: FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+            layerKey: layer,
+            subLayerKey: self.sublayer,
+            numFilterConditions: conditions.len() as u32,
+            filterCondition: conditions.as_mut_ptr(),
+            action: FWPM_ACTION0 {
+                r#type: FWP_ACTION_PERMIT,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut id = 0u64;
+        let rc = unsafe { FwpmFilterAdd0(self.handle.0, &filter, None, Some(&mut id)) };
+        ensure!(
+            rc == ERROR_SUCCESS.0,
+            "添加中继放行筛选器失败 (code 0x{rc:08X})"
+        );
+        self.filter_ids.push(id);
+        Ok(())
     }
 
     fn open_sublayer(sublayer_key: GUID, weight: u16) -> Result<Self> {
@@ -481,6 +536,32 @@ impl Drop for WfpSession {
                 let _ = FwpmEngineClose0(self.handle.0);
             }
             self.handle.0 = HANDLE::default();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unique_relay_sublayer_guids_never_collide() {
+        assert_ne!(unique_relay_sublayer_guid(), unique_relay_sublayer_guid());
+    }
+
+    #[test]
+    fn admit_relay_ports_empty_installs_self_udp_v4_and_v6_when_elevated() {
+        match WfpSession::admit_relay_ports(&[]) {
+            Ok(session) => {
+                assert_eq!(
+                    session.filter_ids.len(),
+                    2,
+                    "empty port list must install V4+V6 self-UDP inbound permits"
+                );
+            }
+            Err(err) => {
+                eprintln!("skipped: WFP dynamic session unavailable without elevation: {err}");
+            }
         }
     }
 }

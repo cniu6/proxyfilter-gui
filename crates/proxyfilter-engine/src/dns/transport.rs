@@ -173,13 +173,18 @@ async fn udp(resolver: SocketAddr, packet: &[u8], guard: OutboundGuard) -> Resul
     } else {
         UdpSocket::bind((fallback, 0)).await?
     };
+    crate::udp_socket::configure_udp_socket(&socket);
     guard.protect(&socket, resolver)?;
     socket.connect(resolver).await?;
     socket.send(packet).await?;
     let id = wire::response_id(packet);
     let mut buf = vec![0u8; 4096];
     loop {
-        let n = socket.recv(&mut buf).await?;
+        let n = match socket.recv(&mut buf).await {
+            Ok(n) => n,
+            Err(err) if crate::udp_socket::is_transient_udp_error(&err) => continue,
+            Err(err) => return Err(err.into()),
+        };
         let response = &buf[..n];
         if wire::response_id(response) == id
             && wire::is_response(response)

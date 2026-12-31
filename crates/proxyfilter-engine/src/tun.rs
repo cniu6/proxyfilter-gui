@@ -4,6 +4,7 @@
 
 pub mod buffer;
 pub mod device;
+pub(crate) mod eim;
 pub(crate) mod fragments;
 #[cfg(test)]
 mod ipv6_tests;
@@ -35,6 +36,7 @@ use parking_lot::Mutex;
 use proxyfilter_core::issue::Issue;
 use proxyfilter_core::{EngineMode, ImplementationStage, MemLogCategory, MemLogLevel};
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -111,6 +113,9 @@ pub(crate) fn filter_bypass_ips(ips: impl IntoIterator<Item = IpAddr>, ipv6: boo
 
 struct RunningTun {
     ctx_swap: Arc<ArcSwap<EngineContext>>,
+    device: Arc<dyn TunDevice>,
+    last_bypass_sig: Mutex<Vec<(String, u16)>>,
+    bypass_sync_gen: Arc<AtomicU64>,
     shutdown: watch::Sender<bool>,
     thread: JoinHandle<()>,
     /// Why the stack loop gave up on its own, if it did.
@@ -157,6 +162,27 @@ impl TunEngine {
             bail!("当前平台或主机缺少 IPv6 TUN 接管能力（需物理 IPv6 默认出口与 IPv6 路由支持）；未安装任何 IPv6 路由");
         }
         Ok(())
+    }
+
+    fn bypass_signature(ctx: &EngineContext) -> Vec<(String, u16)> {
+        let mut sig: Vec<(String, u16)> = ctx
+            .rules
+            .snapshot()
+            .proxies()
+            .into_iter()
+            .map(|node| {
+                let host = node
+                    .host
+                    .strip_prefix('[')
+                    .and_then(|h| h.strip_suffix(']'))
+                    .unwrap_or(&node.host)
+                    .to_ascii_lowercase();
+                (host, node.port)
+            })
+            .collect();
+        sig.sort();
+        sig.dedup();
+        sig
     }
 
     fn collect_bypass_ips(ctx: &EngineContext) -> Vec<IpAddr> {
@@ -301,6 +327,9 @@ impl TrafficEngine for TunEngine {
             "IPv6 opt-in must be the sole source of route installation"
         );
         let device = Self::open_platform_device(&cfg)?;
+        let device_ref = Arc::clone(&device);
+        let initial_sig = Self::bypass_signature(&ctx);
+        let bypass_sync_gen = Arc::new(AtomicU64::new(0));
         cfg.outbound_guard = device.outbound_guard();
         let adapter_name = device.name().to_owned();
 
@@ -362,6 +391,18 @@ impl TrafficEngine for TunEngine {
                                 "tun",
                                 format!("System Stack unavailable, using smoltcp fallback: {err}"),
                             );
+                            // Keep a dynamic WFP UDP permit session alive so Windows Firewall
+                            // does not block Full-Cone EIF replies on the smoltcp fallback.
+                            let _wfp_udp = match crate::wfp::windows_wfp::WfpSession::admit_relay_ports(&[]) {
+                                Ok(session) => Some(session),
+                                Err(wfp_err) => {
+                                    tracing::warn!(
+                                        err = %wfp_err,
+                                        "failed to install WFP UDP permit for smoltcp fallback"
+                                    );
+                                    None
+                                }
+                            };
                             stack::run_stack_loop(device, cfg_worker, worker_ctx, rx, handle)
                         }
                     };
@@ -414,6 +455,9 @@ impl TrafficEngine for TunEngine {
 
         *guard = Some(RunningTun {
             ctx_swap,
+            device: device_ref,
+            last_bypass_sig: Mutex::new(initial_sig),
+            bypass_sync_gen,
             shutdown,
             thread,
             fault,
@@ -427,7 +471,36 @@ impl TrafficEngine for TunEngine {
         let guard = self.state.lock();
         let running = guard.as_ref().context("TUN 虚拟网卡尚未启动")?;
         ensure!(!running.thread.is_finished(), "TUN 工作线程已退出");
-        running.ctx_swap.store(ctx);
+        running.ctx_swap.store(Arc::clone(&ctx));
+        let next_sig = Self::bypass_signature(&ctx);
+        let changed = {
+            let mut last = running.last_bypass_sig.lock();
+            if *last == next_sig {
+                false
+            } else {
+                *last = next_sig;
+                true
+            }
+        };
+        if changed {
+            let my_gen = running
+                .bypass_sync_gen
+                .fetch_add(1, Ordering::AcqRel)
+                .wrapping_add(1);
+            let sync_gen = Arc::clone(&running.bypass_sync_gen);
+            let weak_device = Arc::downgrade(&running.device);
+            let _ = thread::Builder::new()
+                .name("tun-bypass-sync".into())
+                .spawn(move || {
+                    let ips = Self::collect_bypass_ips(&ctx);
+                    if sync_gen.load(Ordering::Acquire) != my_gen {
+                        return;
+                    }
+                    if let Some(device) = weak_device.upgrade() {
+                        device.sync_bypass_ips(&ips);
+                    }
+                });
+        }
         Ok(())
     }
 
@@ -435,6 +508,7 @@ impl TrafficEngine for TunEngine {
         let Some(running) = self.state.lock().take() else {
             return Ok(());
         };
+        running.bypass_sync_gen.fetch_add(1, Ordering::AcqRel);
         let telemetry = running.ctx_swap.load().telemetry.clone();
         let name = running.adapter_name;
         let _ = running.shutdown.send(true);
@@ -454,5 +528,79 @@ impl TrafficEngine for TunEngine {
             format!("Stopped TUN adapter '{name}' and restored routes"),
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proxyfilter_core::{
+        AdvancedProtectionConfig, DnsAndLeakConfig, ProxyNode, ProxyProtocol, RuleAction,
+        RuleEngine, TelemetryStore,
+    };
+
+    fn make_ctx(nodes: Vec<ProxyNode>) -> EngineContext {
+        EngineContext {
+            rules: Arc::new(RuleEngine::new(Vec::new(), nodes, RuleAction::Direct)),
+            telemetry: Arc::new(TelemetryStore::default()),
+            loop_guard: Arc::new(crate::LoopGuard::default()),
+            dns_cfg: Arc::new(ArcSwap::from_pointee(DnsAndLeakConfig::default())),
+            protection: Arc::new(ArcSwap::from_pointee(AdvancedProtectionConfig::default())),
+            mixed_listen_addr: "127.0.0.1:0".into(),
+            tun_name: "ProxyFilterTUN".into(),
+            tun_mtu: 9000,
+            tun_ipv6: false,
+            port: None,
+            stack: crate::StackOptions::default(),
+        }
+    }
+
+    fn proxy_node(id: &str, host: &str, port: u16) -> ProxyNode {
+        ProxyNode {
+            id: id.into(),
+            name: id.into(),
+            protocol: ProxyProtocol::Socks5,
+            host: host.into(),
+            port,
+            username: None,
+            password: None,
+            cipher: None,
+            tls_skip_verify: false,
+            supports_udp: true,
+            bind_nic_id: None,
+            dns: Vec::new(),
+            tags: Vec::new(),
+            latency_ms: None,
+            healthy: true,
+        }
+    }
+
+    #[test]
+    fn bypass_signature_normalizes_sorts_deduplicates_and_tracks_changes() {
+        let a = make_ctx(vec![
+            proxy_node("n1", "Proxy.Example", 1080),
+            proxy_node("n2", "[2001:DB8::1]", 443),
+            proxy_node("n3", "proxy.example", 1080),
+        ]);
+        let b = make_ctx(vec![
+            proxy_node("x2", "2001:db8::1", 443),
+            proxy_node("x1", "PROXY.EXAMPLE", 1080),
+        ]);
+        assert_eq!(
+            TunEngine::bypass_signature(&a),
+            TunEngine::bypass_signature(&b)
+        );
+        assert_eq!(
+            TunEngine::bypass_signature(&a),
+            vec![
+                ("2001:db8::1".to_owned(), 443),
+                ("proxy.example".to_owned(), 1080),
+            ]
+        );
+        let c = make_ctx(vec![proxy_node("n1", "proxy.example", 1081)]);
+        assert_ne!(
+            TunEngine::bypass_signature(&a),
+            TunEngine::bypass_signature(&c)
+        );
     }
 }

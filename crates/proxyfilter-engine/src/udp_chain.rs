@@ -6,6 +6,7 @@
 
 use crate::chain::{bare_host, tunnel, HOP_TIMEOUT};
 use crate::mixed::udp::wire::{self, Datagram, Target};
+use crate::udp_socket::resolve_socks5_relay_host;
 use crate::upstream::{shadowsocks, socks5, Credentials, Io, UpstreamStream};
 use anyhow::{ensure, Context as _, Result};
 use parking_lot::Mutex;
@@ -72,6 +73,8 @@ impl UdpChain {
                     &mut control,
                     Credentials::of(node),
                     socks5::UDP_ASSOCIATE,
+                    // The address family of the control connection does not
+                    // matter to a wildcard.
                     "0.0.0.0",
                     0,
                 );
@@ -169,24 +172,15 @@ impl UdpChain {
 }
 
 /// A SOCKS5 server names its relay. Datagrams only ever go to the configured
-/// hop: a wildcard or the hop itself is accepted, another address is not. For
+/// hop: a wildcard, the hop itself, or the private address a server behind a
+/// 1:1 NAT reports is accepted as the hop; another public address is not. For
 /// a later hop configured by name, the address it gives is not used.
 fn check_relay_host(bound: &str, node: &str, entry: Option<IpAddr>) -> Result<()> {
-    if bound.eq_ignore_ascii_case(node) {
-        return Ok(());
+    if let Some(hop) = entry.or_else(|| node.parse().ok()) {
+        resolve_socks5_relay_host(bound, node, hop)?;
+    } else if !bound.eq_ignore_ascii_case(node) {
+        bound.parse::<IpAddr>().context("SOCKS5 UDP 中继主机无效")?;
     }
-    let bound = bound
-        .parse::<IpAddr>()
-        .context("SOCKS5 UDP 中继主机无效")?
-        .to_canonical();
-    if bound.is_unspecified() {
-        return Ok(());
-    }
-    let expected = entry.or_else(|| node.parse().ok());
-    ensure!(
-        expected.is_none_or(|ip| ip.to_canonical() == bound),
-        "SOCKS5 UDP 中继不匹配"
-    );
     Ok(())
 }
 

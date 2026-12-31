@@ -25,7 +25,7 @@ pub(crate) const SLOT6_PREFIX: [u8; 12] = [0xfd, 0x70, 0x66, 0x72, 0x6f, 0x78, 0
 const PROBES: usize = 4;
 /// Native IPv6 UDP listener stripe count so one unconnected UDPv6 socket can
 /// talk to multiple distinct IPv6 destinations concurrently on `[::1]`.
-pub(crate) const UDP6_PORTS: usize = 4;
+pub(crate) const UDP6_PORTS: usize = 16;
 
 // `struct bpf_sock_addr` offsets.
 const USER_IP4: i16 = 4;
@@ -61,7 +61,7 @@ pub(crate) struct Params {
     pub tcp6_port: u16,
     pub udp6_ports: [u16; UDP6_PORTS],
     /// Use `fd70:6672:6f78::7fab:cdef` slot addresses backed by a local `/104`
-    /// route (`src ::1`) on `lo` instead of the 4-stripe `::1` cookie fallback.
+    /// route (`src ::1`) on `lo` instead of the 16-stripe `::1` cookie fallback.
     pub v6_slots: bool,
 }
 
@@ -343,7 +343,7 @@ pub(crate) fn rewrite(p: &Params, v6: bool, udp_only: bool) -> Vec<Insn> {
                 a.goto(allow);
             } else {
                 a.mov_reg(R3, R7)
-                    .alu32(Op::Rsh, R3, 2)
+                    .alu32(Op::Rsh, R3, 4)
                     .alu32_reg(Op::Xor, R7, R3)
                     .alu32(Op::And, R7, (UDP6_PORTS - 1) as i32);
                 a.store(Size::W, FP, STRIPE6, R7);
@@ -634,4 +634,44 @@ pub(crate) fn restore(p: &Params, v6: bool) -> Vec<Insn> {
     }
     a.bind(allow).ret(1);
     a.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn udp6_stripes_expand_to_16_and_keep_bytecode_compact() {
+        assert_eq!(UDP6_PORTS, 16);
+        assert!(UDP6_PORTS.is_power_of_two());
+        for v6_slots in [false, true] {
+            let p = Params {
+                map_fd: 3,
+                map6_fd: if v6_slots { -1 } else { 4 },
+                pidns_dev: 0,
+                pidns_ino: 0,
+                own_tgid: 1234,
+                netns: 1,
+                tcp_port: 40_000,
+                udp_port: 40_001,
+                tcp6_port: 40_002,
+                udp6_ports: std::array::from_fn(|i| 40_003 + i as u16),
+                v6_slots,
+            };
+            for insns in [
+                rewrite(&p, false, false),
+                rewrite(&p, true, false),
+                rewrite(&p, false, true),
+                rewrite(&p, true, true),
+                restore(&p, false),
+                restore(&p, true),
+            ] {
+                assert!(
+                    insns.len() < 4096,
+                    "v6_slots={v6_slots}: {} insns exceeded 4096 limit",
+                    insns.len()
+                );
+            }
+        }
+    }
 }

@@ -78,6 +78,18 @@ impl<'a> Datagram<'a> {
     }
 }
 
+/// Return `true` when `raw` does not already carry the canonical SOCKS5 UDP
+/// address encoding for `target` (for example, a client-sent IPv4-mapped IPv6
+/// `ATYP=4 ::ffff:a.b.c.d` frame or a FakeIP restored to a domain).
+pub(crate) fn needs_canonical_header(raw: &[u8], target: &Target) -> bool {
+    match raw.get(3) {
+        Some(&1) => target.ip().is_none_or(|ip| ip.is_ipv6()),
+        Some(&3) => target.ip().is_some(),
+        Some(&4) => target.ip().is_none_or(|ip| ip.is_ipv4()),
+        _ => true,
+    }
+}
+
 /// Encode a SOCKS5 UDP target (IPv4, IPv6, or domain name).
 pub(crate) fn target_header(target: &Target) -> Option<Vec<u8>> {
     if target.port == 0 {
@@ -194,5 +206,31 @@ mod tests {
             raw.extend_from_slice(&[0, 42]);
             assert!(Datagram::parse(&raw).is_none());
         }
+    }
+
+    #[test]
+    fn needs_canonical_header_flags_mapped_v6_and_restored_domains() {
+        let v4_raw = header("198.51.100.5:19132".parse().unwrap());
+        let v4_frame = Datagram::parse(&v4_raw).unwrap();
+        assert!(!needs_canonical_header(&v4_raw, &v4_frame.target));
+
+        let v6_raw = header("[2001:db8::5]:19132".parse().unwrap());
+        let v6_frame = Datagram::parse(&v6_raw).unwrap();
+        assert!(!needs_canonical_header(&v6_raw, &v6_frame.target));
+
+        let domain_raw = b"\0\0\0\x03\x0bexample.org\x00\x35".to_vec();
+        let domain_frame = Datagram::parse(&domain_raw).unwrap();
+        assert!(!needs_canonical_header(&domain_raw, &domain_frame.target));
+
+        // Raw ATYP=4 carrying IPv4-mapped IPv6 parses to canonical IPv4 and must be re-encoded.
+        let mut mapped_raw = vec![0, 0, 0, 4];
+        mapped_raw.extend_from_slice(&Ipv4Addr::new(198, 51, 100, 5).to_ipv6_mapped().octets());
+        mapped_raw.extend_from_slice(&19132u16.to_be_bytes());
+        let mapped_frame = Datagram::parse(&mapped_raw).unwrap();
+        assert_eq!(mapped_frame.target.host, "198.51.100.5");
+        assert!(needs_canonical_header(&mapped_raw, &mapped_frame.target));
+
+        // FakeIP ATYP=1 restored to domain must be re-encoded as ATYP=3.
+        assert!(needs_canonical_header(&v4_raw, &domain_frame.target));
     }
 }

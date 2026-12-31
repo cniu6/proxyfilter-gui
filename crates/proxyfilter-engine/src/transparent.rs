@@ -288,6 +288,7 @@ pub(crate) async fn splice(
     flow: FlowGuard,
     dns: DnsCheck<'_>,
 ) {
+    crate::udp_socket::configure_tcp_keepalive(client);
     let result = {
         let (client_in, client_out) = client.split();
         let (up_in, up_out) = upstream.into_split();
@@ -330,6 +331,13 @@ pub(crate) fn reset(stream: &TcpStream) {
 pub(crate) fn cut_off(kind: std::io::ErrorKind) -> bool {
     use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, TimedOut};
     matches!(kind, ConnectionReset | ConnectionAborted | TimedOut)
+}
+
+/// Whether a `shutdown()` error simply means the peer already closed its end,
+/// so the opposite relay direction must still be allowed to drain its tail bytes.
+pub(crate) fn is_peer_closed_error(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset, NotConnected};
+    matches!(kind, NotConnected | BrokenPipe | ConnectionReset)
 }
 
 /// Port-53 checks for an upload direction: the guard, live protection
@@ -385,7 +393,12 @@ pub(crate) async fn pump(
             buf.resize((buf.len() * 2).min(MAX_RELAY_BUF), 0);
         }
     }
-    output.shutdown().await
+    if let Err(err) = output.shutdown().await {
+        if !is_peer_closed_error(err.kind()) {
+            return Err(err);
+        }
+    }
+    Ok(())
 }
 
 /// Count of live relays, released when the guard drops.
@@ -432,3 +445,90 @@ impl Drop for SlotGuard {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod half_close_tests {
+    use super::*;
+    use std::io;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    struct ShutdownErrWriter(io::ErrorKind);
+
+    impl AsyncWrite for ShutdownErrWriter {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Err(io::Error::from(self.0)))
+        }
+    }
+
+    #[tokio::test]
+    async fn half_close_peer_closed_error_preserves_opposite_tail_bytes() {
+        let store = Arc::new(proxyfilter_core::TelemetryStore::new());
+        let record = proxyfilter_core::ConnectionRecord {
+            id: 1,
+            timestamp_ms: 0,
+            pid: 0,
+            process_name: "test".into(),
+            process_path: String::new(),
+            protocol: TransportProtocol::Tcp,
+            is_ipv6: false,
+            src_addr: "127.0.0.1:1".into(),
+            dst_host: "127.0.0.1".into(),
+            dst_ip: None,
+            dst_port: 80,
+            rule_name: "test".into(),
+            rule_source: proxyfilter_core::RuleSource::User,
+            action_label: "Direct".into(),
+            engine_used: EngineMode::NftRedirect,
+            nic_name: String::new(),
+            up_bytes: 0,
+            down_bytes: 0,
+            rtt_ms: 0,
+            lifetime_ms: 0,
+            state: proxyfilter_core::ConnectionState::Active,
+            failure: None,
+        };
+        let flow = store.begin_flow(record, 0, &RuleAction::Direct, true);
+
+        for kind in [
+            io::ErrorKind::NotConnected,
+            io::ErrorKind::BrokenPipe,
+            io::ErrorKind::ConnectionReset,
+        ] {
+            let up = pump(
+                std::io::Cursor::new(b"hi".as_slice()),
+                ShutdownErrWriter(kind),
+                &flow,
+                true,
+                None,
+            );
+            let down = async {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                let mut out = Vec::new();
+                pump(
+                    std::io::Cursor::new(b"final-bytes".as_slice()),
+                    &mut out,
+                    &flow,
+                    false,
+                    None,
+                )
+                .await?;
+                Ok::<_, io::Error>(out)
+            };
+            let ((), drained) = tokio::try_join!(up, down).unwrap();
+            assert_eq!(drained, b"final-bytes", "kind={kind:?}");
+        }
+    }
+}

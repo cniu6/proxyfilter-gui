@@ -208,6 +208,52 @@ fn a_chain_is_timed_through_every_hop() {
     assert!(core.config.read().proxy_chains[0].healthy);
 }
 
+#[test]
+fn direct_rule_and_chain_latency_probes_do_not_bump_rule_version() {
+    let (_dir, core, _) = fixture();
+    let single = fake_proxy(1, false);
+    let front = fake_proxy(2, false);
+    apply(&core, |cfg| {
+        cfg.proxies.push(node("solo", single.addr));
+        cfg.proxies.push(node("front", front.addr));
+        let mut exit = node("exit", front.addr);
+        exit.host = "exit.invalid".into();
+        exit.port = 1080;
+        cfg.proxies.push(exit);
+        cfg.proxy_chains = vec![ProxyChain {
+            id: "c".into(),
+            name: "c".into(),
+            hops: vec!["front".into(), "exit".into()],
+            notes: String::new(),
+            latency_ms: None,
+            healthy: false,
+        }];
+        cfg.rules.push(proxyfilter_core::RoutingRule {
+            id: "direct-node".into(),
+            name: "direct-node".into(),
+            enabled: true,
+            priority: 100,
+            processes: vec!["game.exe".into()],
+            action: RuleAction::Proxy("solo".into()),
+            ..Default::default()
+        });
+        cfg.default_action = RuleAction::Proxy("c".into());
+    });
+
+    let version_before = core.rule_engine.version();
+    let node_status = probe(&core, "solo");
+    assert!(node_status.starts_with("延迟 "), "{node_status}");
+    assert_eq!(core.rule_engine.version(), version_before);
+    let observed = core.rule_engine.lookup_proxy("solo").unwrap();
+    assert!(observed.healthy && observed.latency_ms.is_some());
+
+    let chain_status = probe(&core, "c");
+    assert!(chain_status.starts_with("延迟 "), "{chain_status}");
+    assert_eq!(core.rule_engine.version(), version_before);
+    assert!(core.config.read().proxy_chains[0].healthy);
+    assert!(core.config.read().proxy_chains[0].latency_ms.is_some());
+}
+
 #[cfg(feature = "desktop")]
 /// Waits for the editor's layered test of `hops` to stop testing.
 fn layers(core: &UnifiedCore, hops: &[String]) -> Vec<crate::core::Layer> {
