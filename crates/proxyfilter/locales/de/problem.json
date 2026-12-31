@@ -65,7 +65,7 @@
   "reversed_ports": "Der Anfang des Portbereichs liegt über dem Ende.",
   "domain_suffix": "Gültiges Domain-Suffix eingeben.",
   "domain_keyword": "Gültiges Domain-Schlüsselwort eingeben.",
-  "domain": "Exakte Domain, .suffix, *.suffix oder *keyword* verwenden.",
+  "domain": "Exakte Domain, .suffix, *.suffix oder *keyword* verwenden, oder .* am Ende für eine beliebige Länderendung.",
   "process_pattern": "Gültigen Prozessnamen oder Pfad eingeben.",
   "network_range": "Adressbereich prüfen und die Anzahl der Netze verringern.",
   "via_nic_id": "Gültigen Ausgangsadapter wählen.",

@@ -1,5 +1,6 @@
 //! Tab 系统连接: find a program or target endpoint through open kernel sockets.
 use super::rows::{self, column, Cell, Layout, Sheet};
+use super::ruled;
 use super::select::Program;
 use super::{ConnPick, ProcModalState};
 use crate::i18n::rules::{pickers as ptr, programs as tr};
@@ -125,6 +126,7 @@ const LAYOUT: Layout = Layout {
         column("proto", Col::fixed(62.), 4),
         column("state", Col::fixed(88.), 3),
         column("path", Col::grow_by(150., 1.4), 1),
+        column("has_rule", Col::grow_by(120., 0.8), 1),
         column("pid", Col::fixed(74.).end(), 5),
     ],
 };
@@ -196,6 +198,7 @@ pub(super) fn table(
         tr::col_protocol(),
         tr::col_state(),
         tr::col_path(),
+        tr::col_has_rule(),
         "PID",
     ];
     let mut sheet = Sheet::new(LAYOUT, room, &labels, cx);
@@ -217,6 +220,7 @@ pub(super) fn table(
                         div().child(row.protocol).into_any_element(),
                         state_pill(row.state, cx),
                         rows::path_cell(&row.program.path, cx),
+                        ruled::cell(modal, &row.program, cx),
                         dt::muted(rows::pid_text(&[row.pid]), cx).into_any_element(),
                     ];
                     rows::conn_row(

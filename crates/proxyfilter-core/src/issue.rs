@@ -132,7 +132,7 @@ pub enum Issue {
     DomainSuffix,
     #[error("域名关键字无效")]
     DomainKeyword,
-    #[error("域名无效，支持精确域名、.后缀、*.后缀或 *关键字*")]
+    #[error("域名无效，支持精确域名、.后缀、*.后缀、*关键字*，以及用末尾 .* 匹配地区后缀")]
     Domain,
     #[error("进程名或路径无效")]
     ProcessPattern,

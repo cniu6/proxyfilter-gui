@@ -1039,6 +1039,15 @@ impl ProxyFilterApp {
         self.port_lookup.clear_hover();
     }
 
+    /// What covers the page while something runs. A change that leaves the
+    /// engines running keeps the page, so its lists do not blink or slide in
+    /// again after every switch. Controls stay shut either way.
+    fn page_cover(&self) -> Option<CommandState> {
+        let state = self.busy()?;
+        let whole = self.gate.swaps_engines() || self.bundle_pending || self.profiles_pending;
+        (state != CommandState::Applying || whole).then_some(state)
+    }
+
     fn frame(&self) -> Frame {
         self.gate.frame(self.core.config_revision())
     }
@@ -1779,6 +1788,7 @@ impl ProxyFilterApp {
         cx: &mut Context<Self>,
         on_done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
     ) {
+        let in_place = gate::engines_stay(&self.core.config.read(), &cfg);
         let submitted = self.gate.submit(
             frame,
             self.core.command_state(),
@@ -1786,6 +1796,9 @@ impl ProxyFilterApp {
             AppCommand::Apply(Box::new(cfg)),
             |command, revision| self.core.try_submit(command, revision),
         );
+        if in_place && matches!(submitted, Ok(Some(_))) {
+            self.gate.keep_page();
+        }
         let (id, task) = match submitted {
             Ok(Some(pair)) => pair,
             Ok(None) => return,

@@ -225,7 +225,7 @@ fn status_button(
         .text_label(if stop { tr::stop() } else { tr::start() })
         .on_click(click(view, Event::Select(action), cx));
     Some(if stop {
-        button.into_any_element()
+        button.danger().into_any_element()
     } else {
         button.primary().into_any_element()
     })

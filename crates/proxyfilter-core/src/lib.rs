@@ -66,7 +66,7 @@ pub use rules::{
     preview_group_resolution_with_chains, program_matches, rule_networks, shadowed_by_with_default,
     sort_preserving_priorities, validate_routing, validate_routing_with_chains, validate_rules,
     CompiledRuleSnapshot, DefaultRulePolicy, FlowQuery, GroupResolution, MatchOutcome, Move,
-    OrderEntry, Place, RuleEngine, Tables, DEFAULT_RULE_ID,
+    OrderEntry, Place, ProgramPatterns, RuleEngine, Tables, DEFAULT_RULE_ID,
 };
 pub use telemetry::{TelemetrySnapshot, TelemetryStore, ThroughputPoint};
 pub use tun_tuning::{TunBufferConfig, TunStackProfile};

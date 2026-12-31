@@ -28,6 +28,9 @@ crate::i18n::catalog! {
     family_note;
     role_origin;
     role_same;
+    col_has_rule;
+    rule_off(name);
+    open_rule;
     role_launched;
     col_program;
     col_path;

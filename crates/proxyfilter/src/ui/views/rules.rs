@@ -179,17 +179,22 @@ impl ProxyFilterApp {
         &mut self,
         from_id: &str,
         to_id: &str,
+        top: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if from_id == to_id || from_id.is_empty() || to_id.is_empty() {
+        if (from_id == to_id && !top) || from_id.is_empty() || to_id.is_empty() {
             return;
         }
         if self.rule_batch.is_selected(from_id) && self.rule_batch.len() > 1 {
             let dragged = from_id.to_owned();
             let target = to_id.to_owned();
             self.apply_selected_rules(window, cx, tr::reorder_message(), false, move |cfg, ids| {
-                batch::apply_drag_move_to(cfg, &dragged, &target, ids)
+                if top {
+                    batch::apply_move(cfg, ids, proxyfilter_core::Move::Top)
+                } else {
+                    batch::apply_drag_move_to(cfg, &dragged, &target, ids)
+                }
             });
             return;
         }
@@ -201,12 +206,16 @@ impl ProxyFilterApp {
             window,
             cx,
             move |cfg| {
-                proxyfilter_core::move_entry_to(
-                    &mut cfg.rules,
-                    &mut cfg.default_rule_priority,
-                    &source_id,
-                    &target_id,
-                )
+                if top {
+                    proxyfilter_core::move_entry(
+                        &mut cfg.rules,
+                        &mut cfg.default_rule_priority,
+                        &source_id,
+                        proxyfilter_core::Move::Top,
+                    )
+                } else {
+                    batch::apply_drop_below(cfg, &source_id, &target_id)
+                }
                 .map(|_| ())
             },
             move |app, ok, cx| {
@@ -518,11 +527,7 @@ impl ProxyFilterApp {
         }
         let mut candidate = self.core.config.read().clone();
         let changed = batch::apply_assign_group(&mut candidate, &ids, Some(group_name.to_owned()));
-        let moved = if !after_id.is_empty() && !ids.iter().any(|id| id == after_id) {
-            batch::apply_drag_move_to(&mut candidate, from_id, after_id, &ids)
-        } else {
-            0
-        };
+        let moved = batch::apply_gather_after(&mut candidate, after_id, &ids);
         if changed == 0 && moved == 0 {
             return;
         }

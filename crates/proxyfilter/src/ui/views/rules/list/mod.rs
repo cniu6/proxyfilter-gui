@@ -12,7 +12,7 @@ use crate::ui::{
     tokens::{self, ROW_RADIUS},
     ProxyFilterApp,
 };
-use gpui_kit::component::{h_flex, switch::Switch, theme::ActiveTheme, Sizable, StyledExt};
+use gpui_kit::component::{h_flex, switch::Switch, theme::ActiveTheme, v_flex, Sizable, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -22,12 +22,15 @@ pub(super) use crate::ui::widgets::reorder::grip as drag_grip;
 pub(super) struct DragRule {
     pub id: String,
     pub row: RuleRow,
+    /// Whether the grabbed row is one of several selected ones, which all move.
+    pub picked: bool,
     pub cols: Vec<(table::Field, Shown)>,
     pub width: Pixels,
 }
 
 struct DraggedRuleView {
-    row: RuleRow,
+    /// Every row that moves, in evaluation order.
+    rows: Vec<RuleRow>,
     cols: Vec<(table::Field, Shown)>,
     width: Pixels,
 }
@@ -40,23 +43,44 @@ impl Render for DraggedRuleView {
         } else {
             px(860.)
         };
-        let mut inner = h_flex()
-            .w(inner_width)
-            .h(tokens::TABLE_ROW_H)
-            .items_center()
-            .text_size(tokens::TABLE_TEXT)
-            .text_color(if self.row.enabled {
-                theme.foreground
-            } else {
-                theme.muted_foreground
-            })
-            .child(dt::rail(true, theme.primary));
-        for (field, shown) in &self.cols {
-            inner =
-                inner.child(dt::cell(shown.col).child(table::preview_cell(&self.row, *field, cx)));
+        let mut list = v_flex();
+        for row in self.rows.iter().take(reorder::PREVIEW_ROWS) {
+            let mut inner = h_flex()
+                .w(inner_width)
+                .h(tokens::TABLE_ROW_H)
+                .items_center()
+                .text_size(tokens::TABLE_TEXT)
+                .text_color(if row.enabled {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .child(dt::rail(true, theme.primary));
+            for (field, shown) in &self.cols {
+                inner =
+                    inner.child(dt::cell(shown.col).child(table::preview_cell(row, *field, cx)));
+            }
+            list = list.child(inner);
         }
-        reorder::preview_frame(cx).child(inner)
+        // The preview is as wide as the table, so it hangs below the pointer:
+        // the drop line on the hovered row's bottom edge stays in view.
+        div().pt(tokens::TABLE_ROW_H * 1.5).child(
+            reorder::preview_frame(cx)
+                .child(list.children(reorder::preview_rest(self.rows.len(), cx))),
+        )
     }
+}
+
+/// The rows a drag of `grabbed` carries: the whole selection when the grabbed
+/// row is one of several selected, as `reorder_rule_to` moves them.
+fn carried(app: &ProxyFilterApp, grabbed: &DragRule, cx: &App) -> Vec<RuleRow> {
+    if !grabbed.picked {
+        return vec![grabbed.row.clone()];
+    }
+    visible(app, cx)
+        .into_iter()
+        .filter(|row| !row.is_default && app.rule_batch.is_selected(&row.id))
+        .collect()
 }
 
 /// Attach intuitive drag-and-drop priority reordering to any rule row when unfiltered.
@@ -66,32 +90,62 @@ pub(super) fn attach_rule_drag(
     reorder_ok: bool,
     cols: Vec<(table::Field, Shown)>,
     width: Pixels,
+    app: &ProxyFilterApp,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
     if !reorder_ok {
         return el;
     }
+    let picked = app.rule_batch.len() > 1 && app.rule_batch.is_selected(&row.id);
+    let fallback_last = row.is_default && row.position == app.core.config.read().rules.len() + 1;
     let payload = DragRule {
         id: row.id.clone(),
         row: row.clone(),
+        picked,
         cols,
         width,
     };
     let drop_target_id = row.id.clone();
+    let top_target_id = row.id.clone();
+    let line_id = row.id.clone();
     let target_position = row.position;
-    el.on_drag(payload, |drag, _, _, cx| {
-        cx.new(|_| DraggedRuleView {
-            row: drag.row.clone(),
-            cols: drag.cols.clone(),
-            width: drag.width,
+    let handle = cx.entity();
+    let el = el
+        .on_drag(payload, move |drag, _, _, cx| {
+            let rows = carried(handle.read(cx), drag, cx);
+            cx.new(|_| DraggedRuleView {
+                rows,
+                cols: drag.cols.clone(),
+                width: drag.width,
+            })
         })
-    })
-    .drag_over::<DragRule>(move |style, dragged, _, cx| {
-        reorder::drop_style(style, dragged.row.position, target_position, cx)
-    })
-    .on_drop::<DragRule>(cx.listener(move |this, dragged: &DragRule, window, cx| {
-        this.reorder_rule_to(&dragged.id, &drop_target_id, window, cx);
-    }))
+        .drag_over::<DragRule>(move |style, dragged, _, cx| {
+            // Dropping a selection onto one of its own rows moves nothing.
+            if dragged.picked && picked {
+                return style;
+            }
+            reorder::drop_style(style, dragged.row.position, target_position, cx)
+        })
+        .on_drop::<DragRule>(cx.listener(move |this, dragged: &DragRule, window, cx| {
+            this.reorder_rule_to(&dragged.id, &drop_target_id, false, window, cx);
+        }));
+    reorder::drop_zones::<DragRule>(
+        el,
+        target_position == 1,
+        move |dragged| {
+            if dragged.id == line_id || (dragged.picked && picked) {
+                None
+            } else if dragged.picked && fallback_last {
+                // A selection never goes below a trailing fallback.
+                Some(reorder::Line::Above)
+            } else {
+                Some(reorder::Line::Below)
+            }
+        },
+        cx.listener(move |this, dragged: &DragRule, window, cx| {
+            this.reorder_rule_to(&dragged.id, &top_target_id, true, window, cx);
+        }),
+    )
 }
 
 /// Read-only saved-rules panel shown beside the editor on wide windows.

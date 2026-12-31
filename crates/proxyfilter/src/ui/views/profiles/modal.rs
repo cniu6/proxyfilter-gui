@@ -582,8 +582,14 @@ impl Render for DraggedProfileView {
 }
 
 impl ProxyFilterApp {
-    fn reorder_profile_list(&mut self, from_id: &str, to_id: &str, cx: &mut Context<Self>) {
-        if from_id == to_id || from_id.is_empty() || to_id.is_empty() {
+    fn reorder_profile_list(
+        &mut self,
+        from_id: &str,
+        to_id: &str,
+        top: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if (from_id == to_id && !top) || from_id.is_empty() || to_id.is_empty() {
             return;
         }
         let Some(list) = self.profiles_cache.list() else {
@@ -600,7 +606,8 @@ impl ProxyFilterApp {
         let Some(to_idx) = ids.iter().position(|id| id == to_id) else {
             return;
         };
-        reorder::move_item(&mut ids, from_idx, to_idx);
+        let gap = if top { 0 } else { to_idx + 1 };
+        reorder::move_item(&mut ids, from_idx, reorder::landing(from_idx, gap));
         self.profile_order = ids;
         model::save_order(&self.core.data_dir, &self.profile_order);
         cx.notify();
@@ -639,6 +646,7 @@ fn profile_list_row(
         index,
     };
     let drop_target_id = id.clone();
+    let top_target_id = id.clone();
 
     let mut card = v_flex()
         .id(("modal-prof-card", index))
@@ -663,8 +671,16 @@ fn profile_list_row(
             reorder::drop_style(style, dragged.index, index, cx)
         })
         .on_drop::<DragProfile>(cx.listener(move |this, dragged: &DragProfile, _, cx| {
-            this.reorder_profile_list(&dragged.id, &drop_target_id, cx);
+            this.reorder_profile_list(&dragged.id, &drop_target_id, false, cx);
         }));
+    card = reorder::drop_zones::<DragProfile>(
+        card,
+        index == 0,
+        move |dragged| (dragged.index != index).then_some(reorder::Line::Below),
+        cx.listener(move |this, dragged: &DragProfile, _, cx| {
+            this.reorder_profile_list(&dragged.id, &top_target_id, true, cx);
+        }),
+    );
 
     card = card.child(
         div()

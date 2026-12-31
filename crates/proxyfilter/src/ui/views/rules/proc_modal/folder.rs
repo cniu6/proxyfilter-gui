@@ -1,5 +1,6 @@
 //! Tab 文件夹: programs on disk, whether or not they are running.
 use super::rows::{self, column, Cell, Layout, Sheet};
+use super::ruled;
 use super::select::Program;
 use super::{ProcModalState, Source};
 use crate::format::format_bytes;
@@ -381,6 +382,7 @@ const LAYOUT: Layout = Layout {
     columns: &[
         column("program", Col::grow_by(200., 1.), 0),
         column("path", Col::grow_by(240., 2.), 1),
+        column("has_rule", Col::grow_by(120., 0.8), 1),
         column("size", Col::fixed(92.).end(), 2),
     ],
 };
@@ -472,7 +474,12 @@ pub(super) fn table(
     }
     let count = filtered(modal, query).len();
     let list = if count > 0 {
-        let labels = [tr::col_program(), tr::col_path(), tr::col_size()];
+        let labels = [
+            tr::col_program(),
+            tr::col_path(),
+            tr::col_has_rule(),
+            tr::col_size(),
+        ];
         let mut sheet = Sheet::new(LAYOUT, room, &labels, cx);
         natural(&mut sheet, &filtered(modal, query), cx);
         rows::table(
@@ -501,6 +508,7 @@ pub(super) fn table(
                         let cells: Vec<Cell> = vec![
                             name,
                             rows::path_cell(&program.path, cx),
+                            ruled::cell(modal, &program, cx),
                             dt::muted(format_bytes(file.size), cx).into_any_element(),
                         ];
                         rows::row(modal, ix, &program, None, LAYOUT, shown, cells, cx)

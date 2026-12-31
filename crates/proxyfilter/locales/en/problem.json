@@ -65,7 +65,7 @@
   "reversed_ports": "The start of the port range exceeds its end.",
   "domain_suffix": "Enter a valid domain suffix.",
   "domain_keyword": "Enter a valid domain keyword.",
-  "domain": "Use an exact domain, .suffix, *.suffix or *keyword*.",
+  "domain": "Use an exact domain, .suffix, *.suffix or *keyword*, or end with .* for any regional ending.",
   "process_pattern": "Enter a valid process name or path.",
   "network_range": "Check the address range and reduce the number of networks.",
   "via_nic_id": "Select a valid outbound network interface.",

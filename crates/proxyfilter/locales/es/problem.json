@@ -65,7 +65,7 @@
   "reversed_ports": "El inicio del rango de puertos es mayor que el final.",
   "domain_suffix": "Introduce un sufijo de dominio válido.",
   "domain_keyword": "Introduce una palabra clave de dominio válida.",
-  "domain": "Usa un dominio exacto, .suffix, *.suffix o *keyword*.",
+  "domain": "Usa un dominio exacto, .suffix, *.suffix o *keyword*, o termina en .* para cualquier terminación regional.",
   "process_pattern": "Introduce un nombre o una ruta de proceso válidos.",
   "network_range": "Revisa el rango de direcciones y reduce el número de redes.",
   "via_nic_id": "Selecciona una interfaz de red de salida válida.",

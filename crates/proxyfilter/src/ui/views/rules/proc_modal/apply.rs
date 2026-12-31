@@ -59,7 +59,7 @@ fn picked_conn_ports(modal: &ProcModalState) -> Vec<String> {
 
 /// Program names coming from either `ticks` or picked connections.
 fn picked_apps(modal: &ProcModalState) -> Vec<String> {
-    let mut names = modal.ticks.names();
+    let mut names = modal.ticks.conditions();
     if names.is_empty() && !modal.conn_picks.is_empty() {
         let mut seen: BTreeSet<String> = BTreeSet::new();
         for pick in &modal.conn_picks {
@@ -111,6 +111,7 @@ fn ticked(modal: &ProcModalState, cx: &Context<ProxyFilterApp>) -> Div {
             }
             shown += 1;
             let name = program.name.clone();
+            let ticked = program.clone();
             line = line.child(
                 h_flex()
                     .h(tokens::CONTROL_DENSE_H)
@@ -137,7 +138,7 @@ fn ticked(modal: &ProcModalState, cx: &Context<ProxyFilterApp>) -> Div {
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(modal) = &mut this.proc_modal {
-                                    modal.ticks.remove(&name);
+                                    modal.ticks.remove(&ticked);
                                 }
                                 cx.notify();
                             }))
@@ -161,7 +162,7 @@ fn ticked(modal: &ProcModalState, cx: &Context<ProxyFilterApp>) -> Div {
             line = line.child(
                 h_flex()
                     .h(tokens::CONTROL_DENSE_H)
-                    .max_w(px(220.))
+                    .max_w(px(280.))
                     .items_center()
                     .gap_1()
                     .pl_1p5()
@@ -171,7 +172,20 @@ fn ticked(modal: &ProcModalState, cx: &Context<ProxyFilterApp>) -> Div {
                     .border_color(theme.border)
                     .bg(theme.secondary)
                     .text_size(tokens::CAPTION)
-                    .child(div().min_w_0().truncate().child(label.clone()))
+                    .child(app_icons::app_icon(
+                        &pick.program.path,
+                        &pick.program.name,
+                        14.,
+                        cx,
+                    ))
+                    .child(div().min_w_0().truncate().child(pick.program.name.clone()))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.muted_foreground)
+                            .child(label.clone()),
+                    )
                     .child(
                         div()
                             .id(("conn-untick", ix))
@@ -329,7 +343,7 @@ fn draft_count(modal: &ProcModalState) -> usize {
             n
         }
         _ => {
-            let mut n = modal.ticks.names().len();
+            let mut n = modal.ticks.conditions().len();
             if modal.include_hosts {
                 n += picked_hosts(modal).len();
             }

@@ -11,6 +11,7 @@ use super::super::{action_popover, batch_popovers, filter};
 use super::attach_rule_drag;
 use crate::i18n::rules as rules_tr;
 use crate::i18n::rules::list as tr;
+use crate::ui::widgets::chips::short_term;
 use crate::ui::widgets::{
     columns::{self, Column, Head, Natural, Shown, Table},
     control::ControlExt,
@@ -119,6 +120,10 @@ fn natural(rows: &[RuleRow], cx: &App) -> Natural {
         44.,
     );
     // The first chip, its frame and icon, and the "+N" badge after it.
+    let app_words = |term: &String| match short_term(term) {
+        (name, Some(folder)) => format!("{name}  {folder}"),
+        (name, None) => name.to_owned(),
+    };
     let chip = |first: Option<&str>, count: usize| {
         let more = if count > 1 { "  +999" } else { "" };
         Cow::Owned(format!("{}{more}", first.unwrap_or_default()))
@@ -127,8 +132,10 @@ fn natural(rows: &[RuleRow], cx: &App) -> Natural {
         &mut natural,
         cx,
         "apps",
-        rows.iter()
-            .map(|r| chip(r.apps.first().map(String::as_str), r.apps.len())),
+        rows.iter().map(|r| {
+            let first = r.apps.first().map(app_words);
+            chip(first.as_deref(), r.apps.len())
+        }),
         36.,
     );
     columns::content(
@@ -749,7 +756,7 @@ fn row_el(
         }
     }));
     let width = app.rule_screen.table_width.get();
-    let mut el = attach_rule_drag(el, row, can_drag, cols.to_vec(), width, cx);
+    let mut el = attach_rule_drag(el, row, can_drag, cols.to_vec(), width, app, cx);
     let state = cells::Ctx {
         hit,
         can_drag,

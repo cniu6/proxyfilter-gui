@@ -395,6 +395,7 @@ impl ProxyFilterApp {
         &mut self,
         dragged: &str,
         target: &str,
+        top: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -410,7 +411,7 @@ impl ProxyFilterApp {
             Vec::new()
         };
         let mut candidate = self.core.config.read().clone();
-        if !batch::apply_move_to(&mut candidate, dragged, target, &selected) {
+        if !batch::apply_move_to(&mut candidate, dragged, target, top, &selected) {
             return;
         }
         self.apply_async(
@@ -432,6 +433,7 @@ impl ProxyFilterApp {
         group_id: &str,
         from_id: &str,
         to_id: &str,
+        top: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -441,7 +443,8 @@ impl ProxyFilterApp {
             return;
         }
         let mut candidate = self.core.config.read().clone();
-        if !batch::apply_reorder_member(&mut candidate, group_id, from_id, to_id) {
+        let selected = self.node_batch.selected_ids();
+        if !batch::apply_reorder_member(&mut candidate, group_id, from_id, to_id, top, &selected) {
             return;
         }
         self.apply_async(
