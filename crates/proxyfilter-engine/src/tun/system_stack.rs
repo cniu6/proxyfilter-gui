@@ -748,6 +748,11 @@ pub(super) fn run_system_loop(
             fault = Some(Issue::TunRival);
             break;
         }
+        if let Some(notice) = device.take_egress_notice() {
+            ctx.telemetry
+                .mem_logs()
+                .push(MemLogLevel::Info, MemLogCategory::Engine, "tun", notice);
+        }
         let dns_cfg = udp.refresh_policy(&ctx);
         let mut processed = udp.take_owners(&ctx, &rt, cfg.outbound_guard, &wake, device.as_ref());
         for _ in 0..MAX_PACKETS_PER_TURN {

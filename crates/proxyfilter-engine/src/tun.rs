@@ -16,6 +16,8 @@ mod system_stack;
 pub(crate) mod unix_tun;
 pub(crate) mod upstream;
 #[cfg(windows)]
+pub(crate) mod windows_egress;
+#[cfg(windows)]
 mod windows_wintun;
 
 /// Delete the proxy bypass routes a killed Windows TUN run left.

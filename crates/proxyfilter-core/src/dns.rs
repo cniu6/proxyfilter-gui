@@ -45,6 +45,7 @@ impl Default for DnsAndLeakConfig {
                 "v2ray.exe".to_string(),
                 "sing-box.exe".to_string(),
                 "mihomo.exe".to_string(),
+                "verge-mihomo.exe".to_string(),
                 "flclash.exe".to_string(),
                 "v2rayn.exe".to_string(),
                 "clash-verge.exe".to_string(),
@@ -523,6 +524,14 @@ mod tests {
             cfg.check_auto_bypass("", "/opt/clash/mihomo", 7890),
             Some(AutoBypassReason::ProxyCore)
         );
+        assert_eq!(
+            cfg.check_auto_bypass("verge-mihomo.exe", "", 443),
+            Some(AutoBypassReason::ProxyCore)
+        );
+        assert!(cfg
+            .exempt_process_names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case("verge-mihomo.exe")));
         assert_eq!(cfg.check_auto_bypass("clash-verge-rev", "", 443), None);
         // Saved configs keep their old list; built-in names still apply.
         let old = DnsAndLeakConfig {
