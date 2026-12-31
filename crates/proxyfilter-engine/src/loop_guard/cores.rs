@@ -32,9 +32,9 @@ type Endpoint = (Option<IpAddr>, u16);
 
 #[derive(Default)]
 struct State {
-    /// Snapshot (address, version) the endpoints were taken from. Engines
-    /// built from scratch restart at version 1, so the address is kept too.
-    version: Option<(usize, u64)>,
+    /// Snapshot `(lineage_id, endpoints_epoch)` the endpoints were taken from.
+    /// Unrelated rule reloads and probe observations keep this key unchanged.
+    version: Option<(u64, u64)>,
     /// Monotonic generation bumped on every version change to discard stale scans.
     generation: u64,
     /// Endpoints `(ip, port)` of nodes whose host is this machine.
@@ -99,7 +99,7 @@ impl Drop for Refreshing {
 
 impl LocalCores {
     fn sync_version(state: &mut State, guard: &LoopGuard, snapshot: &CompiledRuleSnapshot) {
-        let key = (std::ptr::from_ref(snapshot) as usize, snapshot.version);
+        let key = (snapshot.lineage_id, snapshot.endpoints_epoch);
         if state.version != Some(key) {
             state.version = Some(key);
             state.generation = state.generation.wrapping_add(1);
@@ -233,7 +233,7 @@ impl LocalCores {
     #[cfg(test)]
     pub fn set_for_test(&self, snapshot: &CompiledRuleSnapshot, ports: &[u16], pids: &[u32]) {
         let mut state = self.state.lock();
-        state.version = Some((std::ptr::from_ref(snapshot) as usize, snapshot.version));
+        state.version = Some((snapshot.lineage_id, snapshot.endpoints_epoch));
         state.generation = state.generation.wrapping_add(1);
         state.endpoints = ports.iter().map(|&p| (None, p)).collect();
         state.owners = pids.iter().map(|&pid| (pid, String::new())).collect();
@@ -698,5 +698,101 @@ mod tests {
         assert!(state.serves(4242, ""));
         assert!(!state.serves(4242, "/usr/bin/curl"));
         assert!(!state.serves(4243, "/opt/core/xray"));
+    }
+
+    #[test]
+    fn unrelated_reloads_and_observations_preserve_cached_local_cores() {
+        let guard = LoopGuard::new();
+        let mut core = node("core", "127.0.0.1", 7890);
+        let rules = RuleEngine::new(vec![], vec![core.clone()], RuleAction::Direct);
+        let snap1 = rules.snapshot();
+        guard.set_local_cores_for_test(&snap1, &[7890], &[4242]);
+        let (gen1, loaded1) = {
+            let state = guard.cores.state.lock();
+            (state.generation, state.loaded_at)
+        };
+
+        // In-place observation update leaves both lineage_id and endpoints_epoch untouched.
+        assert!(rules.update_node_observation("core", true, Some(12)));
+        assert!(guard.cores.contains(&guard, &rules.snapshot(), 4242, ""));
+        {
+            let state = guard.cores.state.lock();
+            assert_eq!(state.generation, gen1);
+            assert_eq!(state.loaded_at, loaded1);
+            assert_eq!(state.owners.get(&4242).map(String::as_str), Some(""));
+        }
+
+        // Reloading default action or latency without changing (id, host, port) keeps the cache.
+        core.latency_ms = Some(25);
+        core.healthy = true;
+        rules.hot_reload(vec![], vec![core.clone()], RuleAction::Block);
+        let snap2 = rules.snapshot();
+        assert_eq!(snap2.lineage_id, snap1.lineage_id);
+        assert_eq!(snap2.endpoints_epoch, snap1.endpoints_epoch);
+        assert!(guard.cores.contains(&guard, &snap2, 4242, ""));
+        {
+            let state = guard.cores.state.lock();
+            assert_eq!(state.generation, gen1);
+            assert_eq!(state.loaded_at, loaded1);
+            assert_eq!(state.owners.get(&4242).map(String::as_str), Some(""));
+        }
+
+        // Changing a node's port bumps endpoints_epoch and invalidates cached owners.
+        core.port = 7891;
+        rules.hot_reload(vec![], vec![core.clone()], RuleAction::Block);
+        let snap3 = rules.snapshot();
+        assert!(snap3.endpoints_epoch > snap2.endpoints_epoch);
+        {
+            let mut state = guard.cores.state.lock();
+            LocalCores::sync_version(&mut state, &guard, &snap3);
+            assert_eq!(state.generation, gen1.wrapping_add(1));
+            assert!(state.owners.is_empty());
+            assert!(state.vetted.is_empty());
+            assert!(state.dialed.is_empty());
+            assert!(state.loaded_at.is_none());
+            assert_eq!(
+                state.endpoints,
+                vec![(Some("127.0.0.1".parse().unwrap()), 7891)]
+            );
+        }
+
+        // Adding another local node also bumps endpoints_epoch and refreshes endpoints.
+        guard.set_local_cores_for_test(&snap3, &[7891], &[4242]);
+        let gen2 = guard.cores.state.lock().generation;
+        rules.hot_reload(
+            vec![],
+            vec![core.clone(), node("core2", "localhost", 1080)],
+            RuleAction::Block,
+        );
+        let snap4 = rules.snapshot();
+        assert!(snap4.endpoints_epoch > snap3.endpoints_epoch);
+        {
+            let mut state = guard.cores.state.lock();
+            LocalCores::sync_version(&mut state, &guard, &snap4);
+            assert_eq!(state.generation, gen2.wrapping_add(1));
+            assert!(state.owners.is_empty());
+            assert_eq!(
+                state.endpoints,
+                vec![(None, 1080), (Some("127.0.0.1".parse().unwrap()), 7891)]
+            );
+        }
+
+        // A separate RuleEngine with identical endpoints has a distinct lineage_id.
+        guard.set_local_cores_for_test(&snap4, &[1080, 7891], &[4242]);
+        let gen3 = guard.cores.state.lock().generation;
+        let other = RuleEngine::new(
+            vec![],
+            vec![core, node("core2", "localhost", 1080)],
+            RuleAction::Block,
+        );
+        let other_snap = other.snapshot();
+        assert_ne!(other_snap.lineage_id, snap4.lineage_id);
+        {
+            let mut state = guard.cores.state.lock();
+            LocalCores::sync_version(&mut state, &guard, &other_snap);
+            assert_eq!(state.generation, gen3.wrapping_add(1));
+            assert!(state.owners.is_empty());
+            assert!(state.loaded_at.is_none());
+        }
     }
 }

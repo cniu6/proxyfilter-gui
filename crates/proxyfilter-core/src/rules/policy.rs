@@ -1,4 +1,7 @@
-use super::{filters::Filters, ProxyGroup, ProxyNode, RoutingRule, RuleAction, TransportProtocol};
+use super::{
+    decode_obs, filters::Filters, DefaultRulePolicy, ProxyGroup, ProxyNode, RoutingRule,
+    RuleAction, TransportProtocol,
+};
 use crate::chain::ProxyChain;
 use crate::issue::{Issue, Position};
 use crate::model::ProxyGroupStrategy;
@@ -7,8 +10,8 @@ use anyhow::{ensure, Context, Result};
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 /// A number with no visible pattern for each turn, seeded once per process.
 fn scatter(turn: usize) -> usize {
@@ -274,16 +277,79 @@ pub(crate) struct ResolvedRoute {
     pub healthy: bool,
 }
 
+pub(super) enum Observations<'a> {
+    Static,
+    Live {
+        nodes: &'a HashMap<String, Arc<AtomicU64>>,
+        chains: &'a HashMap<String, Arc<AtomicU64>>,
+    },
+    Frozen {
+        nodes: &'a HashMap<&'a str, (bool, Option<u32>)>,
+        chains: &'a HashMap<&'a str, (bool, Option<u32>)>,
+        override_obs: (&'a str, bool, (bool, Option<u32>)),
+    },
+}
+
+impl<'a> Observations<'a> {
+    pub(super) fn live(
+        nodes: &'a HashMap<String, Arc<AtomicU64>>,
+        chains: &'a HashMap<String, Arc<AtomicU64>>,
+    ) -> Self {
+        Self::Live { nodes, chains }
+    }
+
+    pub(super) fn node(&self, node: &ProxyNode) -> (bool, Option<u32>) {
+        match self {
+            Self::Static => (node.healthy, node.latency_ms),
+            Self::Live { nodes, .. } => nodes
+                .get(&node.id)
+                .map_or((node.healthy, node.latency_ms), |slot| {
+                    decode_obs(slot.load(Ordering::Acquire))
+                }),
+            Self::Frozen {
+                nodes,
+                override_obs: (id, false, value),
+                ..
+            } if *id == node.id => *value,
+            Self::Frozen { nodes, .. } => nodes
+                .get(node.id.as_str())
+                .copied()
+                .unwrap_or((node.healthy, node.latency_ms)),
+        }
+    }
+
+    pub(super) fn chain(&self, chain: &ProxyChain) -> (bool, Option<u32>) {
+        match self {
+            Self::Static => (chain.healthy, chain.latency_ms),
+            Self::Live { chains, .. } => chains
+                .get(&chain.id)
+                .map_or((chain.healthy, chain.latency_ms), |slot| {
+                    decode_obs(slot.load(Ordering::Acquire))
+                }),
+            Self::Frozen {
+                chains,
+                override_obs: (id, true, value),
+                ..
+            } if *id == chain.id => *value,
+            Self::Frozen { chains, .. } => chains
+                .get(chain.id.as_str())
+                .copied()
+                .unwrap_or((chain.healthy, chain.latency_ms)),
+        }
+    }
+}
+
 pub(super) fn resolve_with_groups(
     action: &RuleAction,
     proto: TransportProtocol,
     proxies: &HashMap<String, ProxyNode>,
     groups: &HashMap<String, ProxyGroup>,
     chains: &HashMap<String, ProxyChain>,
+    obs: &Observations<'_>,
     rr: Option<&AtomicUsize>,
 ) -> ResolvedRoute {
     match action {
-        RuleAction::Proxy(id) => resolve_target(id, proto, proxies, groups, chains, rr, 0)
+        RuleAction::Proxy(id) => resolve_target(id, proto, proxies, groups, chains, obs, rr, 0)
             .unwrap_or(ResolvedRoute {
                 action: RuleAction::Block,
                 via_nic: None,
@@ -291,7 +357,7 @@ pub(super) fn resolve_with_groups(
                 healthy: false,
             }),
         RuleAction::AdaptiveGroup { .. } => ResolvedRoute {
-            action: resolve_adaptive(action, proto, proxies),
+            action: resolve_adaptive(action, proto, proxies, obs),
             via_nic: None,
             latency_ms: None,
             healthy: false,
@@ -330,7 +396,16 @@ pub fn preview_group_resolution_with_chains(
         groups.iter().map(|g| (g.id.clone(), g.clone())).collect();
     let chain_map: HashMap<String, ProxyChain> =
         chains.iter().map(|c| (c.id.clone(), c.clone())).collect();
-    match resolve_target(group_id, proto, &proxy_map, &group_map, &chain_map, None, 0) {
+    match resolve_target(
+        group_id,
+        proto,
+        &proxy_map,
+        &group_map,
+        &chain_map,
+        &Observations::Static,
+        None,
+        0,
+    ) {
         Some(res) => match res.action {
             RuleAction::Proxy(node_id) => GroupResolution {
                 resolved_node_id: Some(node_id),
@@ -372,12 +447,14 @@ fn node_compatible(node: &ProxyNode, proto: TransportProtocol) -> bool {
     proto_ok && node.auth_issue().is_none()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_target(
     id: &str,
     proto: TransportProtocol,
     proxies: &HashMap<String, ProxyNode>,
     groups: &HashMap<String, ProxyGroup>,
     chains: &HashMap<String, ProxyChain>,
+    obs: &Observations<'_>,
     rr: Option<&AtomicUsize>,
     depth: usize,
 ) -> Option<ResolvedRoute> {
@@ -385,15 +462,16 @@ pub(super) fn resolve_target(
         if !node_compatible(node, proto) {
             return None;
         }
+        let (healthy, latency_ms) = obs.node(node);
         return Some(ResolvedRoute {
             action: RuleAction::Proxy(node.id.clone()),
             via_nic: node.bind_nic_id.clone(),
-            latency_ms: node.latency_ms,
-            healthy: node.healthy,
+            latency_ms,
+            healthy,
         });
     }
     if let Some(chain) = chains.get(id) {
-        return super::chains::resolve(chain, proto, proxies, groups);
+        return super::chains::resolve(chain, proto, proxies, groups, obs);
     }
     if depth >= 8 {
         return None;
@@ -401,9 +479,16 @@ pub(super) fn resolve_target(
     let group = groups.get(id)?;
     let mut candidates: Vec<(&str, ResolvedRoute)> = Vec::new();
     for member_id in &group.members {
-        let Some(mut resolved) =
-            resolve_target(member_id, proto, proxies, groups, chains, rr, depth + 1)
-        else {
+        let Some(mut resolved) = resolve_target(
+            member_id,
+            proto,
+            proxies,
+            groups,
+            chains,
+            obs,
+            rr,
+            depth + 1,
+        ) else {
             continue;
         };
         // Override priority: outer proxy-group bind_nic_id > inner group/node bind_nic_id.
@@ -564,6 +649,7 @@ fn resolve_adaptive(
     action: &RuleAction,
     proto: TransportProtocol,
     nodes: &HashMap<String, ProxyNode>,
+    obs: &Observations<'_>,
 ) -> RuleAction {
     let RuleAction::AdaptiveGroup {
         candidates,
@@ -583,12 +669,13 @@ fn resolve_adaptive(
         if !node_compatible(node, proto) {
             continue;
         }
-        let Some(ms) = node.latency_ms else {
+        let (healthy, latency_ms) = obs.node(node);
+        let Some(ms) = latency_ms else {
             unknown = true;
             continue;
         };
         measured = true;
-        if node.healthy && ms <= *max_latency_ms && best.is_none_or(|(prev, _)| ms < prev) {
+        if healthy && ms <= *max_latency_ms && best.is_none_or(|(prev, _)| ms < prev) {
             best = Some((ms, id));
         }
     }
@@ -600,4 +687,169 @@ fn resolve_adaptive(
     } else {
         RuleAction::Block
     }
+}
+
+fn group_reaches_target<'a>(
+    group_id: &'a str,
+    target_id: &str,
+    groups: &'a HashMap<String, ProxyGroup>,
+    seen: &mut HashSet<&'a str>,
+) -> bool {
+    if !seen.insert(group_id) {
+        return false;
+    }
+    let Some(group) = groups.get(group_id) else {
+        return false;
+    };
+    group.members.iter().any(|member| {
+        member == target_id
+            || (groups.contains_key(member.as_str())
+                && group_reaches_target(member.as_str(), target_id, groups, seen))
+    })
+}
+
+fn adaptive_mentions(action: &RuleAction, id: &str) -> bool {
+    matches!(
+        action,
+        RuleAction::AdaptiveGroup { candidates, .. } if candidates.iter().any(|c| c == id)
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn observation_changes_routing(
+    rules: &[RoutingRule],
+    proxies: &HashMap<String, ProxyNode>,
+    groups: &HashMap<String, ProxyGroup>,
+    chains: &HashMap<String, ProxyChain>,
+    node_obs: &HashMap<String, Arc<AtomicU64>>,
+    chain_obs: &HashMap<String, Arc<AtomicU64>>,
+    default_action: &RuleAction,
+    default_policy: DefaultRulePolicy,
+    id: &str,
+    is_chain: bool,
+    new_healthy: bool,
+    new_latency_ms: Option<u32>,
+) -> bool {
+    let slot = if is_chain {
+        chain_obs.get(id)
+    } else {
+        node_obs.get(id)
+    };
+    let Some(slot) = slot else {
+        return false;
+    };
+    let (old_healthy, old_latency_ms) = decode_obs(slot.load(Ordering::Acquire));
+    if (old_healthy, old_latency_ms) == (new_healthy, new_latency_ms) {
+        return false;
+    }
+    let health_or_measured_changed =
+        old_healthy != new_healthy || old_latency_ms.is_some() != new_latency_ms.is_some();
+
+    let mut auto_fastest_groups = Vec::new();
+    for group in groups.values() {
+        if group.strategy == ProxyGroupStrategy::Manual {
+            continue;
+        }
+        if !group_reaches_target(&group.id, id, groups, &mut HashSet::new()) {
+            continue;
+        }
+        match group.strategy {
+            ProxyGroupStrategy::Manual => {}
+            ProxyGroupStrategy::Failover
+            | ProxyGroupStrategy::LoadBalance
+            | ProxyGroupStrategy::Random => {
+                if health_or_measured_changed {
+                    return true;
+                }
+            }
+            ProxyGroupStrategy::AutoFastest => auto_fastest_groups.push(group.id.as_str()),
+        }
+    }
+
+    let mut adaptive_actions: Vec<(&RuleAction, &[TransportProtocol])> = Vec::new();
+    if !is_chain {
+        const TCP_ONLY: &[TransportProtocol] = &[TransportProtocol::Tcp];
+        const UDP_ONLY: &[TransportProtocol] = &[TransportProtocol::Udp];
+        const BOTH: &[TransportProtocol] = &[TransportProtocol::Tcp, TransportProtocol::Udp];
+        for rule in rules.iter().filter(|r| r.enabled) {
+            if adaptive_mentions(&rule.action, id) {
+                let protos = if rule.udp_action.is_some() || rule.protocol == TransportProtocol::Tcp
+                {
+                    TCP_ONLY
+                } else if matches!(
+                    rule.protocol,
+                    TransportProtocol::Udp | TransportProtocol::Quic
+                ) {
+                    UDP_ONLY
+                } else {
+                    BOTH
+                };
+                adaptive_actions.push((&rule.action, protos));
+            }
+            if let Some(udp_action) = rule.udp_action.as_ref() {
+                if adaptive_mentions(udp_action, id) {
+                    adaptive_actions.push((udp_action, UDP_ONLY));
+                }
+            }
+        }
+        if default_policy.enabled && adaptive_mentions(default_action, id) {
+            adaptive_actions.push((default_action, BOTH));
+        }
+    }
+
+    if auto_fastest_groups.is_empty() && adaptive_actions.is_empty() {
+        return false;
+    }
+
+    let frozen_nodes: HashMap<&str, (bool, Option<u32>)> = node_obs
+        .iter()
+        .map(|(k, v)| (k.as_str(), decode_obs(v.load(Ordering::Acquire))))
+        .collect();
+    let frozen_chains: HashMap<&str, (bool, Option<u32>)> = chain_obs
+        .iter()
+        .map(|(k, v)| (k.as_str(), decode_obs(v.load(Ordering::Acquire))))
+        .collect();
+    let before_obs = Observations::Frozen {
+        nodes: &frozen_nodes,
+        chains: &frozen_chains,
+        override_obs: (id, is_chain, (old_healthy, old_latency_ms)),
+    };
+    let after_obs = Observations::Frozen {
+        nodes: &frozen_nodes,
+        chains: &frozen_chains,
+        override_obs: (id, is_chain, (new_healthy, new_latency_ms)),
+    };
+
+    for group_id in auto_fastest_groups {
+        for proto in [TransportProtocol::Tcp, TransportProtocol::Udp] {
+            let before = resolve_target(
+                group_id,
+                proto,
+                proxies,
+                groups,
+                chains,
+                &before_obs,
+                None,
+                0,
+            )
+            .map(|r| (r.action, r.via_nic));
+            let after = resolve_target(
+                group_id, proto, proxies, groups, chains, &after_obs, None, 0,
+            )
+            .map(|r| (r.action, r.via_nic));
+            if before != after {
+                return true;
+            }
+        }
+    }
+    for (action, protos) in adaptive_actions {
+        for &proto in protos {
+            if resolve_adaptive(action, proto, proxies, &before_obs)
+                != resolve_adaptive(action, proto, proxies, &after_obs)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }

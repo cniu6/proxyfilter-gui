@@ -47,6 +47,8 @@ pub mod system_proxy;
 pub(crate) mod transparent;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tun;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod udp_socket;
 #[cfg(unix)]
 mod unix_command;
 #[cfg(not(target_arch = "wasm32"))]

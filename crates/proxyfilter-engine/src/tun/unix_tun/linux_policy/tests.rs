@@ -108,3 +108,54 @@ fn rules_of_a_killed_instance_are_reclaimed_only_when_our_table_is_empty() {
     // Someone else's rule at our preference is not ours.
     assert!(stale_rules("1899:\tfrom 10.0.0.0/8 lookup 1898\n", "").is_empty());
 }
+
+#[test]
+fn conflicting_default_slot_falls_back_to_next_free_slot_across_families() {
+    // Default slot 1898/1899 free -> chosen first.
+    let clean = [("0: from all lookup local", "")];
+    assert_eq!(select_slot(&clean), Some(PolicySlot::default()));
+
+    // Slot 1898 occupied on v4, slot 1900 occupied on v6 -> picks 1902/1903.
+    let v4_rules = "1898: from all lookup main\n";
+    let v6_rules = "";
+    let v6_routes = "default dev wg0 table 1900\n";
+    let picked = select_slot(&[(v4_rules, ""), (v6_rules, v6_routes)])
+        .expect("must fall back to next free slot");
+    assert_eq!(
+        picked,
+        PolicySlot {
+            table: 1902,
+            keep_specific: 1902,
+            capture: 1903,
+        }
+    );
+
+    let mut policy = Policy::with_slot(picked);
+    let mut cmds = Vec::new();
+    policy
+        .install("-4", "pf-tun0", |args| {
+            cmds.push(args.join(" "));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        cmds,
+        [
+            "-4 route add default dev pf-tun0 table 1902",
+            "-4 rule add pref 1902 lookup main suppress_prefixlength 0",
+            "-4 rule add pref 1903 not fwmark 0x1898 lookup 1902",
+        ]
+    );
+    assert_eq!(
+        policy.undo_commands()[0][..5],
+        ["-4", "rule", "del", "pref", "1903"]
+    );
+
+    // Fallback slot stale rules are also reclaimed safely when its table is empty.
+    let stale_fallback = stale_rules_for_slot(
+        "1902:\tfrom all lookup main suppress_prefixlength 0\n1903:\tnot from all fwmark 0x1898 lookup 1902\n",
+        "",
+        picked,
+    );
+    assert_eq!(stale_fallback.len(), 2);
+}

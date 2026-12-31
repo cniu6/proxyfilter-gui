@@ -2,7 +2,6 @@
 //! transparent stream pump, flow accounting, and cooperative abort signal.
 
 use crate::transparent;
-use crate::tun::device::OutboundGuard;
 use crate::tun::upstream::{self, UdpReply, UpstreamTarget};
 use crate::EngineContext;
 use anyhow::{ensure, Context, Result};
@@ -26,6 +25,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
 const MAX_UDP_CLIENTS: usize = 4096;
+const UDP_CHANNEL_CAPACITY: usize = 256;
 /// Wait after a socket error that is not the peer's fault, so it cannot spin.
 const ERROR_PAUSE: Duration = Duration::from_millis(50);
 
@@ -71,6 +71,7 @@ impl PortForwardWorker {
         let udp = if forward.protocol.accepts_udp() {
             let sock = std::net::UdpSocket::bind(listen)
                 .with_context(|| format!("无法监听 UDP 转发地址 {listen}"))?;
+            crate::udp_socket::configure_std_udp_socket(&sock);
             sock.set_nonblocking(true)?;
             Some(sock)
         } else {
@@ -376,7 +377,7 @@ fn decide_target(
         node,
         nic,
         nic_missing_policy,
-        guard: OutboundGuard::None,
+        guard: ctx.loop_guard.socket_guard(false),
         flow,
     })
 }
@@ -430,10 +431,24 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
             _ = stop.changed() => break,
             recv = socket.recv_from(&mut buf) => match recv {
                 Ok(pair) => pair,
-                // Windows reports here that an earlier reply reached a client
-                // that had already closed its port; other clients are fine.
-                Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => continue,
-                Err(_) => {
+                Err(err) if crate::udp_socket::is_transient_udp_error(&err) => {
+                    let ctx = shared.context.load();
+                    ctx.telemetry.mem_logs().push_sampled(
+                        MemLogLevel::Warn,
+                        MemLogCategory::Error,
+                        "port-forward",
+                        format!("UDP recv transient error on {}: {err}", shared.listen),
+                    );
+                    continue;
+                }
+                Err(err) => {
+                    let ctx = shared.context.load();
+                    ctx.telemetry.mem_logs().push_sampled(
+                        MemLogLevel::Error,
+                        MemLogCategory::Error,
+                        "port-forward",
+                        format!("UDP recv error on {}: {err}", shared.listen),
+                    );
                     tokio::time::sleep(ERROR_PAUSE).await;
                     continue;
                 }
@@ -504,8 +519,8 @@ fn spawn_udp(
         return None;
     }
     let idle = Duration::from_secs(ctx.dns_cfg.load().udp_session_timeout_secs.clamp(1, 86_400));
-    let (tx, rx) = mpsc::channel::<Vec<u8>>(32);
-    let (reply_tx, mut reply_rx) = mpsc::channel::<Vec<u8>>(32);
+    let (tx, rx) = mpsc::channel::<Vec<u8>>(UDP_CHANNEL_CAPACITY);
+    let (reply_tx, mut reply_rx) = mpsc::channel::<Vec<u8>>(UDP_CHANNEL_CAPACITY);
     let _ = tx.try_send(first);
     tokio::spawn(upstream::run_udp(
         req,
@@ -515,9 +530,26 @@ fn spawn_udp(
         UdpReply::Payload(reply_tx),
     ));
     let sock = Arc::clone(socket);
+    let log_ctx = Arc::clone(ctx);
+    let fwd_name = fwd.name.clone();
     tokio::spawn(async move {
         while let Some(datagram) = reply_rx.recv().await {
-            if sock.send_to(&datagram, peer).await.is_err() {
+            if let Err(err) = sock.send_to(&datagram, peer).await {
+                if crate::udp_socket::is_transient_udp_error(&err) {
+                    log_ctx.telemetry.mem_logs().push_sampled(
+                        MemLogLevel::Warn,
+                        MemLogCategory::Error,
+                        "port-forward",
+                        format!("Forward {fwd_name} UDP reply transient error -> {peer}: {err}"),
+                    );
+                    continue;
+                }
+                log_ctx.telemetry.mem_logs().push_sampled(
+                    MemLogLevel::Error,
+                    MemLogCategory::Error,
+                    "port-forward",
+                    format!("Forward {fwd_name} UDP reply closed -> {peer}: {err}"),
+                );
                 break;
             }
         }
@@ -653,5 +685,82 @@ mod tests {
         ));
         assert!(!client_allowed(lan, &list, "192.168.2.1".parse().unwrap()));
         assert!(!client_allowed(lan, &list, "127.0.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn decide_target_propagates_active_loop_guard() {
+        use crate::tun::device::OutboundGuard;
+        let ctx = test_ctx();
+        let active_guard = OutboundGuard::FwMark(0x4242);
+        let _capture = ctx.loop_guard.capture(active_guard);
+        let fwd = PortForward {
+            id: "f-guard".into(),
+            name: "guard".into(),
+            enabled: true,
+            listen_addr: "127.0.0.1:19000".into(),
+            protocol: PortForwardProtocol::Udp,
+            target_host: "203.0.113.10".into(),
+            target_port: 19132,
+            ..Default::default()
+        };
+        let meter = Arc::new(PortMeter::default());
+        let peer: SocketAddr = "127.0.0.1:50000".parse().unwrap();
+        let target = decide_target(&fwd, &ctx, peer, TransportProtocol::Udp, &meter).unwrap();
+        assert_eq!(target.guard, active_guard);
+        const {
+            assert!(UDP_CHANNEL_CAPACITY >= 256);
+        }
+    }
+
+    #[tokio::test]
+    async fn udp_reply_channel_accepts_large_burst_without_dropping() {
+        let echo_udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let target_udp = echo_udp.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 64];
+            while let Ok((n, from)) = echo_udp.recv_from(&mut buf).await {
+                let _ = echo_udp.send_to(&buf[..n], from).await;
+            }
+        });
+        let uprobe = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let uport = uprobe.local_addr().unwrap().port();
+        drop(uprobe);
+        let ufwd = PortForward {
+            id: "f-burst".into(),
+            name: "burst".into(),
+            enabled: true,
+            listen_addr: format!("127.0.0.1:{uport}"),
+            protocol: PortForwardProtocol::Udp,
+            target_host: target_udp.ip().to_string(),
+            target_port: target_udp.port(),
+            ..Default::default()
+        };
+        let ctx = test_ctx();
+        let meter = Arc::new(PortMeter::default());
+        let worker = PortForwardWorker::start(ufwd, ctx, meter).unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        crate::udp_socket::configure_udp_socket(&client);
+        let dest = format!("127.0.0.1:{uport}");
+        const COUNT: usize = 64;
+        for i in 0..COUNT {
+            client
+                .send_to(&(i as u32).to_be_bytes(), &dest)
+                .await
+                .unwrap();
+        }
+        let mut seen = 0usize;
+        let mut buf = [0u8; 16];
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while seen < COUNT && tokio::time::Instant::now() < deadline {
+            if let Ok(Ok((n, _))) =
+                tokio::time::timeout(Duration::from_millis(500), client.recv_from(&mut buf)).await
+            {
+                if n == 4 {
+                    seen += 1;
+                }
+            }
+        }
+        worker.stop();
+        assert_eq!(seen, COUNT);
     }
 }

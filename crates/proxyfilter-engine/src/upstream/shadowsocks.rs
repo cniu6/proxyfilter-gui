@@ -32,6 +32,8 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 pub const TAG_LEN: usize = 16;
 /// Largest plaintext in one stream chunk.
 pub const MAX_CHUNK: usize = 0x3fff;
+/// Maximum IPv4 UDP datagram payload size on the wire (65535 - 20 IP - 8 UDP).
+pub const MAX_UDP_PACKET: usize = 65_507;
 
 /// `EVP_BytesToKey(MD5)` as used for Shadowsocks master keys.
 pub fn master_key(password: &str, len: usize) -> Vec<u8> {
@@ -161,8 +163,12 @@ impl Opener {
 
 /// `ATYP ADDR PORT` for `host:port`; names stay names for the server to resolve.
 pub fn encode_address(host: &str, port: u16) -> Result<Vec<u8>> {
+    let host = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
     let mut out = Vec::with_capacity(host.len() + 4);
-    match host.parse::<IpAddr>() {
+    match host.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
         Ok(IpAddr::V4(ip)) => {
             out.push(1);
             out.extend_from_slice(&ip.octets());
@@ -194,7 +200,7 @@ pub fn decode_address(data: &[u8]) -> Option<((String, u16), usize)> {
         }
         4 => {
             let b: [u8; 16] = data.get(1..17)?.try_into().ok()?;
-            (Ipv6Addr::from(b).to_string(), 17)
+            (IpAddr::V6(Ipv6Addr::from(b)).to_canonical().to_string(), 17)
         }
         3 => {
             let len = usize::from(*data.get(1)?);
@@ -202,11 +208,18 @@ pub fn decode_address(data: &[u8]) -> Option<((String, u16), usize)> {
                 return None;
             }
             let name = std::str::from_utf8(data.get(2..2 + len)?).ok()?;
-            (name.to_owned(), 2 + len)
+            let normalized = name.trim_end_matches('.').to_ascii_lowercase();
+            if normalized.is_empty() {
+                return None;
+            }
+            (normalized, 2 + len)
         }
         _ => return None,
     };
     let port = u16::from_be_bytes(data.get(used..used + 2)?.try_into().ok()?);
+    if port == 0 {
+        return None;
+    }
     Some(((host, port), used + 2))
 }
 
@@ -597,6 +610,16 @@ impl UdpSession {
     /// Seal one UDP payload addressed to `host:port`.
     pub fn seal(&self, host: &str, port: u16, payload: &[u8]) -> Result<Vec<u8>> {
         let addr = encode_address(host, port)?;
+        let total_len = self
+            .cipher
+            .key_len()
+            .saturating_add(addr.len())
+            .saturating_add(payload.len())
+            .saturating_add(TAG_LEN);
+        ensure!(
+            total_len <= MAX_UDP_PACKET,
+            "Shadowsocks UDP 数据包超出最大长度 ({total_len} > {MAX_UDP_PACKET})"
+        );
         Ok(seal_packet(self.cipher, &self.master, &addr, payload))
     }
 
@@ -621,5 +644,95 @@ mod tests {
         // Once exhausted at 2^96, `next()` must fail closed instead of wrapping to all-zeros.
         assert!(nonce.next().is_err());
         assert!(nonce.next().is_err());
+    }
+
+    #[test]
+    fn encode_address_strips_brackets_and_canonicalizes_ipv4_mapped() {
+        assert_eq!(
+            encode_address("::ffff:198.51.100.5", 53).unwrap(),
+            [1, 198, 51, 100, 5, 0, 53]
+        );
+        assert_eq!(
+            encode_address("[::ffff:198.51.100.5]", 53).unwrap(),
+            [1, 198, 51, 100, 5, 0, 53]
+        );
+        let v6: Ipv6Addr = "2001:db8::9".parse().unwrap();
+        let encoded = encode_address("[2001:db8::9]", 443).unwrap();
+        assert_eq!(encoded[0], 4);
+        assert_eq!(&encoded[1..17], &v6.octets());
+        assert_eq!(&encoded[17..19], &443u16.to_be_bytes());
+        assert!(encode_address("", 53).is_err());
+        assert!(encode_address("[]", 53).is_err());
+    }
+
+    #[test]
+    fn decode_address_normalizes_mapped_v6_domains_and_rejects_zero_port() {
+        let mapped = Ipv4Addr::new(198, 51, 100, 5).to_ipv6_mapped();
+        let mut raw_mapped = vec![4];
+        raw_mapped.extend_from_slice(&mapped.octets());
+        raw_mapped.extend_from_slice(&19132u16.to_be_bytes());
+        assert_eq!(
+            decode_address(&raw_mapped),
+            Some((("198.51.100.5".to_owned(), 19132), 19))
+        );
+
+        let v6: Ipv6Addr = "2001:db8::1".parse().unwrap();
+        let mut raw_v6 = vec![4];
+        raw_v6.extend_from_slice(&v6.octets());
+        raw_v6.extend_from_slice(&443u16.to_be_bytes());
+        assert_eq!(
+            decode_address(&raw_v6),
+            Some((("2001:db8::1".to_owned(), 443), 19))
+        );
+
+        let mut domain = vec![3, 12];
+        domain.extend_from_slice(b"Example.COM.");
+        domain.extend_from_slice(&53u16.to_be_bytes());
+        assert_eq!(
+            decode_address(&domain),
+            Some((("example.com".to_owned(), 53), 16))
+        );
+
+        let mut dots = vec![3, 3];
+        dots.extend_from_slice(b"...");
+        dots.extend_from_slice(&53u16.to_be_bytes());
+        assert_eq!(decode_address(&dots), None);
+
+        let zero_port = [1, 198, 51, 100, 5, 0, 0];
+        assert_eq!(decode_address(&zero_port), None);
+    }
+
+    #[test]
+    fn udp_session_opens_mapped_v6_reply_and_caps_total_packet_size() {
+        let secret = "ss-test-secret-do-not-leak";
+        let cipher = ShadowsocksCipher::Chacha20IetfPoly1305;
+        let master = master_key(secret, cipher.key_len());
+        let session = UdpSession {
+            cipher,
+            master: master.clone(),
+        };
+
+        let mapped = Ipv4Addr::new(198, 51, 100, 5).to_ipv6_mapped();
+        let mut raw_addr = vec![4];
+        raw_addr.extend_from_slice(&mapped.octets());
+        raw_addr.extend_from_slice(&19132u16.to_be_bytes());
+        let sealed = seal_packet(cipher, &master, &raw_addr, b"raknet-pong");
+        let ((host, port), payload) = session.open(&sealed).unwrap();
+        assert_eq!((host.as_str(), port), ("198.51.100.5", 19132));
+        assert_eq!(payload, b"raknet-pong");
+
+        let addr_len = encode_address("198.51.100.5", 19132).unwrap().len();
+        let max_payload = MAX_UDP_PACKET - cipher.key_len() - addr_len - TAG_LEN;
+        let ok = session
+            .seal("198.51.100.5", 19132, &vec![0x42; max_payload])
+            .unwrap();
+        assert_eq!(ok.len(), MAX_UDP_PACKET);
+
+        let err = session
+            .seal("198.51.100.5", 19132, &vec![0x42; max_payload + 1])
+            .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("65507"), "unexpected error: {msg}");
+        assert!(!msg.contains(secret));
     }
 }

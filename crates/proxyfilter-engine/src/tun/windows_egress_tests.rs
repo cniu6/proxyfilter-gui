@@ -4,23 +4,34 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use windows::Win32::Networking::WinSock::AF_INET;
 
 #[test]
-fn select_best_egress_prefers_lowest_cost_then_hardware_nic() {
+fn select_best_egress_prefers_hardware_nic_over_virtual_then_lowest_cost() {
     assert_eq!(select_best_egress(&[]), None);
     let virtual_fast = EgressCandidate {
         if_index: 10,
         luid: 100,
-        cost: 2,
+        cost: 1,
         is_hardware: false,
         source: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)),
         next_hop: Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))),
+        mtu: Some(1400),
+    };
+    let virtual_slow = EgressCandidate {
+        if_index: 11,
+        luid: 110,
+        cost: 5,
+        is_hardware: false,
+        source: IpAddr::V4(Ipv4Addr::new(10, 1, 0, 2)),
+        next_hop: Some(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 1))),
+        mtu: Some(1500),
     };
     let wifi = EgressCandidate {
         if_index: 22,
         luid: 220,
-        cost: 2,
+        cost: 25,
         is_hardware: true,
         source: IpAddr::V4(Ipv4Addr::new(172, 25, 233, 207)),
         next_hop: Some(IpAddr::V4(Ipv4Addr::new(172, 25, 233, 65))),
+        mtu: Some(1492),
     };
     let ethernet = EgressCandidate {
         if_index: 14,
@@ -29,20 +40,66 @@ fn select_best_egress_prefers_lowest_cost_then_hardware_nic() {
         is_hardware: true,
         source: IpAddr::V4(Ipv4Addr::new(192, 168, 124, 3)),
         next_hop: Some(IpAddr::V4(Ipv4Addr::new(192, 168, 124, 1))),
+        mtu: Some(1500),
     };
+    // Hardware NIC always beats a lower-metric Hyper-V/WSL/Docker/VPN virtual NIC.
     let picked = select_best_egress(&[virtual_fast, ethernet, wifi]).unwrap();
-    assert_eq!(picked.if_index, 22);
+    assert_eq!(picked.if_index, 14);
     assert_eq!(
         picked.source,
-        Some(IpAddr::V4(Ipv4Addr::new(172, 25, 233, 207)))
+        Some(IpAddr::V4(Ipv4Addr::new(192, 168, 124, 3)))
     );
+    assert_eq!(picked.mtu, Some(1500));
 
-    let faster_eth = EgressCandidate {
-        cost: 1,
-        ..ethernet
+    // Among hardware NICs, lowest cost wins.
+    let faster_wifi = EgressCandidate { cost: 2, ..wifi };
+    let picked = select_best_egress(&[virtual_fast, ethernet, faster_wifi]).unwrap();
+    assert_eq!(picked.if_index, 22);
+    assert_eq!(picked.mtu, Some(1492));
+
+    // Virtual default routes are used only when no hardware default route exists.
+    let picked = select_best_egress(&[virtual_slow, virtual_fast]).unwrap();
+    assert_eq!(picked.if_index, 10);
+    assert_eq!(picked.mtu, Some(1400));
+}
+
+#[test]
+fn egress_identity_tracks_if_index_luid_source_and_next_hop() {
+    let base = super::PhysicalEgress {
+        if_index: 7,
+        luid: 700,
+        source: Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 2))),
+        next_hop: Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1))),
+        mtu: Some(1500),
     };
-    let picked = select_best_egress(&[virtual_fast, faster_eth, wifi]).unwrap();
-    assert_eq!(picked.if_index, 14);
+    let s0 = super::EgressSnapshot { v4: base, v6: None };
+    let same_but_mtu = super::EgressSnapshot {
+        v4: super::PhysicalEgress {
+            mtu: Some(1492),
+            ..base
+        },
+        v6: None,
+    };
+    assert_eq!(
+        super::egress_identity(s0),
+        super::egress_identity(same_but_mtu)
+    );
+    let new_gw = super::EgressSnapshot {
+        v4: super::PhysicalEgress {
+            next_hop: Some(IpAddr::V4(Ipv4Addr::new(192, 168, 2, 1))),
+            ..base
+        },
+        v6: None,
+    };
+    assert_ne!(super::egress_identity(s0), super::egress_identity(new_gw));
+    let new_src = super::EgressSnapshot {
+        v4: super::PhysicalEgress {
+            source: Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 9))),
+            ..base
+        },
+        v6: None,
+    };
+    assert_ne!(super::egress_identity(s0), super::egress_identity(new_src));
 }
 
 #[tokio::test]

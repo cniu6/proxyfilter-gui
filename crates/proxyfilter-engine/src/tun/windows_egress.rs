@@ -40,6 +40,7 @@ pub(crate) struct PhysicalEgress {
     pub luid: u64,
     pub source: Option<IpAddr>,
     pub next_hop: Option<IpAddr>,
+    pub mtu: Option<u16>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,19 +57,34 @@ pub(crate) struct EgressCandidate {
     pub is_hardware: bool,
     pub source: IpAddr,
     pub next_hop: Option<IpAddr>,
+    pub mtu: Option<u16>,
 }
 
-/// Choose the lowest-cost live egress, preferring hardware NICs on ties.
+/// Choose the best live egress: hardware physical NICs always take priority
+/// over lower-metric virtual adapters (Hyper-V/WSL/Docker/VPN); virtual
+/// default routes are used only when no hardware default route exists.
 pub(crate) fn select_best_egress(candidates: &[EgressCandidate]) -> Option<PhysicalEgress> {
     candidates
         .iter()
-        .min_by_key(|c| (c.cost, !c.is_hardware, c.if_index))
+        .min_by_key(|c| (!c.is_hardware, c.cost, c.if_index))
         .map(|c| PhysicalEgress {
             if_index: c.if_index,
             luid: c.luid,
             source: Some(c.source),
             next_hop: c.next_hop,
+            mtu: c.mtu,
         })
+}
+
+type EgressPart = (u32, u64, Option<IpAddr>, Option<IpAddr>);
+
+fn egress_identity(snap: EgressSnapshot) -> (EgressPart, Option<EgressPart>) {
+    let part = |e: PhysicalEgress| (e.if_index, e.luid, e.source, e.next_hop);
+    (part(snap.v4), snap.v6.map(part))
+}
+
+fn sanitize_mtu(raw: u32) -> Option<u16> {
+    u16::try_from(raw).ok().filter(|&m| m >= 576)
 }
 
 struct ActiveEgress {
@@ -81,8 +97,20 @@ struct ActiveEgress {
 }
 
 static EGRESS_DIRTY: AtomicBool = AtomicBool::new(false);
+static EGRESS_GEN: AtomicU64 = AtomicU64::new(1);
 static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 static ACTIVE: RwLock<Option<ActiveEgress>> = RwLock::new(None);
+
+/// Monotonic generation counter incremented whenever the active physical egress
+/// `(if_index, luid, source, next_hop)` changes for IPv4 or IPv6.
+pub(crate) fn egress_generation() -> u64 {
+    EGRESS_GEN.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+pub(crate) fn bump_egress_generation_for_test() -> u64 {
+    EGRESS_GEN.fetch_add(1, Ordering::AcqRel) + 1
+}
 
 // Callbacks must never acquire locks because `CancelMibChangeNotify2` waits for them.
 unsafe extern "system" fn on_route_change(
@@ -134,6 +162,7 @@ impl EgressRegistration {
                 },
                 refreshed_at: Instant::now(),
             });
+            EGRESS_GEN.fetch_add(1, Ordering::AcqRel);
             EGRESS_DIRTY.store(false, Ordering::Release);
         }
 
@@ -222,7 +251,9 @@ pub(crate) fn refresh_if_needed() -> Option<EgressSnapshot> {
     // Clear dirty before scanning so concurrent OS notifications trigger another refresh.
     EGRESS_DIRTY.store(false, Ordering::SeqCst);
 
-    let v4 = discover_live_default(AF_INET, ours_index, ours_luid).unwrap_or(PhysicalEgress {
+    let live_v4 = discover_live_default(AF_INET, ours_index, ours_luid);
+    let v4_live_ok = live_v4.is_some();
+    let v4 = live_v4.unwrap_or(PhysicalEgress {
         source: source_ip_for(prev.v4.if_index, IpAddr::V4(PROBE_V4)),
         ..prev.v4
     });
@@ -238,12 +269,47 @@ pub(crate) fn refresh_if_needed() -> Option<EgressSnapshot> {
     };
 
     let updated = EgressSnapshot { v4, v6 };
+    let v4_missing_source = !v4_live_ok && updated.v4.source.is_none();
     let mut active = ACTIVE.write();
     if let Some(state) = active.as_mut().filter(|a| a.owner == owner) {
+        if egress_identity(state.snapshot) != egress_identity(updated) {
+            EGRESS_GEN.fetch_add(1, Ordering::AcqRel);
+        }
         state.snapshot = updated;
-        state.refreshed_at = Instant::now();
+        state.refreshed_at = if v4_missing_source {
+            // Re-probe promptly during transient network-switch gaps instead of holding a dead egress for 2s.
+            Instant::now()
+                .checked_sub(EGRESS_TTL - Duration::from_millis(250))
+                .unwrap_or_else(Instant::now)
+        } else {
+            Instant::now()
+        };
     }
     Some(updated)
+}
+
+/// Active physical egress interface MTU (`NlMtu`) for IPv4 or IPv6, if known.
+pub(crate) fn physical_mtu(is_ipv6: bool) -> Option<u16> {
+    let snap = refresh_if_needed()?;
+    if is_ipv6 {
+        snap.v6.and_then(|e| e.mtu)
+    } else {
+        snap.v4.mtu
+    }
+}
+
+pub(super) fn query_interface_mtu(family: ADDRESS_FAMILY, if_index: u32) -> Option<u16> {
+    if if_index == 0 {
+        return None;
+    }
+    let mut ip_if = MIB_IPINTERFACE_ROW::default();
+    unsafe { InitializeIpInterfaceEntry(&mut ip_if) };
+    ip_if.Family = family;
+    ip_if.InterfaceIndex = if_index;
+    if unsafe { GetIpInterfaceEntry(&mut ip_if) } != ERROR_SUCCESS {
+        return None;
+    }
+    sanitize_mtu(ip_if.NlMtu)
 }
 
 fn is_usable_source(ip: IpAddr) -> bool {
@@ -289,7 +355,7 @@ fn source_ip_for(if_index: u32, target_ip: IpAddr) -> Option<IpAddr> {
     sockaddr_ip(&source).filter(|ip| is_usable_source(*ip))
 }
 
-fn discover_live_default(
+pub(super) fn discover_live_default(
     family: ADDRESS_FAMILY,
     ours_index: u32,
     ours_luid: u64,
@@ -351,6 +417,7 @@ fn discover_live_default(
             is_hardware: is_network_card(if_index),
             source,
             next_hop,
+            mtu: sanitize_mtu(ip_if.NlMtu),
         });
     }
     unsafe { FreeMibTable(table.cast_const().cast()) };
@@ -521,3 +588,61 @@ pub(crate) fn protect_socket(
 #[cfg(test)]
 #[path = "windows_egress_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod egress_boundary_tests {
+    use super::{is_usable_source, resolve_egress};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+    #[test]
+    fn is_usable_source_filters_special_addresses_and_accepts_canonical_unicast() {
+        for rejected in [
+            "0.0.0.0",
+            "127.0.0.1",
+            "169.254.1.2",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "fe80::1",
+            "ff02::1",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(
+                !is_usable_source(rejected.parse::<IpAddr>().unwrap()),
+                "{rejected} must be rejected"
+            );
+        }
+        for accepted in [
+            "192.168.1.2",
+            "10.0.0.5",
+            "8.8.8.8",
+            "::ffff:192.168.1.2",
+            "2001:4860:4860::8888",
+            "fd00::1",
+        ] {
+            assert!(
+                is_usable_source(accepted.parse::<IpAddr>().unwrap()),
+                "{accepted} must be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_egress_validates_zero_and_absent_indices() {
+        let v4_dst = SocketAddr::from((Ipv4Addr::new(1, 1, 1, 1), 443));
+        let v6_dst = SocketAddr::from((
+            Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888),
+            443,
+        ));
+        assert_eq!(
+            resolve_egress(0, None, v4_dst).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            resolve_egress(1, Some(0), v6_dst).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert_eq!(resolve_egress(1, None, v6_dst).unwrap(), None);
+    }
+}

@@ -6,14 +6,66 @@ use super::wire::{Datagram, Target};
 use super::Session;
 use crate::EngineContext;
 use proxyfilter_core::{
-    is_multicast_or_link_local, AdvancedProtectionConfig, CompiledRuleSnapshot, ConnectionRecord,
-    ConnectionState, DnsAndLeakConfig, FlowQuery, Ipv6LeakPolicy, MatchOutcome, MemLogCategory,
-    MemLogLevel, ProxyNode, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol,
-    UdpPolicy,
+    is_multicast_or_link_local, AdvancedProtectionConfig, AutoBypassReason, CompiledRuleSnapshot,
+    ConnectionRecord, ConnectionState, DnsAndLeakConfig, FlowQuery, Ipv6LeakPolicy, MatchOutcome,
+    MemLogCategory, MemLogLevel, NicMissingPolicy, ProxyGroupStrategy, ProxyNode,
+    QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol, UdpPolicy,
 };
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Shared upstream transport identity for proxied Full-Cone EIM reuse within
+/// one client `UDP ASSOCIATE` session.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(super) struct ProxyTransportKey {
+    pub node_id: String,
+    pub via_nic: Option<String>,
+    pub nic_missing_policy: NicMissingPolicy,
+    pub endpoint_sig: u64,
+}
+
+/// Stable per-flow routing fingerprint used to decide whether an existing UDP
+/// flow can survive a policy/rules hot reload without dropping its upstream.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct FlowFingerprint {
+    pub action: RuleAction,
+    pub effective_nic: Option<String>,
+    pub nic_missing_policy: NicMissingPolicy,
+    pub node_sig: Option<u64>,
+    pub sticky_group_id: Option<String>,
+    pub auto_bypass: bool,
+    pub named: Option<Target>,
+}
+
+/// Compute a stable hash of a proxy node's dial/auth/protocol/DNS settings,
+/// deliberately excluding volatile probe observations (`healthy`, `latency_ms`).
+pub(super) fn node_endpoint_sig(node: &ProxyNode) -> u64 {
+    let mut h = DefaultHasher::new();
+    std::mem::discriminant(&node.protocol).hash(&mut h);
+    let bare_host = node
+        .host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(&node.host);
+    bare_host.to_ascii_lowercase().hash(&mut h);
+    node.port.hash(&mut h);
+    node.username.hash(&mut h);
+    node.password.hash(&mut h);
+    node.cipher.hash(&mut h);
+    node.supports_udp.hash(&mut h);
+    node.bind_nic_id.hash(&mut h);
+    node.dns.hash(&mut h);
+    h.finish()
+}
+
+/// Lightweight check for whether a UDP:443 datagram starts with a QUIC Long
+/// Header (Form bit = 1, Fixed bit = 1 per RFC 9000).
+fn looks_like_quic_long_header(payload: &[u8]) -> bool {
+    payload.first().is_some_and(|b| (b & 0xc0) == 0xc0)
+}
 
 #[derive(Clone)]
 pub(super) struct Policy {
@@ -128,24 +180,51 @@ impl Policy {
             .block();
     }
 
-    fn rejects(&self, port: u16, proxied: bool) -> bool {
+    /// Return the policy block detail and whether the block comes from a
+    /// port-443 QUIC fallback/blocking toggle (`DropUdp443ToForceTcp` or
+    /// `BlockQuic443OnRuleMatch`).
+    fn reject_detail(&self, port: u16, proxied: bool) -> Option<(&'static str, bool)> {
         // Neither a bypass preference nor a protocol mismatch grants permission
         // to turn a winning Proxy/Block rule into an unbound Direct socket.
-        let udp_blocked = match self.protection.udp_policy {
-            UdpPolicy::FollowRules => false,
-            UdpPolicy::BlockAllUdpOnRuleMatch => true,
-            UdpPolicy::BlockQuic443OnRuleMatch => port == 443,
-            UdpPolicy::BypassUdp => proxied,
-            UdpPolicy::ProxyUdpViaSocks5 => !proxied,
-        };
-        udp_blocked
-            || (port == 443
-                && match self.dns.quic_policy {
-                    QuicFallbackPolicy::FollowRules => false,
-                    QuicFallbackPolicy::DropUdp443ToForceTcp => true,
-                    QuicFallbackPolicy::ProxyOverSocks5Udp => !proxied,
-                    QuicFallbackPolicy::DirectUdp => proxied,
-                })
+        match self.protection.udp_policy {
+            UdpPolicy::FollowRules => {}
+            UdpPolicy::BlockAllUdpOnRuleMatch => {
+                return Some(("UDP 策略已阻止全部 UDP (BlockAllUdpOnRuleMatch)", false));
+            }
+            UdpPolicy::BlockQuic443OnRuleMatch if port == 443 => {
+                return Some(("UDP 策略已阻止 UDP:443 (BlockQuic443OnRuleMatch)", true));
+            }
+            UdpPolicy::BlockQuic443OnRuleMatch => {}
+            UdpPolicy::BypassUdp if proxied => {
+                return Some(("UDP 策略禁止经代理转发 (BypassUdp)", false));
+            }
+            UdpPolicy::BypassUdp => {}
+            UdpPolicy::ProxyUdpViaSocks5 if !proxied => {
+                return Some(("UDP 策略禁止直连转发 (ProxyUdpViaSocks5)", false));
+            }
+            UdpPolicy::ProxyUdpViaSocks5 => {}
+        }
+        if port == 443 {
+            match self.dns.quic_policy {
+                QuicFallbackPolicy::FollowRules => {}
+                QuicFallbackPolicy::DropUdp443ToForceTcp => {
+                    return Some(("QUIC 回退策略已丢弃 UDP:443 (DropUdp443ToForceTcp)", true));
+                }
+                QuicFallbackPolicy::ProxyOverSocks5Udp if !proxied => {
+                    return Some(("QUIC 策略禁止 UDP:443 直连 (ProxyOverSocks5Udp)", false));
+                }
+                QuicFallbackPolicy::ProxyOverSocks5Udp => {}
+                QuicFallbackPolicy::DirectUdp if proxied => {
+                    return Some(("QUIC 策略禁止 UDP:443 走代理 (DirectUdp)", false));
+                }
+                QuicFallbackPolicy::DirectUdp => {}
+            }
+        }
+        None
+    }
+
+    fn rejects(&self, port: u16, proxied: bool) -> bool {
+        self.reject_detail(port, proxied).is_some()
     }
 
     pub fn invalid_address(&self, ip: IpAddr) -> bool {
@@ -190,6 +269,388 @@ impl Policy {
             && target.ip().is_some_and(|ip| ip.is_ipv6())
             && upstream.to_canonical().is_ipv4()
     }
+
+    fn stored_proxy_target<'a>(
+        &'a self,
+        session: &'a Session,
+        outcome: &MatchOutcome,
+    ) -> Option<&'a str> {
+        if let Some(port) = session.published.ctx.port.as_deref() {
+            if !port.config.follow_rules {
+                return port.config.proxy_id.as_deref();
+            }
+        }
+        if outcome.rule_id == "default" {
+            return match self.rules.fallback_action() {
+                RuleAction::Proxy(id) => Some(id.as_str()),
+                _ => None,
+            };
+        }
+        if outcome.rule_source == RuleSource::User {
+            if let Some(rule) = self.rules.rules().iter().find(|r| r.id == outcome.rule_id) {
+                let stored = rule.udp_action.as_ref().unwrap_or(&rule.action);
+                if let RuleAction::Proxy(id) = stored {
+                    return Some(id.as_str());
+                }
+            }
+        }
+        None
+    }
+
+    /// Return the ID of the winning `LoadBalance` or `Random` group if `outcome`
+    /// selected a node through one, so hot-reload revalidation can keep sticky
+    /// flows alive while their bound member remains eligible.
+    fn sticky_group_id(&self, session: &Session, outcome: &MatchOutcome) -> Option<String> {
+        let current = self.stored_proxy_target(session, outcome)?;
+        self.find_nested_sticky_group(current, 0)
+    }
+
+    fn find_nested_sticky_group(&self, id: &str, depth: usize) -> Option<String> {
+        if depth >= 8 {
+            return None;
+        }
+        let group = self.rules.lookup_group(id)?;
+        match group.strategy {
+            ProxyGroupStrategy::LoadBalance | ProxyGroupStrategy::Random => Some(group.id),
+            ProxyGroupStrategy::Manual => {
+                let next = group
+                    .selected_member
+                    .as_deref()
+                    .or_else(|| group.members.first().map(String::as_str))?;
+                self.find_nested_sticky_group(next, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
+    /// Collect compatible UDP member nodes (and their effective group NIC) for a
+    /// `LoadBalance` / `Random` group and verify whether `node_id` is still in
+    /// the group's eligible selection pool.
+    fn sticky_group_member_nic(&self, group_id: &str, node_id: &str) -> Option<Option<String>> {
+        let group = self.rules.lookup_group(group_id)?;
+        if !matches!(
+            group.strategy,
+            ProxyGroupStrategy::LoadBalance | ProxyGroupStrategy::Random
+        ) {
+            return None;
+        }
+        let mut candidates = Vec::new();
+        self.collect_udp_group_members(
+            &group.members,
+            group.bind_nic_id.as_deref(),
+            0,
+            &mut candidates,
+        );
+        if candidates.is_empty() {
+            return None;
+        }
+        let any_healthy = candidates.iter().any(|(_, healthy, _, _)| *healthy);
+        let any_unprobed = candidates.iter().any(|(_, _, lat, _)| lat.is_none());
+        candidates.into_iter().find_map(|(id, healthy, lat, nic)| {
+            let eligible = if any_healthy {
+                healthy
+            } else if any_unprobed {
+                lat.is_none()
+            } else {
+                true
+            };
+            (eligible && id == node_id).then_some(nic)
+        })
+    }
+
+    fn collect_udp_group_members(
+        &self,
+        members: &[String],
+        inherited_nic: Option<&str>,
+        depth: usize,
+        out: &mut Vec<(String, bool, Option<u32>, Option<String>)>,
+    ) {
+        if depth >= 8 {
+            return;
+        }
+        for member_id in members {
+            if let Some(node) = self.rules.lookup_proxy(member_id) {
+                if node.supports_udp
+                    && node.protocol.supports_mixed_udp()
+                    && node.auth_issue().is_none()
+                {
+                    let nic = inherited_nic
+                        .map(str::to_owned)
+                        .or_else(|| node.bind_nic_id.clone());
+                    out.push((node.id, node.healthy, node.latency_ms, nic));
+                }
+            } else if let Some(sub) = self.rules.lookup_group(member_id) {
+                let nic = inherited_nic.or(sub.bind_nic_id.as_deref());
+                self.collect_udp_group_members(&sub.members, nic, depth + 1, out);
+            }
+        }
+    }
+
+    fn rule_or_port_nic(&self, session: &Session, outcome: &MatchOutcome) -> Option<String> {
+        if let Some(port) = session.published.ctx.port.as_deref() {
+            if let Some(nic) = port.config.outbound_nic_id.as_ref() {
+                return Some(nic.clone());
+            }
+            if !port.config.follow_rules {
+                return None;
+            }
+        }
+        if outcome.rule_source == RuleSource::User {
+            if let Some(rule) = self.rules.rules().iter().find(|r| r.id == outcome.rule_id) {
+                return rule.via_nic_for(TransportProtocol::Udp).map(str::to_owned);
+            }
+        }
+        None
+    }
+
+    fn compute_auto_bypass(
+        &self,
+        session: &Session,
+        target: &Target,
+        domain: Option<&str>,
+    ) -> Option<AutoBypassReason> {
+        let ip = target.ip();
+        session
+            .published
+            .ctx
+            .loop_guard
+            .auto_bypass_kind(
+                &self.dns,
+                &self.rules,
+                session.process.pid,
+                &session.process.name,
+                &session.process.path,
+                target.port,
+            )
+            .filter(|_| {
+                session
+                    .published
+                    .ctx
+                    .port
+                    .as_ref()
+                    .is_none_or(|p| p.config.follow_rules && p.config.outbound_nic_id.is_none())
+            })
+            .and_then(|kind| {
+                let preview = super::super::port::evaluate(
+                    session.published.ctx.port.as_deref(),
+                    &self.rules,
+                    &FlowQuery {
+                        process_name: &session.process.name,
+                        process_path: &session.process.path,
+                        dst_domain: domain,
+                        dst_ip: ip,
+                        dst_port: target.port,
+                        protocol: TransportProtocol::Udp,
+                    },
+                    false,
+                );
+                crate::LoopGuard::bypass_applies(kind, &self.rules, &preview)
+                    .then_some(kind.reason())
+            })
+    }
+
+    /// Revalidate an existing flow against this policy snapshot without bumping
+    /// rule hit counters or group round-robin cursors.
+    pub fn revalidate_flow(
+        &self,
+        session: &Session,
+        target: &Target,
+        announced: Option<&str>,
+        resolved_ip: Option<IpAddr>,
+        fp: &FlowFingerprint,
+    ) -> bool {
+        let ip = target.ip();
+        if session.loop_check(&target.host, target.port).is_some() {
+            return false;
+        }
+        if ip.is_some_and(|ip| self.invalid_address(ip)) {
+            return false;
+        }
+        let domain = ip.is_none().then_some(&*target.host).or(announced);
+        let auto_bypass = self.compute_auto_bypass(session, target, domain).is_some();
+        if auto_bypass != fp.auto_bypass {
+            return false;
+        }
+        let decide = |dom: Option<&str>| {
+            super::super::port::evaluate(
+                session.published.ctx.port.as_deref(),
+                &self.rules,
+                &FlowQuery {
+                    process_name: &session.process.name,
+                    process_path: &session.process.path,
+                    dst_domain: dom,
+                    dst_ip: ip,
+                    dst_port: target.port,
+                    protocol: TransportProtocol::Udp,
+                },
+                false,
+            )
+        };
+        let outcome = if auto_bypass {
+            MatchOutcome {
+                rule_id: "auto-bypass".into(),
+                rule_name: String::new(),
+                rule_source: RuleSource::LoopGuard,
+                action: RuleAction::Direct,
+                via_nic: None,
+                nic_missing_policy: Default::default(),
+                eval_ns: 0,
+            }
+        } else {
+            decide(domain)
+        };
+        let by_name = matches!(outcome.action, RuleAction::Proxy(_))
+            && announced.is_some()
+            && decide(None).rule_id != outcome.rule_id;
+        let expected_named = announced.filter(|_| by_name).map(|host| Target {
+            host: host.to_owned(),
+            port: target.port,
+        });
+        if expected_named != fp.named {
+            return false;
+        }
+        match &fp.action {
+            RuleAction::Direct | RuleAction::DirectNic(_) => {
+                if outcome.action != fp.action
+                    || outcome.nic_missing_policy != fp.nic_missing_policy
+                {
+                    return false;
+                }
+                if !auto_bypass && self.rejects(target.port, false) {
+                    return false;
+                }
+                if ip.is_none() {
+                    if let Some(peer_ip) = resolved_ip {
+                        if self.invalid_address(peer_ip)
+                            || !self.permits_resolved(session, target, peer_ip, &outcome.action)
+                        {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
+            RuleAction::Proxy(node_id) => {
+                let RuleAction::Proxy(preview_id) = &outcome.action else {
+                    return false;
+                };
+                if outcome.nic_missing_policy != fp.nic_missing_policy {
+                    return false;
+                }
+                let Some(node) = self.rules.lookup_proxy(node_id) else {
+                    return false;
+                };
+                if !node.supports_udp
+                    || !node.protocol.supports_mixed_udp()
+                    || node.auth_issue().is_some()
+                {
+                    return false;
+                }
+                if Some(node_endpoint_sig(&node)) != fp.node_sig {
+                    return false;
+                }
+                let effective_nic = if preview_id.as_str() == node_id.as_str() {
+                    outcome.via_nic.clone().or_else(|| node.bind_nic_id.clone())
+                } else {
+                    let current_sticky = self.sticky_group_id(session, &outcome);
+                    let Some(group_id) = current_sticky
+                        .as_deref()
+                        .filter(|_| current_sticky == fp.sticky_group_id)
+                    else {
+                        return false;
+                    };
+                    let Some(group_member_nic) = self.sticky_group_member_nic(group_id, node_id)
+                    else {
+                        return false;
+                    };
+                    self.rule_or_port_nic(session, &outcome)
+                        .or(group_member_nic)
+                        .or_else(|| node.bind_nic_id.clone())
+                };
+                if effective_nic != fp.effective_nic {
+                    return false;
+                }
+                if session.loop_check(&node.host, node.port).is_some()
+                    || session
+                        .published
+                        .ctx
+                        .loop_guard
+                        .check_upstream_loop(&target.host, target.port, &node.host, node.port)
+                        .is_some()
+                {
+                    return false;
+                }
+                if !auto_bypass && self.rejects(target.port, true) {
+                    return false;
+                }
+                if resolved_ip.is_some_and(|up_ip| self.blocks_ipv6(target, up_ip)) {
+                    return false;
+                }
+                true
+            }
+            RuleAction::Block | RuleAction::AdaptiveGroup { .. } => false,
+        }
+    }
+
+    /// Safety gate for unsolicited Full-Cone EIF replies from external peers on
+    /// a shared proxied transport.
+    pub fn permits_eif_reply(
+        &self,
+        session: &Session,
+        source: &Target,
+        upstream_ip: IpAddr,
+    ) -> bool {
+        self.permits_proxy_reply(session, source, upstream_ip, true)
+    }
+
+    /// Safety gate for a domain-to-IP fallback match on a single named flow:
+    /// still blocks loopback/link-local/local-service/IPv6-leak replies and any
+    /// explicit non-default `Block` rule targeting the replying IP, while
+    /// allowing the resolved server IP when only the catch-all default is `Block`.
+    pub fn permits_named_reply(
+        &self,
+        session: &Session,
+        source: &Target,
+        upstream_ip: IpAddr,
+    ) -> bool {
+        self.permits_proxy_reply(session, source, upstream_ip, false)
+    }
+
+    fn permits_proxy_reply(
+        &self,
+        session: &Session,
+        source: &Target,
+        upstream_ip: IpAddr,
+        block_on_default: bool,
+    ) -> bool {
+        let Some(ip) = source.ip() else {
+            return false;
+        };
+        if session.loop_check(&source.host, source.port).is_some() {
+            return false;
+        }
+        if self.invalid_address(ip) {
+            return false;
+        }
+        if crate::mixed::port::refuse_local_service(session.client.ip(), session.listener, ip)
+            .is_some()
+        {
+            return false;
+        }
+        if self.blocks_ipv6(source, upstream_ip) {
+            return false;
+        }
+        let outcome = self.preview_action(session, source, None);
+        if (block_on_default || outcome.rule_id != "default")
+            && matches!(
+                outcome.action,
+                RuleAction::Block | RuleAction::AdaptiveGroup { .. }
+            )
+        {
+            return false;
+        }
+        !self.rejects(source.port, true)
+    }
 }
 
 impl Session {
@@ -224,6 +685,12 @@ pub(super) struct Route {
     /// What a proxy is asked for instead of the client's address: the host
     /// name inside the datagrams, when that name decided the route.
     pub named: Option<Target>,
+    /// Sniffed QUIC host name (if any) used to re-evaluate policy on reload.
+    pub announced: Option<String>,
+    /// Revalidation fingerprint for single-flow hot-reload survival.
+    pub fingerprint: FlowFingerprint,
+    /// Shared upstream transport key for proxied Full-Cone EIM reuse.
+    pub transport_key: Option<ProxyTransportKey>,
 }
 
 impl Policy {
@@ -294,31 +761,7 @@ impl Route {
             )
         };
         let domain = ip.is_none().then_some(&*target.host).or(announced);
-        let auto_bypass = session
-            .published
-            .ctx
-            .loop_guard
-            .auto_bypass_kind(
-                &policy.dns,
-                &policy.rules,
-                session.process.pid,
-                &session.process.name,
-                &session.process.path,
-                target.port,
-            )
-            .filter(|_| {
-                session
-                    .published
-                    .ctx
-                    .port
-                    .as_ref()
-                    .is_none_or(|p| p.config.follow_rules && p.config.outbound_nic_id.is_none())
-            })
-            .and_then(|kind| {
-                let preview = decide(domain, false);
-                crate::LoopGuard::bypass_applies(kind, &policy.rules, &preview)
-                    .then_some(kind.reason())
-            });
+        let auto_bypass = policy.compute_auto_bypass(session, target, domain);
         let outcome = if let Some(reason) = auto_bypass {
             let (rule_name, tag) = reason.labels();
             session.published.ctx.telemetry.mem_logs().push(
@@ -354,15 +797,13 @@ impl Route {
         } else {
             &session.process.name
         };
-        let blocked = |reason: (RuleSource, &str)| {
+        let blocked = |reason: (RuleSource, &str), log_detail: Option<String>| {
+            let detail = log_detail.as_deref().unwrap_or(reason.1);
             session.published.ctx.telemetry.mem_logs().push(
                 MemLogLevel::Warn,
                 MemLogCategory::Bypass,
                 proc_name,
-                format!(
-                    "UDP blocked -> {}:{}: {}",
-                    target.host, target.port, reason.1
-                ),
+                format!("UDP blocked -> {}:{}: {detail}", target.host, target.port),
             );
             policy.block(
                 session,
@@ -375,29 +816,35 @@ impl Route {
             None
         };
         if let Some(reason) = session.loop_check(&target.host, target.port) {
-            return blocked(guard_reason(reason));
+            return blocked(guard_reason(reason), None);
         }
         if ip.is_some_and(|ip| policy.invalid_address(ip)) {
-            return blocked((RuleSource::UdpNonUnicast, "UDP 目标不符合单播地址策略"));
+            return blocked(
+                (RuleSource::UdpNonUnicast, "UDP 目标不符合单播地址策略"),
+                None,
+            );
         }
         let node = match &outcome.action {
-            RuleAction::Block => return blocked((outcome.rule_source, &outcome.rule_name)),
+            RuleAction::Block => return blocked((outcome.rule_source, &outcome.rule_name), None),
             RuleAction::AdaptiveGroup { .. } => {
-                return blocked((RuleSource::UdpNoCandidate, "UDP 分组未选出节点"))
+                return blocked((RuleSource::UdpNoCandidate, "UDP 分组未选出节点"), None)
             }
             RuleAction::Direct | RuleAction::DirectNic(_) => None,
             RuleAction::Proxy(id) => {
                 let Some(node) = policy.rules.lookup_proxy(id) else {
-                    return blocked((RuleSource::UdpMissingProxy, "UDP 代理节点不存在"));
+                    return blocked((RuleSource::UdpMissingProxy, "UDP 代理节点不存在"), None);
                 };
                 if !node.supports_udp
                     || !node.protocol.supports_mixed_udp()
                     || node.auth_issue().is_some()
                 {
-                    return blocked((
-                        RuleSource::UdpUnsupportedProxy,
-                        "UDP 仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 节点",
-                    ));
+                    return blocked(
+                        (
+                            RuleSource::UdpUnsupportedProxy,
+                            "UDP 仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 节点",
+                        ),
+                        None,
+                    );
                 }
                 if let Some(reason) = session.loop_check(&node.host, node.port).or_else(|| {
                     session.published.ctx.loop_guard.check_upstream_loop(
@@ -407,16 +854,23 @@ impl Route {
                         node.port,
                     )
                 }) {
-                    return blocked(guard_reason(reason));
+                    return blocked(guard_reason(reason), None);
                 }
                 Some(node)
             }
         };
-        if auto_bypass.is_none() && policy.rejects(target.port, node.is_some()) {
-            return blocked((RuleSource::UdpPolicy, "UDP / QUIC 策略限制"));
+        if auto_bypass.is_none() {
+            if let Some((detail, is_443_quic)) = policy.reject_detail(target.port, node.is_some()) {
+                let msg = if is_443_quic && !looks_like_quic_long_header(packet.payload) {
+                    format!("{detail} (non-QUIC payload, e.g. STUN/DTLS/game)")
+                } else {
+                    detail.to_owned()
+                };
+                return blocked((RuleSource::UdpPolicy, "UDP / QUIC 策略限制"), Some(msg));
+            }
         }
         if let Some(reason) = policy.dns_check(session, packet, node.is_some()) {
-            return blocked(guard_reason(reason));
+            return blocked(guard_reason(reason), None);
         }
         if auto_bypass.is_none() {
             session.published.ctx.telemetry.mem_logs().push(
@@ -436,23 +890,47 @@ impl Route {
         record.rule_name.clone_from(&outcome.rule_name);
         record.rule_source = outcome.rule_source;
         record.action_label = outcome.action.summary();
-        record.nic_name = match &outcome.action {
-            RuleAction::DirectNic(id) => id.clone(),
+        let effective_nic = match &outcome.action {
+            RuleAction::DirectNic(id) => Some(id.clone()),
             _ => outcome
                 .via_nic
                 .clone()
-                .or_else(|| node.as_ref().and_then(|node| node.bind_nic_id.clone()))
-                .unwrap_or_default(),
+                .or_else(|| node.as_ref().and_then(|node| node.bind_nic_id.clone())),
         };
+        record.nic_name = effective_nic.clone().unwrap_or_default();
         let named = announced.filter(|_| by_name).map(|host| Target {
             host: host.to_owned(),
             port: target.port,
         });
+        let node_sig = node.as_ref().map(node_endpoint_sig);
+        let sticky_group_id = if auto_bypass.is_none() && node.is_some() {
+            policy.sticky_group_id(session, &outcome)
+        } else {
+            None
+        };
+        let transport_key = node.as_ref().map(|n| ProxyTransportKey {
+            node_id: n.id.clone(),
+            via_nic: effective_nic.clone(),
+            nic_missing_policy: outcome.nic_missing_policy,
+            endpoint_sig: node_sig.unwrap_or(0),
+        });
+        let fingerprint = FlowFingerprint {
+            action: outcome.action.clone(),
+            effective_nic,
+            nic_missing_policy: outcome.nic_missing_policy,
+            node_sig,
+            sticky_group_id,
+            auto_bypass: auto_bypass.is_some(),
+            named: named.clone(),
+        };
         Some(Self {
             outcome,
             node,
             record,
             named,
+            announced: announced.map(str::to_owned),
+            fingerprint,
+            transport_key,
         })
     }
 }

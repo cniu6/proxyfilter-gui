@@ -1,7 +1,7 @@
 //! Outbound TCP and UDP relay workers for the Layer-3 TUN stack.
 
 use super::device::{OutboundGuard, Waker};
-use super::stack::build_udp_packet;
+use super::stack::{build_frag_needed, build_udp_packet, effective_udp_mtu_with_physical};
 use crate::mixed::udp::wire;
 use crate::nic::{
     bind_udp_interface_or_fallback, connect_tcp_interface, resolve_interface, MEMBER_TIMEOUT,
@@ -12,18 +12,26 @@ use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::telemetry::FlowGuard;
 use proxyfilter_core::{
-    DnsUpstream, FlowQuery, NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction,
-    TransportProtocol, UpstreamRoute,
+    DnsUpstream, FlowQuery, MemLogCategory, MemLogLevel, NicMissingPolicy, ProxyNode,
+    ProxyProtocol, RuleAction, TransportProtocol, UpstreamRoute,
 };
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+static DROPPED_UDP_REPLIES: AtomicU64 = AtomicU64::new(0);
+
+/// Number of TUN UDP replies dropped because `build_udp_packet` could not frame them.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn dropped_udp_reply_count() -> u64 {
+    DROPPED_UDP_REPLIES.load(Ordering::Relaxed)
+}
 
 pub(crate) struct UpstreamTarget {
     pub ctx: Arc<EngineContext>,
@@ -49,27 +57,49 @@ fn direct_ip_allowed_by_rules(
     addr: SocketAddr,
     protocol: TransportProtocol,
 ) -> bool {
-    let snapshot = req.ctx.rules.snapshot();
+    direct_ip_allowed_for(
+        &req.ctx,
+        &req.action,
+        &req.process_name,
+        &req.process_path,
+        req.domain.as_deref(),
+        addr,
+        protocol,
+    )
+}
+
+/// Check whether a resolved direct IP still matches the flow's direct action
+/// without advancing counters or load-balance cursors.
+pub(super) fn direct_ip_allowed_for(
+    ctx: &EngineContext,
+    action: &RuleAction,
+    process_name: &str,
+    process_path: &str,
+    domain: Option<&str>,
+    addr: SocketAddr,
+    protocol: TransportProtocol,
+) -> bool {
+    let snapshot = ctx.rules.snapshot();
     let outcome = snapshot.preview(&FlowQuery {
-        process_name: &req.process_name,
-        process_path: &req.process_path,
-        dst_domain: req.domain.as_deref(),
+        process_name,
+        process_path,
+        dst_domain: domain,
         dst_ip: Some(addr.ip().to_canonical()),
         dst_port: addr.port(),
         protocol,
     });
-    match (&req.action, &outcome.action) {
+    match (action, &outcome.action) {
         (RuleAction::Direct, RuleAction::Direct) => true,
         (RuleAction::DirectNic(want), RuleAction::DirectNic(got)) => want == got,
         _ => false,
     }
 }
 
-fn canonical(addr: SocketAddr) -> SocketAddr {
+pub(super) fn canonical(addr: SocketAddr) -> SocketAddr {
     SocketAddr::new(addr.ip().to_canonical(), addr.port())
 }
 
-fn strip_brackets(host: &str) -> &str {
+pub(super) fn strip_brackets(host: &str) -> &str {
     host.strip_prefix('[')
         .and_then(|h| h.strip_suffix(']'))
         .unwrap_or(host)
@@ -89,7 +119,7 @@ pub(super) fn ensure_no_upstream_loop(
     ensure_no_upstream_loop_host(ctx, &dst_ip, dst.port(), hop)
 }
 
-fn ensure_no_upstream_loop_host(
+pub(super) fn ensure_no_upstream_loop_host(
     ctx: &EngineContext,
     dst_host: &str,
     dst_port: u16,
@@ -111,7 +141,11 @@ fn ensure_no_upstream_loop_host(
 
 /// The IPv6 leak guard Mixed applies: with it on, an IPv6 destination is not
 /// sent through a proxy reached over IPv4.
-fn ensure_ipv6_guard(ctx: &EngineContext, dst: SocketAddr, hop: SocketAddr) -> Result<()> {
+pub(super) fn ensure_ipv6_guard(
+    ctx: &EngineContext,
+    dst: SocketAddr,
+    hop: SocketAddr,
+) -> Result<()> {
     let protection = ctx.protection.load();
     let dns = ctx.dns_cfg.load();
     let guarded = protection.dns_ip_leak_protection
@@ -360,7 +394,8 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
             let route = req.node.as_ref().context("缺少代理节点")?;
             crate::chain::check_route(route)?;
             let entry = route.entry();
-            let hops = resolve_proxy_hops(entry).await?;
+            let mut hops = resolve_proxy_hops(entry).await?;
+            order_hops(&mut hops, req.guard);
             let target_host = req
                 .domain
                 .as_deref()
@@ -463,13 +498,21 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
 /// Whether the program behind this flow serves the local node it would be sent
 /// to. Also looks at who serves it, before the node is asked to connect.
 async fn serves_the_node(req: &UpstreamTarget, hops: &[SocketAddr]) -> bool {
-    let snapshot = req.ctx.rules.snapshot();
-    let dns = req.ctx.dns_cfg.load_full();
+    serves_the_node_for(&req.ctx, req.pid, &req.process_path, hops).await
+}
+
+pub(super) async fn serves_the_node_for(
+    ctx: &EngineContext,
+    pid: u32,
+    process_path: &str,
+    hops: &[SocketAddr],
+) -> bool {
+    let snapshot = ctx.rules.snapshot();
+    let dns = ctx.dns_cfg.load_full();
     let mut serves = false;
     for &hop in hops {
-        let caller = (req.pid, req.process_path.as_str());
-        serves |= req
-            .ctx
+        let caller = (pid, process_path);
+        serves |= ctx
             .loop_guard
             .before_local_dial(&snapshot, hop, caller)
             .await;
@@ -507,12 +550,35 @@ async fn tunnel_to(
     host: String,
     port: u16,
 ) -> Result<UpstreamStream> {
+    tunnel_to_route(
+        &req.ctx,
+        req.nic.as_deref(),
+        req.nic_missing_policy,
+        req.guard,
+        route,
+        host,
+        port,
+    )
+    .await
+}
+
+pub(super) async fn tunnel_to_route(
+    ctx: &EngineContext,
+    req_nic: Option<&str>,
+    nic_missing_policy: NicMissingPolicy,
+    guard: OutboundGuard,
+    route: &UpstreamRoute,
+    host: String,
+    port: u16,
+) -> Result<UpstreamStream> {
     let entry = route.entry();
-    let nic = req.nic.as_deref().or(entry.bind_nic_id.as_deref());
+    let nic = req_nic.or(entry.bind_nic_id.as_deref());
     let mut last_err = None;
-    for hop in resolve_proxy_hops(entry).await? {
-        ensure_no_upstream_loop_host(&req.ctx, &host, port, hop)?;
-        match dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await {
+    let mut hops = resolve_proxy_hops(entry).await?;
+    order_hops(&mut hops, guard);
+    for hop in hops {
+        ensure_no_upstream_loop_host(ctx, &host, port, hop)?;
+        match dial_raw(ctx, hop, nic, nic_missing_policy, guard).await {
             Ok(stream) => {
                 let stream = UpstreamStream::new(stream)?;
                 return crate::chain::connect_route(stream, route, &host, port).await;
@@ -523,7 +589,7 @@ async fn tunnel_to(
     Err(last_err.unwrap_or_else(|| anyhow::anyhow!("无法解析代理节点地址")))
 }
 
-async fn resolve_proxy_hops(proxy: &ProxyNode) -> Result<Vec<SocketAddr>> {
+pub(super) async fn resolve_proxy_hops(proxy: &ProxyNode) -> Result<Vec<SocketAddr>> {
     let mut hops: Vec<SocketAddr> =
         crate::dns::resolve_node(proxy, strip_brackets(&proxy.host), proxy.port)
             .await?
@@ -536,7 +602,55 @@ async fn resolve_proxy_hops(proxy: &ProxyNode) -> Result<Vec<SocketAddr>> {
     Ok(hops)
 }
 
-async fn dial_raw(
+/// Return `true` when `guard` pins to a physical IPv4 interface with no
+/// physical IPv6 default route available.
+pub(super) fn lacks_physical_v6(guard: OutboundGuard) -> bool {
+    matches!(
+        guard,
+        OutboundGuard::WindowsUnicastIf { v6: None, .. }
+            | OutboundGuard::MacBoundInterfaces { v6: None, .. }
+    )
+}
+
+/// Filter a resolved FakeIP direct destination candidate by the application's
+/// address family and physical IPv6 egress availability.
+pub(super) fn direct_fake_candidate_allowed(
+    addr: SocketAddr,
+    app_is_v4: bool,
+    guard: OutboundGuard,
+) -> bool {
+    let ip = addr.ip();
+    addr.is_ipv4() == app_is_v4
+        && addr.port() != 0
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !matches!(ip, IpAddr::V4(v4) if v4.is_broadcast())
+        && (addr.is_ipv4() || ip.is_loopback() || !lacks_physical_v6(guard))
+}
+
+/// When `guard` lacks physical IPv6 egress (`v6: None`), drop non-loopback IPv6
+/// hops if any IPv4 hop exists and order IPv4 ahead of IPv6 for all TCP and UDP
+/// proxy protocols (SOCKS5, Shadowsocks, HTTP/HTTPS) so dual-stack hostnames do
+/// not stall or blackhole on an unreachable IPv6 hop.
+pub(super) fn order_hops(hops: &mut Vec<SocketAddr>, guard: OutboundGuard) {
+    if lacks_physical_v6(guard) {
+        if hops.iter().any(|h| h.is_ipv4()) {
+            hops.retain(|h| h.is_ipv4() || h.ip().is_loopback());
+        }
+        hops.sort_by_key(|h| h.is_ipv6());
+    }
+}
+
+/// UDP hop ordering wrapper delegating to [`order_hops`] across all protocols.
+pub(super) fn order_udp_hops(
+    hops: &mut Vec<SocketAddr>,
+    _protocol: ProxyProtocol,
+    guard: OutboundGuard,
+) {
+    order_hops(hops, guard);
+}
+
+pub(super) async fn dial_raw(
     ctx: &EngineContext,
     target: SocketAddr,
     nic: Option<&str>,
@@ -584,6 +698,7 @@ async fn dial_raw(
     };
     let stream = tokio::time::timeout(CONNECT_TIMEOUT, connect).await???;
     let _ = stream.set_nodelay(true);
+    crate::udp_socket::configure_tcp_keepalive(&stream);
     let tuple = OutboundFiveTuple {
         proto: TransportProtocol::Tcp,
         local: stream.local_addr()?,
@@ -593,7 +708,7 @@ async fn dial_raw(
     Ok(stream)
 }
 
-async fn bind_udp(
+pub(super) async fn bind_udp(
     target: SocketAddr,
     fallback: IpAddr,
     nic: Option<&str>,
@@ -635,18 +750,12 @@ async fn bind_udp(
     if should_apply_guard(guard, bound_to_nic) {
         guard.protect(&sock, target).context("TUN UDP 防回环失败")?;
     }
+    crate::udp_socket::configure_udp_socket(&sock);
     Ok(sock)
 }
 
 pub(super) fn validate_socks5_relay_host(bnd: &str, node: &str, hop: IpAddr) -> Result<IpAddr> {
-    let hop = hop.to_canonical();
-    if bnd.eq_ignore_ascii_case(strip_brackets(node)) {
-        return Ok(hop);
-    }
-    let ip = bnd.parse::<IpAddr>().context("SOCKS5 UDP 中继主机无效")?;
-    let ip = ip.to_canonical();
-    ensure!(ip.is_unspecified() || ip == hop, "SOCKS5 UDP 中继不匹配");
-    Ok(hop)
+    crate::udp_socket::resolve_socks5_relay_host(bnd, node, hop)
 }
 
 enum UdpPeer {
@@ -698,7 +807,8 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
                     .is_none(),
                 "TUN 上游代理地址回环"
             );
-            let hops = resolve_proxy_hops(proxy).await?;
+            let mut hops = resolve_proxy_hops(proxy).await?;
+            order_udp_hops(&mut hops, proxy.protocol, req.guard);
             // Datagrams are retried by the app; the next session goes direct.
             ensure!(
                 !serves_the_node(req, &hops).await,
@@ -747,6 +857,7 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
                         let nic = member.as_deref();
                         let mut ctl =
                             dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
+                        crate::udp_socket::configure_tcp_keepalive(&ctl);
                         let sock = bind_udp(
                             hop,
                             ctl.local_addr()?.ip().to_canonical(),
@@ -756,13 +867,15 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
                         )
                         .await?;
                         let local = canonical(sock.local_addr()?);
-                        let local_ip = local.ip().to_string();
+                        // RFC 1928 §4: advertise 0.0.0.0:0 / [::]:0 so the relay learns
+                        // the post-NAT source address from the first UDP datagram.
+                        let assoc_host = crate::udp_socket::socks5_udp_associate_zero(hop);
                         let assoc = socks5::request(
                             &mut ctl,
                             Credentials::of(proxy),
                             socks5::UDP_ASSOCIATE,
-                            &local_ip,
-                            local.port(),
+                            assoc_host,
+                            0,
                         );
                         let (host, port) = tokio::time::timeout(CONNECT_TIMEOUT, assoc).await??;
                         ensure!(port != 0, "SOCKS5 UDP 中继端口无效");
@@ -890,6 +1003,14 @@ impl UdpReply {
         match self {
             Self::IpPacket(tx, wake) => {
                 let Some(packet) = build_udp_packet(from, to, payload) else {
+                    let dropped = DROPPED_UDP_REPLIES.fetch_add(1, Ordering::Relaxed) + 1;
+                    tracing::warn!(
+                        %from,
+                        %to,
+                        len = payload.len(),
+                        dropped,
+                        "failed to build TUN UDP reply packet"
+                    );
                     return true;
                 };
                 let sent = tx.send(packet).await.is_ok();
@@ -897,6 +1018,19 @@ impl UdpReply {
                 sent
             }
             Self::Payload(tx) => tx.send(payload.to_vec()).await.is_ok(),
+        }
+    }
+
+    /// Inject a pre-built raw IP packet (such as an ICMP Fragmentation Needed /
+    /// Packet Too Big response) back to the TUN device.
+    async fn send_raw_packet(&self, packet: Vec<u8>) -> bool {
+        match self {
+            Self::IpPacket(tx, wake) => {
+                let sent = tx.send(packet).await.is_ok();
+                wake();
+                sent
+            }
+            Self::Payload(_) => true,
         }
     }
 }
@@ -929,19 +1063,14 @@ pub(crate) async fn run_udp(
         (fake_domain, &req.action)
     {
         let dns = req.ctx.dns_cfg.load_full();
+        let app_is_v4 = src.is_ipv4();
         let real = crate::dns::resolve_direct(domain, dst.port())
             .await
             .ok()
             .and_then(|all| {
                 all.into_iter()
                     .map(canonical)
-                    .filter(|a| {
-                        let ip = a.ip();
-                        a.port() != 0
-                            && !ip.is_unspecified()
-                            && !ip.is_multicast()
-                            && !matches!(ip, IpAddr::V4(v4) if v4.is_broadcast())
-                    })
+                    .filter(|a| direct_fake_candidate_allowed(*a, app_is_v4, req.guard))
                     .take(8)
                     .find(|a| {
                         let ip_str = a.ip().to_string();
@@ -957,17 +1086,36 @@ pub(crate) async fn run_udp(
         };
         upstream_dst = real;
     }
+    let log_label = if req.process_name.is_empty() {
+        "tun"
+    } else {
+        req.process_name.as_str()
+    };
     let (sock, mut peer) = match open_udp(&req, upstream_dst).await {
         Ok(opened) => opened,
         Err(err) => {
             let proxied = matches!(req.action, RuleAction::Proxy(_));
-            req.flow.fail_with(crate::failure::classify(&err, proxied));
+            let reason = crate::failure::classify(&err, proxied);
+            crate::failure::log_dial_failure(
+                req.ctx.telemetry.mem_logs(),
+                log_label,
+                req.dst,
+                proxied,
+                format!("TUN UDP open failed -> {} ({reason:?})", req.dst),
+            );
+            req.flow.fail_with(reason);
             return;
         }
     };
     req.flow
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
     let proxied = !matches!(peer, UdpPeer::Direct);
+    let effective_mtu = effective_udp_mtu_with_physical(
+        &req.action,
+        req.node.as_ref(),
+        req.dst.is_ipv6(),
+        req.guard.physical_mtu(req.dst.is_ipv6()),
+    );
     let target = proxied.then(|| {
         if let Some(host) = req
             .domain
@@ -1011,6 +1159,7 @@ pub(crate) async fn run_udp(
         _ => None,
     };
     let (mut rbuf, mut ctl_buf, mut failed) = (vec![0u8; 65_535], [0u8; 1], false);
+    let mut send_buf = Vec::new();
     let deadline = tokio::time::sleep(idle);
     tokio::pin!(deadline);
     loop {
@@ -1022,7 +1171,21 @@ pub(crate) async fn run_udp(
                     UdpPeer::Socks5(ctl) => ctl.read(&mut ctl_buf).await,
                     UdpPeer::Direct | UdpPeer::Shadowsocks(_) => std::future::pending().await,
                 }
-            } => { failed = !matches!(res, Ok(0)); break; }
+            } => {
+                if let Err(err) = res {
+                    let reason = crate::failure::io_reason(err.kind());
+                    req.ctx.telemetry.mem_logs().push_sampled(
+                        MemLogLevel::Warn,
+                        MemLogCategory::Error,
+                        log_label,
+                        format!("TUN UDP control channel closed -> {} ({reason:?})", req.dst),
+                    );
+                    failed = true;
+                } else if !matches!(res, Ok(0)) {
+                    failed = true;
+                }
+                break;
+            }
             _ = &mut deadline => break,
             maybe = rx.recv() => {
                 let Some(data) = maybe else { break; };
@@ -1036,29 +1199,82 @@ pub(crate) async fn run_udp(
                             .loop_guard
                             .check_dns_query(&data, proxied, &protection)
                     {
-                        let proc_label = if req.process_name.is_empty() {
-                            "tun"
-                        } else {
-                            &req.process_name
-                        };
                         req.ctx.telemetry.mem_logs().push(
-                            proxyfilter_core::MemLogLevel::Warn,
-                            proxyfilter_core::MemLogCategory::Bypass,
+                            MemLogLevel::Warn,
+                            MemLogCategory::Bypass,
                             "dns-guard",
-                            format!("Blocked UDP DNS query ({proc_label}) -> {dst}: {reason:?}"),
+                            format!("Blocked UDP DNS query ({log_label}) -> {dst}: {reason:?}"),
                         );
                         continue;
                     }
                 }
                 let sent = match (&peer, &hdr, &target) {
-                    (UdpPeer::Socks5(_), Some(h), _) => sock.send(&[h.as_slice(), &data].concat()).await,
+                    (UdpPeer::Socks5(_), Some(h), _) => {
+                        send_buf.clear();
+                        send_buf.reserve(h.len() + data.len());
+                        send_buf.extend_from_slice(h);
+                        send_buf.extend_from_slice(&data);
+                        sock.send(&send_buf).await
+                    }
                     (UdpPeer::Shadowsocks(ss), _, Some(t)) => match ss.seal(&t.host, t.port, &data) {
                         Ok(pkt) => sock.send(&pkt).await,
-                        Err(_) => { failed = true; break; }
+                        Err(_) => {
+                            req.ctx.telemetry.mem_logs().push_sampled(
+                                MemLogLevel::Warn,
+                                MemLogCategory::Error,
+                                log_label,
+                                format!("TUN UDP Shadowsocks seal failed -> {}", req.dst),
+                            );
+                            failed = true;
+                            break;
+                        }
                     },
                     _ => sock.send(&data).await,
                 };
-                if sent.is_err() { failed = true; break; }
+                if let Err(err) = sent {
+                    if crate::udp_socket::is_msg_too_long(&err) {
+                        if let Some(orig) = build_udp_packet(src, req.dst, &data) {
+                            if let Some(icmp) = build_frag_needed(src, req.dst, &orig, effective_mtu) {
+                                let _ = reply.send_raw_packet(icmp).await;
+                            }
+                        }
+                        req.ctx.telemetry.mem_logs().push_sampled(
+                            MemLogLevel::Warn,
+                            MemLogCategory::Engine,
+                            log_label,
+                            format!(
+                                "TUN UDP datagram exceeded path MTU -> {} (notified MTU {effective_mtu})",
+                                req.dst
+                            ),
+                        );
+                        continue;
+                    }
+                    if crate::udp_socket::is_transient_udp_error(&err) {
+                        req.ctx.telemetry.mem_logs().push_sampled(
+                            MemLogLevel::Warn,
+                            MemLogCategory::Error,
+                            log_label,
+                            format!(
+                                "TUN UDP transient send error -> {} ({:?})",
+                                req.dst,
+                                crate::failure::io_reason(err.kind())
+                            ),
+                        );
+                        continue;
+                    }
+                    req.ctx.telemetry.mem_logs().push_sampled(
+                        MemLogLevel::Error,
+                        MemLogCategory::Error,
+                        log_label,
+                        format!(
+                            "TUN UDP send failed -> {} ({:?})",
+                            req.dst,
+                            crate::failure::io_reason(err.kind())
+                        ),
+                    );
+                    failed = true;
+                    break;
+                }
                 req.flow.add_bytes(data.len() as u64, 0);
                 deadline.as_mut().reset(tokio::time::Instant::now() + idle);
             }
@@ -1087,7 +1303,33 @@ pub(crate) async fn run_udp(
                     deadline.as_mut().reset(tokio::time::Instant::now() + idle);
                 }
                 Ok(_) => continue,
-                Err(_) => { failed = true; break; }
+                Err(err) if crate::udp_socket::is_transient_udp_error(&err) => {
+                    req.ctx.telemetry.mem_logs().push_sampled(
+                        MemLogLevel::Warn,
+                        MemLogCategory::Error,
+                        log_label,
+                        format!(
+                            "TUN UDP transient recv error -> {} ({:?})",
+                            req.dst,
+                            crate::failure::io_reason(err.kind())
+                        ),
+                    );
+                    continue;
+                }
+                Err(err) => {
+                    req.ctx.telemetry.mem_logs().push_sampled(
+                        MemLogLevel::Error,
+                        MemLogCategory::Error,
+                        log_label,
+                        format!(
+                            "TUN UDP recv failed -> {} ({:?})",
+                            req.dst,
+                            crate::failure::io_reason(err.kind())
+                        ),
+                    );
+                    failed = true;
+                    break;
+                }
             }
         }
     }
@@ -1172,6 +1414,71 @@ mod guard_tests {
         off.dns_ip_leak_protection = false;
         ctx.protection.store(Arc::new(off));
         assert!(ensure_ipv6_guard(&ctx, v6, hop4).is_ok());
+    }
+
+    #[test]
+    fn all_proxy_protocols_prefer_ipv4_when_guard_has_no_physical_ipv6() {
+        let v6_hop: SocketAddr = "[2001:db8::9]:8388".parse().unwrap();
+        let v4_hop: SocketAddr = "203.0.113.9:8388".parse().unwrap();
+        let loopback_v6: SocketAddr = "[::1]:8388".parse().unwrap();
+
+        for protocol in [
+            ProxyProtocol::Shadowsocks,
+            ProxyProtocol::Socks5,
+            ProxyProtocol::Http,
+            ProxyProtocol::Https,
+        ] {
+            for guard in [
+                OutboundGuard::WindowsUnicastIf { v4: 5, v6: None },
+                OutboundGuard::MacBoundInterfaces { v4: 3, v6: None },
+            ] {
+                let mut hops = vec![v6_hop, v4_hop];
+                order_udp_hops(&mut hops, protocol, guard);
+                assert_eq!(hops, vec![v4_hop], "{protocol:?} {guard:?}");
+
+                let mut with_loopback = vec![v6_hop, loopback_v6, v4_hop];
+                order_hops(&mut with_loopback, guard);
+                assert_eq!(with_loopback, vec![v4_hop, loopback_v6]);
+            }
+
+            // When physical IPv6 exists, dual-stack IPv6-first order is preserved.
+            let mut hops = vec![v6_hop, v4_hop];
+            order_udp_hops(
+                &mut hops,
+                protocol,
+                OutboundGuard::WindowsUnicastIf { v4: 5, v6: Some(7) },
+            );
+            assert_eq!(hops, vec![v6_hop, v4_hop]);
+        }
+    }
+
+    #[test]
+    fn direct_fake_candidate_filters_by_family_and_physical_v6() {
+        let v4: SocketAddr = "203.0.113.10:443".parse().unwrap();
+        let v6: SocketAddr = "[2001:db8::10]:443".parse().unwrap();
+        let lo_v6: SocketAddr = "[::1]:443".parse().unwrap();
+        let no_v6 = OutboundGuard::WindowsUnicastIf { v4: 5, v6: None };
+        let with_v6 = OutboundGuard::WindowsUnicastIf { v4: 5, v6: Some(7) };
+
+        assert!(direct_fake_candidate_allowed(v4, true, no_v6));
+        assert!(!direct_fake_candidate_allowed(v6, true, no_v6));
+        assert!(!direct_fake_candidate_allowed(v4, false, no_v6));
+        assert!(!direct_fake_candidate_allowed(v6, false, no_v6));
+        assert!(direct_fake_candidate_allowed(lo_v6, false, no_v6));
+        assert!(direct_fake_candidate_allowed(v6, false, with_v6));
+    }
+
+    #[tokio::test]
+    async fn udp_reply_tracks_dropped_unframeable_packets() {
+        let before = dropped_udp_reply_count();
+        let (tx, _rx) = mpsc::channel(4);
+        let wake: Waker = Arc::new(|| {});
+        let reply = UdpReply::IpPacket(tx, wake);
+        let v4: SocketAddr = "198.18.0.2:40000".parse().unwrap();
+        let v6: SocketAddr = "[2001:db8::1]:53".parse().unwrap();
+        // Mismatched IP families fail build_udp_packet and increment counter.
+        assert!(reply.send(v6, v4, b"bad").await);
+        assert_eq!(dropped_udp_reply_count(), before + 1);
     }
 }
 

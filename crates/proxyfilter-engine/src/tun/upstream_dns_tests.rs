@@ -237,3 +237,106 @@ async fn bytes_from_upstream_wake_and_unstalled_uploads_skip_wake() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn socks5_udp_associate_sends_zero_address_and_learns_peer_from_first_datagram() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        // Test IPv4 (0.0.0.0:0) and, when available on host, IPv6 ([::]:0).
+        let mut cases: Vec<(&str, IpAddr, u8)> =
+            vec![("127.0.0.1:0", IpAddr::V4(Ipv4Addr::UNSPECIFIED), 1)];
+        if TcpListener::bind("[::1]:0").await.is_ok() {
+            cases.push(("[::1]:0", IpAddr::V6(Ipv6Addr::UNSPECIFIED), 4));
+        }
+
+        for (bind_addr, expected_ip, expected_atyp) in cases {
+            let tcp = TcpListener::bind(bind_addr).await.unwrap();
+            let proxy_addr = tcp.local_addr().unwrap();
+            let udp = UdpSocket::bind(bind_addr).await.unwrap();
+            let relay_port = udp.local_addr().unwrap().port();
+            let assoc_seen = Arc::new(Mutex::new(None::<(u8, IpAddr, u16)>));
+            let seen_clone = Arc::clone(&assoc_seen);
+            let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+
+            let server = tokio::spawn(async move {
+                let (mut ctl, _) = tcp.accept().await.unwrap();
+                let mut greet = [0u8; 3];
+                ctl.read_exact(&mut greet).await.unwrap();
+                ctl.write_all(&[5, 0]).await.unwrap();
+
+                let mut head = [0u8; 4];
+                ctl.read_exact(&mut head).await.unwrap();
+                assert_eq!(&head[..3], &[5, 3, 0]);
+                let atyp = head[3];
+                let ip = match atyp {
+                    1 => {
+                        let mut b = [0u8; 4];
+                        ctl.read_exact(&mut b).await.unwrap();
+                        IpAddr::V4(Ipv4Addr::from(b))
+                    }
+                    4 => {
+                        let mut b = [0u8; 16];
+                        ctl.read_exact(&mut b).await.unwrap();
+                        IpAddr::V6(Ipv6Addr::from(b))
+                    }
+                    other => panic!("unexpected ATYP {other}"),
+                };
+                let port = ctl.read_u16().await.unwrap();
+                *seen_clone.lock().unwrap() = Some((atyp, ip, port));
+
+                let mut rep = vec![5, 0, 0, atyp];
+                match ip {
+                    IpAddr::V4(_) => rep.extend_from_slice(&[0; 4]),
+                    IpAddr::V6(_) => rep.extend_from_slice(&[0; 16]),
+                }
+                rep.extend_from_slice(&relay_port.to_be_bytes());
+                ctl.write_all(&rep).await.unwrap();
+
+                // Learn peer from the first UDP datagram and echo it back,
+                // keeping the TCP control connection alive until the client finishes.
+                let mut buf = [0u8; 2048];
+                let (n, peer) = udp.recv_from(&mut buf).await.unwrap();
+                udp.send_to(&buf[..n], peer).await.unwrap();
+                let _ = done_rx.await;
+                drop(ctl);
+            });
+
+            let dst: SocketAddr = if expected_atyp == 4 {
+                "[2001:db8::5]:19132".parse().unwrap()
+            } else {
+                "198.51.100.5:19132".parse().unwrap()
+            };
+            let mut req = target(proxy_addr, "assoc-zero", dst, true);
+            req.domain = None;
+            req.named = false;
+            req.node.as_mut().unwrap().exit.dns.clear();
+            let (to_up, rx) = mpsc::channel(4);
+            let (reply_tx, mut replies) = mpsc::channel(4);
+            let src: SocketAddr = if expected_atyp == 4 {
+                "[fd00::2]:40001".parse().unwrap()
+            } else {
+                "10.0.0.2:40001".parse().unwrap()
+            };
+            let task = tokio::spawn(run_udp(
+                req,
+                src,
+                Duration::from_secs(5),
+                rx,
+                UdpReply::Payload(reply_tx),
+            ));
+            to_up.send(b"hello-zero".to_vec()).await.unwrap();
+            assert_eq!(replies.recv().await.unwrap(), b"hello-zero");
+            let _ = done_tx.send(());
+            drop(to_up);
+            let _ = task.await;
+            server.await.unwrap();
+
+            assert_eq!(
+                *assoc_seen.lock().unwrap(),
+                Some((expected_atyp, expected_ip, 0)),
+                "SOCKS5 UDP ASSOCIATE must advertise wildcard zero address for {bind_addr}"
+            );
+        }
+    })
+    .await
+    .unwrap();
+}

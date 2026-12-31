@@ -431,3 +431,105 @@ async fn mixed_restores_domain_for_rules_resolves_directly_and_fails_closed() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn fake_ip_bypasses_stun_turn_ntp_and_captive_domains() {
+    timeout(LIMIT, async {
+        let real = Ipv4Addr::new(203, 0, 113, 77);
+        let mock = mock_resolver(real).await;
+        let dns = runtime(DnsServerMode::FakeIp, mock.addr, false);
+        let server = dns.listen_addr().unwrap();
+
+        let fake_resp =
+            wire::parse_response_addrs(&udp_ask(server, "regular.example", wire::TYPE_A).await)
+                .unwrap();
+        assert!(dns.service().owns(fake_resp.addrs[0]));
+        assert_eq!(mock.seen.load(Ordering::SeqCst), 0);
+
+        for name in [
+            "stun.l.google.com",
+            "TURN.example.org.",
+            "global.stun.twilio.com",
+            "time.windows.com",
+            "0.pool.ntp.org",
+            "ntp.ubuntu.com",
+            "www.msftconnecttest.com",
+            "captive.apple.com",
+        ] {
+            let ans =
+                wire::parse_response_addrs(&udp_ask(server, name, wire::TYPE_A).await).unwrap();
+            assert_eq!(
+                ans.addrs,
+                vec![IpAddr::from(real)],
+                "{name} must resolve to real IP"
+            );
+            assert!(!dns.service().owns(ans.addrs[0]));
+        }
+        assert_eq!(mock.seen.load(Ordering::SeqCst), 8);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn resolve_real_hedges_hung_primary_upstream_without_waiting_full_timeout() {
+    timeout(LIMIT, async {
+        // Primary upstream binds a loopback socket and never replies.
+        let dead = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let dead_addr = dead.local_addr().unwrap();
+        let answer = Ipv4Addr::new(198, 51, 100, 88);
+        let backup = mock_resolver(answer).await;
+        let cfg = DnsServerConfig {
+            enabled: true,
+            mode: DnsServerMode::Normal,
+            upstreams: vec![dead_addr.to_string(), backup.addr.to_string()],
+            ..DnsServerConfig::default()
+        };
+        let dns = DnsRuntime::start_unpublished(
+            &cfg,
+            false,
+            OutboundGuard::None,
+            None,
+            Duration::from_secs(4),
+        )
+        .unwrap();
+
+        let started = tokio::time::Instant::now();
+        let ips = dns.service().resolve_real("hedge.example").await.unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(ips, vec![IpAddr::from(answer)]);
+        assert!(
+            elapsed < Duration::from_millis(2500),
+            "hedged resolve_real should not wait for full 4s primary timeout (took {elapsed:?})"
+        );
+        assert!(backup.seen.load(Ordering::SeqCst) >= 1);
+
+        // When the primary upstream is healthy and fast, the backup is not queried.
+        let primary_ok = mock_resolver(Ipv4Addr::new(192, 0, 2, 10)).await;
+        let backup_idle = mock_resolver(Ipv4Addr::new(192, 0, 2, 20)).await;
+        let fast_cfg = DnsServerConfig {
+            enabled: true,
+            mode: DnsServerMode::Normal,
+            upstreams: vec![primary_ok.addr.to_string(), backup_idle.addr.to_string()],
+            ..DnsServerConfig::default()
+        };
+        let fast_dns = DnsRuntime::start_unpublished(
+            &fast_cfg,
+            false,
+            OutboundGuard::None,
+            None,
+            Duration::from_secs(4),
+        )
+        .unwrap();
+        let fast_ips = fast_dns
+            .service()
+            .resolve_real("fast-primary.example")
+            .await
+            .unwrap();
+        assert_eq!(fast_ips, vec![IpAddr::from(Ipv4Addr::new(192, 0, 2, 10))]);
+        assert_eq!(backup_idle.seen.load(Ordering::SeqCst), 0);
+        drop(dead);
+    })
+    .await
+    .unwrap();
+}

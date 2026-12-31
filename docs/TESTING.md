@@ -2,6 +2,30 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## MCBE / UDP Full-Cone、SOCKS5、TUN 直连与全引擎深度修复（2027-01-01）
+
+分支 `fix/udp-mcbe-socks5-fullcone`（基于 `22e70277`），Windows 11，rustc 1.100.1。根治 MCBE（RakNet / NetherNet）与一般 UDP/WebRTC/游戏应用在 SOCKS5 代理与 TUN 直连下的全链路故障，并同步修复跨引擎共性缺陷：
+
+- **核心与策略去抖**：`CompiledRuleSnapshot` 增加 `lineage_id`、`endpoints_epoch` 与共享原子观测槽（`node_obs` / `chain_obs`），`probes.rs` 仅在观测真实改变路由决策时才 `republish()`；`LoopGuard::LocalCores` 改为监听 `endpoints_epoch`，消除每 30 秒清空全机 UDP 会话及同步重扫进程/套接字表。
+- **公共 UDP/TCP 套接字加固与协议规范化**：新增 `udp_socket.rs`（Windows 关闭 `SIO_UDP_CONNRESET` / `SIO_UDP_NETRESET`、全平台 `2 MiB → 1 MiB → 512 KiB` UDP 缓冲阶梯扩容、TCP Keepalive 30s/10s、瞬态错误分类、云 1:1 NAT 私网/未指定 `BND.ADDR` 防 SSRF 安全回退并拒绝跨公网第三方及域名中继、IPv4/IPv6 `UDP ASSOCIATE` 发送 `0.0.0.0:0`/`[::]:0`）；`socks5.rs` 与 `shadowsocks.rs` 统一规范化 `to_canonical()` 与域名大小写/尾点并校验 UDP 最大包长；修复 DNS UDP 与 Windows UDP/PPL（`NtQuerySystemInformation`）进程归属查询。
+- **TUN Full-Cone EIM+EIF、直连双槽与 PMTUD**：新增 `tun/eim.rs` 共享 Full-Cone NAT 传输池与无副作用路由指纹热重载保活（含 FakeIP 反向映射随子流淘汰清理与 EIF `Block`/FakeIP 过滤）；直连 `EimPeer::Direct` 拆分 `wan`/`bypass` 双套接字并随出口代次或 `10049`/连续 `10051`/`10065` 自动重建；`windows_egress` 硬件物理口优先并按 `(if_index, luid, next_hop)` 跟踪换网关，`replace_context` 热同步 `/32`/`/128` 旁路路由与 `OWN_BYPASS_IPS`；基于物理出口 `NlMtu` 钳制的 UDP PMTUD（ICMPv4 Type 3 Code 4 / ICMPv6 Type 2 Code 0）；`system_stack` 补齐 IPv6 分片重组与有界 IPv6 扩展头跳过；全协议无物理 IPv6 时降级 IPv6 hop；macOS TUN 动态切网刷新与 `try_recv_with`，Linux 策略路由表冲突探测。
+- **WinDivert / NDIS、Mixed UDP、Transparent、WFP、PortForward 与 DNS/FakeIP**：WinDivert/NDIS 补齐出站 IPv4/IPv6 分片重组、NDIS 超 MTU 回包切分（含单层 802.1Q VLAN `1496` MTU）、`UdpFastPath`、`ctx_ptr`/PID/动作隔离与 Full-Cone EIM+EIF；Mixed UDP 扩容 `MAX_FLOWS = 64`、单流 ID 匹配与热重载保活、Proxied EIM+EIF（含 `permits_named_reply` 防域名回退绕过显式 `Block` 及隐私/泄漏检查）；Transparent UDP 补齐三指针策略追踪、单流保活、15s 清理与 `RuleAction::Block` 正确归因；WFP 动态子层自放行本进程非特权端口 `1024..=65535` 入站 UDP（`smoltcp` 回退同样持有），伴随模式剔除重复 `LEAK_WEIGHT` 硬封锁，跳过域名 `Permit` 规则时抑制低优先级重叠 `Block`；PortForward 接入 `loop_guard`、UDP 瞬态容错与 `256` 通道扩容；TCP 半关闭保留尾包与 `mixed/dial.rs` 双栈交错及 4s 单地址超时；`redirect/ne/bridge.rs` 改用 `resolve_direct` 与优雅排空，`ebpf/progs.rs` 扩容 `UDP6_PORTS = 16`；FakeIP 自动绕过 STUN/TURN/NTP/连通性检测域名、真 LRU 保护、`750ms` 多上游对冲及 `dns/node` 满容量 25% 分批淘汰；策略阻断统一归因 `RuleSource::UdpPolicy` 并对非 QUIC UDP:443 附加诊断提示。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings` | 通过（0 告警） |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | 通过（0 告警，含桌面 GPUI 与 `proxyfilter-web`） |
+| `cargo check --locked --target wasm32-unknown-unknown -p proxyfilter-web` | 通过 |
+| `python -I scripts/gen-third-party-notices.py --check` | 通过 |
+| `cargo test --locked -p proxyfilter-core` | 254 通过，0 失败 |
+| `cargo test --locked -p proxyfilter-engine` | 470 单元（2 忽略）+ 61 集成（8 忽略）通过，0 失败 |
+| `cargo test --locked -p proxyfilter --no-default-features` | 210 单元 + 17 `distribution` 通过，0 失败 |
+
+注：终验首跑时 `mixed::udp::tests::a_quic_site_goes_to_the_proxy_by_name_and_answers_from_the_address` 因默认 `Block` 下域名流回退误调 `permits_eif_reply` 失败，已拆出 `Policy::permits_named_reply` 并复跑 `fmt`、`clippy -p proxyfilter-engine --all-targets --no-default-features -- -D warnings`、`mixed::udp`（16/16）及 `udp_associate`（16/16）全部通过。
+
+- **未覆盖**：管理员权限下用新版构建替换旧版 `proxyfilter.exe` 后的真实 Wintun/WinDivert/NDIS 驱动抓包与 MCBE（RakNet/NetherNet）端到端联机实测（本机旧配置需将 `quic_policy` 设为 `FollowRules` 并启用含 Xbox/GamingServices 进程的 `MC-BE` 规则）；Linux/macOS 原生交叉编译与单元测试（本机无对应 C 交叉编译器，已通过静态逐行审计与 `cfg` 隔离检查）；桌面端实窗截图验收。
+
 ## Windows TUN 出站防冲突、动态出口跟踪与策略日志增强（2027-01-01）
 
 基于 `main` `1753d1d2`，Windows 11，rustc 1.100.1。排查本机 `ProxyFiter-TUN` 与 `ProxifierDrv` 并存时 `00:27:24` 连上 `WLAN`（`ifIndex=22`，metric `1`）后出现的全量 `os error 10049`（`WSAEADDRNOTAVAIL`）、运行中切网不跟随、旧配置遗留 `quic_policy = DropUdp443ToForceTcp` 导致的 UDP:443 拦截与策略/DNS 日志缺少明细问题。改动：新增 [windows_egress.rs](../crates/proxyfilter-engine/src/tun/windows_egress.rs)（`NotifyRouteChange2` / `NotifyUnicastIpAddressChange` + 2s TTL 兜底追踪活跃物理出口，未绑定出站套接字绑定首选单播源 IP，遇 `10049` 自动失效并重试一次）、`RouteGuard::retarget_bypass` 跟随切换 `/32`/`/128` 绕过路由、`udp_policy_block_reason` 明确日志策略名、`dns-guard` 日志附加进程名，并在 `DnsAndLeakConfig::default().exempt_process_names` 补齐 `verge-mihomo.exe`。

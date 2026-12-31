@@ -49,9 +49,14 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 | `BlockQuic443OnRuleMatch` | 拒绝 UDP 443，其他端口遵循规则 |
 | `BlockAllUdpOnRuleMatch` | 拒绝所有 UDP |
 
-`quic_policy` 对 UDP 443 生效，不解析 QUIC 内容，默认同样为 `FollowRules`（跟随规则放行，不再默认阻止 QUIC）；可选切换为 `DirectUdp`（仅直连）、`ProxyOverSocks5Udp`（仅代理）或 `DropUdp443ToForceTcp`（丢弃 UDP:443 以诱导应用回退 TCP）。高级防护页使用统一样式下拉触发器切换这两项策略。
+`quic_policy` 对 UDP 443 生效，**与 `BlockQuic443OnRuleMatch` 一样均按端口 `443` 阻断而不解析 L7 QUIC 载荷**，默认同样为 `FollowRules`（跟随规则放行，不再默认阻止 QUIC）；可选切换为 `DirectUdp`（仅直连）、`ProxyOverSocks5Udp`（仅代理）或 `DropUdp443ToForceTcp`（丢弃 UDP:443 以诱导应用回退 TCP）。高级防护页使用统一样式下拉触发器切换这两项策略。
+
+> [!NOTE]
+> 由于 `DropUdp443ToForceTcp` 和 `BlockQuic443OnRuleMatch` 不解析应用层 QUIC 协议特征，启用后会同时拦截走 UDP:443 的非 QUIC 流量（如 WebRTC TURN/STUN、DTLS 及 Minecraft Bedrock NetherNet / Realms）。游戏与实时音视频场景建议保持 `FollowRules`。各引擎对策略阻断已统一归因为 `RuleSource::UdpPolicy`，当被拦截的 UDP:443 首包非 QUIC 载荷（首字节高位为 0 或空包）时，内存诊断日志会附带 `(non-QUIC payload, e.g. STUN/DTLS/game)` 提示。
 
 `dns_ip_leak_protection` 与 `BlockIpv6WhenProxyIsV4` 同时开启时，对已知 IPv6 目标经 IPv4 上游的请求作限制。远端解析域名所得地址可能不可见。`DualStack` 与 `DirectIpv6` 均不强制将代理请求改为直连。
+
+在 Windows WFP 伴随模式下，编译器会剔除与主数据面重复的 `LEAK_WEIGHT` 硬封锁（由主引擎按流判定），避免误杀直连 IPv6 与非 QUIC 的 UDP:443；同时当更高优先级的带域名 `Permit` 规则（`Direct`/`Proxy`/`DirectNic`）因 WFP 连接层看不到域名而被跳过时，会抑制与其重叠的低优先级 `Block` 规则及默认阻断，防止误拦本应放行的流量。
 
 ## 异常退出后的清理
 
@@ -95,8 +100,8 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 配置位于 `dns_and_leak.server`（旧配置缺省为关闭，无需迁移），在防护页的“内置 DNS · FakeIP”卡片中编辑。实现见 [dns.rs](../crates/proxyfilter-engine/src/dns.rs)。
 
 - **应答范围**：UDP 与 TCP；A/AAAA 按模式处理，HTTPS/SVCB 一律返回 NODATA，其余类型转发给上游。格式错误的报文返回 FORMERR 或直接丢弃，不 panic；压缩指针必须向前、最多 16 跳。
-- **FakeIP 模式**：从保留地址池（默认 `198.18.0.0/15`；开启 TUN IPv6 时另有 ULA `fdfe:dcba:9876::/64`）为域名分配稳定地址，映射保存在内存，数量受限、按最近最少使用淘汰，闲置超过有效期即失效。池的第一个主机地址（如 `198.18.0.1`）保留为网关地址，发给它的 DNS 查询在本机应答。TUN 网卡自身默认用 `172.31.255.253/30`（被占用时换下一个备用地址），避开 Clash/mihomo 等程序虚拟网卡常用的 `198.18.0.0/15`。单标签名、`.local`、`.localhost`、`.lan`、`.internal`、`.arpa` 与纯数字后缀的名字不伪造，照常转发。
-- **规则与上游**：引擎在评估规则前把目的 FakeIP 还原为原域名，域名规则因此照常生效；转发给上游代理时传递的是域名而不是假地址。直连流量通过配置的上游解析器取得真实地址，不使用系统解析器（系统 DNS 可能正指向本服务）。代理节点自身的主机名同样经上游解析器解析。
+- **FakeIP 模式**：从保留地址池（默认 `198.18.0.0/15`；开启 TUN IPv6 时另有 ULA `fdfe:dcba:9876::/64`）为域名分配稳定地址，映射保存在内存，数量受限并采用真 LRU（反向查询命中也会刷新活跃顺序，保护游戏大厅/WebSocket/SSH 等长连接映射不被挤出），闲置超过有效期即失效。池的第一个主机地址（如 `198.18.0.1`）保留为网关地址，发给它的 DNS 查询在本机应答。TUN 网卡自身默认用 `172.31.255.253/30`（被占用时换下一个备用地址），避开 Clash/mihomo 等程序虚拟网卡常用的 `198.18.0.0/15`。单标签名、`.local`、`.localhost`、`.lan`、`.internal`、`.arpa`、纯数字后缀，以及依赖真实 IP 的公共域名（`stun.*`、`turn.*`、`*.stun.*`、`*.turn.*`、`time.windows.com`、`time.apple.com`、`pool.ntp.org`、`*.pool.ntp.org`、`ntp.*`、`msftconnecttest.com`、`*.msftconnecttest.com`、`captive.apple.com`）不伪造，照常转发真实解析。
+- **规则与上游**：引擎在评估规则前把目的 FakeIP 还原为原域名，域名规则因此照常生效；转发给上游代理时传递的是域名而不是假地址。直连流量通过配置的上游解析器取得真实地址，不使用系统解析器（系统 DNS 可能正指向本服务）。多台真实上游时启用 `750ms` 交错对冲查询，首台挂死或快速失败会并发查询下一台，率先返回者胜出。代理节点自身的主机名同样经上游解析器解析。
 - **失败即关闭**：目的地址落在池内却没有映射（从未分配、已过期或已淘汰）时，TUN 回应拒绝/丢弃，Mixed 拒绝连接，并计入“拒绝未映射”计数，绝不会把假地址当真地址拨出去。
 - **转发（普通模式及非地址类型）**：向配置的上游发送普通 UDP 查询，响应被截断时改用 TCP。TUN 下上游套接字带有出站防回环保护（Linux `SO_MARK`、macOS `IP_BOUND_IF`、Windows `IP_UNICAST_IF`），查询不会回到 TUN。
 - **接入方式**：TUN 引擎会自动应答被捕获的 UDP/TCP 53（豁免进程、自身进程与被规则阻止的 DNS 除外）。Mixed 引擎可选在 `127.0.0.1:端口` 提供回环 DNS 监听（端口为 0 表示关闭），需要用户自行把应用或系统 DNS 指向它。**软件不会自动修改系统 DNS、路由或系统代理。**
@@ -109,7 +114,7 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 - `app_lookups`：引擎自己的解析（节点服务器地址、按域名的直连）改用这里的服务器，不再问系统 DNS，保存后立即生效。单标签名和 `.local`、`.lan`、`.internal` 等本地名称仍交给系统。走代理的网站域名仍交给代理解析。内置 DNS 正在运行时，以它启动时的服务器为准。
 - `doh` 与 `doh_urls`：DoH 默认关闭。开启后先问 DoH，失败退回 `upstreams`。地址可用数字 IP（默认 `https://1.1.1.1/dns-query`、`https://8.8.8.8/dns-query`），按证书中的 IP 校验。支持 HTTP/2 与 HTTP/1.1，证书总是校验。
 - `doh_only`（强制 DoH）：绝不退回普通 DNS，地址必须写数字 IP，全部失败时解析失败。
-- 节点的 `dns`（节点编辑“高级”，最多 4 项 `IP[:端口]` 或 `https://` 地址，留空跟随全局）：网站域名经过本节点向这些服务器查询，再按地址连接，查询失败则连接失败，不会把域名交给代理解析。节点服务器地址也先用它们从本机查询，本机连不上时退回全局 DNS。TCP 与 UDP 都适用，答案缓存 60 秒。代理链取出口节点的设置。HTTP 代理常拒绝连接 53 端口，请写 `https://` 地址。
+- 节点的 `dns`（节点编辑“高级”，最多 4 项 `IP[:端口]` 或 `https://` 地址，留空跟随全局）：网站域名经过本节点向这些服务器查询，再按地址连接，查询失败则连接失败，不会把域名交给代理解析。节点服务器地址也先用它们从本机查询，本机连不上时退回全局 DNS。TCP 与 UDP 都适用，答案缓存 60 秒（上限 2048 条，满容量时先清过期项，仍满则按时间戳淘汰最旧 25% 批次，不再整表清空引发惊群）。代理链取出口节点的设置。HTTP 代理常拒绝连接 53 端口，请写 `https://` 地址。
 
 DNS over TLS 未支持。每次未命中缓存的 DoH 查询单独建立一次 TLS 连接。
 
