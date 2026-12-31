@@ -590,8 +590,9 @@ impl TunDevice for UnixTunDevice {
     }
 
     fn try_recv(&self) -> Result<Option<Vec<u8>>> {
-        let mut buf = vec![0u8; self.mtu + 64];
-        let n = unsafe { libc::read(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        // Not zeroed first: this runs for every packet, at up to the jumbo MTU.
+        let mut buf = Vec::<u8>::with_capacity(self.mtu + 64);
+        let n = unsafe { libc::read(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.capacity()) };
         if n < 0 {
             let err = std::io::Error::last_os_error();
             if err.kind() == std::io::ErrorKind::WouldBlock {
@@ -602,7 +603,8 @@ impl TunDevice for UnixTunDevice {
         if n == 0 {
             return Ok(None);
         }
-        buf.truncate(n as usize);
+        // SAFETY: the kernel wrote the first `n` bytes of the spare capacity.
+        unsafe { buf.set_len(n as usize) };
         #[cfg(target_os = "macos")]
         if self.has_af_header {
             if buf.len() <= 4 {
