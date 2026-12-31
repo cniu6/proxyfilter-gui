@@ -46,7 +46,7 @@
   "no_upstreams": "Aucun proxy amont. Ajoutez-en un sur la page « Proxys », puis revenez : ce brouillon est conservé.",
   "proxy_nodes": "Nœuds proxy",
   "udp_upstream_nodes": "Nœuds amont UDP / QUIC",
-  "udp_node_hint": "Seuls SOCKS5 et Shadowsocks peuvent relayer UDP ; HTTP, SOCKS4a et les chaînes de proxys ne portent que TCP. Les nœuds marqués « UDP désactivé » peuvent être choisis.",
+  "udp_node_hint": "Seuls SOCKS5 et Shadowsocks peuvent relayer UDP ; HTTP et SOCKS4a ne portent que TCP. Une chaîne de proxys exige UDP sur chaque saut. Les nœuds marqués « UDP désactivé » peuvent être choisis.",
   "egress_nic": "Carte de sortie",
   "select_nic": "Choisir la carte",
   "system_default": "Par défaut du système",
@@ -93,7 +93,7 @@
   "udp_will_enable": "UDP activé à l’enregistrement",
   "udp_enable_note": "Enregistrer la règle active « Le nœud gère UDP » sur le nœud choisi. Les autres règles dont l’UDP suit TCP ne relaient aujourd’hui que TCP et bloquent l’UDP ; ensuite leur UDP passera aussi par ce nœud. Vérifiez que le serveur proxy prend en charge UDP.",
   "udp_unsupported_protocol": "Protocole sans UDP",
-  "udp_unsupported_chain": "Les chaînes ne portent que TCP",
+  "udp_unsupported_chain": "Un saut ne porte pas UDP",
   "udp_bad_credentials": "Identifiants incomplets",
   "udp_empty_group": "Aucun nœud UDP dans le groupe"
 }

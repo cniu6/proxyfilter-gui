@@ -214,7 +214,9 @@ fn relaunch_command(_pid: u32, exe: &Path) -> Result<std::process::Command> {
         // elevation itself if the program's manifest wants it).
         let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
         let mut shell = std::process::Command::new(Path::new(&root).join("explorer.exe"));
-        shell.arg(exe);
+        // Unquoted, Explorer splits the path at ',' and '=' and opens a folder
+        // instead. A Windows path cannot contain a quote.
+        shell.raw_arg(format!("\"{}\"", exe.display()));
         shell
     } else {
         plain_command(exe)

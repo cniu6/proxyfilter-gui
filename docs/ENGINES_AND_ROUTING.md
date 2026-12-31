@@ -42,7 +42,7 @@
 
 - **TCP** 客户端可用 SOCKS5 CONNECT、SOCKS4/4a、HTTP/1.0 / HTTP/1.1 `CONNECT host:port`，或明文绝对 URI HTTP 代理请求（`GET`/`POST`/`PUT`/`DELETE`/`HEAD`/`PATCH`/`OPTIONS http://host[:port]/path`）。IPv6 地址带方括号。明文代理自动重写为源形式、剥离 `Proxy-*` 跳段头并强制 `Connection: close`。
 - **UDP** 客户端先通过 SOCKS5 TCP 控制连接建立 UDP ASSOCIATE，再向响应中的本机中继端口发送封装报文。仅允许控制连接对端的地址和指定 UDP 源端口。端口为零时锁定首个合法报文的源端口。忽略分片及畸形报文。关闭控制连接、停止或空闲到期后释放资源。
-- 选择**直连**或指定网卡直连时，由本进程连接目标。TCP 上游支持 SOCKS5（无认证或 RFC 1929 用户名/密码）、SOCKS4/4a（可选用户标识，不支持 IPv6 目标）、HTTP CONNECT（可选 Basic 认证）、HTTPS（`rustls` TLS + `webpki-roots` 与系统根证书校验 SNI，`tls_skip_verify` 默认关闭并附风险提示）与 Shadowsocks AEAD（`aes-128-gcm`、`aes-256-gcm`、`chacha20-ietf-poly1305`），并支持多协议混合代理链。UDP 上游支持显式启用 UDP 且参数有效的 SOCKS5（含 RFC 1929 认证）与 Shadowsocks AEAD。SOCKS5 返回的中继主机限同一个上游 IP、通配地址或配置的同名主机，跨主机中继会被拒绝。节点缺失、凭据/加密/TLS 配置无效、协议不支持、绑定失败和代理握手失败均不能使选定代理退回直连。凭据仅保存在本地配置（或用户显式导出的 YAML/PPX/原生档案）中，`ProxyNode` 的 `Debug` 输出与错误消息均不打印密码或密钥。
+- 选择**直连**或指定网卡直连时，由本进程连接目标。TCP 上游支持 SOCKS5（无认证或 RFC 1929 用户名/密码）、SOCKS4/4a（可选用户标识，不支持 IPv6 目标）、HTTP CONNECT（可选 Basic 认证）、HTTPS（`rustls` TLS + `webpki-roots` 与系统根证书校验 SNI，`tls_skip_verify` 默认关闭并附风险提示）与 Shadowsocks AEAD（`aes-128-gcm`、`aes-256-gcm`、`chacha20-ietf-poly1305`），并支持多协议混合代理链。UDP 上游支持显式启用 UDP 且参数有效的 SOCKS5（含 RFC 1929 认证）与 Shadowsocks AEAD，以及每一跳都是这类节点的代理链（见 [代理链](PROXY_CHAIN.md) 第 4.3 节）。SOCKS5 返回的中继主机限同一个上游 IP、通配地址或配置的同名主机，跨主机中继会被拒绝。节点缺失、凭据/加密/TLS 配置无效、协议不支持、绑定失败和代理握手失败均不能使选定代理退回直连。凭据仅保存在本地配置（或用户显式导出的 YAML/PPX/原生档案）中，`ProxyNode` 的 `Debug` 输出与错误消息均不打印密码或密钥。
 
 ## 首次启动
 

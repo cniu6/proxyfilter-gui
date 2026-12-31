@@ -31,33 +31,37 @@ pub(crate) enum TargetKind {
 pub(crate) enum RowFit {
     Node(UdpFit),
     Group(bool),
-    Chain,
+    /// Whether every hop of the chain relays UDP.
+    Chain(bool),
 }
 
 impl RowFit {
     pub(crate) fn pickable_udp(self) -> bool {
         matches!(
             self,
-            Self::Node(UdpFit::Ready | UdpFit::Disabled) | Self::Group(true)
+            Self::Node(UdpFit::Ready | UdpFit::Disabled) | Self::Group(true) | Self::Chain(true)
         )
     }
 
     pub(crate) fn udp_label(self, enabling: bool) -> &'static str {
         match self {
-            Self::Node(UdpFit::Ready) | Self::Group(true) => "TCP+UDP",
+            Self::Node(UdpFit::Ready) | Self::Group(true) | Self::Chain(true) => "TCP+UDP",
             Self::Node(UdpFit::Disabled) if enabling => tr::udp_will_enable(),
             Self::Node(UdpFit::Disabled) => tr::udp_disabled(),
             Self::Node(UdpFit::Protocol) => tr::udp_unsupported_protocol(),
             Self::Node(UdpFit::Credentials) => tr::udp_bad_credentials(),
             Self::Group(false) => tr::udp_empty_group(),
-            Self::Chain => tr::udp_unsupported_chain(),
+            Self::Chain(false) => tr::udp_unsupported_chain(),
         }
     }
 
     pub(crate) fn capability_tag(self, udp: bool, enabling: bool) -> &'static str {
         if udp {
             self.udp_label(enabling)
-        } else if matches!(self, Self::Node(UdpFit::Ready) | Self::Group(true)) {
+        } else if matches!(
+            self,
+            Self::Node(UdpFit::Ready) | Self::Group(true) | Self::Chain(true)
+        ) {
             "TCP+UDP"
         } else {
             "TCP"
@@ -121,14 +125,22 @@ pub(crate) fn collect_rows(cfg: &AppConfig) -> Vec<UpstreamRow> {
             tags: Vec::new(),
         });
     }
-    // Chains carry TCP only.
     for chain in &cfg.proxy_chains {
+        let udp_ok = preview_group_resolution_with_chains(
+            &chain.id,
+            TransportProtocol::Udp,
+            &cfg.proxies,
+            &cfg.proxy_groups,
+            &cfg.proxy_chains,
+        )
+        .resolved_node_id
+        .is_some();
         all.push(UpstreamRow {
             id: chain.id.clone(),
             name: chain.name.clone(),
             protocol: crate::i18n::chains::type_label(chain.hops.len()),
             kind: TargetKind::Chain,
-            fit: RowFit::Chain,
+            fit: RowFit::Chain(udp_ok),
             tags: Vec::new(),
         });
     }
@@ -156,7 +168,7 @@ mod tests {
             name: "Tokyo-1".into(),
             protocol: "SOCKS5".into(),
             kind: TargetKind::Node,
-            fit: RowFit::Chain,
+            fit: RowFit::Chain(false),
             tags: vec!["Home".into()],
         };
         for query in ["", "tokyo", "socks5", "home"] {

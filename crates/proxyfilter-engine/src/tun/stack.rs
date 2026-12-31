@@ -406,6 +406,7 @@ impl Device for QueuePhy {
         let mut caps = DeviceCapabilities::default();
         caps.medium = Medium::Ip;
         caps.max_transmission_unit = self.mtu;
+        caps.checksum.tcp = smoltcp::phy::Checksum::Tx;
         caps
     }
 }
@@ -1303,7 +1304,7 @@ pub(super) fn start_udp_flow(
     );
     let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
     let node = match &outcome.action {
-        RuleAction::Proxy(id) => snapshot.lookup_route(id),
+        RuleAction::Proxy(id) => snapshot.lookup_route_for(id, TransportProtocol::Udp),
         _ => None,
     };
     let protection = ctx.protection.load_full();
@@ -1382,7 +1383,7 @@ pub(super) fn start_udp_flow(
     if matches!(outcome.action, RuleAction::Proxy(_)) {
         let relayed = node
             .as_ref()
-            .is_some_and(|route| dst.port() == 53 || upstream::carries_udp(route));
+            .is_some_and(|route| dst.port() == 53 || route.carries_udp());
         if !relayed {
             flow.block();
             ctx.telemetry.mem_logs().push(

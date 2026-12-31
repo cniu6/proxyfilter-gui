@@ -40,14 +40,14 @@ impl Flow {
     ) -> Result<Self> {
         let mut route = route;
         // A node with DNS of its own is asked for the address, not the name.
-        if let Some(node) = route.node.as_ref() {
+        if let Some(upstream) = route.node.as_ref() {
             let asked = route.named.as_ref().unwrap_or(target);
             let port = asked.port;
             let resolved = connect::through_node(
                 session,
                 policy,
                 asked,
-                node,
+                upstream,
                 route.outcome.via_nic.as_deref(),
                 route.outcome.nic_missing_policy,
             )
@@ -148,6 +148,11 @@ impl Flow {
                 sealed = ss.seal(&target.host, target.port, payload)?;
                 &sealed
             }
+            connect::Relay::Chain(chain) => {
+                let target = self.upstream();
+                sealed = chain.seal(&target.host, target.port, payload)?;
+                &sealed
+            }
         };
         loop {
             self.socket.writable().await?;
@@ -159,6 +164,11 @@ impl Flow {
                     Err(e) if e.kind() == ErrorKind::WouldBlock => (),
                     Err(e) => return Err(e.into()),
                     Ok(_) => anyhow::bail!("SOCKS5 UDP control no longer valid"),
+                }
+            }
+            if let connect::Relay::Chain(chain) = &self.relay {
+                if poll_fn(|cx| Poll::Ready(chain.poll_closed(cx).is_ready())).await {
+                    anyhow::bail!("SOCKS5 UDP control no longer valid");
                 }
             }
             match self.socket.try_send(bytes) {
@@ -202,8 +212,13 @@ impl Flow {
                     (raw, len)
                 }
             }
-            connect::Relay::Shadowsocks(ss) => {
-                let Some(((host, port), payload)) = ss.open(raw) else {
+            connect::Relay::Shadowsocks(_) | connect::Relay::Chain(_) => {
+                let opened = match &self.relay {
+                    connect::Relay::Shadowsocks(ss) => ss.open(raw),
+                    connect::Relay::Chain(chain) => chain.open(raw),
+                    _ => None,
+                };
+                let Some(((host, port), payload)) = opened else {
                     return Ok(false);
                 };
                 let target = Target { host, port };
@@ -282,6 +297,11 @@ pub(super) async fn next_reply(
                         _ => read.map(|_| None),
                     };
                     return Poll::Ready((i, result));
+                }
+            }
+            if let connect::Relay::Chain(chain) = &flow.relay {
+                if let Poll::Ready(closed) = chain.poll_closed(cx) {
+                    return Poll::Ready((i, closed.map(|()| None)));
                 }
             }
             let mut reply = ReadBuf::new(buf);
