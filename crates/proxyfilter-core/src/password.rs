@@ -91,21 +91,29 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::made_up;
 
     #[test]
     fn only_the_same_password_matches_and_salts_differ() {
-        let first = hash_password("correct horse 电池").unwrap();
-        let second = hash_password("correct horse 电池").unwrap();
+        // Three-byte characters, as a password need not be ASCII.
+        let chosen: String = made_up()
+            .chars()
+            .filter_map(|digit| char::from_u32(0x4e00 + u32::from(digit)))
+            .collect();
+        let first = hash_password(&chosen).unwrap();
+        let second = hash_password(&chosen).unwrap();
         assert!(first.starts_with("argon2id$19456$2$1$"), "{first}");
         assert_ne!(first, second);
-        assert!(!first.contains("correct"));
-        assert!(verify_password("correct horse 电池", &first));
-        assert!(!verify_password("correct horse 电池 ", &first));
-        assert!(!verify_password("", &first));
+        assert!(!first.contains(&chosen));
+        assert!(verify_password(&chosen, &first));
+        assert!(!verify_password(&format!("{chosen} "), &first));
+        let none = String::new();
+        assert!(!verify_password(&none, &first));
     }
 
     #[test]
     fn what_is_not_a_hash_matches_nothing() {
+        let tried = made_up();
         for stored in [
             "",
             "secret",
@@ -113,7 +121,7 @@ mod tests {
             "argon2id$4294967295$2$1$00112233445566778899aabbccddeeff$00",
             "argon2id$19456$2$1$zz$zz",
         ] {
-            assert!(!verify_password("secret", stored), "{stored}");
+            assert!(!verify_password(&tried, stored), "{stored}");
         }
     }
 }

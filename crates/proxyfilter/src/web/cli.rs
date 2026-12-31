@@ -172,7 +172,7 @@ fn ask_password() -> Result<Zeroizing<String>> {
     Ok(first)
 }
 
-fn set_password(data_dir: &Path, source: Password) -> Result<Value> {
+fn change_sign_in(data_dir: &Path, source: Password) -> Result<Value> {
     let new = match source {
         Password::Clear => None,
         Password::Ask => Some(ask_password()?),
@@ -239,7 +239,7 @@ pub(crate) fn execute(data_dir: &Path, action: WebAction) -> Result<Value> {
             save(data_dir, &settings)?;
             json!({ "ok": true, "entry": settings.entry, "address": address(&settings)? })
         }
-        WebAction::Password(source) => set_password(data_dir, source)?,
+        WebAction::Password(source) => change_sign_in(data_dir, source)?,
         WebAction::Token { renew } => {
             let mut settings = load(data_dir)?;
             if renew {
@@ -319,14 +319,14 @@ mod tests {
         let file_arg = file.to_str().unwrap();
         std::fs::write(&file, "short\n").unwrap();
         assert!(run(&["password", "--file", file_arg]).is_err());
-        std::fs::write(&file, "open sesame\n").unwrap();
+        let chosen = crate::web::made_up();
+        std::fs::write(&file, format!("{chosen}\n")).unwrap();
         let set = run(&["password", "--file", file_arg]).unwrap();
         assert_eq!(set["passwordSet"], json!(true));
         assert_eq!(run(&["status"]).unwrap()["passwordSet"], json!(true));
         let stored = load(dir.path()).unwrap().password;
         assert!(proxyfilter_core::password::verify_password(
-            "open sesame",
-            &stored
+            &chosen, &stored
         ));
         let cleared = run(&["password", "--clear"]).unwrap();
         assert_eq!(cleared["passwordSet"], json!(false));
@@ -345,10 +345,8 @@ mod tests {
         assert_eq!(on["addresses"], json!(["127.0.0.1:9123"]));
         let url = execute(&dir, WebAction::Url).unwrap()["url"].to_string();
         let entry = load(&dir).unwrap().entry;
-        assert!(
-            url.contains(&format!("http://127.0.0.1:9123/{entry}/#token=")),
-            "{url}"
-        );
+        // The link carries the token, so a failure does not print it.
+        assert!(url.contains(&format!("http://127.0.0.1:9123/{entry}/#token=")));
         let token = execute(&dir, WebAction::Token { renew: false }).unwrap()["token"].clone();
         assert!(url.contains(token.as_str().unwrap()));
         // A port that cannot be read is refused and nothing is written.
