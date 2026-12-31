@@ -192,11 +192,19 @@ pub(super) async fn run_tcp(
                     Ok(ready) => ready,
                     Err(reason) => {
                         blocked_dns = true;
+                        let proc_label = if req.process_name.is_empty() {
+                            "tun"
+                        } else {
+                            &req.process_name
+                        };
                         req.ctx.telemetry.mem_logs().push(
                             proxyfilter_core::MemLogLevel::Warn,
                             proxyfilter_core::MemLogCategory::Bypass,
                             "dns-guard",
-                            format!("Blocked TCP DNS query -> {}: {reason:?}", req.dst),
+                            format!(
+                                "Blocked TCP DNS query ({proc_label}) -> {}: {reason:?}",
+                                req.dst
+                            ),
                         );
                         break;
                     }
@@ -554,7 +562,23 @@ async fn dial_raw(
                     TcpSocket::new_v6()?
                 };
                 prepare(&sock, false)?;
-                Ok(sock.connect(target).await)
+                let first = sock.connect(target).await;
+                #[cfg(windows)]
+                if matches!(guard, OutboundGuard::WindowsUnicastIf { .. })
+                    && first
+                        .as_ref()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrNotAvailable)
+                {
+                    super::windows_egress::invalidate();
+                    let retry = if target.is_ipv4() {
+                        TcpSocket::new_v4()?
+                    } else {
+                        TcpSocket::new_v6()?
+                    };
+                    prepare(&retry, false)?;
+                    return Ok(retry.connect(target).await);
+                }
+                Ok(first)
             }
         }
     };
@@ -578,6 +602,34 @@ async fn bind_udp(
 ) -> Result<UdpSocket> {
     let (sock, bound_to_nic) = match nic {
         Some(id) => bind_udp_interface_or_fallback(target, id, nic_missing_policy).await?,
+        None if fallback.is_unspecified() && should_apply_guard(guard, false) => {
+            if let Some(src) = guard.preferred_bind_ip(target) {
+                match UdpSocket::bind((src, 0)).await {
+                    Ok(sock) => (sock, false),
+                    Err(err) if err.kind() == std::io::ErrorKind::AddrNotAvailable => {
+                        #[cfg(windows)]
+                        {
+                            super::windows_egress::invalidate();
+                            if let Some(fresh) = guard.preferred_bind_ip(target) {
+                                match UdpSocket::bind((fresh, 0)).await {
+                                    Ok(sock) => (sock, false),
+                                    Err(_) => (UdpSocket::bind((fallback, 0)).await?, false),
+                                }
+                            } else {
+                                (UdpSocket::bind((fallback, 0)).await?, false)
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            (UdpSocket::bind((fallback, 0)).await?, false)
+                        }
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+            } else {
+                (UdpSocket::bind((fallback, 0)).await?, false)
+            }
+        }
         None => (UdpSocket::bind((fallback, 0)).await?, false),
     };
     if should_apply_guard(guard, bound_to_nic) {
@@ -780,11 +832,16 @@ async fn run_dns_over_tcp(
             .loop_guard
             .check_dns_query(&query, true, &protection)
         {
+            let proc_label = if req.process_name.is_empty() {
+                "tun"
+            } else {
+                &req.process_name
+            };
             req.ctx.telemetry.mem_logs().push(
                 proxyfilter_core::MemLogLevel::Warn,
                 proxyfilter_core::MemLogCategory::Bypass,
                 "dns-guard",
-                format!("Blocked UDP DNS query -> {dst}: {reason:?}"),
+                format!("Blocked UDP DNS query ({proc_label}) -> {dst}: {reason:?}"),
             );
             continue;
         }
@@ -979,11 +1036,16 @@ pub(crate) async fn run_udp(
                             .loop_guard
                             .check_dns_query(&data, proxied, &protection)
                     {
+                        let proc_label = if req.process_name.is_empty() {
+                            "tun"
+                        } else {
+                            &req.process_name
+                        };
                         req.ctx.telemetry.mem_logs().push(
                             proxyfilter_core::MemLogLevel::Warn,
                             proxyfilter_core::MemLogCategory::Bypass,
                             "dns-guard",
-                            format!("Blocked UDP DNS query -> {dst}: {reason:?}"),
+                            format!("Blocked UDP DNS query ({proc_label}) -> {dst}: {reason:?}"),
                         );
                         continue;
                     }

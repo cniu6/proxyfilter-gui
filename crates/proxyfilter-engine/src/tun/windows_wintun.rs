@@ -5,6 +5,7 @@
 use super::device::{
     active_tun_ipv4, beats_split_routes, OutboundGuard, TunConfig, TunDevice, WakeControl, Waker,
 };
+use super::windows_egress::{self, EgressRegistration, PhysicalEgress};
 use crate::embedded_drivers::DriverLibrary;
 use anyhow::{ensure, Context, Result};
 use parking_lot::Mutex;
@@ -110,7 +111,7 @@ impl WintunApi {
     }
 }
 
-fn sockaddr_v4(ip: Ipv4Addr) -> SOCKADDR_INET {
+pub(super) fn sockaddr_v4(ip: Ipv4Addr) -> SOCKADDR_INET {
     let mut inet = SOCKADDR_INET::default();
     inet.Ipv4 = SOCKADDR_IN {
         sin_family: AF_INET,
@@ -125,7 +126,7 @@ fn sockaddr_v4(ip: Ipv4Addr) -> SOCKADDR_INET {
     inet
 }
 
-fn sockaddr_v6(ip: Ipv6Addr) -> SOCKADDR_INET {
+pub(super) fn sockaddr_v6(ip: Ipv6Addr) -> SOCKADDR_INET {
     let mut inet = SOCKADDR_INET::default();
     inet.Ipv6 = SOCKADDR_IN6 {
         sin6_family: AF_INET6,
@@ -155,6 +156,18 @@ struct PhysicalRoute {
     luid: NET_LUID_LH,
     if_index: u32,
     next_hop: SOCKADDR_INET,
+    source: Option<IpAddr>,
+}
+
+impl PhysicalRoute {
+    fn egress(self) -> PhysicalEgress {
+        PhysicalEgress {
+            if_index: self.if_index,
+            luid: unsafe { self.luid.Value },
+            source: self.source,
+            next_hop: sockaddr_ip(&self.next_hop).filter(|ip| !ip.is_unspecified()),
+        }
+    }
 }
 
 /// Validate that a `GetBestRoute2` row identifies a non-loopback physical
@@ -171,7 +184,7 @@ fn accept_physical_route(
     Some(if_index)
 }
 
-fn resolve_route_index(route: &MIB_IPFORWARD_ROW2, adapter_luid: u64) -> Option<u32> {
+pub(super) fn resolve_route_index(route: &MIB_IPFORWARD_ROW2, adapter_luid: u64) -> Option<u32> {
     let raw_luid = unsafe { route.InterfaceLuid.Value };
     let if_index = if route.InterfaceIndex != 0 {
         route.InterfaceIndex
@@ -191,7 +204,7 @@ fn resolve_route_index(route: &MIB_IPFORWARD_ROW2, adapter_luid: u64) -> Option<
 /// on the Wintun adapter go away with it; these would not.
 pub(crate) const SAVED_BYPASS: &str = "tun-bypass-routes";
 
-fn sockaddr_ip(addr: &SOCKADDR_INET) -> Option<IpAddr> {
+pub(super) fn sockaddr_ip(addr: &SOCKADDR_INET) -> Option<IpAddr> {
     // SAFETY: the family field is shared by every member of the union.
     unsafe {
         match addr.si_family {
@@ -203,8 +216,8 @@ fn sockaddr_ip(addr: &SOCKADDR_INET) -> Option<IpAddr> {
 }
 
 struct RouteGuard {
-    installed: Vec<MIB_IPFORWARD_ROW2>,
-    saved: Vec<(usize, crate::leftovers::RouteEntry)>,
+    split_rows: Vec<MIB_IPFORWARD_ROW2>,
+    bypass_rows: Vec<(IpAddr, MIB_IPFORWARD_ROW2)>,
     /// Addresses this run added. IPv4 is left untouched because old configs
     /// relied on the adapter keeping its address; a pre-existing ULA address
     /// is not ours to delete even when the opt-in is enabled.
@@ -215,7 +228,10 @@ unsafe impl Send for RouteGuard {}
 unsafe impl Sync for RouteGuard {}
 
 impl RouteGuard {
-    fn configure(adapter_luid: u64, cfg: &TunConfig) -> Result<(Self, OutboundGuard)> {
+    fn configure(
+        adapter_luid: u64,
+        cfg: &TunConfig,
+    ) -> Result<(Self, OutboundGuard, PhysicalEgress, Option<PhysicalEgress>)> {
         let luid = NET_LUID_LH {
             Value: adapter_luid,
         };
@@ -261,8 +277,8 @@ impl RouteGuard {
         }
 
         let mut guard = Self {
-            installed: Vec::new(),
-            saved: Vec::new(),
+            split_rows: Vec::new(),
+            bypass_rows: Vec::new(),
             addresses: Vec::new(),
         };
 
@@ -300,8 +316,8 @@ impl RouteGuard {
                         ));
                     }
                     if rc == ERROR_SUCCESS {
-                        guard.remember_bypass(&row, ip);
-                        guard.installed.push(row);
+                        guard.bypass_rows.push((ip, row));
+                        guard.record_bypass();
                     }
                 }
                 IpAddr::V6(v6) if cfg.ipv6_enabled => {
@@ -329,8 +345,8 @@ impl RouteGuard {
                         ));
                     }
                     if rc == ERROR_SUCCESS {
-                        guard.remember_bypass(&row, ip);
-                        guard.installed.push(row);
+                        guard.bypass_rows.push((ip, row));
+                        guard.record_bypass();
                     }
                 }
                 IpAddr::V6(_) => {}
@@ -355,7 +371,7 @@ impl RouteGuard {
                 ));
             }
             if rc == ERROR_SUCCESS {
-                guard.installed.push(row);
+                guard.split_rows.push(row);
             }
         }
         if cfg.ipv6_enabled {
@@ -394,7 +410,7 @@ impl RouteGuard {
                     ));
                 }
                 if rc == ERROR_SUCCESS {
-                    guard.installed.push(row);
+                    guard.split_rows.push(row);
                 }
             }
         }
@@ -410,7 +426,12 @@ impl RouteGuard {
             v4: physical_v4.if_index,
             v6: physical_v6_index,
         };
-        Ok((guard, outbound_guard))
+        Ok((
+            guard,
+            outbound_guard,
+            physical_v4.egress(),
+            physical_v6_route.map(PhysicalRoute::egress),
+        ))
     }
 }
 
@@ -442,37 +463,108 @@ fn configure_interface_mtu(luid: NET_LUID_LH, family: ADDRESS_FAMILY, mtu: u16) 
 }
 
 impl RouteGuard {
-    fn remember_bypass(&mut self, row: &MIB_IPFORWARD_ROW2, ip: IpAddr) {
-        let idx = self.installed.len();
-        self.saved.push((
-            idx,
-            crate::leftovers::RouteEntry {
-                prefix: ipnet::IpNet::from(ip),
+    fn record_bypass(&self) {
+        let entries: Vec<_> = self
+            .bypass_rows
+            .iter()
+            .map(|(ip, row)| crate::leftovers::RouteEntry {
+                prefix: ipnet::IpNet::from(*ip),
                 nic: unsafe { row.InterfaceLuid.Value }.to_string(),
                 gateway: sockaddr_ip(&row.NextHop).map(|g| g.to_string()),
-            },
-        ));
-        let entries: Vec<_> = self.saved.iter().map(|(_, e)| e.clone()).collect();
+            })
+            .collect();
         crate::leftovers::routes::record(SAVED_BYPASS, &entries);
+    }
+
+    fn retarget_bypass(&mut self, new_v4: Option<PhysicalEgress>, new_v6: Option<PhysicalEgress>) {
+        if self.bypass_rows.is_empty() {
+            return;
+        }
+        let mut next = Vec::with_capacity(self.bypass_rows.len());
+        let mut changed = false;
+        for (ip, old_row) in std::mem::take(&mut self.bypass_rows) {
+            let target = match ip {
+                IpAddr::V4(_) => new_v4,
+                IpAddr::V6(_) => new_v6,
+            };
+            let Some(egress) = target else {
+                next.push((ip, old_row));
+                continue;
+            };
+            if unsafe { old_row.InterfaceLuid.Value } == egress.luid {
+                next.push((ip, old_row));
+                continue;
+            }
+            let mut new_row = MIB_IPFORWARD_ROW2::default();
+            unsafe { InitializeIpForwardEntry(&mut new_row) };
+            new_row.InterfaceLuid = NET_LUID_LH { Value: egress.luid };
+            match ip {
+                IpAddr::V4(v4) => {
+                    new_row.DestinationPrefix.Prefix = sockaddr_v4(v4);
+                    new_row.DestinationPrefix.PrefixLength = 32;
+                    let nh = match egress.next_hop {
+                        Some(IpAddr::V4(g)) => g,
+                        _ => Ipv4Addr::UNSPECIFIED,
+                    };
+                    new_row.NextHop = sockaddr_v4(nh);
+                }
+                IpAddr::V6(v6) => {
+                    new_row.DestinationPrefix.Prefix = sockaddr_v6(v6);
+                    new_row.DestinationPrefix.PrefixLength = 128;
+                    let nh = match egress.next_hop {
+                        Some(IpAddr::V6(g)) => g,
+                        _ => Ipv6Addr::UNSPECIFIED,
+                    };
+                    new_row.NextHop = sockaddr_v6(nh);
+                }
+            }
+            new_row.Metric = 1;
+            let rc = unsafe { CreateIpForwardEntry2(&new_row) };
+            if rc == ERROR_SUCCESS {
+                next.push((ip, new_row));
+                changed = true;
+                let del_rc = unsafe { DeleteIpForwardEntry2(&old_row) };
+                if del_rc != ERROR_SUCCESS && del_rc != ERROR_NOT_FOUND {
+                    tracing::warn!(
+                        code = del_rc.0,
+                        "old bypass route cleanup failed; keeping record"
+                    );
+                    next.push((ip, old_row));
+                }
+            } else {
+                tracing::warn!(
+                    code = rc.0,
+                    "bypass route retarget failed; keeping previous route"
+                );
+                next.push((ip, old_row));
+            }
+        }
+        self.bypass_rows = next;
+        if changed {
+            self.record_bypass();
+        }
     }
 }
 
 impl Drop for RouteGuard {
     fn drop(&mut self) {
-        let mut failed = std::collections::HashSet::new();
-        for (idx, row) in self.installed.drain(..).enumerate().rev() {
+        let mut failed = Vec::new();
+        for (ip, row) in self.bypass_rows.drain(..).rev() {
             let rc = unsafe { DeleteIpForwardEntry2(&row) };
             if rc != ERROR_SUCCESS && rc != ERROR_NOT_FOUND {
                 tracing::warn!(code = rc.0, "bypass route cleanup failed; keeping record");
-                failed.insert(idx);
+                failed.push((ip, row));
             }
         }
-        let remaining: Vec<_> = self
-            .saved
-            .drain(..)
-            .filter_map(|(idx, entry)| failed.contains(&idx).then_some(entry))
-            .collect();
-        crate::leftovers::routes::record(SAVED_BYPASS, &remaining);
+        failed.reverse();
+        self.bypass_rows = failed;
+        self.record_bypass();
+        for row in self.split_rows.drain(..).rev() {
+            let rc = unsafe { DeleteIpForwardEntry2(&row) };
+            if rc != ERROR_SUCCESS && rc != ERROR_NOT_FOUND {
+                tracing::warn!(code = rc.0, "split route cleanup failed");
+            }
+        }
         for row in self.addresses.drain(..).rev() {
             unsafe {
                 let _ = DeleteUnicastIpAddressEntry(&row);
@@ -522,7 +614,7 @@ fn route_cost(route: &MIB_IPFORWARD_ROW2) -> Option<u32> {
     (rc == ERROR_SUCCESS).then(|| route.Metric.saturating_add(adapter.Metric))
 }
 
-fn is_network_card(index: u32) -> bool {
+pub(super) fn is_network_card(index: u32) -> bool {
     let mut row = MIB_IF_ROW2 {
         InterfaceIndex: index,
         ..Default::default()
@@ -585,7 +677,7 @@ fn best_route(ip: IpAddr) -> Option<(MIB_IPFORWARD_ROW2, Option<IpAddr>)> {
 /// Where the bypass route of one proxy server goes, asked before the tunnel's
 /// routes exist. `None` means the server needs none.
 fn bypass_via(ip: IpAddr, adapter_luid: u64, default: PhysicalRoute) -> Option<PhysicalRoute> {
-    let Some((route, _)) = best_route(ip) else {
+    let Some((route, source)) = best_route(ip) else {
         return Some(default);
     };
     if beats_split_routes(route.DestinationPrefix.PrefixLength) {
@@ -597,6 +689,7 @@ fn bypass_via(ip: IpAddr, adapter_luid: u64, default: PhysicalRoute) -> Option<P
         luid: route.InterfaceLuid,
         if_index,
         next_hop: route.NextHop,
+        source,
     })
 }
 
@@ -613,12 +706,13 @@ pub(super) fn routed_around_tunnel(ip: IpAddr) -> bool {
 }
 
 fn discover_physical_default(probe: IpAddr, adapter_luid: u64) -> Option<PhysicalRoute> {
-    let (route, _) = best_route(probe)?;
+    let (route, source) = best_route(probe)?;
     let if_index = resolve_route_index(&route, adapter_luid)?;
     Some(PhysicalRoute {
         luid: route.InterfaceLuid,
         if_index,
         next_hop: route.NextHop,
+        source,
     })
 }
 
@@ -642,7 +736,10 @@ pub struct WintunDevice {
     /// Dekker-gated auto-reset event set by relay/lookup threads to end waits early.
     wake: Arc<WakeEvent>,
     guard: OutboundGuard,
-    routes: Option<RouteGuard>,
+    routes: Mutex<Option<RouteGuard>>,
+    egress: Option<EgressRegistration>,
+    last_egress: Mutex<(u32, Option<IpAddr>, Option<u32>)>,
+    egress_notice: Mutex<Option<String>>,
     /// This adapter's interface index, and when a rival was last looked for.
     index: u32,
     looked: Mutex<Instant>,
@@ -704,7 +801,7 @@ impl WintunDevice {
         let mut luid = 0u64;
         unsafe { (api.get_adapter_luid)(adapter, &mut luid) };
 
-        let (routes, guard) = match RouteGuard::configure(luid, cfg) {
+        let (routes, guard, initial_v4, initial_v6) = match RouteGuard::configure(luid, cfg) {
             Ok(configured) => configured,
             Err(err) => {
                 unsafe { (api.close_adapter)(adapter) };
@@ -731,6 +828,12 @@ impl WintunDevice {
                 return Err(proxyfilter_core::issue::Issue::TunRival.into());
             }
         }
+        let egress = EgressRegistration::register(index, luid, initial_v4, initial_v6);
+        let last_egress = (
+            initial_v4.if_index,
+            initial_v4.source,
+            initial_v6.map(|v| v.if_index),
+        );
         let read_event = unsafe { (api.get_read_wait_event)(session) };
 
         Ok(Self {
@@ -744,19 +847,25 @@ impl WintunDevice {
             read_event,
             wake,
             guard,
-            routes: Some(routes),
+            routes: Mutex::new(Some(routes)),
+            egress: Some(egress),
+            last_egress: Mutex::new(last_egress),
+            egress_notice: Mutex::new(None),
         })
     }
 }
 
 impl Drop for WintunDevice {
     fn drop(&mut self) {
+        // Cancel OS callbacks and clear the active egress before tearing down routes.
+        drop(self.egress.take());
         if !self.session.is_null() {
             unsafe { (self.api.end_session)(self.session) };
             self.session = std::ptr::null_mut();
         }
         // Delete routes and addresses while the owning adapter still exists.
-        drop(self.routes.take());
+        let routes = self.routes.lock().take();
+        drop(routes);
         if !self.adapter.is_null() {
             unsafe { (self.api.close_adapter)(self.adapter) };
             self.adapter = std::ptr::null_mut();
@@ -774,8 +883,47 @@ impl TunDevice for WintunDevice {
             return false;
         }
         *looked = Instant::now();
+        drop(looked);
+
+        let live = windows_egress::refresh_if_needed();
+        if let Some(snap) = live {
+            let next_key = (
+                snap.v4.if_index,
+                snap.v4.source,
+                snap.v6.map(|v| v.if_index),
+            );
+            let old_key = {
+                let mut last = self.last_egress.lock();
+                let prev = *last;
+                if prev != next_key {
+                    *last = next_key;
+                }
+                prev
+            };
+            if old_key != next_key {
+                if old_key.0 != next_key.0 || old_key.2 != next_key.2 {
+                    if let Some(routes) = self.routes.lock().as_mut() {
+                        routes.retarget_bypass(Some(snap.v4), snap.v6);
+                    }
+                }
+                let src = snap
+                    .v4
+                    .source
+                    .map_or_else(|| "none".to_owned(), |ip| ip.to_string());
+                *self.egress_notice.lock() = Some(format!(
+                    "Windows TUN physical egress switched to ifIndex {} ({src})",
+                    snap.v4.if_index
+                ));
+            }
+        }
+        let live_v4 = live.map_or(v4, |snap| snap.v4.if_index);
         // Our pinned adapter may itself be a tunnel that was there first.
-        (!is_network_card(v4) && pin_ignored(v4, self.index)) || rival_tunnel(self.index, v4)
+        (!is_network_card(live_v4) && pin_ignored(live_v4, self.index))
+            || rival_tunnel(self.index, live_v4)
+    }
+
+    fn take_egress_notice(&self) -> Option<String> {
+        self.egress_notice.lock().take()
     }
 
     fn name(&self) -> &str {

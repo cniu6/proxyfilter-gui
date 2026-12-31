@@ -3,7 +3,7 @@
 
 use super::{Intercepted, Relay};
 use crate::sniff;
-use crate::tun::stack::udp_policy_rejects;
+use crate::tun::stack::udp_policy_block_reason;
 use crate::tun::upstream::{self, UdpReply};
 use crate::EngineContext;
 use parking_lot::Mutex;
@@ -294,22 +294,22 @@ fn open_session(
         return None;
     }
     let protection = ctx.protection.load_full();
-    if decision.source != RuleSource::LoopGuard
-        && udp_policy_rejects(&protection, &dns, flow.dst.port(), proxied)
-    {
-        req.flow.block();
-        ctx.telemetry.mem_logs().push(
-            MemLogLevel::Warn,
-            MemLogCategory::Bypass,
-            &decision.label,
-            format!(
-                "{} UDP policy rejected -> {}:{}",
-                relay.mode.short_name(),
-                flow.dst.ip(),
-                flow.dst.port()
-            ),
-        );
-        return None;
+    if decision.source != RuleSource::LoopGuard {
+        if let Some(reason) = udp_policy_block_reason(&protection, &dns, flow.dst.port(), proxied) {
+            req.flow.block();
+            ctx.telemetry.mem_logs().push(
+                MemLogLevel::Warn,
+                MemLogCategory::Bypass,
+                &decision.label,
+                format!(
+                    "{} UDP policy rejected ({reason}) -> {}:{}",
+                    relay.mode.short_name(),
+                    flow.dst.ip(),
+                    flow.dst.port()
+                ),
+            );
+            return None;
+        }
     }
     let mut sink = match path.open(&flow) {
         Ok(sink) => sink,

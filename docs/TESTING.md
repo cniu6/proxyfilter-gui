@@ -2,6 +2,22 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## Windows TUN 出站防冲突、动态出口跟踪与策略日志增强（2027-01-01）
+
+基于 `main` `1753d1d2`，Windows 11，rustc 1.100.1。排查本机 `ProxyFiter-TUN` 与 `ProxifierDrv` 并存时 `00:27:24` 连上 `WLAN`（`ifIndex=22`，metric `1`）后出现的全量 `os error 10049`（`WSAEADDRNOTAVAIL`）、运行中切网不跟随、旧配置遗留 `quic_policy = DropUdp443ToForceTcp` 导致的 UDP:443 拦截与策略/DNS 日志缺少明细问题。改动：新增 [windows_egress.rs](../crates/proxyfilter-engine/src/tun/windows_egress.rs)（`NotifyRouteChange2` / `NotifyUnicastIpAddressChange` + 2s TTL 兜底追踪活跃物理出口，未绑定出站套接字绑定首选单播源 IP，遇 `10049` 自动失效并重试一次）、`RouteGuard::retarget_bypass` 跟随切换 `/32`/`/128` 绕过路由、`udp_policy_block_reason` 明确日志策略名、`dns-guard` 日志附加进程名，并在 `DnsAndLeakConfig::default().exempt_process_names` 补齐 `verge-mihomo.exe`。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo test --locked -p proxyfilter-core` | 251 通过，0 失败 |
+| `cargo test --locked -p proxyfilter-engine` | 390 单元 + 54 集成通过，8+2 忽略；1 项既有单元 `a_server_on_a_connected_network_needs_no_bypass_route` 因宿主机 `ProxyFiter-TUN` 正在运行（`best_route(8.8.8.8)` 返回隧道 `0.0.0.0`）失败，未改动该测试 |
+| `cargo test --locked -p proxyfilter --no-default-features` | 207 通过，1 失败（`core::tests::ports::one_port_listens_on_every_address_it_names` 在 `ports.rs:43` 返回 `Os 10061 ConnectionRefused`，未改动端口监听代码与该测试；其集成测试未续跑） |
+| `cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings` | 通过（0 告警） |
+| `cargo check --locked -p proxyfilter` | 通过（桌面 GPUI 编译检查通过） |
+
+- **本机对照实测（Python，未改系统设置与用户配置）**：在 `ProxyFiter-TUN` 与 `ProxifierDrv` 同时运行下，未绑定 TCP 仅设 `IP_UNICAST_IF`（`14`/`22`）连接 `223.5.5.5:53` 或 `8.8.8.8:53` 必报 `10049`；同时 `bind` 物理网卡首选单播 IP 后均直连物理网卡并收到完整 DNS 应答。
+- **未覆盖**：管理员权限下用新版可执行文件重启实机 `ProxyFiter-TUN` 与真实 `ProxifierDrv` 联调抓包、运行中拔插网线/切换 Wi-Fi 实测 `retarget_bypass`、真实 IPv6 默认出口切换与 `proxyfilter` 桌面端实窗回归。
+
 ## Windows 7 带浏览器的安装包（2026-12-30）
 
 分支 `feat/win7-bundled-browser`。新增 `installer/build-win7-setup.sh`（x86、x64），内置 Supermium 150.0.7871.323；打包流程在列出文件前用 `installer/check-win7-browser.ps1` 在 `windows-latest`（Server 2025）上各装一遍：程序打开内置浏览器、界面画出来、浏览器访问不了外部地址、独立端口转发 HTTP 与 SOCKS5、运行中静默卸载无残留。

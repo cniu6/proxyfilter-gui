@@ -1396,19 +1396,20 @@ pub(super) fn start_udp_flow(
             };
         }
     }
-    if outcome.rule_source != RuleSource::LoopGuard
-        && udp_policy_rejects(&protection, &dns, dst.port(), node.is_some())
-    {
-        flow.block();
-        ctx.telemetry.mem_logs().push(
-            MemLogLevel::Warn,
-            MemLogCategory::Bypass,
-            log_proc,
-            format!("TUN UDP blocked by policy -> {dst}"),
-        );
-        return UdpOutcome::Refused {
-            send_unreachable: true,
-        };
+    if outcome.rule_source != RuleSource::LoopGuard {
+        if let Some(reason) = udp_policy_block_reason(&protection, &dns, dst.port(), node.is_some())
+        {
+            flow.block();
+            ctx.telemetry.mem_logs().push(
+                MemLogLevel::Warn,
+                MemLogCategory::Bypass,
+                log_proc,
+                format!("TUN UDP blocked by policy ({reason}) -> {dst}"),
+            );
+            return UdpOutcome::Refused {
+                send_unreachable: true,
+            };
+        }
     }
 
     let idle_timeout = Duration::from_secs(dns.udp_session_timeout_secs.clamp(1, 86_400));
@@ -1700,27 +1701,49 @@ fn unspecified_peer(dst: SocketAddr) -> SocketAddr {
     SocketAddr::new(ip, dst.port())
 }
 
+pub(crate) fn udp_policy_block_reason(
+    protection: &AdvancedProtectionConfig,
+    dns: &DnsAndLeakConfig,
+    port: u16,
+    proxied: bool,
+) -> Option<&'static str> {
+    let udp_reason = match protection.udp_policy {
+        UdpPolicy::FollowRules => None,
+        UdpPolicy::BlockAllUdpOnRuleMatch => Some("udp_policy=BlockAllUdpOnRuleMatch"),
+        UdpPolicy::BlockQuic443OnRuleMatch if port == 443 => {
+            Some("udp_policy=BlockQuic443OnRuleMatch")
+        }
+        UdpPolicy::BlockQuic443OnRuleMatch => None,
+        UdpPolicy::BypassUdp if proxied => Some("udp_policy=BypassUdp"),
+        UdpPolicy::BypassUdp => None,
+        UdpPolicy::ProxyUdpViaSocks5 if !proxied => Some("udp_policy=ProxyUdpViaSocks5"),
+        UdpPolicy::ProxyUdpViaSocks5 => None,
+    };
+    if udp_reason.is_some() {
+        return udp_reason;
+    }
+    if port == 443 {
+        return match dns.quic_policy {
+            QuicFallbackPolicy::FollowRules => None,
+            QuicFallbackPolicy::DropUdp443ToForceTcp => Some("quic_policy=DropUdp443ToForceTcp"),
+            QuicFallbackPolicy::ProxyOverSocks5Udp if !proxied => {
+                Some("quic_policy=ProxyOverSocks5Udp")
+            }
+            QuicFallbackPolicy::ProxyOverSocks5Udp => None,
+            QuicFallbackPolicy::DirectUdp if proxied => Some("quic_policy=DirectUdp"),
+            QuicFallbackPolicy::DirectUdp => None,
+        };
+    }
+    None
+}
+
 pub(crate) fn udp_policy_rejects(
     protection: &AdvancedProtectionConfig,
     dns: &DnsAndLeakConfig,
     port: u16,
     proxied: bool,
 ) -> bool {
-    let udp_blocked = match protection.udp_policy {
-        UdpPolicy::FollowRules => false,
-        UdpPolicy::BlockAllUdpOnRuleMatch => true,
-        UdpPolicy::BlockQuic443OnRuleMatch => port == 443,
-        UdpPolicy::BypassUdp => proxied,
-        UdpPolicy::ProxyUdpViaSocks5 => !proxied,
-    };
-    udp_blocked
-        || (port == 443
-            && match dns.quic_policy {
-                QuicFallbackPolicy::FollowRules => false,
-                QuicFallbackPolicy::DropUdp443ToForceTcp => true,
-                QuicFallbackPolicy::ProxyOverSocks5Udp => !proxied,
-                QuicFallbackPolicy::DirectUdp => proxied,
-            })
+    udp_policy_block_reason(protection, dns, port, proxied).is_some()
 }
 
 /// Unpack an owner for records and rules; an unknown app has pid 0 and no name.
@@ -2002,6 +2025,11 @@ pub fn run_stack_loop(
             );
             fault = Some(proxyfilter_core::issue::Issue::TunRival);
             break;
+        }
+        if let Some(notice) = device.take_egress_notice() {
+            ctx.telemetry
+                .mem_logs()
+                .push(MemLogLevel::Info, MemLogCategory::Engine, "tun", notice);
         }
         let count = stack.step(device.as_ref(), &ctx, &rt);
         if count == 0 {
@@ -3125,6 +3153,31 @@ mod tests {
         assert!(!udp_policy_rejects(&bypass, &dns, 53, false));
         assert!(udp_policy_rejects(&proxy_only, &dns, 53, false));
         assert!(!udp_policy_rejects(&proxy_only, &dns, 53, true));
+
+        let follow = AdvancedProtectionConfig::default();
+        let drop_quic = DnsAndLeakConfig {
+            quic_policy: QuicFallbackPolicy::DropUdp443ToForceTcp,
+            ..Default::default()
+        };
+        assert_eq!(udp_policy_block_reason(&follow, &dns, 443, false), None);
+        assert_eq!(udp_policy_block_reason(&follow, &dns, 443, true), None);
+        assert_eq!(
+            udp_policy_block_reason(&follow, &drop_quic, 443, false),
+            Some("quic_policy=DropUdp443ToForceTcp")
+        );
+        assert_eq!(
+            udp_policy_block_reason(&follow, &drop_quic, 443, true),
+            Some("quic_policy=DropUdp443ToForceTcp")
+        );
+        assert_eq!(udp_policy_block_reason(&follow, &drop_quic, 53, true), None);
+        let block_all = AdvancedProtectionConfig {
+            udp_policy: UdpPolicy::BlockAllUdpOnRuleMatch,
+            ..Default::default()
+        };
+        assert_eq!(
+            udp_policy_block_reason(&block_all, &dns, 53, false),
+            Some("udp_policy=BlockAllUdpOnRuleMatch")
+        );
 
         let loop_ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
         assert!(upstream::ensure_no_upstream_loop(
