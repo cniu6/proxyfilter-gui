@@ -8,8 +8,8 @@ use crate::EngineContext;
 use proxyfilter_core::{
     is_multicast_or_link_local, AdvancedProtectionConfig, CompiledRuleSnapshot, ConnectionRecord,
     ConnectionState, DnsAndLeakConfig, FlowQuery, Ipv6LeakPolicy, MatchOutcome, MemLogCategory,
-    MemLogLevel, ProxyNode, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol,
-    UdpPolicy,
+    MemLogLevel, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol, UdpPolicy,
+    UpstreamRoute,
 };
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -219,7 +219,7 @@ pub(super) fn guard_reason(code: &'static str) -> (RuleSource, &'static str) {
 
 pub(super) struct Route {
     pub outcome: MatchOutcome,
-    pub node: Option<ProxyNode>,
+    pub node: Option<UpstreamRoute>,
     pub record: ConnectionRecord,
     /// What a proxy is asked for instead of the client's address: the host
     /// name inside the datagrams, when that name decided the route.
@@ -387,29 +387,27 @@ impl Route {
             }
             RuleAction::Direct | RuleAction::DirectNic(_) => None,
             RuleAction::Proxy(id) => {
-                let Some(node) = policy.rules.lookup_proxy(id) else {
+                let Some(route) = policy.rules.lookup_route_for(id, TransportProtocol::Udp) else {
                     return blocked((RuleSource::UdpMissingProxy, "UDP 代理节点不存在"));
                 };
-                if !node.supports_udp
-                    || !node.protocol.supports_mixed_udp()
-                    || node.auth_issue().is_some()
-                {
+                if !route.carries_udp() {
                     return blocked((
                         RuleSource::UdpUnsupportedProxy,
                         "UDP 仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 节点",
                     ));
                 }
-                if let Some(reason) = session.loop_check(&node.host, node.port).or_else(|| {
+                let entry = route.entry();
+                if let Some(reason) = session.loop_check(&entry.host, entry.port).or_else(|| {
                     session.published.ctx.loop_guard.check_upstream_loop(
                         &target.host,
                         target.port,
-                        &node.host,
-                        node.port,
+                        &entry.host,
+                        entry.port,
                     )
                 }) {
                     return blocked(guard_reason(reason));
                 }
-                Some(node)
+                Some(route)
             }
         };
         if auto_bypass.is_none() && policy.rejects(target.port, node.is_some()) {
@@ -441,7 +439,10 @@ impl Route {
             _ => outcome
                 .via_nic
                 .clone()
-                .or_else(|| node.as_ref().and_then(|node| node.bind_nic_id.clone()))
+                .or_else(|| {
+                    node.as_ref()
+                        .and_then(|route| route.entry().bind_nic_id.clone())
+                })
                 .unwrap_or_default(),
         };
         let named = announced.filter(|_| by_name).map(|host| Target {

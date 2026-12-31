@@ -7,6 +7,7 @@ use crate::nic::{
     bind_udp_interface_or_fallback, connect_tcp_interface, resolve_interface, MEMBER_TIMEOUT,
 };
 use crate::sniff::NameProbe;
+use crate::udp_chain::UdpChain;
 use crate::upstream::{shadowsocks, socks5, Credentials, UpstreamStream};
 use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
@@ -601,6 +602,7 @@ enum UdpPeer {
     Direct,
     Socks5(TcpStream),
     Shadowsocks(shadowsocks::UdpSession),
+    Chain(Box<UdpChain>),
 }
 
 async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, UdpPeer)> {
@@ -624,14 +626,13 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
         }
         RuleAction::Proxy(_) => {
             let route = req.node.as_ref().context("缺少代理节点")?;
-            ensure!(!route.is_chain(), "代理链不承载 UDP");
-            let proxy = &route.exit;
             ensure!(
-                proxy.supports_udp
-                    && proxy.protocol.supports_mixed_udp()
-                    && proxy.auth_issue().is_none(),
+                route.carries_udp(),
                 "仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 上游"
             );
+            // The only server dialed from here; a chain's later hops are
+            // reached through it.
+            let proxy = route.entry();
             let proxy_host = crate::chain::bare_host(&proxy.host);
             let target_host = req
                 .domain
@@ -670,7 +671,33 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
                     }
                 }
                 let attempt: Result<(UdpSocket, UdpPeer, SocketAddr)> = async {
-                    if proxy.protocol == ProxyProtocol::Shadowsocks {
+                    if route.is_chain() {
+                        // Every control connection and the datagrams leave the same way.
+                        let member = match nic {
+                            Some(id) => Some(resolve_interface(hop, id).await),
+                            None => None,
+                        };
+                        let nic = member.as_deref();
+                        let (chain, relay) = UdpChain::connect(route, hop, || {
+                            dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard)
+                        })
+                        .await?;
+                        let any: IpAddr = if hop.is_ipv4() {
+                            Ipv4Addr::UNSPECIFIED.into()
+                        } else {
+                            Ipv6Addr::UNSPECIFIED.into()
+                        };
+                        let sock =
+                            bind_udp(hop, any, nic, req.nic_missing_policy, req.guard).await?;
+                        ensure_no_upstream_loop(&req.ctx, dst, relay)?;
+                        sock.connect(relay).await?;
+                        ensure!(
+                            canonical(sock.local_addr()?) != relay,
+                            "代理链 UDP 地址回环"
+                        );
+                        req.ctx.loop_guard.record_server(proxy, hop.ip());
+                        Ok((sock, UdpPeer::Chain(Box::new(chain)), relay))
+                    } else if proxy.protocol == ProxyProtocol::Shadowsocks {
                         let ss = shadowsocks::UdpSession::from_node(proxy)?;
                         let any: IpAddr = if hop.is_ipv4() {
                             Ipv4Addr::UNSPECIFIED.into()
@@ -749,18 +776,9 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
     Ok((sock, peer))
 }
 
-/// Whether datagrams can go through `route` as datagrams.
-pub(super) fn carries_udp(route: &UpstreamRoute) -> bool {
-    let node = &route.exit;
-    !route.is_chain()
-        && node.supports_udp
-        && node.protocol.supports_mixed_udp()
-        && node.auth_issue().is_none()
-}
-
 /// DNS questions for a route that carries no UDP go through it over TCP, which
 /// resolvers answer on the same port. Without this no name resolves behind an
-/// HTTP node or a proxy chain.
+/// HTTP node or a chain with a hop that relays no UDP.
 async fn run_dns_over_tcp(
     req: UpstreamTarget,
     src: SocketAddr,
@@ -852,7 +870,7 @@ pub(crate) async fn run_udp(
     reply: UdpReply,
 ) {
     if req.dst.port() == 53 && matches!(req.action, RuleAction::Proxy(_)) {
-        if let Some(route) = req.node.clone().filter(|route| !carries_udp(route)) {
+        if let Some(route) = req.node.clone().filter(|route| !route.carries_udp()) {
             run_dns_over_tcp(req, src, idle, rx, reply, route).await;
             return;
         }
@@ -963,6 +981,7 @@ pub(crate) async fn run_udp(
             res = async {
                 match &mut peer {
                     UdpPeer::Socks5(ctl) => ctl.read(&mut ctl_buf).await,
+                    UdpPeer::Chain(chain) => chain.closed().await.map(|()| 0),
                     UdpPeer::Direct | UdpPeer::Shadowsocks(_) => std::future::pending().await,
                 }
             } => { failed = !matches!(res, Ok(0)); break; }
@@ -994,6 +1013,10 @@ pub(crate) async fn run_udp(
                         Ok(pkt) => sock.send(&pkt).await,
                         Err(_) => { failed = true; break; }
                     },
+                    (UdpPeer::Chain(chain), _, Some(t)) => match chain.seal(&t.host, t.port, &data) {
+                        Ok(pkt) => sock.send(&pkt).await,
+                        Err(_) => { failed = true; break; }
+                    },
                     _ => sock.send(&data).await,
                 };
                 if sent.is_err() { failed = true; break; }
@@ -1011,6 +1034,12 @@ pub(crate) async fn run_udp(
                         }
                         (UdpPeer::Shadowsocks(ss), Some(expected)) => {
                             let Some(((host, port), data)) = ss.open(&rbuf[..n]) else { continue; };
+                            if !expected.accepts_reply(&wire::Target { host, port }) { continue; }
+                            owned_payload = data;
+                            &owned_payload
+                        }
+                        (UdpPeer::Chain(chain), Some(expected)) => {
+                            let Some(((host, port), data)) = chain.open(&rbuf[..n]) else { continue; };
                             if !expected.accepts_reply(&wire::Target { host, port }) { continue; }
                             owned_payload = data;
                             &owned_payload

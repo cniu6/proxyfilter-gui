@@ -6,9 +6,10 @@ use crate::nic::{
     bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback, connect_tcp_interface,
     resolve_interface, MEMBER_TIMEOUT,
 };
+use crate::udp_chain::UdpChain;
 use crate::upstream::{shadowsocks, socks5, Credentials, UpstreamStream};
 use anyhow::{bail, ensure, Context, Result};
-use proxyfilter_core::{NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction};
+use proxyfilter_core::{NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, UpstreamRoute};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use tokio::net::{TcpSocket, TcpStream, UdpSocket};
 
@@ -16,6 +17,7 @@ pub(super) enum Relay {
     Direct,
     Socks5(TcpStream),
     Shadowsocks(shadowsocks::UdpSession),
+    Chain(Box<UdpChain>),
 }
 
 pub(super) async fn open(
@@ -23,11 +25,13 @@ pub(super) async fn open(
     policy: &Policy,
     target: &Target,
     action: &RuleAction,
-    node: Option<&ProxyNode>,
+    route: Option<&UpstreamRoute>,
     via_nic: Option<&str>,
     nic_missing_policy: NicMissingPolicy,
 ) -> Result<(UdpSocket, Relay)> {
-    if let Some(node) = node {
+    if let Some(route) = route {
+        // The only server dialed from here.
+        let node = route.entry();
         let host = node
             .host
             .strip_prefix('[')
@@ -39,6 +43,17 @@ pub(super) async fn open(
         })
         .await?;
         check_proxy_target(session, target, upstream)?;
+        if route.is_chain() {
+            return via_chain(
+                session,
+                target,
+                route,
+                upstream,
+                via_nic,
+                nic_missing_policy,
+            )
+            .await;
+        }
         return match node.protocol {
             ProxyProtocol::Socks5 => {
                 let (socket, control) =
@@ -111,16 +126,17 @@ async fn resolve(
     Err(rejected.context("no address for UDP hop")?.into())
 }
 
-/// The address a node's own DNS gives for `target`, asked through the node
-/// over TCP. None when the node leaves names to itself.
+/// The address the exit node's own DNS gives for `target`, asked through the
+/// route over TCP. None when the node leaves names to itself.
 pub(super) async fn through_node(
     session: &Session,
     policy: &Policy,
     target: &Target,
-    node: &ProxyNode,
+    route: &UpstreamRoute,
     via_nic: Option<&str>,
     nic_missing_policy: NicMissingPolicy,
 ) -> Result<Option<IpAddr>> {
+    let node = route.entry();
     let host = node
         .host
         .strip_prefix('[')
@@ -128,7 +144,7 @@ pub(super) async fn through_node(
         .unwrap_or(&node.host);
     let hop = Endpoint::new(host, node.port)?;
     let hop = &hop;
-    crate::dns::resolve_through(node, &target.host, |host, port| async move {
+    crate::dns::resolve_through(&route.exit, &target.host, |host, port| async move {
         let upstream = resolve(session, policy, &hop.host, hop.port, Some(node), |ip| {
             !policy.blocks_ipv6(target, ip)
         })
@@ -155,7 +171,7 @@ pub(super) async fn through_node(
             }
         };
         let stream = UpstreamStream::new(connected)?;
-        crate::chain::tunnel(stream, node, &host, port).await
+        crate::chain::connect_route(stream, route, &host, port).await
     })
     .await
 }
@@ -203,21 +219,13 @@ async fn via_shadowsocks(
     Ok((socket, Relay::Shadowsocks(ss)))
 }
 
-async fn via_socks(
+/// One control connection to the entry, bound and guarded like any other.
+async fn dial_entry(
     session: &Session,
-    target: &Target,
-    node: &ProxyNode,
     upstream: SocketAddr,
-    via_nic: Option<&str>,
+    nic: Option<&str>,
     nic_missing_policy: NicMissingPolicy,
-) -> Result<(UdpSocket, TcpStream)> {
-    // A rule-level egress override wins over the node's own binding.
-    let nic = match via_nic.or(node.bind_nic_id.as_deref()) {
-        // The control connection and the relay socket must leave the same way.
-        Some(id) => Some(resolve_interface(upstream, id).await),
-        None => None,
-    };
-    let nic = nic.as_deref();
+) -> Result<TcpStream> {
     let tcp = if upstream.is_ipv4() {
         TcpSocket::new_v4()?
     } else {
@@ -237,7 +245,65 @@ async fn via_socks(
         .await;
     let guard = &session.published.ctx.loop_guard;
     guard.socket_guard(bound).protect(&tcp, upstream)?;
-    let mut control = tcp.connect(upstream).await?;
+    Ok(tcp.connect(upstream).await?)
+}
+
+async fn via_chain(
+    session: &Session,
+    target: &Target,
+    route: &UpstreamRoute,
+    upstream: SocketAddr,
+    via_nic: Option<&str>,
+    nic_missing_policy: NicMissingPolicy,
+) -> Result<(UdpSocket, Relay)> {
+    let entry = route.entry();
+    // Every control connection and the datagrams leave the same way.
+    let nic = match via_nic.or(entry.bind_nic_id.as_deref()) {
+        Some(id) => Some(resolve_interface(upstream, id).await),
+        None => None,
+    };
+    let nic = nic.as_deref();
+    let (chain, relay) = UdpChain::connect(route, upstream, || {
+        dial_entry(session, upstream, nic, nic_missing_policy)
+    })
+    .await?;
+    Blocked::check(session.loop_check(&relay.ip().to_string(), relay.port()))?;
+    let (socket, bound) = match nic {
+        Some(id) => bind_udp_interface_or_fallback(relay, id, nic_missing_policy).await?,
+        None => {
+            let local = match relay {
+                SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+            };
+            (UdpSocket::bind((local, 0)).await?, false)
+        }
+    };
+    check_proxy_target(session, target, relay)?;
+    let guard = &session.published.ctx.loop_guard;
+    guard.socket_guard(bound).protect(&socket, relay)?;
+    socket.connect(relay).await?;
+    ensure!(socket.local_addr()? != relay, "SOCKS5 UDP socket loop");
+    guard.record_server(entry, upstream.ip());
+    Ok((socket, Relay::Chain(Box::new(chain))))
+}
+
+async fn via_socks(
+    session: &Session,
+    target: &Target,
+    node: &ProxyNode,
+    upstream: SocketAddr,
+    via_nic: Option<&str>,
+    nic_missing_policy: NicMissingPolicy,
+) -> Result<(UdpSocket, TcpStream)> {
+    // A rule-level egress override wins over the node's own binding.
+    let nic = match via_nic.or(node.bind_nic_id.as_deref()) {
+        // The control connection and the relay socket must leave the same way.
+        Some(id) => Some(resolve_interface(upstream, id).await),
+        None => None,
+    };
+    let nic = nic.as_deref();
+    let mut control = dial_entry(session, upstream, nic, nic_missing_policy).await?;
+    let guard = &session.published.ctx.loop_guard;
     let (socket, bound) = if let Some(id) = nic {
         bind_udp_interface_or_fallback(upstream, id, nic_missing_policy).await?
     } else {

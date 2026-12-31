@@ -182,7 +182,10 @@ struct VerifyPayload {
     pid: u32,
 }
 
-fn write_new_regular(path: &Path, body: &[u8]) -> Result<()> {
+/// Create `path` anew, never through a link. `mode` is applied to the open file:
+/// the folder belongs to the user, so by the time a root process looked the name
+/// up again it could lead to any other file.
+fn write_new_regular(path: &Path, body: &[u8], mode: Option<u32>) -> Result<()> {
     use std::io::Write;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -201,6 +204,13 @@ fn write_new_regular(path: &Path, body: &[u8]) -> Result<()> {
         .open(path)
         .context("unable to create elevation verification file")?;
     file.write_all(body)?;
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
     Ok(())
 }
 
@@ -213,7 +223,7 @@ pub(crate) fn init_verify_file(data_dir: &Path, nonce: &str) -> Result<PathBuf> 
         is_elevated: false,
         pid: std::process::id(),
     })?;
-    write_new_regular(&path, &body)?;
+    write_new_regular(&path, &body, None)?;
     Ok(path)
 }
 
@@ -227,13 +237,8 @@ pub(crate) fn write_verified_result(data_dir: &Path, nonce: &str, is_elevated: b
         pid: std::process::id(),
     })?;
     let _ = std::fs::remove_file(&tmp);
-    write_new_regular(&tmp, &body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // Ensure the non-root parent can read the non-secret status even under umask 0077.
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644));
-    }
+    // The non-root parent has to read this non-secret status even under umask 0077.
+    write_new_regular(&tmp, &body, Some(0o644))?;
     if let Err(err) = std::fs::rename(&tmp, &path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(anyhow::Error::new(err).context("unable to commit elevation verification"));

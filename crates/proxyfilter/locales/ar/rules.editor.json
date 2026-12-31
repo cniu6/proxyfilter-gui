@@ -46,7 +46,7 @@
   "no_upstreams": "لا توجد خوادم منبع بعد. أضف واحدًا في صفحة الوكلاء ثم عُد، وستبقى هذه المسودة محفوظة.",
   "proxy_nodes": "عُقد الوكيل",
   "udp_upstream_nodes": "عُقد المنبع لـ UDP / QUIC",
-  "udp_node_hint": "وحدهما SOCKS5 وShadowsocks يمكنهما توكيل UDP؛ أما HTTP وSOCKS4a وسلاسل الوكلاء فتنقل TCP فقط. يمكن اختيار العقد المعلّمة بـ «UDP متوقف».",
+  "udp_node_hint": "وحدهما SOCKS5 وShadowsocks يمكنهما توكيل UDP؛ أما HTTP وSOCKS4a فينقلان TCP فقط. تحتاج سلسلة الوكلاء إلى UDP في كل قفزة. يمكن اختيار العقد المعلّمة بـ «UDP متوقف».",
   "egress_nic": "محوّل الخروج",
   "select_nic": "اختيار محوّل",
   "system_default": "افتراضي النظام",
@@ -93,7 +93,7 @@
   "udp_will_enable": "يُشغَّل UDP بعد الحفظ",
   "udp_enable_note": "حفظ القاعدة يفعّل «العقدة تدعم UDP» للعقدة المختارة. القواعد الأخرى التي يتبع فيها UDP‏ TCP توكّل الآن TCP فقط وتحظر UDP، وبعد الحفظ سيمر UDP الخاص بها عبر هذه العقدة أيضًا. تأكد من أن خادم الوكيل يدعم UDP.",
   "udp_unsupported_protocol": "البروتوكول لا يدعم UDP",
-  "udp_unsupported_chain": "السلاسل تنقل TCP فقط",
+  "udp_unsupported_chain": "إحدى القفزات لا تنقل UDP",
   "udp_bad_credentials": "بيانات الاعتماد ناقصة",
   "udp_empty_group": "لا توجد عقدة UDP في المجموعة"
 }

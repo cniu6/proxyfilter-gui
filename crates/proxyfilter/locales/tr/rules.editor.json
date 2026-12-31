@@ -46,7 +46,7 @@
   "no_upstreams": "Henüz üst sunucu yok. Proxy'ler sayfasında ekleyip geri dönün; bu taslak korunur.",
   "proxy_nodes": "Proxy düğümleri",
   "udp_upstream_nodes": "UDP / QUIC üst düğümleri",
-  "udp_node_hint": "UDP’yi yalnızca SOCKS5 ve Shadowsocks aktarabilir; HTTP, SOCKS4a ve proxy zincirleri yalnızca TCP taşır. “UDP kapalı” işaretli düğümler seçilebilir.",
+  "udp_node_hint": "UDP’yi yalnızca SOCKS5 ve Shadowsocks aktarabilir; HTTP ve SOCKS4a yalnızca TCP taşır. Proxy zincirinde her atlamada UDP gerekir. “UDP kapalı” işaretli düğümler seçilebilir.",
   "egress_nic": "Çıkış bağdaştırıcısı",
   "select_nic": "Bağdaştırıcı seç",
   "system_default": "Sistem varsayılanı",
@@ -93,7 +93,7 @@
   "udp_will_enable": "Kaydedince UDP açılır",
   "udp_enable_note": "Kuralı kaydetmek seçilen düğümde “Düğüm UDP destekliyor” seçeneğini açar. UDP’si TCP’yi izleyen diğer kurallar şu anda yalnızca TCP’yi gönderip UDP’yi engelliyor; sonrasında onların UDP’si de bu düğümden geçer. Proxy sunucusunun UDP desteklediğini denetleyin.",
   "udp_unsupported_protocol": "Protokolde UDP yok",
-  "udp_unsupported_chain": "Zincirler yalnızca TCP taşır",
+  "udp_unsupported_chain": "Bir atlama UDP taşımıyor",
   "udp_bad_credentials": "Kimlik bilgileri eksik",
   "udp_empty_group": "Grupta UDP düğümü yok"
 }

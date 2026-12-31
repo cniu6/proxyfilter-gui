@@ -77,11 +77,12 @@ pub(super) fn validate_chains(
     Ok(())
 }
 
-/// Resolve every hop of `chain` to a concrete TCP-capable node, entry first.
-/// Group hops pick deterministically (no round-robin advance) so the decision
-/// and the later dial of the same flow agree.
+/// Resolve every hop of `chain` to a concrete node that can carry `proto`,
+/// entry first. Group hops pick deterministically (no round-robin advance) so
+/// the decision and the later dial of the same flow agree.
 pub(super) fn hop_nodes<'a>(
     chain: &ProxyChain,
+    proto: TransportProtocol,
     proxies: &'a HashMap<String, ProxyNode>,
     groups: &HashMap<String, ProxyGroup>,
 ) -> Option<(Vec<&'a ProxyNode>, Option<String>)> {
@@ -89,7 +90,7 @@ pub(super) fn hop_nodes<'a>(
     let mut nodes = Vec::with_capacity(chain.hops.len());
     let mut entry_nic = None;
     for (i, hop) in chain.hops.iter().enumerate() {
-        let route = resolve_target(hop, TransportProtocol::Tcp, proxies, groups, &none, None, 0)?;
+        let route = resolve_target(hop, proto, proxies, groups, &none, None, 0)?;
         let RuleAction::Proxy(node_id) = route.action else {
             return None;
         };
@@ -113,7 +114,7 @@ pub fn preview_chain_route(
     let chain = chains.iter().find(|c| c.id == id)?;
     let proxies = proxies.iter().map(|p| (p.id.clone(), p.clone())).collect();
     let groups = groups.iter().map(|g| (g.id.clone(), g.clone())).collect();
-    let (nodes, entry_nic) = hop_nodes(chain, &proxies, &groups)?;
+    let (nodes, entry_nic) = hop_nodes(chain, TransportProtocol::Tcp, &proxies, &groups)?;
     let mut via: Vec<ProxyNode> = nodes.into_iter().cloned().collect();
     let mut exit = via.pop()?;
     // A path of one hop is its own entry.
@@ -121,18 +122,15 @@ pub fn preview_chain_route(
     Some(UpstreamRoute { via, exit })
 }
 
-/// Chain as a rule or group target. UDP and QUIC never use a chain, because
-/// a SOCKS5 UDP relay on the exit would bypass every front hop.
+/// Chain as a rule or group target. UDP and QUIC use a chain only when every
+/// hop can relay them.
 pub(super) fn resolve(
     chain: &ProxyChain,
     proto: TransportProtocol,
     proxies: &HashMap<String, ProxyNode>,
     groups: &HashMap<String, ProxyGroup>,
 ) -> Option<ResolvedRoute> {
-    if matches!(proto, TransportProtocol::Udp | TransportProtocol::Quic) {
-        return None;
-    }
-    let (_, entry_nic) = hop_nodes(chain, proxies, groups)?;
+    let (_, entry_nic) = hop_nodes(chain, proto, proxies, groups)?;
     Some(ResolvedRoute {
         action: RuleAction::Proxy(chain.id.clone()),
         via_nic: entry_nic,

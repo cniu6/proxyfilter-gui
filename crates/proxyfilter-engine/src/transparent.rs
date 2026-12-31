@@ -113,7 +113,7 @@ impl Relay {
             protocol,
         );
         let node = match &outcome.action {
-            RuleAction::Proxy(id) => snapshot.lookup_route(id),
+            RuleAction::Proxy(id) => snapshot.lookup_route_for(id, protocol),
             _ => None,
         };
         let nic = match &outcome.action {
