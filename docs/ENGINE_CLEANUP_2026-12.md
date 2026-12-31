@@ -18,7 +18,7 @@
 - **缺少可直接复用的已签名驱动**：开源生态中未找到同时满足“把 TCP 连接重定向到任意本地代理 + 已有微软签名 + 许可与本项目 MIT 兼容”的驱动。WinDivert 与 WinpkFilter 均走包/帧层而非 ALE connect-redirect；Portmaster 与 Mullvad 为 GPL-3.0 且协议/用途不匹配；NetFilter SDK 为商业授权且标准二进制本身未签名；微软示例与社区仓库仅提供源码。
 - **签名门槛持续抬高**：普通 Windows 10/11 默认拒绝未经过微软签名的内核驱动。向 Partner Center 提交认证签名或 WHQL 必须持有公司/个体户 EV 代码签名证书并绑定硬件开发者账号；2026 年 4 月起的 Windows 驱动策略又收紧了对旧交叉签名驱动的默认信任，长期分发需走完整 HLK/WHCP 测试。
 - **自身尚未编译验证且仅管 TCP**：原源码未在真机完成编译、加载与 Driver Verifier 验证，且按设计只转发 TCP，UDP/QUIC/DNS 仍直连，无法替代 TUN、WinDivert 与 NDIS。
-- **与成熟商业实现的对比与未来参考**：对 Proxifier v4.14 WFP Callout 架构的静态分析、与已移除 `proxyfilter_redirect.sys` 的差异对照及重启方案要点见 [Proxifier WFP 分析记录](PROXIFIER_WFP_ANALYSIS.md)。
+- **与成熟商业实现的对比与未来参考**：对 Proxifier v4.14 WFP Callout 架构的静态分析、与已移除 `proxyfilter_redirect.sys` 的差异对照及重启方案要点见 [Proxifier WFP 分析记录](archive/PROXIFIER_WFP_ANALYSIS.md)。
 
 ### 2. `ProcessHook`（进程注入）
 
