@@ -426,6 +426,7 @@ mod tests {
     fn bundle_summary_counts_all_adapter_bindings_and_rejects_invalid_version_numbers() {
         let mut bundle = sample();
         let node = crate::ProxyNode {
+            ipsec_psk: None,
             id: "n1".into(),
             name: "n1".into(),
             protocol: crate::ProxyProtocol::Socks5,

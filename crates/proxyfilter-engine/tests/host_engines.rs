@@ -254,6 +254,7 @@ fn ask(app: &Path, job: &str) -> String {
 fn node(id: &str, addr: &str) -> ProxyNode {
     let addr: SocketAddr = addr.parse().unwrap();
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: id.into(),
         protocol: ProxyProtocol::Socks5,

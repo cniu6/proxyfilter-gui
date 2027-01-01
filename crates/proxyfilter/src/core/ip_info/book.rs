@@ -138,6 +138,7 @@ pub(super) fn print(endpoint: &Endpoint) -> String {
             endpoint.port,
             &endpoint.username,
             &endpoint.password,
+            &endpoint.ipsec_psk,
             endpoint.cipher,
             endpoint.tls_skip_verify,
             &endpoint.nic,

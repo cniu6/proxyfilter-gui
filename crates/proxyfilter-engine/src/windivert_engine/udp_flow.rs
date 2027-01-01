@@ -139,6 +139,7 @@ mod tests {
     fn ctx(port: u16, supports_udp: bool) -> Arc<EngineContext> {
         let ctx = crate::transparent::tests::ctx(RuleAction::Direct);
         let node = ProxyNode {
+            ipsec_psk: None,
             id: "n".into(),
             name: "n".into(),
             host: "127.0.0.1".into(),

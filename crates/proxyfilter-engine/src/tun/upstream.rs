@@ -1498,6 +1498,7 @@ mod tests {
 
         let stream = TcpStream::connect(proxy_addr).await.unwrap();
         let proxy = ProxyNode {
+            ipsec_psk: None,
             id: "http-p".into(),
             name: "http-p".into(),
             host: proxy_addr.ip().to_string(),

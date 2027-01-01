@@ -291,6 +291,10 @@ pub struct ProxyNode {
     /// unverified proxy can read every credential and request.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tls_skip_verify: bool,
+    /// IPsec pre-shared key of an L2TP server that asks for one. Only valid
+    /// with `L2tp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipsec_psk: Option<String>,
     pub supports_udp: bool,
     pub bind_nic_id: Option<String>,
     /// Resolvers of this node's own (`ip[:port]` or `https://…`), used for its
@@ -335,6 +339,11 @@ impl ProxyNode {
         // An L2TP server signs its users in, so both halves are needed.
         if self.protocol == ProxyProtocol::L2tp && (user.is_none() || pass.is_none()) {
             return Some(Issue::Credentials);
+        }
+        if let Some(psk) = &self.ipsec_psk {
+            if self.protocol != ProxyProtocol::L2tp || !valid_secret(psk) {
+                return Some(Issue::Credentials);
+            }
         }
         if self.protocol == ProxyProtocol::Shadowsocks {
             // The password is the pre-shared key; there is no user name.

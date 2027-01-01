@@ -37,6 +37,7 @@ fn rule(id: &str) -> RoutingRule {
 
 fn node(id: &str, latency_ms: Option<u32>) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: id.into(),
         protocol: ProxyProtocol::Socks5,

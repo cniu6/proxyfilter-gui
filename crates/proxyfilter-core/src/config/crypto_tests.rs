@@ -19,6 +19,7 @@ fn fast_params() -> Argon2Params {
 fn sample_config(host: &str) -> AppConfig {
     let mut cfg = AppConfig::default();
     cfg.proxies.push(ProxyNode {
+        ipsec_psk: None,
         id: "n1".into(),
         name: "Exit-One".into(),
         protocol: ProxyProtocol::Socks5,

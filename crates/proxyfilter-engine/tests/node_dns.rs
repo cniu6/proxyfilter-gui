@@ -114,6 +114,7 @@ fn datagram(host: &str, port: u16, data: &[u8]) -> Vec<u8> {
 
 fn node(id: &str, host: &str, port: u16, dns: &[String]) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: id.into(),
         protocol: ProxyProtocol::Socks5,

@@ -108,6 +108,13 @@ pub(crate) fn proxy_endpoint_signature(node: &ProxyNode) -> u64 {
         }
         None => feed(&[0]),
     }
+    match node.ipsec_psk.as_deref() {
+        Some(k) => {
+            feed(&[1]);
+            feed(k.as_bytes());
+        }
+        None => feed(&[0]),
+    }
     match node.cipher {
         Some(c) => {
             feed(&[1]);
@@ -2257,6 +2264,7 @@ mod tests {
         latency_ms: Option<u32>,
     ) -> ProxyNode {
         ProxyNode {
+            ipsec_psk: None,
             id: id.into(),
             name: id.into(),
             protocol: ProxyProtocol::Socks5,

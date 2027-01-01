@@ -18,6 +18,7 @@ fn strings(ids: &[&str]) -> Vec<String> {
 
 fn node(id: &str) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: format!("Node {id}"),
         protocol: ProxyProtocol::Socks5,

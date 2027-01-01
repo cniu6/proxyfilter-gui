@@ -31,7 +31,11 @@ fn server() -> Server {
 
 async fn sign_in(server: &Server, password: &str) -> anyhow::Result<Arc<Session>> {
     let socket = UdpSocket::bind("0.0.0.0:0").await?;
-    let carrier = Carrier::udp(socket, server.address);
+    // `PROXYFILTER_L2TP_PSK` makes it L2TP/IPsec.
+    let carrier = match std::env::var("PROXYFILTER_L2TP_PSK") {
+        Ok(psk) => Carrier::ipsec(socket, server.address, &psk).await?,
+        Err(_) => Carrier::udp(socket, server.address),
+    };
     Session::connect(carrier, &server.user, password).await
 }
 

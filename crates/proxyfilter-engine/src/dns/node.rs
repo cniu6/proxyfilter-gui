@@ -278,6 +278,7 @@ mod tests {
         });
 
         let node = ProxyNode {
+            ipsec_psk: None,
             id: "fqdn-node".into(),
             name: "fqdn-node".into(),
             protocol: ProxyProtocol::Socks5,

@@ -54,6 +54,7 @@ pub(super) fn node_endpoint_sig(node: &ProxyNode) -> u64 {
     node.port.hash(&mut h);
     node.username.hash(&mut h);
     node.password.hash(&mut h);
+    node.ipsec_psk.hash(&mut h);
     node.cipher.hash(&mut h);
     node.supports_udp.hash(&mut h);
     node.bind_nic_id.hash(&mut h);

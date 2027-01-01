@@ -251,6 +251,7 @@ mod tests {
 
     fn test_node(id: &str, host: &str, port: u16, healthy: bool) -> ProxyNode {
         ProxyNode {
+            ipsec_psk: None,
             id: id.into(),
             name: id.into(),
             protocol: ProxyProtocol::Socks5,

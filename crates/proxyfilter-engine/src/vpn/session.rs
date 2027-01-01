@@ -38,7 +38,7 @@ const UDP_PACKETS: usize = 64;
 const HANG_UP_STEP: Duration = Duration::from_secs(1);
 /// Largest IPv4 packet on the link, small enough to travel inside UDP without
 /// fragments on an ordinary 1500-byte path.
-pub(crate) const LINK_MTU: u16 = 1400;
+pub(crate) const LINK_MTU: u16 = 1360;
 
 #[derive(Default)]
 struct Queue {
@@ -162,6 +162,14 @@ impl Inner {
                 let at = self.now();
                 self.iface.poll(at, &mut self.device, &mut self.sockets);
             }
+        }
+    }
+
+    /// Only the server's own goodbye ends the session; other receive errors
+    /// are left to the timers.
+    fn ended_by(&mut self, error: &io::Error) {
+        if error.kind() == io::ErrorKind::ConnectionAborted {
+            self.dead.get_or_insert_with(|| error.to_string());
         }
     }
 
@@ -304,11 +312,13 @@ async fn drive(
             }
         }
         if let Some(why) = dead {
+            carrier.close().await;
             if !up {
                 let _ = state.send(Some(Err(why)));
             }
             return;
         }
+        carrier.keepalive().await;
         tokio::select! {
             received = carrier.recv(&mut buf) => match received {
                 Ok(n) => {
@@ -316,13 +326,20 @@ async fn drive(
                     inner.receive(&buf[..n]);
                     // Drain a burst before answering it.
                     for _ in 0..64 {
-                        let Some(Ok(n)) = carrier.try_recv(&mut buf) else { break };
-                        inner.receive(&buf[..n]);
+                        match carrier.try_recv(&mut buf) {
+                            Some(Ok(n)) => inner.receive(&buf[..n]),
+                            Some(Err(error)) => {
+                                inner.ended_by(&error);
+                                break;
+                            }
+                            None => break,
+                        }
                     }
                 }
                 // An ICMP error for an earlier datagram; the timers decide.
                 Err(error) => {
                     tracing::debug!(%error, "VPN receive failed");
+                    shared.inner.lock().ended_by(&error);
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             },

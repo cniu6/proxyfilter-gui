@@ -2,6 +2,7 @@
 //! on the link, so the system's adapters, routes and DNS are left alone.
 
 mod carrier;
+mod ipsec;
 mod l2tp;
 mod mschap;
 mod node;

@@ -12,6 +12,7 @@ const DST: &str = "198.51.100.7:443";
 
 fn proxy_node(port: u16) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: "n".into(),
         name: "n".into(),
         host: "127.0.0.1".into(),

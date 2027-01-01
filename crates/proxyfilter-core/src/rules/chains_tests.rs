@@ -15,6 +15,7 @@ fn query(proto: TransportProtocol) -> FlowQuery<'static> {
 
 fn node(id: &str, protocol: ProxyProtocol, port: u16) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: id.into(),
         protocol,

@@ -127,6 +127,7 @@ mod tests {
     async fn endpoint_is_tunneled_and_a_missing_adapter_cannot_fall_back() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut node = ProxyNode {
+            ipsec_psk: None,
             id: "demo".into(),
             name: "demo".into(),
             host: "127.0.0.1".into(),
@@ -189,6 +190,7 @@ mod tests {
         }
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let hop = |id: &str, host: &str, port| ProxyNode {
+            ipsec_psk: None,
             id: id.into(),
             name: id.into(),
             host: host.into(),

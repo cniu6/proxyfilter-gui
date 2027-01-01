@@ -162,6 +162,7 @@ mod tests {
             assert_eq!(text.rule_id, "fixture");
         }
         let proxy = ProxyNode {
+            ipsec_psk: None,
             id: "指定网卡直连 -> 代理名".into(),
             name: "fixture".into(),
             protocol: ProxyProtocol::Socks5,

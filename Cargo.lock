@@ -5644,8 +5644,10 @@ dependencies = [
 name = "proxyfilter-engine"
 version = "0.0.2"
 dependencies = [
+ "aes",
  "anyhow",
  "arc-swap",
+ "cbc",
  "des",
  "http-body-util",
  "hyper",
@@ -5655,6 +5657,7 @@ dependencies = [
  "md-5",
  "md4",
  "ndisapi",
+ "num-bigint",
  "parking_lot",
  "proxyfilter-core",
  "rcgen",

@@ -6,6 +6,7 @@ use proxyfilter_core::ProxyProtocol;
 
 fn node(id: &str, host: &str, port: u16, nic: Option<&str>) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.to_owned(),
         name: id.to_owned(),
         protocol: ProxyProtocol::Socks5,

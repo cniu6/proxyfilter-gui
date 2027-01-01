@@ -3,7 +3,8 @@
 //! Safety boundaries:
 //! - Never prints proxy passwords, usernames, passphrases, or raw auth fields.
 //! - Never accepts literal passwords or passphrases in argv; use
-//!   `--password-env`, `--password-file`, or `PROXYFILTER_PASSPHRASE_FILE`.
+//!   `--password-env`, `--password-file`, `--ipsec-psk-env`, `--ipsec-psk-file`
+//!   or `PROXYFILTER_PASSPHRASE_FILE`.
 //! - Compiles identically with or without the `desktop` feature.
 
 use crate::i18n::{self, cli as tr, Locale};
@@ -195,6 +196,8 @@ pub(crate) struct ProxyAddArgs {
     username: Option<String>,
     password_env: Option<String>,
     password_file: Option<PathBuf>,
+    psk_env: Option<String>,
+    psk_file: Option<PathBuf>,
     cipher: Option<ShadowsocksCipher>,
     tls_skip_verify: bool,
     supports_udp: Option<bool>,
@@ -827,6 +830,8 @@ fn parse_proxies(
             let mut username = None;
             let mut password_env = None;
             let mut password_file = None;
+            let mut psk_env = None;
+            let mut psk_file = None;
             let mut cipher = None;
             let mut tls_skip_verify = false;
             let mut supports_udp = None;
@@ -851,6 +856,8 @@ fn parse_proxies(
                     "--username" => username = Some(next_str(iter)?),
                     "--password-env" => password_env = Some(next_str(iter)?),
                     "--password-file" => password_file = Some(PathBuf::from(next_os(iter)?)),
+                    "--ipsec-psk-env" => psk_env = Some(next_str(iter)?),
+                    "--ipsec-psk-file" => psk_file = Some(PathBuf::from(next_os(iter)?)),
                     "--cipher" => {
                         let raw = next_str(iter)?;
                         cipher = Some(ShadowsocksCipher::from_name(&raw).ok_or(UNKNOWN)?);
@@ -867,6 +874,7 @@ fn parse_proxies(
                 !(password_env.is_some() && password_file.is_some()),
                 UNKNOWN
             );
+            ensure!(!(psk_env.is_some() && psk_file.is_some()), UNKNOWN);
             Ok(ProxiesAction::Add(ProxyAddArgs {
                 name: name.ok_or(UNKNOWN)?,
                 protocol: protocol.ok_or(UNKNOWN)?,
@@ -875,6 +883,8 @@ fn parse_proxies(
                 username,
                 password_env,
                 password_file,
+                psk_env,
+                psk_file,
                 cipher,
                 tls_skip_verify,
                 supports_udp,
@@ -1272,6 +1282,26 @@ fn resolve_index<'a>(
     }
 }
 
+/// A secret named by an environment variable or a file, never typed as an
+/// argument.
+fn secret_argument(
+    variable: Option<String>,
+    file: Option<PathBuf>,
+) -> Result<Option<Zeroizing<String>>> {
+    let Some(variable) = variable else {
+        return file.map(|path| read_secret_file(&path)).transpose();
+    };
+    let value = Zeroizing::new(
+        std::env::var(&variable)
+            .map_err(|_| anyhow::Error::new(proxyfilter_core::issue::Issue::Credentials))?,
+    );
+    ensure!(
+        !value.is_empty() && value.len() <= MAX_CREDENTIAL_BYTES,
+        proxyfilter_core::issue::Issue::Credentials
+    );
+    Ok(Some(value))
+}
+
 fn redact_proxy(p: &ProxyNode) -> Value {
     json!({
         "id": p.id,
@@ -1280,6 +1310,7 @@ fn redact_proxy(p: &ProxyNode) -> Value {
         "host": p.host,
         "port": p.port,
         "has_auth": p.has_credentials(),
+        "has_ipsec_psk": p.ipsec_psk.is_some(),
         "cipher": p.cipher,
         "tls_skip_verify": p.tls_skip_verify,
         "supports_udp": p.supports_udp,
@@ -1641,25 +1672,14 @@ fn cmd_proxies(data_dir: &Path, action: ProxiesAction) -> Result<Value> {
             "proxies": cfg.proxies.iter().map(redact_proxy).collect::<Vec<_>>(),
         })),
         ProxiesAction::Add(args) => {
-            let password = if let Some(var) = args.password_env {
-                let val = Zeroizing::new(std::env::var(&var).map_err(|_| {
-                    anyhow::Error::new(proxyfilter_core::issue::Issue::Credentials)
-                })?);
-                ensure!(
-                    !val.is_empty() && val.len() <= MAX_CREDENTIAL_BYTES,
-                    proxyfilter_core::issue::Issue::Credentials
-                );
-                Some(val)
-            } else if let Some(path) = args.password_file {
-                Some(read_secret_file(&path)?)
-            } else {
-                None
-            };
+            let password = secret_argument(args.password_env, args.password_file)?;
+            let psk = secret_argument(args.psk_env, args.psk_file)?;
             let id = unique_id("proxy", |cand| cfg.proxies.iter().any(|p| p.id == cand));
             let supports_udp = args
                 .supports_udp
                 .unwrap_or_else(|| args.protocol.supports_udp());
             let node = ProxyNode {
+                ipsec_psk: psk.as_deref().cloned(),
                 id,
                 name: args.name,
                 protocol: args.protocol,
@@ -2681,6 +2701,7 @@ mod tests {
             ..Default::default()
         };
         cfg.proxies.push(ProxyNode {
+            ipsec_psk: None,
             id: "p1".into(),
             name: "node1".into(),
             protocol: ProxyProtocol::Socks5,

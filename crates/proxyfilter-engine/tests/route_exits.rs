@@ -234,6 +234,7 @@ impl Drop for Proxies {
 fn node(id: &str, addr: &str, udp: bool) -> ProxyNode {
     let addr: SocketAddr = addr.parse().unwrap();
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: id.into(),
         protocol: ProxyProtocol::Socks5,

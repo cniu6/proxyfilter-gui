@@ -56,6 +56,7 @@ struct Endpoint {
     local: SocketAddr,
     username: Option<String>,
     password: Option<String>,
+    ipsec_psk: Option<String>,
     cipher: Option<ShadowsocksCipher>,
     tls_skip_verify: bool,
     dns: Vec<String>,
@@ -252,6 +253,7 @@ fn node_target(id: &str, cfg: &AppConfig) -> Result<Target> {
         local: listener(cfg)?,
         username: node.username.clone(),
         password: node.password.clone(),
+        ipsec_psk: node.ipsec_psk.clone(),
         cipher: node.cipher,
         tls_skip_verify: node.tls_skip_verify,
         dns: node.dns.clone(),
@@ -488,6 +490,7 @@ impl Probes {
                     && prev.bind_nic_id == node.bind_nic_id
                     && prev.username == node.username
                     && prev.password == node.password
+                    && prev.ipsec_psk == node.ipsec_psk
                     && prev.cipher == node.cipher
                     && prev.tls_skip_verify == node.tls_skip_verify
                     && prev.dns == node.dns

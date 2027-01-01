@@ -1281,6 +1281,7 @@ mod tests {
 
         // Disjoint protocol/process blocks remain active.
         let p1 = proxyfilter_core::ProxyNode {
+            ipsec_psk: None,
             id: "p1".into(),
             name: "p1".into(),
             protocol: proxyfilter_core::ProxyProtocol::Socks5,

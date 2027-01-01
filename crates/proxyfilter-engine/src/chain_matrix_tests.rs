@@ -667,6 +667,7 @@ async fn a_vpn_node_works_alone_and_as_the_first_hop() {
     vpn.id = "vpn".into();
     vpn.username = parts.next().map(str::to_owned);
     vpn.password = parts.next().map(str::to_owned);
+    vpn.ipsec_psk = std::env::var("PROXYFILTER_L2TP_PSK").ok();
     let echo: SocketAddr = parts.next().unwrap().parse().unwrap();
     let back: std::net::IpAddr = std::env::var("PROXYFILTER_L2TP_BACK")
         .expect("PROXYFILTER_L2TP_BACK")

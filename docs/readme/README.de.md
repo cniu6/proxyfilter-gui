@@ -50,7 +50,7 @@ Browser über Hongkong, Musik über Tokio, Firmennetz direkt, Werbedomains gespe
 | | |
 | :--- | :--- |
 | **Routingregeln** | Nach Programm, Domain, IP/CIDR, Port und Protokoll; Reihenfolge per Ziehen. Ausgang: direkt, Knoten, Gruppe, Kette, Schnittstelle oder Sperre, UDP separat einstellbar. Trefferzähler und Regeltest. |
-| **Proxyknoten** | SOCKS5, SOCKS4a, HTTP, HTTPS, Shadowsocks, [L2TP VPN](../VPN_NODES.md). Gruppen, Ketten, Latenztest und DNS je Knoten. |
+| **Proxyknoten** | SOCKS5, SOCKS4a, HTTP, HTTPS, Shadowsocks, [L2TP / L2TP+IPsec VPN](../VPN_NODES.md). Gruppen, Ketten, Latenztest und DNS je Knoten. |
 | **Proxyports** | Bis zu 32 eigenständige HTTP/SOCKS-Eingänge mit eigenem Knoten, Schnittstelle, Passwort und Client-Freigabe. Per Klick als Systemproxy. |
 | **Mehrere Netzwerkkarten** | Auf mehreren Schnittstellen lauschen; ausgehende bündeln oder als geordnete Reserve nutzen. |
 | **Überblick** | Live-Geschwindigkeit, Summen je App und Knoten, Verbindungsprotokoll, Topologie. |

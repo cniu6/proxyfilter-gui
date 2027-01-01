@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 fn node(id: &str) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: id.into(),
         protocol: ProxyProtocol::Socks5,

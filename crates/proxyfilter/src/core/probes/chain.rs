@@ -23,6 +23,7 @@ pub(super) enum HopSpec {
         protocol: ProxyProtocol,
         username: Option<String>,
         password: Option<String>,
+        ipsec_psk: Option<String>,
         cipher: Option<ShadowsocksCipher>,
         tls_skip_verify: bool,
         bind_nic_id: Option<String>,
@@ -62,6 +63,7 @@ fn signature_in(hops: &[String], proxies: &[ProxyNode], groups: &[ProxyGroup]) -
                 protocol: node.protocol,
                 username: node.username.clone(),
                 password: node.password.clone(),
+                ipsec_psk: node.ipsec_psk.clone(),
                 cipher: node.cipher,
                 tls_skip_verify: node.tls_skip_verify,
                 bind_nic_id: node.bind_nic_id.clone(),
@@ -258,6 +260,7 @@ mod tests {
 
     fn sample_node(id: &str, port: u16) -> ProxyNode {
         ProxyNode {
+            ipsec_psk: None,
             id: id.into(),
             name: id.into(),
             host: "127.0.0.1".into(),

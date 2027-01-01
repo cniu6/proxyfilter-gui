@@ -136,6 +136,7 @@ fn secondary_port_rejects_bracketed_loopback_proxy_self_loop() {
             active_engine: EngineMode::Tun,
             proxy_ports: vec![port(listen)],
             proxies: vec![crate::ProxyNode {
+                ipsec_psk: None,
                 id: "n1".into(),
                 name: "Loop".into(),
                 host: host.into(),

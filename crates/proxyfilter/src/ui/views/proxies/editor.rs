@@ -182,6 +182,9 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
                 .child(hint(auth_tr::auth_hint_creds(), cx))
             },
         )
+        .when(draft.protocol == ProxyProtocol::L2tp, |view| {
+            view.child(draft.psk.render_secret(auth_tr::ipsec_psk(), cx))
+        })
         .when(
             matches!(draft.protocol, ProxyProtocol::Http | ProxyProtocol::Https),
             |view| {

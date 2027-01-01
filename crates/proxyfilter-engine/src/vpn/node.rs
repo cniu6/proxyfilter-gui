@@ -32,6 +32,7 @@ struct Key {
     port: u16,
     user: String,
     password: String,
+    psk: Option<String>,
     nic: Option<String>,
 }
 
@@ -103,6 +104,7 @@ impl Egress<'_> {
             port: node.port,
             user: user.clone(),
             password: password.clone(),
+            psk: node.ipsec_psk.clone(),
             nic: nic.map(str::to_owned),
         };
         let slot = Arc::clone(SESSIONS.lock().entry(key).or_default());
@@ -119,7 +121,8 @@ impl Egress<'_> {
         }
         let mut last = None;
         for &server in servers.iter().take(2) {
-            match self.sign_in(server, nic, user, password).await {
+            let psk = node.ipsec_psk.as_deref();
+            match self.sign_in(server, nic, user, password, psk).await {
                 Ok(session) => {
                     let link = Link { session, server };
                     state.open = Some((link.clone(), Instant::now()));
@@ -141,6 +144,7 @@ impl Egress<'_> {
         nic: Option<&str>,
         user: &str,
         password: &str,
+        psk: Option<&str>,
     ) -> Result<Arc<Session>> {
         let any: IpAddr = if server.is_ipv4() {
             Ipv4Addr::UNSPECIFIED.into()
@@ -155,7 +159,11 @@ impl Egress<'_> {
             self.outbound,
         )
         .await?;
-        Session::connect(Carrier::udp(socket, server), user, password).await
+        let carrier = match psk {
+            Some(psk) => Carrier::ipsec(socket, server, psk).await?,
+            None => Carrier::udp(socket, server),
+        };
+        Session::connect(carrier, user, password).await
     }
 }
 

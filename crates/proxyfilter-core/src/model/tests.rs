@@ -3,6 +3,7 @@ use crate::issue::Issue;
 
 fn node(protocol: ProxyProtocol) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: "n".into(),
         name: "n".into(),
         protocol,

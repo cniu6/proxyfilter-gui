@@ -38,6 +38,10 @@ md-5 = "0.11"
 # MS-CHAP-V2, which L2TP and PPTP servers ask for (RFC 2759).
 md4 = "0.11"
 des = "0.9"
+# IKEv1 and ESP for L2TP/IPsec: CBC ciphers and MODP Diffie-Hellman.
+aes = "0.9"
+cbc = "0.2"
+num-bigint = "0.4"
 
 [build-dependencies]
 sha2 = "0.11"

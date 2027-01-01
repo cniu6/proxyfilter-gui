@@ -13,7 +13,8 @@ pub fn redact_secrets(text: &str, config: &AppConfig) -> String {
     let nodes = config
         .proxies
         .iter()
-        .filter_map(|node| node.password.as_deref());
+        .flat_map(|node| [node.password.as_deref(), node.ipsec_psk.as_deref()])
+        .flatten();
     let ports = config
         .proxy_ports
         .iter()
@@ -94,6 +95,7 @@ mod tests {
 
     fn node(password: &str) -> ProxyNode {
         ProxyNode {
+            ipsec_psk: None,
             id: "n".into(),
             name: "node".into(),
             protocol: ProxyProtocol::Socks5,
