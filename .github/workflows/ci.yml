@@ -88,20 +88,27 @@ jobs:
 
   # The web console's page: the window's interface compiled for a browser,
   # built once and carried into every package.
+  #
+  # Packaging runs beside the checks above rather than after them. The checksums
+  # job needs every check and every package, so nothing is listed as a download
+  # or uploaded to a Release unless all of them passed.
   web-bundle:
     name: Build the web interface
-    needs: [portable, dataplane, desktop, unix-desktop]
-    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    if: ${{ inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the browser target and wasm-bindgen
-        run: |
-          rustup target add wasm32-unknown-unknown --toolchain stable
-          cargo +stable install --locked wasm-bindgen-cli --version 0.2.130
+      - name: Install the browser target
+        run: rustup target add wasm32-unknown-unknown --toolchain stable
+      # The published binary, checked against its checksum by the action,
+      # instead of a minute of compiling it.
+      - name: Install wasm-bindgen
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: wasm-bindgen@0.2.130
       - name: Build the page
         env:
           RUSTUP_TOOLCHAIN: stable
@@ -134,7 +141,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Called from the job, not from inside the check action: nested that
+      # deep, the cache is restored but never saved.
+      - uses: ./.github/actions/setup-rust-cached
+        with:
+          components: clippy
+          cache-key: unix-desktop
+          extra-key: ${{ matrix.glibc || runner.os }}
+          save-cache: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/check-unix-desktop
+        with:
+          # When packaging, the optimized program is built once, by the
+          # release-unix job, which also runs it.
+          release: ${{ !(inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
         env:
           PF_MAX_GLIBC: ${{ matrix.glibc }}
 
@@ -142,7 +161,7 @@ jobs:
   # a workflow artifact; the checksums job lists them all in SHA256SUMS.txt.
   release:
     name: Package Windows ${{ matrix.arch }}
-    needs: [portable, dataplane, desktop, unix-desktop, web-bundle]
+    needs: [web-bundle]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -190,7 +209,7 @@ jobs:
   # targets need a pinned nightly that builds std; MinGW links to msvcrt.dll.
   release-windows7:
     name: Package Windows 7 ${{ matrix.arch }}
-    needs: [portable, dataplane, desktop, unix-desktop, web-bundle]
+    needs: [web-bundle]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -328,7 +347,7 @@ jobs:
 
   release-unix:
     name: Package ${{ matrix.target }}
-    needs: [portable, dataplane, desktop, unix-desktop, web-bundle]
+    needs: [web-bundle]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -383,6 +402,22 @@ jobs:
           cargo build --locked --release -p proxyfilter --bin proxyfilter
           mkdir -p bin/${{ matrix.target }}
           cp target/release/proxyfilter bin/${{ matrix.target }}/proxyfilter
+      # The program that ships: glibc floor or architecture, version, and
+      # traffic through a loopback port.
+      - name: Check the release binary
+        env:
+          # Both Linux packages are built on Ubuntu 22.04.
+          PF_MAX_GLIBC: '2.35'
+          TARGET: ${{ matrix.target }}
+        run: |
+          binary=bin/$TARGET/proxyfilter
+          if [ "$RUNNER_OS" = Linux ]; then
+            python3 -I scripts/check-elf.py "$binary"
+          else
+            xcrun lipo "$binary" -verify_arch "$(uname -m)"
+          fi
+          python3 -I scripts/check-build-metadata.py --binary "$binary"
+          python3 -I scripts/check-proxy-ports.py "$binary"
       - name: Fetch the pinned AppImage tools
         if: runner.os == 'Linux'
         run: bash installer/unix/fetch-appimage-tools.sh --arch "${TARGET#linux-}" --dir "$RUNNER_TEMP/appimage" >> "$GITHUB_ENV"
@@ -404,7 +439,8 @@ jobs:
 
   checksums:
     name: SHA256SUMS
-    needs: [release-windows-setup, release-unix, check-windows7-setup]
+    # Also every check: packaging does not wait for them, so this job does.
+    needs: [release-windows-setup, release-unix, check-windows7-setup, portable, dataplane, desktop, unix-desktop]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
     permissions:

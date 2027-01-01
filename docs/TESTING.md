@@ -658,7 +658,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | 触发 | 检查 | 结果 |
 | --- | --- | --- |
 | 手动 `test`（默认） | 三平台无窗口和引擎特性。Windows 桌面格式、Clippy、工作区测试与版本核对。Ubuntu 22.04 x64、24.04 ARM64、macOS 15 Apple Silicon / Intel 原生桌面验证，以及 `dataplane`（Ubuntu 24.04 网络命名空间实测） | 不打包，无制品 |
-| 手动 `build` | 先执行相同检查，全部通过才打包六个目标 | 测试打包：不创建 Release、不打标签。本次运行的 **Artifacts** 里每个文件单独一项，下载下来就是文件本身，不套 zip：19 个安装版和便携版文件，加 `SHA256SUMS.txt`、`agent-readme.md`、`LICENSE`。清单见 [Unix 桌面打包](UNIX_PACKAGING.md#六个目标一起打包)。汇总时核对文件清单 |
+| 手动 `build` | 执行相同检查，同时打包六个目标；全部检查通过后才汇总可下载文件。Unix 原生桌面任务此时只跑调试版，优化版由打包任务编译并实测 | 测试打包：不创建 Release、不打标签。本次运行的 **Artifacts** 里每个文件单独一项，下载下来就是文件本身，不套 zip：19 个安装版和便携版文件，加 `SHA256SUMS.txt`、`agent-readme.md`、`LICENSE`。清单见 [Unix 桌面打包](UNIX_PACKAGING.md#六个目标一起打包)。汇总时核对文件清单 |
 | 推送 `v*` 标签 | 与 `build` 相同 | 另外由 `draft-release` 任务把全部文件上传到同名草稿 Release。标签必须等于 `v` 加 `Cargo.toml` 的产品版本，否则失败 |
 
 只有 `draft-release` 任务有 `contents: write`，它只创建草稿，不发布、不设为最新版。维护者在 GitHub 上核对草稿后手动发布，应用内更新才能看到。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
@@ -695,7 +695,7 @@ PR 检查分为轻、重两个只读工作流（均 `contents: read`，不构建
 | `Full desktop (ubuntu-22.04)` / `(macos-15)` | Ubuntu / macOS | 通过[共享动作](../.github/actions/check-unix-desktop/action.yml)（复用 `setup-rust-cached`）检查 Unix 原生桌面构建、版本与双栈回环 |
 
 3. **辅助工作流（共享复合动作与安全/稳定性守卫，所有第三方 Action 均锁定 40 位 commit SHA）**：
-   - **[setup-rust-cached](../.github/actions/setup-rust-cached/action.yml)**：统一安装 Rust stable、`Swatinem/rust-cache` 缓存和可选 `cargo-nextest`；`ci.yml` 的 `v*` 标签运行仅恢复 `main` 缓存而不保存新缓存（避免浪费上传时间）。
+   - **[setup-rust-cached](../.github/actions/setup-rust-cached/action.yml)**：统一安装 Rust stable、`Swatinem/rust-cache` 缓存和可选 `cargo-nextest`；`ci.yml` 的 `v*` 标签运行仅恢复 `main` 缓存而不保存新缓存（避免浪费上传时间）。要在任务里直接调用它：套在另一个复合动作里时，缓存只恢复、不保存。
    - **[CI Retry](../.github/workflows/ci-retry.yml)**：监听 `ProxyFilterGUI` 与 `PR Full Check` 完成事件，仅在 `run_attempt == 1` 且全部未通过任务均为 macOS 任务、失败日志或检查注释匹配已知瞬时故障（如托管 Runner 排队未分配 `not acquired by Runner`、`MetalToolchain` 下载失败、网络超时、50x、未来 `CloudKit`/`stapler` 掉线等）时自动重跑一次；编译/测试失败或手动取消均不重试。
    - **[Security](../.github/workflows/security.yml)**：基于公开仓库免费的 GitHub Advanced Security，按改动路径与频率分层触发（忽略文档/图片；`zizmor` 和 `CodeQL (actions)` 仅在 `.github/**` 变更、每周定时或手动时运行；`dependency-review` 仅在 PR 改动 `Cargo.toml`/`Cargo.lock` 时运行；`CodeQL (rust, build-mode: none)` 仅在 `push main`、每周定时、手动或带 `run-ci` 标签的非草稿 PR 上运行；`gitleaks` 在 PR、`push main` 与手动时扫描提交）。
 

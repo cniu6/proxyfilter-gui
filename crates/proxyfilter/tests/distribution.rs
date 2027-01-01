@@ -1,5 +1,7 @@
 //! The CLI guide and the raw, platform-specific update assets must reach users.
 
+const LISTING_NEEDS: &str = "needs: [release-windows-setup, release-unix, check-windows7-setup, portable, dataplane, desktop, unix-desktop]";
+
 #[test]
 fn version_and_help_flags_do_not_create_a_data_directory_or_start_a_listener() {
     let dir = tempfile::tempdir().unwrap();
@@ -154,7 +156,7 @@ fn windows7_browser_installers_pin_the_browser_and_are_checked_before_listing() 
     // The bundled browser reaches this computer only.
     assert!(shell.contains("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"));
     // Both installers are installed and checked before any file is listed.
-    assert!(workflow.contains("needs: [release-windows-setup, release-unix, check-windows7-setup]"));
+    assert!(workflow.contains(LISTING_NEEDS));
     assert!(workflow.contains("./installer/check-win7-browser.ps1"));
 }
 
@@ -216,7 +218,24 @@ fn native_unix_checks_do_not_package_or_publish_anything() {
     }
     assert!(unix.contains("./.github/actions/check-unix-desktop"));
     assert!(!unix.contains("upload-artifact"));
-    assert!(release.contains("needs: [portable, dataplane, desktop, unix-desktop, web-bundle]"));
+    // Packaging runs beside the checks; the job that lists the downloads, and
+    // so the draft Release after it, waits for every one of them.
+    assert!(release.contains(LISTING_NEEDS));
+    // The optimized program is built once and checked where it is packaged.
+    assert!(unix.contains("release: ${{ !(inputs.mode == 'build'"));
+    let (_, package) = release.split_once("  release-unix:\n").unwrap();
+    let (package, _) = package.split_once("  checksums:\n").unwrap();
+    for check in [
+        "scripts/check-elf.py",
+        "lipo \"$binary\" -verify_arch",
+        "scripts/check-build-metadata.py --binary",
+        "scripts/check-proxy-ports.py",
+    ] {
+        assert!(
+            package.contains(check),
+            "shipped binary not checked: {check}"
+        );
+    }
     let action = include_str!("../../../.github/actions/check-unix-desktop/action.yml");
     assert!(action.contains("bash scripts/check-unix-desktop.sh --release"));
     assert!(!action.contains("upload-artifact"));
@@ -371,7 +390,7 @@ fn windows7_build_is_checked_and_ships_inside_the_one_installer() {
     assert!(workflow.contains("ProxyFilterGUI-$v-windows-setup.exe"));
     assert!(!workflow.contains("windows-$arch-setup.exe"));
     assert!(workflow.contains("needs: [release, release-windows7]"));
-    assert!(workflow.contains("needs: [release-windows-setup, release-unix, check-windows7-setup]"));
+    assert!(workflow.contains(LISTING_NEEDS));
 }
 
 // `bash -p <file>` runs the file, so bash itself stands in for objdump and the
