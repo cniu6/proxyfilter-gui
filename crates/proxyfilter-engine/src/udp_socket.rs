@@ -224,6 +224,15 @@ pub(crate) fn is_transient_udp_error(err: &io::Error) -> bool {
     }
 }
 
+/// Return `true` when a transient UDP error should pause briefly before
+/// retrying so a persistent socket error cannot spin a tight loop.
+pub(crate) fn transient_udp_error_needs_backoff(err: &io::Error) -> bool {
+    !matches!(
+        err.kind(),
+        ErrorKind::WouldBlock | ErrorKind::Interrupted | ErrorKind::ConnectionReset
+    )
+}
+
 /// Return `true` when `err` indicates a datagram exceeded the socket or path MTU.
 #[allow(dead_code)]
 pub(crate) fn is_msg_too_long(err: &io::Error) -> bool {
@@ -551,5 +560,22 @@ mod tests {
         }
         assert!(resolve_socks5_relay_host("evil.example", "8.138.85.130", public).is_err());
         assert!(resolve_socks5_relay_host("", "", public).is_err());
+    }
+
+    #[test]
+    fn transient_udp_backoff_skips_fast_retry_kinds_only() {
+        for kind in [
+            ErrorKind::WouldBlock,
+            ErrorKind::Interrupted,
+            ErrorKind::ConnectionReset,
+        ] {
+            assert!(!transient_udp_error_needs_backoff(&io::Error::from(kind)));
+        }
+        assert!(transient_udp_error_needs_backoff(&io::Error::from(
+            ErrorKind::HostUnreachable
+        )));
+        assert!(transient_udp_error_needs_backoff(&io::Error::from(
+            ErrorKind::NetworkUnreachable
+        )));
     }
 }

@@ -2,9 +2,12 @@ name: ProxyFilterGUI
 run-name: ProxyFilterGUI ${{ inputs.mode || 'release' }} (${{ github.ref_name }})
 
 'on':
-  # A pushed version tag (v0.01, v1.2.3) runs every check and the full build,
-  # then uploads the files to a draft Release that only a maintainer publishes.
+  # Releasing needs no manual step. A push to main whose display version is not
+  # released yet and has docs/releases/v<version>.md (or a pushed version tag)
+  # runs every check and the full build, then publishes the Release. Any other
+  # push to main ends after the short plan job. See scripts/release-plan.sh.
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -20,9 +23,11 @@ run-name: ProxyFilterGUI ${{ inputs.mode || 'release' }} (${{ github.ref_name }}
 permissions:
   contents: read
 
+# Releases run one at a time and are never cut off half way. A manual run
+# replaces an earlier one of the same branch and mode.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.mode || 'release' }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && 'release' || format('{0}-{1}', github.ref, inputs.mode) }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -30,8 +35,35 @@ env:
   CARGO_PROFILE_DEV_DEBUG: '0'
 
 jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      check: ${{ steps.plan.outputs.check }}
+      package: ${{ steps.plan.outputs.package }}
+      publish: ${{ steps.plan.outputs.publish }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      tag: ${{ steps.plan.outputs.tag }}
+      previous: ${{ steps.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        name: Decide what to run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          MODE: ${{ inputs.mode }}
+        run: bash scripts/release-plan.sh
+
   portable:
     name: Headless (${{ matrix.os }})
+    needs: [plan]
+    if: ${{ needs.plan.outputs.check == 'true' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -45,13 +77,15 @@ jobs:
         with:
           cache-key: headless
           # Tag runs can only restore main's caches; saving on tags wastes minutes.
-          save-cache: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo +stable test --locked --workspace --no-default-features
       - run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
       - run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
 
   dataplane:
     name: Linux data plane
+    needs: [plan]
+    if: ${{ needs.plan.outputs.check == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -61,7 +95,7 @@ jobs:
       - uses: ./.github/actions/setup-rust-cached
         with:
           cache-key: dataplane
-          save-cache: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nftables iproute2
       # Real traffic through every Linux engine, inside throwaway network
       # namespaces: per-app redirect hooks, and where each flow leaves.
@@ -69,6 +103,8 @@ jobs:
 
   desktop:
     name: Windows desktop
+    needs: [plan]
+    if: ${{ needs.plan.outputs.check == 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,7 +114,7 @@ jobs:
         with:
           components: rustfmt,clippy
           cache-key: desktop
-          save-cache: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo +stable test --locked --workspace
@@ -88,20 +124,32 @@ jobs:
 
   # The web console's page: the window's interface compiled for a browser,
   # built once and carried into every package.
+  #
+  # Packaging runs beside the checks above rather than after them. The checksums
+  # job needs every check and every package, so nothing is listed as a download
+  # or uploaded to a Release unless all of them passed.
   web-bundle:
     name: Build the web interface
-    needs: [portable, dataplane, desktop, unix-desktop]
-    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    needs: [plan]
+    if: ${{ needs.plan.outputs.package == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the browser target and wasm-bindgen
-        run: |
-          rustup target add wasm32-unknown-unknown --toolchain stable
-          cargo +stable install --locked wasm-bindgen-cli --version 0.2.130
+      - name: Install the browser target
+        run: rustup target add wasm32-unknown-unknown --toolchain stable
+      # The published binary, checked against its checksum by the action,
+      # instead of a minute of compiling it.
+      - name: Install wasm-bindgen
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: wasm-bindgen@0.2.130
+      - uses: ./.github/actions/setup-rust-cached
+        with:
+          cache-key: web-bundle
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the page
         env:
           RUSTUP_TOOLCHAIN: stable
@@ -116,6 +164,8 @@ jobs:
 
   unix-desktop:
     name: Native desktop (${{ matrix.os }})
+    needs: [plan]
+    if: ${{ needs.plan.outputs.check == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -134,7 +184,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Called from the job, not from inside the check action: nested that
+      # deep, the cache is restored but never saved.
+      - uses: ./.github/actions/setup-rust-cached
+        with:
+          components: clippy
+          cache-key: unix-desktop
+          extra-key: ${{ matrix.glibc || runner.os }}
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/check-unix-desktop
+        with:
+          # When packaging, the optimized program is built once, by the
+          # release-unix job, which also runs it.
+          release: ${{ needs.plan.outputs.package != 'true' }}
         env:
           PF_MAX_GLIBC: ${{ matrix.glibc }}
 
@@ -142,8 +204,7 @@ jobs:
   # a workflow artifact; the checksums job lists them all in SHA256SUMS.txt.
   release:
     name: Package Windows ${{ matrix.arch }}
-    needs: [portable, dataplane, desktop, unix-desktop, web-bundle]
-    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    needs: [web-bundle]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -165,7 +226,7 @@ jobs:
         with:
           cache-key: release-win
           extra-key: ${{ matrix.arch }}
-          save-cache: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Package Windows ${{ matrix.arch }} portable copy
         shell: pwsh
         env:
@@ -190,8 +251,7 @@ jobs:
   # targets need a pinned nightly that builds std; MinGW links to msvcrt.dll.
   release-windows7:
     name: Package Windows 7 ${{ matrix.arch }}
-    needs: [portable, dataplane, desktop, unix-desktop, web-bundle]
-    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    needs: [web-bundle]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -240,7 +300,6 @@ jobs:
   release-windows7-setup:
     name: Package the Windows 7 installers with a browser
     needs: [release-windows7]
-    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -274,7 +333,6 @@ jobs:
   check-windows7-setup:
     name: Check the Windows 7 ${{ matrix.arch }} installer
     needs: [release-windows7-setup]
-    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
@@ -300,7 +358,6 @@ jobs:
   release-windows-setup:
     name: Package the Windows installer
     needs: [release, release-windows7]
-    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -328,8 +385,7 @@ jobs:
 
   release-unix:
     name: Package ${{ matrix.target }}
-    needs: [portable, dataplane, desktop, unix-desktop, web-bundle]
-    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    needs: [web-bundle]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -372,7 +428,7 @@ jobs:
         with:
           cache-key: release-unix
           extra-key: ${{ matrix.target }}
-          save-cache: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the release binary
         env:
           RUSTUP_TOOLCHAIN: stable
@@ -383,6 +439,22 @@ jobs:
           cargo build --locked --release -p proxyfilter --bin proxyfilter
           mkdir -p bin/${{ matrix.target }}
           cp target/release/proxyfilter bin/${{ matrix.target }}/proxyfilter
+      # The program that ships: glibc floor or architecture, version, and
+      # traffic through a loopback port.
+      - name: Check the release binary
+        env:
+          # Both Linux packages are built on Ubuntu 22.04.
+          PF_MAX_GLIBC: '2.35'
+          TARGET: ${{ matrix.target }}
+        run: |
+          binary=bin/$TARGET/proxyfilter
+          if [ "$RUNNER_OS" = Linux ]; then
+            python3 -I scripts/check-elf.py "$binary"
+          else
+            xcrun lipo "$binary" -verify_arch "$(uname -m)"
+          fi
+          python3 -I scripts/check-build-metadata.py --binary "$binary"
+          python3 -I scripts/check-proxy-ports.py "$binary"
       - name: Fetch the pinned AppImage tools
         if: runner.os == 'Linux'
         run: bash installer/unix/fetch-appimage-tools.sh --arch "${TARGET#linux-}" --dir "$RUNNER_TEMP/appimage" >> "$GITHUB_ENV"
@@ -402,10 +474,65 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  # The installers about to be published, over an installed copy of the last
+  # release: the running program closes, the boot service moves to the new one
+  # and user data stays.
+  upgrade:
+    name: Upgrade from the last release (${{ matrix.os }})
+    needs: [plan, release-windows-setup, release-unix]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            part: part-windows-setup
+          - os: ubuntu-22.04
+            part: part-linux-x64
+          - os: macos-15
+            part: part-macos-arm64
+    env:
+      PREVIOUS: ${{ needs.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.part }}
+          path: new
+      - name: Upgrade on Windows
+        if: runner.os == 'Windows' && env.PREVIOUS != ''
+        shell: pwsh
+        run: |
+          $old = "ProxyFilterGUI-$($env:PREVIOUS.Substring(1))-windows-setup.exe"
+          Invoke-WebRequest "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:PREVIOUS/$old" -OutFile old-setup.exe
+          $new = (Get-ChildItem new -Filter '*-windows-setup.exe').FullName
+          ./installer/check-upgrade.ps1 -Old "$PWD\old-setup.exe" -New $new -ShipsDrivers
+      - name: Upgrade on Linux and macOS
+        if: runner.os != 'Windows' && env.PREVIOUS != ''
+        run: |
+          source installer/unix/version.sh
+          proxyfilter_versions Cargo.toml
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends rpm
+            kinds=(deb rpm) target=linux-x64
+          else
+            kinds=(pkg) target=macos-arm64
+          fi
+          mkdir old
+          for kind in "${kinds[@]}"; do
+            old=ProxyFilterGUI-${PREVIOUS#v}-$target.$kind
+            curl -fsSL --retry 3 -o "old/$old" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$PREVIOUS/$old"
+            bash installer/check-upgrade.sh "old/$old" "new/ProxyFilterGUI-$PF_DISPLAY_VERSION-$target.$kind"
+          done
+
   checksums:
     name: SHA256SUMS
-    needs: [release-windows-setup, release-unix, check-windows7-setup]
-    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
+    # Also every check: packaging does not wait for them, so this job does.
+    needs: [release-windows-setup, release-unix, check-windows7-setup, upgrade, portable, dataplane, desktop, unix-desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -553,11 +680,15 @@ jobs:
 
   # Only a pushed v* tag gets here. The Release stays a draft: nothing is
   # public and the in-app updater ignores it until a maintainer publishes it.
-  draft-release:
-    name: Draft Release
-    needs: [checksums]
-    if: ${{ success() && startsWith(github.ref, 'refs/tags/v') }}
+  # Reached only when every check, package, installer test and checksum passed.
+  # The files go to a draft first; it is published once GitHub holds exactly
+  # the files that were checked.
+  publish:
+    name: Publish the Release
+    needs: [plan, checksums]
+    if: ${{ success() && needs.plan.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -578,37 +709,46 @@ jobs:
           cd dist
           [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 29 ]
           sha256sum -c --strict SHA256SUMS.txt
-      - id: tag
-        name: Check the tag matches the workspace version
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          source installer/unix/version.sh
-          proxyfilter_versions Cargo.toml
-          disp=${PF_DISPLAY_VERSION//./\\.}
-          num=${PF_NUMERIC_VERSION//./\\.}
-          if [ "$TAG" = "v$PF_DISPLAY_VERSION" ]; then
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-          elif [[ "$TAG" =~ ^v(${disp}|${num})-[0-9A-Za-z.-]+$ ]]; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Tag $TAG does not match v$PF_DISPLAY_VERSION or prerelease v$PF_NUMERIC_VERSION-*" >&2
-            exit 1
-          fi
-      - name: Upload every package to a draft Release or prerelease
+      - name: Upload every package to a draft, check it, then publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
         run: |
-          if [ "$PRERELEASE" = "true" ]; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --verify-tag \
-              --title "ProxyFilterGUI ${TAG#v} (Test)" \
-              --notes "Prerelease test build (not a formal release). Unsigned build. 测试预发布版本（非正式版），未签名构建。Windows builds use the third-party WinpkFilter driver: non-commercial use only. Windows 版使用第三方 WinpkFilter 驱动，仅限非商业使用。See SHA256SUMS.txt." \
-              dist/ProxyFilterGUI-* dist/SHA256SUMS.txt dist/agent-readme.md
-          else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "ProxyFilterGUI ${TAG#v}" \
-              --notes "Unsigned build. 未签名构建。Windows builds use the third-party WinpkFilter driver: non-commercial use only. Windows 版使用第三方 WinpkFilter 驱动，仅限非商业使用。See SHA256SUMS.txt." \
-              dist/ProxyFilterGUI-* dist/SHA256SUMS.txt dist/agent-readme.md
+          # A draft left by an attempt that failed is replaced. A published
+          # release is never touched.
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "$TAG is already published" >&2
+              exit 1
+            fi
+            gh release delete "$TAG" --yes
           fi
+          # A pushed tag must exist; otherwise publishing creates it on the
+          # commit that was built.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            where=(--verify-tag)
+          else
+            where=(--target "$GITHUB_SHA")
+          fi
+          title="ProxyFilterGUI ${TAG#v}"
+          visibility=(--latest)
+          # The release text lives in the repository: Chinese first, English
+          # folded away.
+          if [ "$PRERELEASE" = true ]; then
+            title="$title (Test)"
+            visibility=(--prerelease)
+            notes=(--notes "Prerelease test build (not a formal release). Unsigned build. 测试预发布版本（非正式版），未签名构建。Windows builds use the third-party WinpkFilter driver: non-commercial use only. Windows 版使用第三方 WinpkFilter 驱动，仅限非商业使用。See SHA256SUMS.txt.")
+          elif [ -f "docs/releases/$TAG.md" ]; then
+            notes=(--notes-file "docs/releases/$TAG.md")
+          else
+            notes=(--notes "Unsigned build. 未签名构建。Windows builds use the third-party WinpkFilter driver: non-commercial use only. Windows 版使用第三方 WinpkFilter 驱动，仅限非商业使用。See SHA256SUMS.txt.")
+          fi
+          gh release create "$TAG" --draft "${where[@]}" --title "$title" "${notes[@]}" \
+            dist/ProxyFilterGUI-* dist/SHA256SUMS.txt dist/agent-readme.md
+          id=$(gh api "repos/$GH_REPO/releases?per_page=100" \
+            --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id")
+          diff <(cd dist && sha256sum -- * | awk '{ print $2 " sha256:" $1 }' | LC_ALL=C sort) \
+            <(gh api "repos/$GH_REPO/releases/$id/assets?per_page=100" --jq '.[] | "\(.name) \(.digest)"' | LC_ALL=C sort)
+          gh release edit "$TAG" --draft=false "${visibility[@]}"

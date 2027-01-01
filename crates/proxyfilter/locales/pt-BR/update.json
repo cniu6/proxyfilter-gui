@@ -36,5 +36,11 @@
   "integrity": "O arquivo está incompleto, a origem é inesperada ou o SHA-256 está ausente ou é inválido. A atualização foi interrompida. Visite a página de versões.",
   "storage": "Não foi possível gravar o arquivo com segurança. Verifique o espaço livre e a permissão de gravação na pasta do aplicativo.",
   "elevated": "Feche o app e abra-o de novo como usuário padrão antes de instalar atualizações.",
-  "launch": "Não foi possível abrir o instalador. Baixe o pacote correto na página de versões."
+  "launch": "Não foi possível abrir o instalador. Baixe o pacote correto na página de versões.",
+  "restart_install": "Instalar e reiniciar",
+  "restart_warning": "O aplicativo fecha, instala a atualização e abre de novo sozinho.",
+  "retry": "Baixar novamente",
+  "kept": "Já baixado e confere com o SHA-256 publicado; não é preciso baixar de novo.",
+  "switched": "Uma rota lenta foi abandonada. Agora baixando por {route}.",
+  "full_notes": "Notas completas da versão"
 }

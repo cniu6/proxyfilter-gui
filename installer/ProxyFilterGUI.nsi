@@ -11,6 +11,10 @@
 ; x64 carries that one CLI payload with a browser in its browser\ folder, and
 ; installs it whatever the Windows version.
 ;
+; Run over an installed copy, it asks only whether to upgrade or uninstall and
+; reuses the folder and shortcuts chosen before. The program's own updater
+; passes /UPDATE: no questions, and the program is opened again at the end.
+;
 ; The installer asks for no administrator rights: everything goes under the
 ; current user (%LOCALAPPDATA%\Programs, HKCU, the user's Start Menu). Installing
 ; over an earlier version removes that version's program files first and keeps
@@ -76,12 +80,25 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !include "FileFunc.nsh"
 !include "x64.nsh"
 !include "WinVer.nsh"
+!include "Sections.nsh"
 
 ; "gui-x64", "gui-arm64", "cli-x64" or "cli-x86", chosen in .onInit.
 Var Payload
 Var IsCli
+; An installed copy was found, and its version.
+Var Existing
+Var ExistingVersion
+Var MaintKeep
+Var MaintRemove
+; Started by the program to update itself, and what to bring back.
+Var IsUpdate
+Var UpdateAdmin
+Var UpdateEngine
+Var UpdateDataDir
 
 !define MUI_ABORTWARNING
+!define MUI_CUSTOMFUNCTION_ABORT RelaunchOnAbort
+!define MUI_WELCOMEFINISHPAGE_BITMAP "welcome.bmp"
 !define MUI_ICON "..\crates\proxyfilter\resources\icons\icon.ico"
 !define MUI_UNICON "..\crates\proxyfilter\resources\icons\icon.ico"
 
@@ -99,18 +116,27 @@ Var LangInfo
 !define MUI_LANGDLL_REGISTRY_KEY "${APP_KEY}"
 !define MUI_LANGDLL_REGISTRY_VALUENAME "InstallerLanguage"
 
+; Over an installed copy there is one question, and none of the first-time pages.
+Page custom MaintenancePage MaintenanceLeave
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenInstalled
 !insertmacro MUI_PAGE_WELCOME
 ; The MIT permission notice accompanies every copy of the software.
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenInstalled
 !insertmacro MUI_PAGE_LICENSE "..\LICENSE"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenInstalled
 !insertmacro MUI_PAGE_COMPONENTS
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenInstalled
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipInUpdate
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
 !define MUI_FINISHPAGE_RUN_TEXT "$(RUN_NOW)"
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
+; Whether settings and logs go too is a box on this page, off by default.
+!insertmacro MUI_UNPAGE_COMPONENTS
 !insertmacro MUI_UNPAGE_INSTFILES
 
 ; The first language is the fallback; MUI picks the user's language when it is listed.
@@ -129,6 +155,23 @@ Var LangInfo
 !insertmacro MUI_LANGUAGE "Ukrainian"
 !insertmacro MUI_LANGUAGE "Arabic"
 !insertmacro MUI_RESERVEFILE_LANGDLL
+
+; The default dialog font draws Chinese, Japanese and Korean as jagged bitmaps.
+SetFont /LANG=${LANG_ENGLISH} "Segoe UI" 9
+SetFont /LANG=${LANG_SIMPCHINESE} "Microsoft YaHei" 9
+SetFont /LANG=${LANG_TRADCHINESE} "Microsoft JhengHei" 9
+SetFont /LANG=${LANG_JAPANESE} "Meiryo UI" 9
+SetFont /LANG=${LANG_SPANISH} "Segoe UI" 9
+SetFont /LANG=${LANG_GERMAN} "Segoe UI" 9
+SetFont /LANG=${LANG_KOREAN} "Malgun Gothic" 9
+SetFont /LANG=${LANG_FRENCH} "Segoe UI" 9
+SetFont /LANG=${LANG_RUSSIAN} "Segoe UI" 9
+SetFont /LANG=${LANG_TURKISH} "Segoe UI" 9
+SetFont /LANG=${LANG_PORTUGUESEBR} "Segoe UI" 9
+SetFont /LANG=${LANG_HEBREW} "Segoe UI" 9
+SetFont /LANG=${LANG_UKRAINIAN} "Segoe UI" 9
+SetFont /LANG=${LANG_ARABIC} "Segoe UI" 9
+
 
 LangString SEC_CORE ${LANG_ENGLISH} "ProxyFilterGUI (required)"
 LangString SEC_CORE ${LANG_SIMPCHINESE} "ProxyFilterGUI（必需）"
@@ -257,20 +300,119 @@ LangString CLOSE_RUNNING ${LANG_PORTUGUESEBR} "O ProxyFilterGUI está em execuç
 LangString CLOSE_RUNNING ${LANG_HEBREW} "ProxyFilterGUI פועל. לחצו על אישור כדי לסגור אותו ולהמשיך. הגדרות ה-proxy ישוחזרו קודם."
 LangString CLOSE_RUNNING ${LANG_UKRAINIAN} "ProxyFilterGUI працює. Натисніть «OK», щоб закрити його й продовжити. Спершу буде відновлено налаштування проксі."
 LangString CLOSE_RUNNING ${LANG_ARABIC} "ProxyFilterGUI قيد التشغيل. اضغط موافق لإغلاقه والمتابعة. ستُستعاد إعدادات الوكيل أولاً."
-LangString KEEP_DATA ${LANG_ENGLISH} "Also delete settings and diagnostic logs in %LOCALAPPDATA%\ProxyFilterGUI?"
-LangString KEEP_DATA ${LANG_SIMPCHINESE} "是否同时删除 %LOCALAPPDATA%\ProxyFilterGUI 中的设置与诊断日志？"
-LangString KEEP_DATA ${LANG_TRADCHINESE} "是否一併刪除 %LOCALAPPDATA%\ProxyFilterGUI 中的設定與診斷記錄？"
-LangString KEEP_DATA ${LANG_JAPANESE} "%LOCALAPPDATA%\ProxyFilterGUI 内の設定と診断ログも削除しますか？"
-LangString KEEP_DATA ${LANG_SPANISH} "¿Eliminar también la configuración y los registros de diagnóstico de %LOCALAPPDATA%\ProxyFilterGUI?"
-LangString KEEP_DATA ${LANG_GERMAN} "Auch Einstellungen und Diagnoseprotokolle in %LOCALAPPDATA%\ProxyFilterGUI löschen?"
-LangString KEEP_DATA ${LANG_KOREAN} "%LOCALAPPDATA%\ProxyFilterGUI의 설정과 진단 로그도 삭제할까요?"
-LangString KEEP_DATA ${LANG_FRENCH} "Supprimer aussi les réglages et les journaux de diagnostic dans %LOCALAPPDATA%\ProxyFilterGUI ?"
-LangString KEEP_DATA ${LANG_RUSSIAN} "Также удалить настройки и журналы диагностики из %LOCALAPPDATA%\ProxyFilterGUI?"
-LangString KEEP_DATA ${LANG_TURKISH} "%LOCALAPPDATA%\ProxyFilterGUI içindeki ayarlar ve tanılama günlükleri de silinsin mi?"
-LangString KEEP_DATA ${LANG_PORTUGUESEBR} "Excluir também as configurações e os registros de diagnóstico em %LOCALAPPDATA%\ProxyFilterGUI?"
-LangString KEEP_DATA ${LANG_HEBREW} "למחוק גם את ההגדרות ויומני האבחון ב-%LOCALAPPDATA%\ProxyFilterGUI?"
-LangString KEEP_DATA ${LANG_UKRAINIAN} "Також видалити налаштування та журнали діагностики з %LOCALAPPDATA%\ProxyFilterGUI?"
-LangString KEEP_DATA ${LANG_ARABIC} "هل تريد أيضًا حذف الإعدادات وسجلات التشخيص من %LOCALAPPDATA%\ProxyFilterGUI؟"
+
+LangString MAINT_TITLE ${LANG_ENGLISH} "Already installed"
+LangString MAINT_TITLE ${LANG_SIMPCHINESE} "已经安装过"
+LangString MAINT_TITLE ${LANG_TRADCHINESE} "已經安裝過"
+LangString MAINT_TITLE ${LANG_JAPANESE} "インストール済み"
+LangString MAINT_TITLE ${LANG_SPANISH} "Ya está instalado"
+LangString MAINT_TITLE ${LANG_GERMAN} "Bereits installiert"
+LangString MAINT_TITLE ${LANG_KOREAN} "이미 설치되어 있음"
+LangString MAINT_TITLE ${LANG_FRENCH} "Déjà installé"
+LangString MAINT_TITLE ${LANG_RUSSIAN} "Уже установлено"
+LangString MAINT_TITLE ${LANG_TURKISH} "Zaten kurulu"
+LangString MAINT_TITLE ${LANG_PORTUGUESEBR} "Já instalado"
+LangString MAINT_TITLE ${LANG_HEBREW} "כבר מותקן"
+LangString MAINT_TITLE ${LANG_UKRAINIAN} "Уже встановлено"
+LangString MAINT_TITLE ${LANG_ARABIC} "مثبَّت بالفعل"
+LangString MAINT_SUB ${LANG_ENGLISH} "Upgrade it or remove it."
+LangString MAINT_SUB ${LANG_SIMPCHINESE} "选择升级或卸载。"
+LangString MAINT_SUB ${LANG_TRADCHINESE} "選擇升級或解除安裝。"
+LangString MAINT_SUB ${LANG_JAPANESE} "更新またはアンインストールを選びます。"
+LangString MAINT_SUB ${LANG_SPANISH} "Actualízalo o desinstálalo."
+LangString MAINT_SUB ${LANG_GERMAN} "Aktualisieren oder entfernen."
+LangString MAINT_SUB ${LANG_KOREAN} "업그레이드하거나 제거합니다."
+LangString MAINT_SUB ${LANG_FRENCH} "Mettre à niveau ou désinstaller."
+LangString MAINT_SUB ${LANG_RUSSIAN} "Обновить или удалить."
+LangString MAINT_SUB ${LANG_TURKISH} "Yükseltin veya kaldırın."
+LangString MAINT_SUB ${LANG_PORTUGUESEBR} "Atualize ou remova."
+LangString MAINT_SUB ${LANG_HEBREW} "שדרוג או הסרה."
+LangString MAINT_SUB ${LANG_UKRAINIAN} "Оновити або видалити."
+LangString MAINT_SUB ${LANG_ARABIC} "الترقية أو الإزالة."
+LangString MAINT_FOUND ${LANG_ENGLISH} "ProxyFilterGUI $ExistingVersion is installed in:"
+LangString MAINT_FOUND ${LANG_SIMPCHINESE} "已安装 ProxyFilterGUI $ExistingVersion，位置："
+LangString MAINT_FOUND ${LANG_TRADCHINESE} "已安裝 ProxyFilterGUI $ExistingVersion，位置："
+LangString MAINT_FOUND ${LANG_JAPANESE} "ProxyFilterGUI $ExistingVersion のインストール先："
+LangString MAINT_FOUND ${LANG_SPANISH} "ProxyFilterGUI $ExistingVersion está instalado en:"
+LangString MAINT_FOUND ${LANG_GERMAN} "ProxyFilterGUI $ExistingVersion ist installiert in:"
+LangString MAINT_FOUND ${LANG_KOREAN} "ProxyFilterGUI $ExistingVersion 설치 위치:"
+LangString MAINT_FOUND ${LANG_FRENCH} "ProxyFilterGUI $ExistingVersion est installé dans :"
+LangString MAINT_FOUND ${LANG_RUSSIAN} "ProxyFilterGUI $ExistingVersion установлен в:"
+LangString MAINT_FOUND ${LANG_TURKISH} "ProxyFilterGUI $ExistingVersion şu konuma kurulu:"
+LangString MAINT_FOUND ${LANG_PORTUGUESEBR} "O ProxyFilterGUI $ExistingVersion está instalado em:"
+LangString MAINT_FOUND ${LANG_HEBREW} "ProxyFilterGUI $ExistingVersion מותקן ב:"
+LangString MAINT_FOUND ${LANG_UKRAINIAN} "ProxyFilterGUI $ExistingVersion встановлено в:"
+LangString MAINT_FOUND ${LANG_ARABIC} "ProxyFilterGUI $ExistingVersion مثبَّت في:"
+LangString MAINT_UPGRADE ${LANG_ENGLISH} "Upgrade to ${VERSION}, keeping the folder and shortcuts"
+LangString MAINT_UPGRADE ${LANG_SIMPCHINESE} "升级到 ${VERSION}（沿用原来的位置和快捷方式）"
+LangString MAINT_UPGRADE ${LANG_TRADCHINESE} "升級到 ${VERSION}（沿用原來的位置和捷徑）"
+LangString MAINT_UPGRADE ${LANG_JAPANESE} "${VERSION} に更新（場所とショートカットはそのまま）"
+LangString MAINT_UPGRADE ${LANG_SPANISH} "Actualizar a ${VERSION} con la misma carpeta y accesos directos"
+LangString MAINT_UPGRADE ${LANG_GERMAN} "Auf ${VERSION} aktualisieren, Ordner und Verknüpfungen bleiben"
+LangString MAINT_UPGRADE ${LANG_KOREAN} "${VERSION}(으)로 업그레이드(위치와 바로 가기 유지)"
+LangString MAINT_UPGRADE ${LANG_FRENCH} "Passer à la version ${VERSION} sans changer de dossier ni de raccourcis"
+LangString MAINT_UPGRADE ${LANG_RUSSIAN} "Обновить до ${VERSION}, сохранив папку и ярлыки"
+LangString MAINT_UPGRADE ${LANG_TURKISH} "${VERSION} sürümüne yükselt (klasör ve kısayollar aynı kalır)"
+LangString MAINT_UPGRADE ${LANG_PORTUGUESEBR} "Atualizar para ${VERSION}, mantendo a pasta e os atalhos"
+LangString MAINT_UPGRADE ${LANG_HEBREW} "שדרוג ל-${VERSION} באותה תיקייה ועם אותם קיצורי דרך"
+LangString MAINT_UPGRADE ${LANG_UKRAINIAN} "Оновити до ${VERSION}, зберігши теку та ярлики"
+LangString MAINT_UPGRADE ${LANG_ARABIC} "الترقية إلى ${VERSION} مع إبقاء المجلد والاختصارات"
+LangString MAINT_REPAIR ${LANG_ENGLISH} "Install ${VERSION} again over this copy"
+LangString MAINT_REPAIR ${LANG_SIMPCHINESE} "重新安装当前版本 ${VERSION}"
+LangString MAINT_REPAIR ${LANG_TRADCHINESE} "重新安裝目前版本 ${VERSION}"
+LangString MAINT_REPAIR ${LANG_JAPANESE} "${VERSION} を上書きして再インストール"
+LangString MAINT_REPAIR ${LANG_SPANISH} "Volver a instalar ${VERSION} sobre esta copia"
+LangString MAINT_REPAIR ${LANG_GERMAN} "${VERSION} erneut darüber installieren"
+LangString MAINT_REPAIR ${LANG_KOREAN} "${VERSION}을(를) 다시 설치"
+LangString MAINT_REPAIR ${LANG_FRENCH} "Réinstaller la version ${VERSION}"
+LangString MAINT_REPAIR ${LANG_RUSSIAN} "Переустановить ${VERSION} поверх этой копии"
+LangString MAINT_REPAIR ${LANG_TURKISH} "${VERSION} sürümünü yeniden kur"
+LangString MAINT_REPAIR ${LANG_PORTUGUESEBR} "Reinstalar a versão ${VERSION}"
+LangString MAINT_REPAIR ${LANG_HEBREW} "התקנה מחדש של ${VERSION}"
+LangString MAINT_REPAIR ${LANG_UKRAINIAN} "Перевстановити ${VERSION} поверх цієї копії"
+LangString MAINT_REPAIR ${LANG_ARABIC} "إعادة تثبيت ${VERSION}"
+LangString MAINT_REMOVE ${LANG_ENGLISH} "Uninstall"
+LangString MAINT_REMOVE ${LANG_SIMPCHINESE} "卸载"
+LangString MAINT_REMOVE ${LANG_TRADCHINESE} "解除安裝"
+LangString MAINT_REMOVE ${LANG_JAPANESE} "アンインストール"
+LangString MAINT_REMOVE ${LANG_SPANISH} "Desinstalar"
+LangString MAINT_REMOVE ${LANG_GERMAN} "Deinstallieren"
+LangString MAINT_REMOVE ${LANG_KOREAN} "제거"
+LangString MAINT_REMOVE ${LANG_FRENCH} "Désinstaller"
+LangString MAINT_REMOVE ${LANG_RUSSIAN} "Удалить"
+LangString MAINT_REMOVE ${LANG_TURKISH} "Kaldır"
+LangString MAINT_REMOVE ${LANG_PORTUGUESEBR} "Desinstalar"
+LangString MAINT_REMOVE ${LANG_HEBREW} "הסרה"
+LangString MAINT_REMOVE ${LANG_UKRAINIAN} "Видалити"
+LangString MAINT_REMOVE ${LANG_ARABIC} "إلغاء التثبيت"
+LangString UN_PROGRAM ${LANG_ENGLISH} "ProxyFilterGUI (the program)"
+LangString UN_PROGRAM ${LANG_SIMPCHINESE} "ProxyFilterGUI 程序"
+LangString UN_PROGRAM ${LANG_TRADCHINESE} "ProxyFilterGUI 程式"
+LangString UN_PROGRAM ${LANG_JAPANESE} "ProxyFilterGUI 本体"
+LangString UN_PROGRAM ${LANG_SPANISH} "El programa ProxyFilterGUI"
+LangString UN_PROGRAM ${LANG_GERMAN} "Das Programm ProxyFilterGUI"
+LangString UN_PROGRAM ${LANG_KOREAN} "ProxyFilterGUI 프로그램"
+LangString UN_PROGRAM ${LANG_FRENCH} "Le programme ProxyFilterGUI"
+LangString UN_PROGRAM ${LANG_RUSSIAN} "Программа ProxyFilterGUI"
+LangString UN_PROGRAM ${LANG_TURKISH} "ProxyFilterGUI programı"
+LangString UN_PROGRAM ${LANG_PORTUGUESEBR} "O programa ProxyFilterGUI"
+LangString UN_PROGRAM ${LANG_HEBREW} "התוכנה ProxyFilterGUI"
+LangString UN_PROGRAM ${LANG_UKRAINIAN} "Програма ProxyFilterGUI"
+LangString UN_PROGRAM ${LANG_ARABIC} "برنامج ProxyFilterGUI"
+LangString UN_DATA ${LANG_ENGLISH} "Also delete settings and logs"
+LangString UN_DATA ${LANG_SIMPCHINESE} "同时删除设置和诊断日志"
+LangString UN_DATA ${LANG_TRADCHINESE} "一併刪除設定與診斷記錄"
+LangString UN_DATA ${LANG_JAPANESE} "設定と診断ログも削除する"
+LangString UN_DATA ${LANG_SPANISH} "Eliminar también la configuración y los registros"
+LangString UN_DATA ${LANG_GERMAN} "Auch Einstellungen und Protokolle löschen"
+LangString UN_DATA ${LANG_KOREAN} "설정과 로그도 삭제"
+LangString UN_DATA ${LANG_FRENCH} "Supprimer aussi les réglages et les journaux"
+LangString UN_DATA ${LANG_RUSSIAN} "Удалить также настройки и журналы"
+LangString UN_DATA ${LANG_TURKISH} "Ayarları ve günlükleri de sil"
+LangString UN_DATA ${LANG_PORTUGUESEBR} "Excluir também configurações e registros"
+LangString UN_DATA ${LANG_HEBREW} "מחיקת ההגדרות והיומנים"
+LangString UN_DATA ${LANG_UKRAINIAN} "Видалити також налаштування та журнали"
+LangString UN_DATA ${LANG_ARABIC} "حذف الإعدادات والسجلات أيضًا"
 
 LangString STRICT_ON ${LANG_ENGLISH} "Strict mode is still on, so uninstalling would leave this computer offline. Turn it off and run the uninstaller again."
 LangString STRICT_ON ${LANG_SIMPCHINESE} "严格模式仍在开启，此时卸载会让电脑一直断网。请先关闭严格模式再卸载。"
@@ -329,6 +471,36 @@ LangString SERVICE_OLD ${LANG_PORTUGUESEBR} "O serviço em segundo plano ainda e
 LangString SERVICE_OLD ${LANG_HEBREW} "שירות הרקע עדיין מריץ את הגרסה הקודמת. הפעילו שוב את תוכנית ההתקנה ואשרו את בקשת הרשאות המנהל, או כבו והפעילו מחדש את ההפעלה האוטומטית בהגדרות."
 LangString SERVICE_OLD ${LANG_UKRAINIAN} "Фонова служба досі виконує попередню версію. Запустіть інсталятор ще раз і дозвольте запит прав адміністратора або вимкніть і знову ввімкніть автозапуск у налаштуваннях."
 LangString SERVICE_OLD ${LANG_ARABIC} "ما زالت خدمة الخلفية تشغّل الإصدار السابق. شغّل برنامج التثبيت مرة أخرى واسمح بطلب صلاحيات المسؤول، أو أوقف التشغيل التلقائي من الإعدادات ثم أعد تفعيله."
+
+LangString SERVICE_STOP_TIMEOUT ${LANG_ENGLISH} "The background service did not stop in time. Some files could not be replaced until it stops."
+LangString SERVICE_STOP_TIMEOUT ${LANG_SIMPCHINESE} "后台服务未能在限定时间内停止，相关文件可能暂时无法替换。"
+LangString SERVICE_STOP_TIMEOUT ${LANG_TRADCHINESE} "背景服務未能在限定時間內停止，相關檔案可能暫時無法替換。"
+LangString SERVICE_STOP_TIMEOUT ${LANG_JAPANESE} "バックグラウンドサービスが時間内に停止しませんでした。停止するまで一部のファイルを置き換えられない場合があります。"
+LangString SERVICE_STOP_TIMEOUT ${LANG_SPANISH} "El servicio en segundo plano no se detuvo a tiempo. Algunos archivos podrían no reemplazarse hasta que se detenga."
+LangString SERVICE_STOP_TIMEOUT ${LANG_GERMAN} "Der Hintergrunddienst wurde nicht rechtzeitig beendet. Einige Dateien können erst danach ersetzt werden."
+LangString SERVICE_STOP_TIMEOUT ${LANG_KOREAN} "백그라운드 서비스가 시간 내에 중지되지 않았습니다. 중지되기 전까지 일부 파일을 교체하지 못할 수 있습니다."
+LangString SERVICE_STOP_TIMEOUT ${LANG_FRENCH} "Le service d’arrière-plan ne s’est pas arrêté à temps. Certains fichiers risquent de ne pas pouvoir être remplacés."
+LangString SERVICE_STOP_TIMEOUT ${LANG_RUSSIAN} "Фоновая служба не остановилась вовремя. Некоторые файлы могут не обновиться, пока она работает."
+LangString SERVICE_STOP_TIMEOUT ${LANG_TURKISH} "Arka plan hizmeti zamanında durmadı. Durdurulana kadar bazı dosyalar değiştirilemeyebilir."
+LangString SERVICE_STOP_TIMEOUT ${LANG_PORTUGUESEBR} "O serviço em segundo plano não parou a tempo. Alguns arquivos podem não ser substituídos até que ele pare."
+LangString SERVICE_STOP_TIMEOUT ${LANG_HEBREW} "שירות הרקע לא נעצר בזמן. ייתכן שחלק מהקבצים לא יוחלפו עד שייעצר."
+LangString SERVICE_STOP_TIMEOUT ${LANG_UKRAINIAN} "Фонова служба не зупинилася вчасно. Деякі файли можуть не оновитися, доки вона працює."
+LangString SERVICE_STOP_TIMEOUT ${LANG_ARABIC} "لم تتوقف خدمة الخلفية في الوقت المحدد. قد يتعذّر استبدال بعض الملفات حتى تتوقف."
+
+LangString SERVICE_START_FAILED ${LANG_ENGLISH} "The background service could not be restarted after installation. You can restart it in Services or turn “Start with the computer” off and on again in Settings."
+LangString SERVICE_START_FAILED ${LANG_SIMPCHINESE} "安装完成后未能重新启动后台服务。请在“服务”中手动启动，或在设置里把“开机自动启动”关掉再打开。"
+LangString SERVICE_START_FAILED ${LANG_TRADCHINESE} "安裝完成後未能重新啟動背景服務。請在「服務」中手動啟動，或在設定中將「開機自動啟動」關閉後再開啟。"
+LangString SERVICE_START_FAILED ${LANG_JAPANESE} "インストール後にバックグラウンドサービスを再起動できませんでした。「サービス」から手動で起動するか、設定で自動起動を一度オフにしてからオンにしてください。"
+LangString SERVICE_START_FAILED ${LANG_SPANISH} "No se pudo reiniciar el servicio en segundo plano tras la instalación. Puedes iniciarlo en Servicios o desactivar y activar el inicio con el equipo en Ajustes."
+LangString SERVICE_START_FAILED ${LANG_GERMAN} "Der Hintergrunddienst konnte nach der Installation nicht neu gestartet werden. Starten Sie ihn unter Dienste oder schalten Sie den Autostart in den Einstellungen aus und wieder ein."
+LangString SERVICE_START_FAILED ${LANG_KOREAN} "설치 후 백그라운드 서비스를 다시 시작하지 못했습니다. 서비스에서 수동으로 시작하거나 설정에서 자동 시작을 껐다가 다시 켜세요."
+LangString SERVICE_START_FAILED ${LANG_FRENCH} "Le service d’arrière-plan n’a pas pu redémarrer après l’installation. Vous pouvez le démarrer dans Services ou désactiver puis réactiver le démarrage automatique dans les réglages."
+LangString SERVICE_START_FAILED ${LANG_RUSSIAN} "Не удалось перезапустить фоновую службу после установки. Запустите её в «Службах» или выключите и снова включите автозапуск в настройках."
+LangString SERVICE_START_FAILED ${LANG_TURKISH} "Kurulumdan sonra arka plan hizmeti yeniden başlatılamadı. Hizmetler’den başlatabilir veya Ayarlar’da otomatik başlatmayı kapatıp yeniden açabilirsiniz."
+LangString SERVICE_START_FAILED ${LANG_PORTUGUESEBR} "Não foi possível reiniciar o serviço em segundo plano após a instalação. Você pode iniciá-lo em Serviços ou desativar e reativar o início automático nas Configurações."
+LangString SERVICE_START_FAILED ${LANG_HEBREW} "לא ניתן היה להפעיל מחדש את שירות הרקע לאחר ההתקנה. אפשר להפעיל אותו בשירותים או לכבות ולהפעיל מחדש את ההפעלה האוטומטית בהגדרות."
+LangString SERVICE_START_FAILED ${LANG_UKRAINIAN} "Не вдалося перезапустити фонову службу після встановлення. Запустіть її в «Службах» або вимкніть і знову ввімкніть автозапуск у налаштуваннях."
+LangString SERVICE_START_FAILED ${LANG_ARABIC} "تعذّرت إعادة تشغيل خدمة الخلفية بعد التثبيت. يمكنك تشغيلها من «الخدمات» أو إيقاف التشغيل التلقائي من الإعدادات ثم إعادة تفعيله."
 
 LangString OLD_WINDOWS ${LANG_ENGLISH} "ProxyFilterGUI needs Windows 7 or later."
 LangString OLD_WINDOWS ${LANG_SIMPCHINESE} "ProxyFilterGUI 需要 Windows 7 或更高版本。"
@@ -464,6 +636,7 @@ Var WasRunning
   ${If} $0 == 0
     StrCpy ${OUT_STOPPED} 1
     StrCpy $2 0
+    StrCpy $3 0
     ${DoWhile} $2 < 20
       Sleep 500
       IntOp $2 $2 + 1
@@ -471,9 +644,16 @@ Var WasRunning
       Pop $0
       Pop $1
       ${If} $0 == 0
+        StrCpy $3 1
         ${ExitDo}
       ${EndIf}
     ${Loop}
+    ${If} $3 == 0
+      DetailPrint "ProxyFilterService did not report STOPPED within 10 seconds."
+      ${IfNot} ${Silent}
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(SERVICE_STOP_TIMEOUT)"
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 !macroend
 
@@ -574,7 +754,81 @@ Function .onInit
     ${If} $2 != 0
       System::Call 'kernel32::WaitForSingleObject(p r2, i 30000)'
       System::Call 'kernel32::CloseHandle(p r2)'
+    ${Else}
+      ; Not allowed to watch an administrator's process: give it time to leave.
+      Sleep 5000
     ${EndIf}
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $IsUpdate 1
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/ADMIN" $1
+  ${IfNot} ${Errors}
+    StrCpy $UpdateAdmin 1
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/ENGINE" $1
+  ${IfNot} ${Errors}
+    StrCpy $UpdateEngine 1
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/DATADIR=" $UpdateDataDir
+
+  ReadRegStr $1 HKCU "${APP_KEY}" "InstallDir"
+  ${If} $1 != ""
+  ${AndIf} ${FileExists} "$1\Uninstall.exe"
+    StrCpy $Existing 1
+    ReadRegStr $ExistingVersion HKCU "${UNINSTALL_KEY}" "DisplayVersion"
+    ; What was chosen then stays chosen.
+    Call KeepShortcutChoices
+  ${EndIf}
+FunctionEnd
+
+Function SkipWhenInstalled
+  ${If} $Existing == 1
+  ${OrIf} $IsUpdate == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function SkipInUpdate
+  ${If} $IsUpdate == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function MaintenancePage
+  ${If} $Existing != 1
+  ${OrIf} $IsUpdate == 1
+    Abort
+  ${EndIf}
+  !insertmacro MUI_HEADER_TEXT "$(MAINT_TITLE)" "$(MAINT_SUB)"
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateLabel} 0 0 100% 36u "$(MAINT_FOUND)$\r$\n$INSTDIR"
+  Pop $0
+  ${If} $ExistingVersion == "${VERSION}"
+    ${NSD_CreateRadioButton} 0 48u 100% 14u "$(MAINT_REPAIR)"
+  ${Else}
+    ${NSD_CreateRadioButton} 0 48u 100% 14u "$(MAINT_UPGRADE)"
+  ${EndIf}
+  Pop $MaintKeep
+  ${NSD_CreateRadioButton} 0 68u 100% 14u "$(MAINT_REMOVE)"
+  Pop $MaintRemove
+  ${NSD_Check} $MaintKeep
+  GetDlgItem $0 $HWNDPARENT 1
+  SendMessage $0 ${WM_SETTEXT} 0 "STR:$(^InstallBtn)"
+  nsDialogs::Show
+FunctionEnd
+
+Function MaintenanceLeave
+  ${NSD_GetState} $MaintRemove $0
+  ${If} $0 == ${BST_CHECKED}
+    Exec '"$INSTDIR\Uninstall.exe"'
+    Quit
   ${EndIf}
 FunctionEnd
 
@@ -773,9 +1027,45 @@ Function RefreshBootService
   ${EndIf}
 FunctionEnd
 
+; The program that asked for the update has already left: open it again, with
+; administrator rights if it had them and with the engine it was running.
+Function RelaunchAfterUpdate
+  ${IfNot} ${FileExists} "$INSTDIR\${APP_EXE}"
+    Return
+  ${EndIf}
+  StrCpy $0 ""
+  ${If} $UpdateEngine == 1
+    StrCpy $0 "--auto-activate engine:start"
+  ${EndIf}
+  ${If} $UpdateDataDir != ""
+    StrCpy $0 '$0 --data-dir "$UpdateDataDir"'
+  ${EndIf}
+  ${If} $UpdateAdmin == 1
+    ClearErrors
+    ExecShell "runas" "$INSTDIR\${APP_EXE}" "$0"
+    ${IfNot} ${Errors}
+      Return
+    ${EndIf}
+  ${EndIf}
+  Exec '"$INSTDIR\${APP_EXE}" $0'
+FunctionEnd
+
+; An update that is cancelled or fails still leaves the user their program.
+Function RelaunchOnAbort
+  ${If} $IsUpdate == 1
+    Call RelaunchAfterUpdate
+  ${EndIf}
+FunctionEnd
+
+Function .onInstFailed
+  Call RelaunchOnAbort
+FunctionEnd
+
 ; A silent upgrade has no finish page to start the program again from.
 Function .onInstSuccess
-  ${If} ${Silent}
+  ${If} $IsUpdate == 1
+    Call RelaunchAfterUpdate
+  ${ElseIf} ${Silent}
   ${AndIf} $WasRunning == 1
     Exec '"$INSTDIR\${APP_EXE}" --minimized'
   ${EndIf}
@@ -783,6 +1073,10 @@ FunctionEnd
 
 Section "$(SEC_CORE)" SecCore
   SectionIn RO
+  ; An update has no finish page to wait on.
+  ${If} $IsUpdate == 1
+    SetAutoClose true
+  ${EndIf}
   Call CloseBeforeInstall
   !insertmacro StopServiceAndWait $WasServiceRunning
   Call RemovePreviousVersion
@@ -814,6 +1108,12 @@ Section "$(SEC_CORE)" SecCore
     nsExec::ExecToStack '"$SYSDIR\sc.exe" start ProxyFilterService'
     Pop $0
     Pop $1
+    ${If} $0 != 0
+      DetailPrint "Failed to restart ProxyFilterService (exit code $0)."
+      ${IfNot} ${Silent}
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(SERVICE_START_FAILED)"
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 SectionEnd
 
@@ -821,9 +1121,18 @@ Section "$(SEC_START)" SecStart
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 SectionEnd
 
-Section /o "$(SEC_DESKTOP)" SecDesktop
+Section "$(SEC_DESKTOP)" SecDesktop
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 SectionEnd
+
+Function KeepShortcutChoices
+  ${IfNot} ${FileExists} "$SMPROGRAMS\${APP_NAME}.lnk"
+    !insertmacro UnselectSection ${SecStart}
+  ${EndIf}
+  ${IfNot} ${FileExists} "$DESKTOP\${APP_NAME}.lnk"
+    !insertmacro UnselectSection ${SecDesktop}
+  ${EndIf}
+FunctionEnd
 
 Function LaunchApp
   Exec '"$INSTDIR\${APP_EXE}"'
@@ -835,7 +1144,8 @@ FunctionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "$(DESC_DESKTOP)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
-Section "Uninstall"
+Section "un.$(UN_PROGRAM)" UnProgram
+  SectionIn RO
   StrCpy $QuitHelper "$INSTDIR\${APP_EXE}"
   ${If} ${FileExists} "$QuitHelper"
     !insertmacro CloseRunning "$INSTDIR"
@@ -878,11 +1188,9 @@ Section "Uninstall"
   DeleteRegValue HKCU "${RUN_KEY}" "${APP_NAME}"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   DeleteRegKey HKCU "${APP_KEY}"
+SectionEnd
 
-  ; User data survives by default; a silent uninstall never deletes it.
-  ${IfNot} ${Silent}
-    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(KEEP_DATA)" IDNO keep
-    RMDir /r "$LOCALAPPDATA\ProxyFilterGUI"
-    keep:
-  ${EndIf}
+; User data survives unless this is ticked; a silent uninstall never ticks it.
+Section /o "un.$(UN_DATA)" UnData
+  RMDir /r "$LOCALAPPDATA\ProxyFilterGUI"
 SectionEnd

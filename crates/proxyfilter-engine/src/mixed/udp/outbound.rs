@@ -372,7 +372,7 @@ impl Flow {
                 local: socket.local_addr()?,
                 remote: socket.peer_addr()?,
             });
-        guard.set_rtt_ms(start.elapsed().as_millis() as u32);
+        guard.set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
         Ok(Self {
             target: target.clone(),
             named: route.named,
@@ -442,7 +442,7 @@ impl Flow {
             }
             return Err(error);
         }
-        guard.set_rtt_ms(opened_at.elapsed().as_millis() as u32);
+        guard.set_rtt_ms(opened_at.elapsed().as_millis().min(u32::MAX as u128) as u32);
         Ok(Self {
             target: target.clone(),
             named: resolved_named.or(route.named),

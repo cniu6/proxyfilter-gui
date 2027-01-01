@@ -1,8 +1,9 @@
 //! The capture handle over the WinpkFilter driver: every physical TCP/IP
 //! adapter is put in tunnel mode for frames this machine sends, and only those.
-//! Inbound traffic never passes through us. Virtual TUN/loopback/NdisWan/0-MTU
-//! adapters are skipped so switching from TUN or running alongside virtual
-//! adapters never loops or stalls.
+//! Inbound traffic never passes through us. Virtual TUN/loopback/0-MTU adapters
+//! are skipped so switching from TUN or running alongside virtual adapters never
+//! loops or stalls. NdisWan stays captured: PPPoE dial-up and the system's own
+//! VPN connections send their IP packets there.
 
 use super::frame::{self, Link};
 use super::DRIVER_NAME;
@@ -37,7 +38,8 @@ pub(crate) fn installed() -> bool {
 }
 
 /// Filter out adapters that should never enter WinpkFilter tunnel mode
-/// (zero-MTU, NdisWan, our own/Wintun TUN adapters, and software loopbacks).
+/// (zero-MTU, the network monitor's NdisWan tap, our own/Wintun TUN adapters,
+/// and software loopbacks).
 pub(crate) fn should_capture_adapter(name: &str, friendly: &str, _medium: u32, mtu: u16) -> bool {
     if mtu == 0 {
         return false;
@@ -51,9 +53,6 @@ pub(crate) fn should_capture_adapter(name: &str, friendly: &str, _medium: u32, m
         "loopback",
         "msloop",
         "km-test",
-        "ndiswan",
-        "wan miniport",
-        "wan network interface",
     ];
     !SKIP_SUBSTRS
         .iter()
@@ -192,10 +191,7 @@ impl Reader {
                 continue;
             }
             let name = info.get_name();
-            if Ndisapi::is_ndiswan_ip(name)
-                || Ndisapi::is_ndiswan_ipv6(name)
-                || Ndisapi::is_ndiswan_bh(name)
-            {
+            if Ndisapi::is_ndiswan_bh(name) {
                 continue;
             }
             let friendly = Ndisapi::get_friendly_adapter_name(name).unwrap_or_default();
@@ -392,8 +388,25 @@ impl PacketIo for NdisHandle {
                     tracing::warn!(%err, "Cannot rescan adapters");
                 }
             }
+            // Reset before reading: a frame that lands in between signals again.
+            let stop = self.stop;
+            let adapter_change = self.adapter_change;
+            {
+                let Reader {
+                    adapters, events, ..
+                } = &mut *reader;
+                events.clear();
+                events.push(stop);
+                events.push(adapter_change);
+                for adapter in adapters.iter() {
+                    // SAFETY: the events live as long as the reader.
+                    let _ = unsafe { ResetEvent(adapter.event) };
+                    events.push(adapter.event);
+                }
+            }
             addrs.clear();
             let mut written = 0usize;
+            let mut passed = false;
             let count = reader.adapters.len();
             let first = self.next.fetch_add(1, Ordering::Relaxed);
             for step in 0..count {
@@ -410,23 +423,13 @@ impl PacketIo for NdisHandle {
                     if written > 0 {
                         return Ok(written);
                     }
+                    passed |= !passthrough.is_empty();
                 }
             }
-            // Only reset and wait once every adapter queue came back empty.
-            let stop = self.stop;
-            let adapter_change = self.adapter_change;
-            {
-                let Reader {
-                    adapters, events, ..
-                } = &mut *reader;
-                events.clear();
-                events.push(stop);
-                events.push(adapter_change);
-                for adapter in adapters.iter() {
-                    // SAFETY: the events live as long as the reader.
-                    let _ = unsafe { ResetEvent(adapter.event) };
-                    events.push(adapter.event);
-                }
+            // More may be queued behind a batch that held nothing for us, and
+            // its event will not fire again for those.
+            if passed {
+                continue;
             }
             // SAFETY: the handles are live for the whole wait.
             let waited = unsafe { WaitForMultipleObjects(&reader.events, false, WAIT_MS) };
@@ -556,7 +559,8 @@ mod tests {
             0,
             1500
         ));
-        assert!(!should_capture_adapter(
+        // A PPPoE connection's packets only show up here.
+        assert!(should_capture_adapter(
             "\\DEVICE\\NDISWANIP",
             "WAN Miniport (IP)",
             0,

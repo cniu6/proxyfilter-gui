@@ -425,7 +425,17 @@ pub fn ip_packet_len(bytes: &[u8]) -> Option<usize> {
 pub fn is_ip_fragment(pkt: &[u8]) -> bool {
     match pkt.first().map(|b| b >> 4) {
         Some(4) => pkt.len() >= 20 && (u16::from_be_bytes([pkt[6], pkt[7]]) & 0x3FFF) != 0,
-        Some(6) => pkt.len() >= 48 && pkt[6] == 44,
+        Some(6) => {
+            if pkt.len() < 40 {
+                return false;
+            }
+            let payload_len = u16::from_be_bytes([pkt[4], pkt[5]]) as usize;
+            let end = (40 + payload_len).min(pkt.len());
+            matches!(
+                crate::tun::stack::skip_ipv6_ext_headers(pkt[6], &pkt[40..end]),
+                Some((44, rest)) if rest.len() >= 8
+            )
+        }
         _ => false,
     }
 }
@@ -482,7 +492,9 @@ pub fn inspect_packet(pkt: &[u8]) -> Option<PacketMeta> {
             if total_len > pkt.len() {
                 return None;
             }
-            let proto = pkt[6];
+            let (proto, l4) =
+                crate::tun::stack::skip_ipv6_ext_headers(pkt[6], &pkt[40..total_len])?;
+            let l4_offset = total_len - l4.len();
             let mut s = [0u8; 16];
             let mut d = [0u8; 16];
             s.copy_from_slice(&pkt[8..24]);
@@ -490,11 +502,11 @@ pub fn inspect_packet(pkt: &[u8]) -> Option<PacketMeta> {
             inspect_l4(
                 true,
                 proto,
-                40,
+                l4_offset,
                 total_len,
                 IpAddr::V6(Ipv6Addr::from(s)),
                 IpAddr::V6(Ipv6Addr::from(d)),
-                &pkt[40..total_len],
+                l4,
             )
         }
         _ => None,
@@ -1172,6 +1184,33 @@ mod tests {
         v6[6] = 44;
         assert!(is_ip_fragment(&v6));
         assert!(inspect_packet(&v6).is_none());
+
+        // IPv6 with Hop-by-Hop (0) followed by Fragment (44) must be detected as a fragment.
+        let mut v6_hbh_frag = vec![0u8; 40 + 8 + 8 + 8];
+        v6_hbh_frag[..40].copy_from_slice(&v6[..40]);
+        v6_hbh_frag[4..6].copy_from_slice(&(24u16).to_be_bytes());
+        v6_hbh_frag[6] = 0; // Hop-by-Hop
+        v6_hbh_frag[40] = 44; // Next Header = Fragment
+        v6_hbh_frag[41] = 0; // 8 bytes
+        v6_hbh_frag[48] = 17; // UDP
+        assert!(is_ip_fragment(&v6_hbh_frag));
+        assert!(inspect_packet(&v6_hbh_frag).is_none());
+
+        // IPv6 with Hop-by-Hop (0) followed by UDP (17) parses with adjusted l4_offset.
+        let udp_slice = &v6[40..];
+        let mut v6_hbh_udp = vec![0u8; 40 + 8 + udp_slice.len()];
+        v6_hbh_udp[..40].copy_from_slice(&v6[..40]);
+        v6_hbh_udp[4..6].copy_from_slice(&((8 + udp_slice.len()) as u16).to_be_bytes());
+        v6_hbh_udp[6] = 0; // Hop-by-Hop
+        v6_hbh_udp[40] = 17; // UDP
+        v6_hbh_udp[41] = 0; // 8 bytes
+        v6_hbh_udp[48..].copy_from_slice(udp_slice);
+        assert!(!is_ip_fragment(&v6_hbh_udp));
+        let meta = inspect_packet(&v6_hbh_udp).expect("IPv6 with Hop-by-Hop + UDP must parse");
+        assert_eq!(meta.proto, 17);
+        assert_eq!(meta.l4_offset, 48);
+        assert_eq!(meta.src, dst6);
+        assert_eq!(meta.dst, src6);
     }
 
     #[test]

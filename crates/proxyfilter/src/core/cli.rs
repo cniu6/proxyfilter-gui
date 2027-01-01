@@ -59,6 +59,9 @@ pub(crate) struct Options {
     /// Target engine or service action to automatically activate after elevation.
     #[cfg_attr(not(feature = "console"), allow(dead_code))]
     pub(crate) auto_activate: Option<crate::elevation::ElevationTarget>,
+    /// The process this one replaces after an update; it is waited for.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub(crate) after_update: Option<u32>,
     pub(crate) run_for: Option<Duration>,
     /// Query a running background instance over its control channel and exit.
     pub(crate) ipc_status: bool,
@@ -123,7 +126,8 @@ pub(crate) fn find_subcommand(args: &[OsString]) -> Option<(usize, String)> {
     while i < args.len() {
         let token = args[i].to_str()?;
         match token {
-            "--data-dir" | "--elevated-verify" | "--auto-activate" | "--run-for" => {
+            "--data-dir" | "--elevated-verify" | "--auto-activate" | "--after-update"
+            | "--run-for" => {
                 i += 2;
                 continue;
             }
@@ -191,6 +195,7 @@ impl Options {
         let mut service = false;
         let mut elevated_verify = None;
         let mut auto_activate = None;
+        let mut after_update = None;
         let mut run_for = None;
         let mut ipc_status = false;
         while let Some(flag) = args.next() {
@@ -219,6 +224,13 @@ impl Options {
                         .and_then(|s| crate::elevation::ElevationTarget::from_token(&s))
                         .context(Problem::new(tr::unknown_option, "PF1105"))?;
                     auto_activate = Some(target);
+                }
+                Some("--after-update") => {
+                    after_update = Some(
+                        args.next()
+                            .and_then(|n| n.to_str()?.parse::<u32>().ok())
+                            .context(Problem::new(tr::unknown_option, "PF1105"))?,
+                    );
                 }
                 Some("--data-dir") => {
                     ensure!(
@@ -281,6 +293,7 @@ impl Options {
             service,
             elevated_verify,
             auto_activate,
+            after_update,
             run_for,
             ipc_status,
         }))

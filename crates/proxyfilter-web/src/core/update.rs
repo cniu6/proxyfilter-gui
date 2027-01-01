@@ -5,13 +5,13 @@ use super::task::Task;
 use crate::remote;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
-pub(crate) use super::shared::{Asset, Check, Fault, Kind, Release, UpdateRoute};
+pub(crate) use super::shared::{Asset, Check, Fault, Kind, Release, Transfer, UpdateRoute};
 pub(crate) use super::task::Cancel;
 
 /// The download itself stays on the server.
@@ -45,11 +45,14 @@ pub(crate) fn fault(wire: &str) -> Fault {
 #[derive(Deserialize)]
 struct Status {
     done: u64,
+    speed: u64,
+    left: u32,
+    route: Option<UpdateRoute>,
     result: Option<Result<UpdateRoute, String>>,
 }
 
 struct Watch {
-    count: Arc<AtomicU64>,
+    transfer: Arc<Transfer>,
     ended: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     answer: oneshot::Sender<Downloaded>,
@@ -71,7 +74,10 @@ impl Watch {
                 let Ok(status) = status else {
                     return self.end(Err(Fault::Network));
                 };
-                self.count.store(status.done, Ordering::Relaxed);
+                self.transfer.received.store(status.done, Ordering::Relaxed);
+                self.transfer.speed.store(status.speed, Ordering::Relaxed);
+                self.transfer.left.store(status.left, Ordering::Relaxed);
+                *self.transfer.route.lock() = status.route;
                 match status.result {
                     None => self.again(),
                     Some(Ok(route)) => self.end(Ok((Download, route))),
@@ -90,11 +96,11 @@ impl Watch {
 pub(crate) fn download(
     proxy: String,
     preferred: Option<UpdateRoute>,
-    count: Arc<AtomicU64>,
+    transfer: Arc<Transfer>,
 ) -> Task<Downloaded> {
     let (answer, finished) = oneshot::channel();
     let watch = Watch {
-        count,
+        transfer,
         ended: Arc::default(),
         stopped: Arc::default(),
         answer,

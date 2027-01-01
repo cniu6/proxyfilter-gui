@@ -652,8 +652,10 @@ fn collect_group_candidates(
                     .bind_nic_id
                     .clone()
                     .or_else(|| route.entry().bind_nic_id.clone());
-                let healthy = route.exit.healthy;
-                let latency_ms = route.exit.latency_ms;
+                // A chain is judged by its own probe, not by its exit node's.
+                let (healthy, latency_ms) = snapshot
+                    .chain_observation(member_id)
+                    .unwrap_or((route.exit.healthy, route.exit.latency_ms));
                 out.push(GroupCandidate {
                     node_id: member_id.clone(),
                     route,
@@ -1120,4 +1122,50 @@ fn open_session(
         fingerprint,
         policy_gen,
     })
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::lb_group_member_still_eligible;
+    use proxyfilter_core::{
+        DefaultRulePolicy, ProxyChain, ProxyGroup, ProxyGroupStrategy, ProxyNode, ProxyProtocol,
+        RuleAction, RuleEngine, Tables,
+    };
+
+    #[test]
+    fn a_chain_member_is_judged_by_its_own_probe() {
+        let node = |port: u16| {
+            crate::udp_chain::tests::node(([127, 0, 0, 1], port).into(), ProxyProtocol::Socks5)
+        };
+        let proxies: Vec<ProxyNode> = vec![node(1), node(2), node(3)];
+        let chain = |id: &str, entry: &str| ProxyChain {
+            id: id.into(),
+            name: id.into(),
+            hops: vec![entry.into(), "n3".into()],
+            ..Default::default()
+        };
+        let rules = RuleEngine::new_with_chains(
+            Tables {
+                rules: Vec::new(),
+                proxies,
+                groups: vec![ProxyGroup {
+                    id: "g".into(),
+                    name: "g".into(),
+                    strategy: ProxyGroupStrategy::LoadBalance,
+                    members: vec!["up".into(), "down".into()],
+                    ..Default::default()
+                }],
+                chains: vec![chain("up", "n1"), chain("down", "n2")],
+            },
+            RuleAction::Proxy("g".into()),
+            DefaultRulePolicy::default(),
+        );
+        assert!(rules.update_chain_observation("up", true, Some(20)));
+        assert!(rules.update_chain_observation("down", false, Some(900)));
+        // The shared exit node was never probed, which says nothing about either.
+        let snapshot = rules.snapshot();
+        let eligible = |id| lb_group_member_still_eligible(&snapshot, "g", id, 443, None);
+        assert!(eligible("up").is_some());
+        assert!(eligible("down").is_none());
+    }
 }

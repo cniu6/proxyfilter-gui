@@ -695,15 +695,30 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 
 ## 手动运行 GitHub Actions
 
-[工作流定义](../.github/workflows/ci.yml)监听 `workflow_dispatch` 和 `v*` 版本标签的推送。推送分支和 PR 不会触发它。手动运行时打开 **Actions → ProxyFilterGUI → Run workflow**，选好分支后从下面两种 `mode` 中选择一种。
+[工作流定义](../.github/workflows/ci.yml)监听 `workflow_dispatch`、推送到 `main` 和 `v*` 版本标签的推送。PR 不会触发它。手动运行时打开 **Actions → ProxyFilterGUI → Run workflow**，选好分支后从下面两种 `mode` 中选择一种。
 
 | 触发 | 检查 | 结果 |
 | --- | --- | --- |
 | 手动 `test`（默认） | 三平台无窗口和引擎特性。Windows 桌面格式、Clippy、工作区测试与版本核对。Ubuntu 22.04 x64、24.04 ARM64、macOS 15 Apple Silicon / Intel 原生桌面验证，以及 `dataplane`（Ubuntu 24.04 网络命名空间实测） | 不打包，无制品 |
-| 手动 `build` | 先执行相同检查，全部通过才打包六个目标 | 测试打包：不创建 Release、不打标签。本次运行的 **Artifacts** 里每个文件单独一项，下载下来就是文件本身，不套 zip：19 个安装版和便携版文件，加 `SHA256SUMS.txt`、`agent-readme.md`、`LICENSE`。清单见 [Unix 桌面打包](UNIX_PACKAGING.md#六个目标一起打包)。汇总时核对文件清单 |
-| 推送 `v*` 标签 | 与 `build` 相同 | 另外由 `draft-release` 任务把全部文件上传到同名草稿 Release。标签必须等于 `v` 加 `Cargo.toml` 的产品版本，否则失败 |
+| 手动 `build` | 执行相同检查，同时打包六个目标；全部检查通过后才汇总可下载文件。Unix 原生桌面任务此时只跑调试版，优化版由打包任务编译并实测 | 测试打包：不创建 Release、不打标签。本次运行的 **Artifacts** 里每个文件单独一项，下载下来就是文件本身，不套 zip：19 个安装版和便携版文件，加 `SHA256SUMS.txt`、`agent-readme.md`、`LICENSE`。清单见 [Unix 桌面打包](UNIX_PACKAGING.md#六个目标一起打包)。汇总时核对文件清单 |
+| 推送到 `main`，版本号还没发过且有 `docs/releases/v<版本>.md` | 与 `build` 相同 | 全部通过后由 `publish` 任务发布正式版并设为最新版，同时建标签 `v<版本>` |
+| 推送 `v*` 标签 | 同上 | 同上；`v<版本>-rc1` 这类标签发布为预发布版。标签必须对应 `Cargo.toml` 的版本 |
+| 其他推送到 `main` | 只运行 `plan` | 不检查、不打包（PR 阶段已检查） |
 
-只有 `draft-release` 任务有 `contents: write`，它只创建草稿，不发布、不设为最新版。维护者在 GitHub 上核对草稿后手动发布，应用内更新才能看到。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
+**发一个版本**：开一个 PR，改 `Cargo.toml` 的 `version` 和 `display-version`（连同 `Cargo.lock` 和第三方声明），新增 `docs/releases/v<版本>.md`（中文和下载表在前，英文折叠在后），合并即可。之后没有手动步骤。
+
+发布前挡住坏版本的检查，任何一项失败都不会发布：
+
+- `plan`：版本号必须比已发布的最新版新，标签必须对应版本号。
+- 全部检查任务：三平台无窗口、Windows 桌面、四个 Unix 原生桌面、Linux 数据面实测。
+- 打包任务：版本与架构核对，Linux/macOS 对要发布的程序做版本和回环转发验证，Windows 7 安装器实装并过流量。
+- `upgrade`：用这次打出的 Windows、Linux x64（deb、rpm）、macOS Apple 芯片安装包覆盖上一个正式版，核对旧程序关闭、开机服务换新、用户数据不变。
+- `checksums`：文件清单恰好 29 个安装与便携文件。
+- `publish`：先传到草稿，GitHub 上每个文件的 SHA-256 与本地一致才公开。
+
+没覆盖：实机的界面和驱动、ARM64 和真实 Windows 7、macOS Intel 与 ARM64 Linux 的覆盖安装。发出去的版本有问题时，在发布页把它改成预发布版，客户端就不再提示更新。
+
+只有 `publish` 任务和[发布说明同步](../.github/workflows/release-notes.yml)有 `contents: write`。合并后改 `docs/releases/v<版本>.md` 会同步更新已发布版本的正文。发版运行逐个排队，不会中途取消。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
 
 ## 分支保护与 PR 检查
 
@@ -737,7 +752,7 @@ PR 检查分为轻、重两个只读工作流（均 `contents: read`，不构建
 | `Full desktop (ubuntu-22.04)` / `(macos-15)` | Ubuntu / macOS | 通过[共享动作](../.github/actions/check-unix-desktop/action.yml)（复用 `setup-rust-cached`）检查 Unix 原生桌面构建、版本与双栈回环 |
 
 3. **辅助工作流（共享复合动作与安全/稳定性守卫，所有第三方 Action 均锁定 40 位 commit SHA）**：
-   - **[setup-rust-cached](../.github/actions/setup-rust-cached/action.yml)**：统一安装 Rust stable、`Swatinem/rust-cache` 缓存和可选 `cargo-nextest`；`ci.yml` 的 `v*` 标签运行仅恢复 `main` 缓存而不保存新缓存（避免浪费上传时间）。
+   - **[setup-rust-cached](../.github/actions/setup-rust-cached/action.yml)**：统一安装 Rust stable、`Swatinem/rust-cache` 缓存和可选 `cargo-nextest`；`ci.yml` 只有在 `main` 上的运行保存缓存，标签运行只恢复。要在任务里直接调用它：套在另一个复合动作里时，缓存只恢复、不保存。
    - **[CI Retry](../.github/workflows/ci-retry.yml)**：监听 `ProxyFilterGUI` 与 `PR Full Check` 完成事件，仅在 `run_attempt == 1` 且全部未通过任务均为 macOS 任务、失败日志或检查注释匹配已知瞬时故障（如托管 Runner 排队未分配 `not acquired by Runner`、`MetalToolchain` 下载失败、网络超时、50x、未来 `CloudKit`/`stapler` 掉线等）时自动重跑一次；编译/测试失败或手动取消均不重试。
    - **[Security](../.github/workflows/security.yml)**：基于公开仓库免费的 GitHub Advanced Security，按改动路径与频率分层触发（忽略文档/图片；`zizmor` 和 `CodeQL (actions)` 仅在 `.github/**` 变更、每周定时或手动时运行；`dependency-review` 仅在 PR 改动 `Cargo.toml`/`Cargo.lock` 时运行；`CodeQL (rust, build-mode: none)` 仅在 `push main`、每周定时、手动或带 `run-ci` 标签的非草稿 PR 上运行；`gitleaks` 在 PR、`push main` 与手动时扫描提交）。
 
@@ -1409,3 +1424,27 @@ mihomo 在这次运行里波动很大（8 连接有两轮只有 42 和 82 MB/s�
 - **仍未改**：
   - 每条新连接都查发起程序（连接记录要显示程序名）。系统连接表很大时建连明显变慢：Linux TUN 本机测得每秒约 3000 个新连接，mihomo 默认 7400 个；mihomo 设为总是查进程时只有 742 个。
   - 阻塞线程转发在 Windows 端口代理上还能快约四成（9272），但每条连接要两个系统线程，连接多时不可用，没有采用。
+
+## Linux 建连与转发、裸套接字中继（2027-01-01）
+
+环境：4 核云端虚拟机（Ubuntu 24.04），mihomo 由源码 `d3dadab` 构建，本机 SOCKS5 测试节点。只量到本机开销。
+
+- **建连**：查发起程序原来每批都读 `/proc/net/tcp`。系统里刚关掉很多连接时表很大，单条新连接多等约 8 ms。现在用 `NETLINK_SOCK_DIAG` 按地址查单个套接字。两个网络命名空间、开真实 TUN：
+
+| 项目 | 改前 | 改后 | mihomo（不查进程） |
+|---|---:|---:|---:|
+| 每秒新建连接 | 3113 | 8609 | 8368 |
+| 64 KiB 分块上传（MB/s） | 7 | 83 | 119 |
+| 1 MiB 分块上传 | 95 | 604 | 518 |
+| 16 MiB 分块上传 | 587 | 893 | 977 |
+
+- **端口代理转发**（不开 TUN）：单个方向传过 1 MiB 后改用 `splice`。单位 MB/s，3 轮中位数：
+
+| 同时上传的连接数 | 1 | 2 | 4 | 8 | CPU 时间（秒） |
+|---|---:|---:|---:|---:|---:|
+| 改前 | 2221 | 3850 | 5118 | 5540 | 35 |
+| 改后 | 3778 | 4396 | 5980 | 6306 | 18 |
+| mihomo | 3697 | 4626 | 6069 | 6254 | 20 |
+
+- **未改**：Windows 上查发起程序要读整张连接表，公开接口没有按单个连接查的办法，系统刚建过大量连接时建连仍偏慢。
+- **Windows 对照**（运行 53151185040，本次改动对比合并前 `1de5f3be`，3 轮中位数，单位 MB/s）：TUN 8 连接上传 1533 对 1497，单条长连接 2238 对 2175；端口代理 8 连接上传 8976 对 9327（单轮在 8696～9591 之间波动）。看不出明显变化。

@@ -1,5 +1,5 @@
 //! Hand installed builds to the platform installer. Only portable builds replace a binary.
-use super::{Download, Fault, Kind, Target};
+use super::{Download, Fault, Kind, Restart, Target};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
@@ -146,6 +146,69 @@ pub(super) fn is_installed_path(
     }
 }
 
+/// Start the setup program with the signed-in user's rights: an administrator
+/// process must not run a file from a folder that user can write to.
+#[cfg(windows)]
+fn start_setup(
+    path: &Path,
+    directory: &Path,
+    elevated: bool,
+    restart: Option<&Restart>,
+) -> Result<(), Fault> {
+    use super::restart::{signed_in_user, spawn_as, Signed};
+    use std::os::windows::process::CommandExt;
+
+    let flags = restart.map_or_else(
+        || format!("/WAITPID={}", std::process::id()),
+        |restart| restart.installer_flags(std::process::id(), elevated),
+    );
+    if elevated {
+        match signed_in_user() {
+            Some(Signed::Limited(token)) => {
+                return spawn_as(&token, path, &flags, directory).map_err(|_| Fault::Elevated);
+            }
+            Some(Signed::SameRights) => {}
+            None => return Err(Fault::Elevated),
+        }
+    }
+    Command::new(path)
+        .raw_arg(&flags)
+        .current_dir(directory)
+        .spawn()
+        .map(drop)
+        .map_err(|_| Fault::Install)
+}
+
+/// Hand a package to the desktop's own installer.
+#[cfg(not(windows))]
+fn open_package(path: &Path, directory: &Path) -> Result<(), Fault> {
+    let mut child = Command::new(if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "/usr/bin/xdg-open"
+    })
+    .arg(path)
+    .current_dir(directory)
+    .spawn()
+    .map_err(|_| Fault::Install)?;
+    // An opener may start successfully and then report no application
+    // association. Preserve the running session on failure.
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().map_err(|_| Fault::Install)? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(Fault::Install)
+            };
+        }
+        if start.elapsed() >= std::time::Duration::from_secs(2) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 fn installed_path(exe: &Path) -> bool {
     is_installed_path(
         exe,
@@ -156,14 +219,34 @@ fn installed_path(exe: &Path) -> bool {
 }
 
 impl Download {
+    /// An empty private directory for `asset`, removed with the value.
+    pub(super) fn stage(asset: super::Asset) -> Result<Self, Fault> {
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("ProxyFilterGUI-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        Ok(Self {
+            dir: builder.tempdir().map_err(|_| Fault::Storage)?,
+            asset,
+        })
+    }
+
     /// Re-read the staged file after the user confirms. A stale result from the
     /// download worker cannot vouch for bytes that changed during the prompt.
     pub(super) fn verify(&self) -> Result<(), Fault> {
         verify(&self.path(), &self.asset)
     }
 
-    pub(super) fn install(self) -> Result<(), Fault> {
-        if proxyfilter_engine::probe_host(None).is_elevated {
+    /// Apply the update. The caller quits the program afterwards; `restart`
+    /// says how the next copy comes back, and is `None` when it must not.
+    pub(super) fn install(self, restart: Option<&Restart>) -> Result<(), Fault> {
+        let elevated = proxyfilter_engine::probe_host(None).is_elevated;
+        // Root writing into a user's folders, or opening packages, is not done
+        // here; Windows steps down to the signed-in user below.
+        if elevated && !cfg!(windows) {
             return Err(Fault::Elevated);
         }
         let target = target()?;
@@ -176,7 +259,12 @@ impl Download {
         match self.asset.kind {
             Kind::Portable => {
                 self.verify()?;
-                self.replace(&portable_file()?)
+                let exe = portable_file()?;
+                self.replace(&exe)?;
+                if let Some(restart) = restart {
+                    restart.launch(&exe).map_err(|_| Fault::Install)?;
+                }
+                Ok(())
             }
             Kind::Installer => {
                 let path = self.path();
@@ -197,46 +285,9 @@ impl Download {
                 };
                 self.verify()?;
                 #[cfg(windows)]
-                let mut command = {
-                    let mut cmd = Command::new(&path);
-                    cmd.arg(format!("/WAITPID={}", std::process::id()));
-                    cmd
-                };
+                start_setup(&path, self.dir.path(), elevated, restart)?;
                 #[cfg(not(windows))]
-                let mut command = {
-                    let mut cmd = Command::new(if cfg!(target_os = "macos") {
-                        "/usr/bin/open"
-                    } else {
-                        "/usr/bin/xdg-open"
-                    });
-                    cmd.arg(&path);
-                    cmd
-                };
-                let child = command
-                    .current_dir(self.dir.path())
-                    .spawn()
-                    .map_err(|_| Fault::Install)?;
-                #[cfg(windows)]
-                drop((child, _pin));
-                // A Unix file opener may start successfully and then report no
-                // application association. Preserve the running session on failure.
-                #[cfg(not(windows))]
-                {
-                    let mut child = child;
-                    let start = std::time::Instant::now();
-                    loop {
-                        if let Some(status) = child.try_wait().map_err(|_| Fault::Install)? {
-                            if !status.success() {
-                                return Err(Fault::Install);
-                            }
-                            break;
-                        }
-                        if start.elapsed() >= std::time::Duration::from_secs(2) {
-                            break;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(50));
-                    }
-                }
+                open_package(&path, self.dir.path())?;
                 // The system installer can outlive this process and still need the file.
                 let _ = self.dir.keep();
                 Ok(())

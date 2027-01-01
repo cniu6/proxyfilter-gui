@@ -36,5 +36,11 @@
   "integrity": "Dosya eksik, kaynağı beklenmedik veya SHA-256 değeri yok ya da geçersiz. Güncelleme durduruldu. Sürümler sayfasına bakın.",
   "storage": "Dosya güvenle yazılamadı. Boş alanı ve uygulama klasörüne yazma iznini denetleyin.",
   "elevated": "Güncellemeleri yüklemeden önce uygulamadan çıkıp standart kullanıcı olarak yeniden açın.",
-  "launch": "Yükleyici açılamadı. Doğru paketi sürümler sayfasından indirin."
+  "launch": "Yükleyici açılamadı. Doğru paketi sürümler sayfasından indirin.",
+  "restart_install": "Kur ve yeniden başlat",
+  "restart_warning": "Uygulama kapanır, güncellemeyi kurar ve kendiliğinden yeniden açılır.",
+  "retry": "Yeniden indir",
+  "kept": "Daha önce indirilmiş ve yayımlanan SHA-256 ile uyuşuyor; yeniden indirmeye gerek yok.",
+  "switched": "Yavaş bir yol bırakıldı. Şimdi {route} üzerinden indiriliyor.",
+  "full_notes": "Sürüm notlarının tamamı"
 }

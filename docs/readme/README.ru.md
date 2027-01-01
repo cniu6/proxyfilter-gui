@@ -64,7 +64,7 @@
 
 ### 1. Сборка
 
-Вышла **версия 0.01**: [страница релиза `v0.01`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). Обычно берут [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) или [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) (Debian / Ubuntu x64). Установщики не подписаны. Все файлы и проверка — в разделе [Загрузка и установка](../INSTALL.md). Также можно собрать из исходников:
+Вышла **версия 0.02**: [страница релиза `v0.02`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.02). Обычно берут [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-x64.dmg)) или [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-linux-x64.deb) (Debian / Ubuntu x64). Установщики не подписаны. Все файлы и проверка — в разделе [Загрузка и установка](../INSTALL.md). Также можно собрать из исходников:
 
 Установите свежий stable Rust (`rustup update stable`). Для Windows нужны инструменты MSVC, для macOS нужен Xcode.
 
@@ -199,7 +199,7 @@ proxyfilter --headless
 
 ## Состояние
 
-Версия 0.01, в разработке. Перехват WinDivert, расширение macOS и работа с несколькими картами не проверены на реальном оборудовании. Все переводы, кроме китайского, английского и японского, машинные и не вычитаны.
+Версия 0.02, в разработке. Перехват WinDivert, расширение macOS и работа с несколькими картами не проверены на реальном оборудовании. Все переводы, кроме китайского, английского и японского, машинные и не вычитаны.
 
 ## Документация
 

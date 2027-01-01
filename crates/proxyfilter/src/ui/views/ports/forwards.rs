@@ -110,13 +110,39 @@ pub(super) fn section(
     v_flex().gap_2p5().child(header).child(list)
 }
 
+fn canonical_addr(raw: &str) -> Option<std::net::SocketAddr> {
+    let addr = raw.trim().parse::<std::net::SocketAddr>().ok()?;
+    Some(std::net::SocketAddr::new(
+        addr.ip().to_canonical(),
+        addr.port(),
+    ))
+}
+
 fn suggest_forward_addr(cfg: &AppConfig) -> String {
+    let mut used = std::collections::HashSet::new();
+    if let Some(primary) = super::validate::primary_mixed_addr(cfg) {
+        used.insert(std::net::SocketAddr::new(
+            primary.ip().to_canonical(),
+            primary.port(),
+        ));
+    }
+    for port in &cfg.proxy_ports {
+        for addr in port.addresses() {
+            used.insert(std::net::SocketAddr::new(
+                addr.ip().to_canonical(),
+                addr.port(),
+            ));
+        }
+    }
+    for fwd in &cfg.port_forwards {
+        if let Some(addr) = canonical_addr(&fwd.listen_addr) {
+            used.insert(addr);
+        }
+    }
     for port in 9000u16..=9999 {
-        let addr = format!("127.0.0.1:{port}");
-        let used = cfg.port_forwards.iter().any(|f| f.listen_addr == addr)
-            || cfg.proxy_ports.iter().any(|p| p.listen_addr == addr);
-        if !used {
-            return addr;
+        let candidate = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
+        if !used.contains(&candidate) {
+            return candidate.to_string();
         }
     }
     "127.0.0.1:9000".to_owned()
@@ -373,4 +399,38 @@ fn row(
                 }),
             ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::suggest_forward_addr;
+    use proxyfilter_core::{AppConfig, EngineMode, PortForward, PortListen, ProxyPort};
+    use std::net::{IpAddr, Ipv4Addr};
+
+    #[test]
+    fn suggest_forward_addr_excludes_mixed_proxy_more_listen_and_canonical_forwards() {
+        let mut cfg = AppConfig {
+            active_engine: EngineMode::MixedInbound,
+            mixed_listen_addr: "localhost:9000".to_owned(),
+            ..AppConfig::default()
+        };
+        cfg.proxy_ports.push(ProxyPort {
+            listen_addr: "127.0.0.1:9001".to_owned(),
+            ..ProxyPort::default()
+        });
+        cfg.proxy_ports.push(ProxyPort {
+            listen_addr: "10.0.0.1:9002".to_owned(),
+            more_listen: vec![PortListen {
+                addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                nic_id: None,
+            }],
+            ..ProxyPort::default()
+        });
+        cfg.port_forwards.push(PortForward {
+            listen_addr: " [::ffff:127.0.0.1]:9003 ".to_owned(),
+            ..PortForward::default()
+        });
+
+        assert_eq!(suggest_forward_addr(&cfg), "127.0.0.1:9004");
+    }
 }

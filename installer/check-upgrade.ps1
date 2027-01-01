@@ -2,7 +2,9 @@
 # what an upgrade must do: the running program is closed, files of the old
 # version go, the boot service gets the new program, and user data stays.
 # For a disposable CI machine run as administrator: it installs a service.
-param([Parameter(Mandatory)][string]$Old, [Parameter(Mandatory)][string]$New)
+# -ShipsDrivers: the new installer is a release one, which brings its own driver
+# license files. Without it (the test installer) those must be gone.
+param([Parameter(Mandatory)][string]$Old, [Parameter(Mandatory)][string]$New, [switch]$ShipsDrivers)
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\ProxyFilterGUI'
 $exe = Join-Path $dir 'proxyfilter.exe'
@@ -38,7 +40,9 @@ if (-not $app.HasExited) { throw 'the old program is still running' }
 'ok - the running program was closed'
 if ((Get-Content (Join-Path $data 'my-file')) -ne 'mine') { throw 'user data changed' }
 if ((Get-Content (Join-Path $dir 'my-note.txt')) -ne 'not a program file') { throw 'a file that is not ours was removed' }
-foreach ($gone in 'browser', 'drivers', 'README-windows7.txt', 'Wintun-LICENSE.txt') {
+$stale = @('browser', 'drivers', 'README-windows7.txt')
+if (-not $ShipsDrivers) { $stale += 'Wintun-LICENSE.txt' }
+foreach ($gone in $stale) {
     if (Test-Path (Join-Path $dir $gone)) { throw "left from the old version: $gone" }
 }
 'ok - old program files are gone, user data is as it was'

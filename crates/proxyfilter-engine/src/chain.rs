@@ -95,26 +95,46 @@ async fn hop(
     host: &str,
     port: u16,
 ) -> Result<UpstreamStream> {
+    // Without TLS or a cipher the socket stays a plain socket: its halves
+    // need no lock, and Linux can splice it.
+    let mut stream = stream;
+    if !via.protocol.uses_tls() && via.protocol != ProxyProtocol::Shadowsocks {
+        if let Some(tcp) = stream.tcp_mut() {
+            greet(tcp, via, host, port).await?;
+            return Ok(stream);
+        }
+    }
     let (mut io, local, peer) = stream.into_parts();
     if via.protocol.uses_tls() {
         io = tls::connect(io, bare_host(&via.host), via.tls_skip_verify).await?;
     }
-    match via.protocol {
-        ProxyProtocol::Http | ProxyProtocol::Https => {
-            http::connect(&mut io, Credentials::of(via), host, port).await?;
-        }
-        ProxyProtocol::Socks5 => {
-            socks5::request(&mut io, Credentials::of(via), socks5::CONNECT, host, port).await?;
-        }
-        ProxyProtocol::Socks4a => {
-            socks4::connect(&mut io, via.username.as_deref().unwrap_or(""), host, port).await?;
-        }
-        ProxyProtocol::Shadowsocks => {
-            let (Some(cipher), Some(password)) = (via.cipher, via.password.as_deref()) else {
-                bail!("Shadowsocks node needs a cipher and password");
-            };
-            io = shadowsocks::connect(io, cipher, password, host, port).await?;
-        }
+    if via.protocol == ProxyProtocol::Shadowsocks {
+        let (Some(cipher), Some(password)) = (via.cipher, via.password.as_deref()) else {
+            bail!("Shadowsocks node needs a cipher and password");
+        };
+        io = shadowsocks::connect(io, cipher, password, host, port).await?;
+    } else {
+        greet(&mut io, via, host, port).await?;
     }
     Ok(UpstreamStream::from_parts(io, local, peer))
+}
+
+/// Ask a proxy that adds no layer of its own for `host:port`.
+async fn greet<S>(io: &mut S, via: &ProxyNode, host: &str, port: u16) -> Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    match via.protocol {
+        ProxyProtocol::Http | ProxyProtocol::Https => {
+            http::connect(io, Credentials::of(via), host, port).await?;
+        }
+        ProxyProtocol::Socks5 => {
+            socks5::request(io, Credentials::of(via), socks5::CONNECT, host, port).await?;
+        }
+        ProxyProtocol::Socks4a => {
+            socks4::connect(io, via.username.as_deref().unwrap_or(""), host, port).await?;
+        }
+        ProxyProtocol::Shadowsocks => bail!("Shadowsocks has its own framing"),
+    }
+    Ok(())
 }
