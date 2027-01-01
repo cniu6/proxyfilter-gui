@@ -152,5 +152,17 @@
   "picker_choose_members": "Choose members",
   "picker_stale": "The entry was changed elsewhere, so the saved version is shown",
   "picker_now": "Now {name}",
-  "picker_chain_editor": "Proxy chain editor"
+  "picker_chain_editor": "Proxy chain editor",
+  "udp_probing": "Testing UDP…",
+  "udp_ok_full_cone": "UDP OK · Full-Cone {ms} ms",
+  "udp_ok_symmetric": "UDP OK · Symmetric {ms} ms",
+  "udp_ok": "UDP OK {ms} ms",
+  "udp_timeout": "UDP no reply",
+  "udp_refused": "UDP refused",
+  "udp_failed": "UDP failed",
+  "udp_unsupported": "No UDP",
+  "udp_test_action": "Test UDP",
+  "udp_tip_full_cone": "Two independent STUN targets returned the same mapped address (Full-Cone / EIM), ideal for gaming and P2P.",
+  "udp_tip_symmetric": "Two STUN targets returned different mapped ports (Symmetric NAT); some P2P games may struggle to connect.",
+  "udp_tip_timeout": "Handshake succeeded or datagrams were sent, but no UDP reply arrived. Check the server UDP port and firewall."
 }

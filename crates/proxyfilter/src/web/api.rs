@@ -6,7 +6,7 @@
 
 #[cfg(any(feature = "desktop", feature = "web-shell"))]
 use crate::core::shared::b64;
-use crate::core::update::{Asset, Check, Download, Fault, UpdateRoute};
+use crate::core::update::{Asset, Check, Download, Fault, Kind, Transfer, UpdateRoute};
 use crate::core::{
     shared::{DnsStatsWire, HostFacts, Mirror, MirrorOptions, StartupMirror},
     AppCommand, UnifiedCore,
@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -67,6 +67,7 @@ const SHARED_FOLDER_METHODS: &[&str] = &[
     "export_bundle",
     "import_bundle",
     "probe_all_nodes",
+    "probe_nodes_udp",
     "refresh_node_ips",
     "trial_chain",
     "refresh_draft_exit",
@@ -148,7 +149,7 @@ struct HostCache {
 struct Update {
     /// What the last check found. The page cannot name another download.
     offered: Option<Asset>,
-    count: Arc<AtomicU64>,
+    transfer: Arc<Transfer>,
     job: Option<tokio::task::JoinHandle<Downloaded>>,
     ready: Option<Download>,
 }
@@ -337,6 +338,10 @@ fn mirror(
         .iter()
         .filter_map(|id| Some((id.clone(), core.probe_status(id)?)))
         .collect();
+    let udp_probe = ids
+        .iter()
+        .filter_map(|id| Some((id.clone(), core.udp_probe_state(id)?)))
+        .collect();
     let node_server_ips = ids
         .iter()
         .map(|id| (id.clone(), core.node_server_ips(id)))
@@ -431,6 +436,7 @@ fn mirror(
         loop_diagnostics: core.loop_guard.diagnostics(),
         probe_running: core.any_probe_running(),
         probe_status,
+        udp_probe,
         node_server_ips,
         node_ip_problems: exit_ids
             .iter()
@@ -674,6 +680,9 @@ fn run(
         // Checks the user starts.
         "probe_all_nodes" => arg::<Vec<String>>(params, 0)
             .and_then(|ids| core.probe_all_nodes(&ids))
+            .and_then(value),
+        "probe_nodes_udp" => arg::<Vec<String>>(params, 0)
+            .and_then(|ids| core.probe_nodes_udp(&ids))
             .and_then(value),
         "refresh_node_ips" => arg::<Vec<String>>(params, 0)
             .and_then(|ids| core.refresh_node_ips(&ids))
@@ -1136,9 +1145,9 @@ fn update(
                 job.abort();
             }
             update.ready = None;
-            update.count = Arc::default();
-            let count = update.count.clone();
-            update.job = Some(core.download_release(proxy, asset, preferred, count));
+            update.transfer = Arc::default();
+            let transfer = update.transfer.clone();
+            update.job = Some(core.download_release(proxy, asset, preferred, transfer));
             value(())
         }),
         // How far it is, and how it ended once it has.
@@ -1156,8 +1165,12 @@ fn update(
                     });
                 }
             }
+            let transfer = &update.transfer;
             value(json!({
-                "done": update.count.load(Ordering::Relaxed),
+                "done": transfer.received.load(Ordering::Relaxed),
+                "speed": transfer.speed.load(Ordering::Relaxed),
+                "left": transfer.left.load(Ordering::Relaxed),
+                "route": transfer.route.lock().clone(),
                 "result": result,
             }))
         }),
@@ -1169,10 +1182,24 @@ fn update(
             update.ready = None;
             value(())
         }),
+        // A package an earlier download left is ready without another one.
+        "kept_release" => require_local(local).and_then(|()| {
+            let asset = page.update.lock().offered.clone();
+            let asset = asset.context("nothing to download")?;
+            let kept = core.wait(core.kept_release(asset))?;
+            let found = kept.is_some();
+            page.update.lock().ready = kept;
+            value(found)
+        }),
         "install_release" => require_local(local).and_then(|()| {
+            let running: bool = arg(params, 0)?;
             let download = page.update.lock().ready.take();
             let download = download.context("nothing to install")?;
-            let installed = core.wait(core.install_release(download))?;
+            let installer =
+                page.update.lock().offered.as_ref().map(|a| a.kind) == Some(Kind::Installer);
+            // Only the setup program brings the page's server back by itself.
+            let installed =
+                core.wait(core.install_release(download, installer.then_some(running)))?;
             value(installed.map_err(Fault::wire))
         }),
         _ => return None,
@@ -1440,6 +1467,7 @@ mod tests {
             "start_install",
             "install_progress",
             "download_release",
+            "kept_release",
             "install_release",
             "set_boot_start",
             "save_web_settings",

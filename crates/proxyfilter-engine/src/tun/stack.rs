@@ -509,9 +509,12 @@ pub(crate) fn effective_udp_mtu_with_physical(
     base.saturating_sub(overhead).max(min_mtu)
 }
 
-/// Lightweight check for a QUIC Long Header (RFC 9000 §17.2) used only to
-/// annotate diagnostic logs when a UDP:443 policy blocks non-QUIC traffic.
-fn looks_like_quic_long_header(payload: &[u8]) -> bool {
+///Return `true` when the first UDP:443 datagram starts with an IETF QUIC
+/// Long Header (Form bit = 1, Fixed bit = 1 per RFC 9000 §17.2) carrying a
+/// 4-byte version field. Non-QUIC protocols sharing UDP:443 (STUN/TURN, DTLS,
+/// SRTP, QQ, RakNet/NetherNet) leave `(first & 0xC0) != 0xC0` and are not
+/// blocked by QUIC fallback/block policies.
+pub(crate) fn looks_like_quic_packet(payload: &[u8]) -> bool {
     payload.len() >= 5 && (payload[0] & 0xC0) == 0xC0
 }
 
@@ -651,6 +654,7 @@ pub(super) enum UdpSessionChannel {
     Eim {
         transport_key: EimTransportKey,
         tx: mpsc::Sender<EimCommand>,
+        alive: eim::SubflowAlive,
     },
     /// Dedicated worker channel (built-in DNS hijack or DNS-over-TCP fallback).
     Dedicated(mpsc::Sender<Vec<u8>>),
@@ -664,6 +668,7 @@ pub(super) struct UdpSessionEntry {
     pub(super) fingerprint: UdpRouteFingerprint,
     pub(super) effective_mtu: u16,
     pub(super) is_dns_hijack: bool,
+    pub(super) is_quic: bool,
     pub(super) last_active: Instant,
     pub(super) idle_timeout: Duration,
 }
@@ -671,7 +676,7 @@ pub(super) struct UdpSessionEntry {
 impl UdpSessionEntry {
     pub(super) fn is_closed(&self) -> bool {
         match &self.channel {
-            UdpSessionChannel::Eim { tx, .. } => tx.is_closed(),
+            UdpSessionChannel::Eim { tx, alive, .. } => tx.is_closed() || !alive.is_alive(),
             UdpSessionChannel::Dedicated(tx) => tx.is_closed(),
         }
     }
@@ -681,7 +686,7 @@ impl UdpSessionEntry {
     }
 
     /// Forward `payload` to the active transport/worker. Returns `Err(payload)`
-    /// only when the backing channel has already closed so the caller can re-open.
+    /// only when the backing channel or subflow has already closed so the caller can re-open.
     pub(super) fn try_send(
         &mut self,
         orig_dst: SocketAddr,
@@ -689,7 +694,10 @@ impl UdpSessionEntry {
     ) -> Result<(), Vec<u8>> {
         self.last_active = Instant::now();
         match &self.channel {
-            UdpSessionChannel::Eim { tx, .. } => {
+            UdpSessionChannel::Eim { tx, alive, .. } => {
+                if !alive.is_alive() {
+                    return Err(payload);
+                }
                 let pkt = EimOutboundPacket {
                     orig_dst,
                     target_domain: self.domain.clone().or_else(|| self.announced.clone()),
@@ -697,6 +705,7 @@ impl UdpSessionEntry {
                     is_fake_ip: self.domain.is_some(),
                     payload,
                     flow: None,
+                    alive: None,
                     effective_mtu: self.effective_mtu,
                 };
                 match tx.try_send(EimCommand::Send(pkt)) {
@@ -768,6 +777,7 @@ pub(super) fn refresh_udp_policy(
                 entry.domain.as_deref(),
                 entry.announced.as_deref(),
                 key.1,
+                Some(entry.is_quic),
             );
             if eim::fingerprint_still_valid(
                 &entry.fingerprint,
@@ -1777,12 +1787,21 @@ fn start_udp_flow_with_dns(
         && !node
             .as_ref()
             .is_some_and(|route| dst.port() == 53 || route.carries_udp());
+    let is_quic = datagrams
+        .first()
+        .is_some_and(|d| looks_like_quic_packet(&d.payload));
     let policy_block_reason = if hijack.is_none()
         && !action_blocked
         && !proxy_unusable
         && outcome.rule_source != RuleSource::LoopGuard
     {
-        udp_policy_block_reason(&protection, &dns, dst.port(), node.is_some())
+        udp_policy_block_reason_for_payload(
+            &protection,
+            &dns,
+            dst.port(),
+            node.is_some(),
+            Some(is_quic),
+        )
     } else {
         None
     };
@@ -1854,20 +1873,11 @@ fn start_udp_flow_with_dns(
             protection.handle_direct_connections,
         );
         flow.block();
-        let non_quic_hint = if dst.port() == 443
-            && datagrams
-                .first()
-                .is_some_and(|d| !looks_like_quic_long_header(&d.payload))
-        {
-            " (non-QUIC payload, e.g. STUN/DTLS/game)"
-        } else {
-            ""
-        };
         ctx.telemetry.mem_logs().push(
             MemLogLevel::Warn,
             MemLogCategory::Bypass,
             log_proc,
-            format!("TUN UDP blocked by policy ({reason}) -> {dst}{non_quic_hint}"),
+            format!("TUN UDP blocked by policy ({reason}) -> {dst}"),
         );
         return UdpOutcome::Refused {
             send_unreachable: true,
@@ -1886,6 +1896,7 @@ fn start_udp_flow_with_dns(
         dst,
         is_dns_gateway,
         hijack.is_some(),
+        Some(is_quic),
     );
 
     if let Some(service) = hijack {
@@ -1922,6 +1933,7 @@ fn start_udp_flow_with_dns(
                 fingerprint,
                 effective_mtu: 1500,
                 is_dns_hijack: true,
+                is_quic,
                 last_active: Instant::now(),
                 idle_timeout,
             }),
@@ -1970,65 +1982,134 @@ fn start_udp_flow_with_dns(
             app_src: upstream::canonical(src),
             outbound: outbound_key.clone(),
         };
+        let make_cfg = || EimTransportConfig {
+            ctx: Arc::clone(ctx),
+            app_src: upstream::canonical(src),
+            outbound: outbound_key.clone(),
+            action: outcome.action.clone(),
+            node: node.clone(),
+            nic: nic.clone(),
+            nic_missing_policy: outcome.nic_missing_policy,
+            guard,
+            pid: proc_pid,
+            process_name: proc_name.clone(),
+            process_path: proc_path.clone(),
+            idle_timeout,
+            reply: EimReplySink::TunIp {
+                tx: reply_tx.clone(),
+                wake: Arc::clone(wake),
+            },
+            initial_dst: dst,
+        };
         if eim_transports
             .get(&transport_key)
             .is_some_and(EimTransportHandle::is_closed)
         {
             eim_transports.remove(&transport_key);
         }
-        let handle = eim_transports
-            .entry(transport_key.clone())
-            .or_insert_with(|| {
-                eim::spawn_eim_transport(
-                    rt,
-                    EimTransportConfig {
-                        ctx: Arc::clone(ctx),
-                        app_src: upstream::canonical(src),
-                        outbound: outbound_key,
-                        action: outcome.action.clone(),
-                        node,
-                        nic,
-                        nic_missing_policy: outcome.nic_missing_policy,
-                        guard,
-                        pid: proc_pid,
-                        process_name: proc_name.clone(),
-                        process_path: proc_path.clone(),
-                        idle_timeout,
-                        reply: EimReplySink::TunIp {
-                            tx: reply_tx.clone(),
-                            wake: Arc::clone(wake),
-                        },
-                        initial_dst: dst,
-                    },
-                )
-            });
+        if !eim_transports.contains_key(&transport_key) {
+            eim_transports.insert(
+                transport_key.clone(),
+                eim::spawn_eim_transport(rt, make_cfg()),
+            );
+        }
         let is_fake_ip = domain.is_some();
-        let mut flow_opt = Some(flow);
-        for payload in valid_payloads {
-            let pkt = EimOutboundPacket {
-                orig_dst: dst,
-                target_domain: target_domain.clone(),
-                named,
-                is_fake_ip,
-                payload,
-                flow: flow_opt.take(),
-                effective_mtu,
-            };
-            let _ = handle.try_send(pkt);
+        let mut payloads = valid_payloads.into_iter();
+        let Some(first_payload) = payloads.next() else {
+            flow.close();
+            return UdpOutcome::PmtudOnly { icmp_packets };
+        };
+        let (alive, alive_guard) = eim::SubflowAlive::new();
+        let first_pkt = EimOutboundPacket {
+            orig_dst: dst,
+            target_domain: target_domain.clone(),
+            named,
+            is_fake_ip,
+            payload: first_payload,
+            flow: Some(flow),
+            alive: Some(alive_guard),
+            effective_mtu,
+        };
+        let mut tx = eim_transports
+            .get(&transport_key)
+            .expect("transport inserted")
+            .tx
+            .clone();
+        let first_res = eim_transports
+            .get_mut(&transport_key)
+            .expect("transport inserted")
+            .try_send(first_pkt);
+        let queued = match first_res {
+            Ok(()) => true,
+            Err(mpsc::error::TrySendError::Closed(EimCommand::Send(pkt))) => {
+                // Respawn once if the pooled worker exited right before our first send.
+                let mut fresh = eim::spawn_eim_transport(rt, make_cfg());
+                tx = fresh.tx.clone();
+                match fresh.try_send(pkt) {
+                    Ok(()) => {
+                        eim_transports.insert(transport_key.clone(), fresh);
+                        true
+                    }
+                    Err(mpsc::error::TrySendError::Closed(EimCommand::Send(pkt)))
+                    | Err(mpsc::error::TrySendError::Full(EimCommand::Send(pkt))) => {
+                        eim_transports.remove(&transport_key);
+                        if let Some(f) = pkt.flow {
+                            f.close();
+                        }
+                        false
+                    }
+                    Err(mpsc::error::TrySendError::Closed(EimCommand::DropFlow(_)))
+                    | Err(mpsc::error::TrySendError::Full(EimCommand::DropFlow(_))) => {
+                        unreachable!()
+                    }
+                }
+            }
+            Err(mpsc::error::TrySendError::Full(EimCommand::Send(pkt))) => {
+                if let Some(f) = pkt.flow {
+                    f.close();
+                }
+                false
+            }
+            Err(mpsc::error::TrySendError::Closed(EimCommand::DropFlow(_)))
+            | Err(mpsc::error::TrySendError::Full(EimCommand::DropFlow(_))) => unreachable!(),
+        };
+        if !queued {
+            return UdpOutcome::PmtudOnly { icmp_packets };
         }
-        if let Some(unused_flow) = flow_opt {
-            unused_flow.close();
+        if let Some(handle) = eim_transports.get_mut(&transport_key) {
+            for payload in payloads {
+                let pkt = EimOutboundPacket {
+                    orig_dst: dst,
+                    target_domain: target_domain.clone(),
+                    named,
+                    is_fake_ip,
+                    payload,
+                    flow: None,
+                    alive: None,
+                    effective_mtu,
+                };
+                if matches!(
+                    handle.try_send(pkt),
+                    Err(mpsc::error::TrySendError::Closed(_))
+                ) {
+                    break;
+                }
+            }
         }
-        let tx = handle.tx.clone();
         return UdpOutcome::Started {
             entry: Box::new(UdpSessionEntry {
-                channel: UdpSessionChannel::Eim { transport_key, tx },
+                channel: UdpSessionChannel::Eim {
+                    transport_key,
+                    tx,
+                    alive,
+                },
                 owner: (proc_pid, proc_name, proc_path),
                 domain,
                 announced: announced.filter(|_| named),
                 fingerprint,
                 effective_mtu,
                 is_dns_hijack: false,
+                is_quic,
                 last_active: Instant::now(),
                 idle_timeout,
             }),
@@ -2077,6 +2158,7 @@ fn start_udp_flow_with_dns(
             fingerprint,
             effective_mtu,
             is_dns_hijack: false,
+            is_quic,
             last_active: Instant::now(),
             idle_timeout,
         }),
@@ -2353,10 +2435,24 @@ pub(crate) fn udp_policy_block_reason(
     port: u16,
     proxied: bool,
 ) -> Option<&'static str> {
+    udp_policy_block_reason_for_payload(protection, dns, port, proxied, None)
+}
+
+/// Evaluate global UDP and QUIC policies, optionally restricting port-443
+/// QUIC rules (`BlockQuic443OnRuleMatch`, `quic_policy`) to payloads identified
+/// as QUIC (`is_quic = Some(true)`). Passing `None` preserves port-level checks.
+pub(crate) fn udp_policy_block_reason_for_payload(
+    protection: &AdvancedProtectionConfig,
+    dns: &DnsAndLeakConfig,
+    port: u16,
+    proxied: bool,
+    is_quic: Option<bool>,
+) -> Option<&'static str> {
+    let quic_match = port == 443 && is_quic.unwrap_or(true);
     let udp_reason = match protection.udp_policy {
         UdpPolicy::FollowRules => None,
         UdpPolicy::BlockAllUdpOnRuleMatch => Some("udp_policy=BlockAllUdpOnRuleMatch"),
-        UdpPolicy::BlockQuic443OnRuleMatch if port == 443 => {
+        UdpPolicy::BlockQuic443OnRuleMatch if quic_match => {
             Some("udp_policy=BlockQuic443OnRuleMatch")
         }
         UdpPolicy::BlockQuic443OnRuleMatch => None,
@@ -2368,7 +2464,7 @@ pub(crate) fn udp_policy_block_reason(
     if udp_reason.is_some() {
         return udp_reason;
     }
-    if port == 443 {
+    if quic_match {
         return match dns.quic_policy {
             QuicFallbackPolicy::FollowRules => None,
             QuicFallbackPolicy::DropUdp443ToForceTcp => Some("quic_policy=DropUdp443ToForceTcp"),
@@ -3299,7 +3395,7 @@ mod tests {
         let pkt = build_udp_packet(
             SocketAddr::from(([198, 18, 0, 2], 40001)),
             SocketAddr::from(([1, 1, 1, 1], 443)),
-            b"quic-init",
+            b"\xc0\x00\x00\x00\x01quic-init",
         )
         .unwrap();
         mock.inject_from_host(pkt);
@@ -3319,7 +3415,7 @@ mod tests {
         let pkt2 = build_udp_packet(
             SocketAddr::from(([198, 18, 0, 2], 40001)),
             SocketAddr::from(([1, 1, 1, 1], 443)),
-            b"quic-retry",
+            b"\xc0\x00\x00\x00\x01quic-retry",
         )
         .unwrap();
         mock.inject_from_host(pkt2);
@@ -3911,6 +4007,7 @@ mod tests {
             None,
             None,
             dead_key.1,
+            Some(false),
         );
         let live_fp = eim::compute_udp_fingerprint(
             &ctx,
@@ -3921,6 +4018,7 @@ mod tests {
             None,
             None,
             live_key.1,
+            Some(false),
         );
 
         stack.udp_sessions.insert(
@@ -3933,6 +4031,7 @@ mod tests {
                 fingerprint: dead_fp,
                 effective_mtu: 1500,
                 is_dns_hijack: false,
+                is_quic: false,
                 last_active: Instant::now(),
                 idle_timeout: Duration::from_secs(3600),
             },
@@ -3947,6 +4046,7 @@ mod tests {
                 fingerprint: live_fp,
                 effective_mtu: 1500,
                 is_dns_hijack: false,
+                is_quic: false,
                 last_active: Instant::now(),
                 idle_timeout: Duration::from_secs(3600),
             },
@@ -4880,7 +4980,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn udp_policy_block_sets_rule_source_udp_policy_and_logs_non_quic_443_hint() {
+    async fn udp_443_quic_policy_blocks_quic_and_allows_non_quic_payloads() {
         let dns = DnsAndLeakConfig {
             quic_policy: QuicFallbackPolicy::DropUdp443ToForceTcp,
             ..Default::default()
@@ -4890,31 +4990,115 @@ mod tests {
         let mut stack = TunStack::new(&TunConfig::default());
         let handle = tokio::runtime::Handle::current();
 
-        // STUN Binding Request on UDP:443 (first byte 0x00, not QUIC Long Header 0xC0).
+        // STUN Binding Request and DTLS ClientHello on UDP:443 must pass through.
         let stun_payload = [0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42];
-        let pkt = build_udp_packet(
+        let dtls_payload = [0x16, 0xFE, 0xFD, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let stun_key = (
             SocketAddr::from(([198, 18, 0, 2], 43100)),
             SocketAddr::from(([1, 1, 1, 1], 443)),
-            &stun_payload,
-        )
-        .unwrap();
-        mock.inject_from_host(pkt);
+        );
+        let dtls_key = (
+            SocketAddr::from(([198, 18, 0, 2], 43101)),
+            SocketAddr::from(([1, 1, 1, 1], 443)),
+        );
+        mock.inject_from_host(build_udp_packet(stun_key.0, stun_key.1, &stun_payload).unwrap());
+        mock.inject_from_host(build_udp_packet(dtls_key.0, dtls_key.1, &dtls_payload).unwrap());
         stack.step(&mock, &ctx, &handle);
+        assert_eq!(ctx.telemetry.snapshot(5).blocked_connections, 0);
+        assert!(stack.udp_sessions.contains_key(&stun_key));
+        assert!(stack.udp_sessions.contains_key(&dtls_key));
+        assert!(!stack.udp_sessions[&stun_key].is_quic);
+        assert!(!stack.udp_sessions[&dtls_key].is_quic);
 
+        // QUIC Long Header on UDP:443 must be blocked with RuleSource::UdpPolicy.
+        let quic_payload = [0xC0, 0x00, 0x00, 0x00, 0x01, 0x08];
+        let quic_key = (
+            SocketAddr::from(([198, 18, 0, 2], 43102)),
+            SocketAddr::from(([1, 1, 1, 1], 443)),
+        );
+        mock.inject_from_host(build_udp_packet(quic_key.0, quic_key.1, &quic_payload).unwrap());
+        stack.step(&mock, &ctx, &handle);
         let snap = ctx.telemetry.snapshot(5);
         assert_eq!(snap.blocked_connections, 1);
-        assert_eq!(
-            snap.recent_connections[0].rule_source,
-            RuleSource::UdpPolicy,
-            "UDP policy block must attribute RuleSource::UdpPolicy"
-        );
-        let logs = ctx.telemetry.mem_logs().snapshot("", None, 16);
         assert!(
-            logs.entries.iter().any(|e| e
-                .message
-                .contains("(non-QUIC payload, e.g. STUN/DTLS/game)")),
-            "blocking non-QUIC UDP:443 must log diagnostic hint"
+            snap.recent_connections
+                .iter()
+                .any(|c| c.src_addr == quic_key.0.to_string()
+                    && c.rule_source == RuleSource::UdpPolicy),
+            "expected blocked QUIC UDP:443 flow attributed to RuleSource::UdpPolicy"
         );
+        assert!(!stack.udp_sessions.contains_key(&quic_key));
+
+        // Hot-reload test: start a QUIC session under FollowRules, then toggle DropUdp443ToForceTcp.
+        let ctx_reload = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+        let mut stack_reload = TunStack::new(&TunConfig::default());
+        mock.inject_from_host(build_udp_packet(stun_key.0, stun_key.1, &stun_payload).unwrap());
+        mock.inject_from_host(build_udp_packet(quic_key.0, quic_key.1, &quic_payload).unwrap());
+        stack_reload.step(&mock, &ctx_reload, &handle);
+        assert!(stack_reload.udp_sessions.contains_key(&stun_key));
+        assert!(stack_reload.udp_sessions.contains_key(&quic_key));
+        ctx_reload.dns_cfg.store(Arc::new(DnsAndLeakConfig {
+            quic_policy: QuicFallbackPolicy::DropUdp443ToForceTcp,
+            ..Default::default()
+        }));
+        stack_reload.step(&mock, &ctx_reload, &handle);
+        assert!(
+            stack_reload.udp_sessions.contains_key(&stun_key),
+            "non-QUIC UDP:443 session must survive enabling DropUdp443ToForceTcp"
+        );
+        assert!(
+            !stack_reload.udp_sessions.contains_key(&quic_key),
+            "QUIC UDP:443 session must be evicted when enabling DropUdp443ToForceTcp"
+        );
+    }
+
+    #[tokio::test]
+    async fn start_udp_flow_respawns_closed_eim_transport_without_blackhole() {
+        let echo = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let echo_addr = echo.local_addr().unwrap();
+        let ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+        let rt = tokio::runtime::Handle::current();
+        let (reply_tx, _reply_rx) = mpsc::channel(8);
+        let wake: Waker = Arc::new(|| {});
+
+        let src: SocketAddr = "127.0.0.1:43500".parse().unwrap();
+        let transport_key = EimTransportKey {
+            app_src: src,
+            outbound: eim::UdpOutboundKey::Direct,
+        };
+        let mut eim_transports = HashMap::new();
+        // Inject a just-closed handle with the same key and verify respawn succeeds.
+        eim_transports.insert(
+            transport_key.clone(),
+            eim::EimTransportHandle::closed_for_test(),
+        );
+        let dgram = InboundUdpDatagram {
+            payload: b"hello-respawn".to_vec(),
+            df_set: false,
+            orig_len: 41,
+            orig_prefix: Vec::new(),
+        };
+        let UdpOutcome::Started { entry, .. } = start_udp_flow_with_dns(
+            (src, echo_addr),
+            None,
+            vec![dgram],
+            &ctx,
+            &rt,
+            OutboundGuard::None,
+            &reply_tx,
+            &wake,
+            &mut eim_transports,
+            None,
+        ) else {
+            panic!("expected Started after respawning closed transport");
+        };
+        assert!(!entry.is_closed());
+        let mut buf = [0u8; 32];
+        let (n, _) = tokio::time::timeout(Duration::from_secs(2), echo.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&buf[..n], b"hello-respawn");
     }
 
     #[test]

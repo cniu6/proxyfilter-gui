@@ -1,5 +1,7 @@
 //! The CLI guide and the raw, platform-specific update assets must reach users.
 
+const LISTING_NEEDS: &str = "needs: [release-windows-setup, release-unix, check-windows7-setup, upgrade, portable, dataplane, desktop, unix-desktop]";
+
 #[test]
 fn version_and_help_flags_do_not_create_a_data_directory_or_start_a_listener() {
     let dir = tempfile::tempdir().unwrap();
@@ -72,7 +74,7 @@ fn windows_packaging_ships_the_guide_and_removes_only_its_own_copy() {
 fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
     let workflow = include_str!("../../../.github/workflows/ci.yml");
     let (_, release) = workflow.split_once("  release:\n").unwrap();
-    let (build, _) = release.split_once("  draft-release:\n").unwrap();
+    let (build, _) = release.split_once("  publish:\n").unwrap();
     for text in [
         "arch: x64",
         "arch: arm64",
@@ -90,7 +92,7 @@ fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
     for text in ["--notarize", "codesign", "signtool", "softprops/"] {
         assert!(!release.contains(text), "release must not use {text}");
     }
-    // Packaging never talks to Releases; only the tag-only draft job does.
+    // Packaging never talks to Releases; only the publish job does.
     assert!(!build.contains("gh release"));
     // Windows offers the installer and, unchanged, the four portable copies it
     // is made of, each as a ZIP and as a single file. The artifacts that carry
@@ -154,32 +156,30 @@ fn windows7_browser_installers_pin_the_browser_and_are_checked_before_listing() 
     // The bundled browser reaches this computer only.
     assert!(shell.contains("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"));
     // Both installers are installed and checked before any file is listed.
-    assert!(workflow.contains("needs: [release-windows-setup, release-unix, check-windows7-setup]"));
+    assert!(workflow.contains(LISTING_NEEDS));
     assert!(workflow.contains("./installer/check-win7-browser.ps1"));
 }
 
 #[test]
-fn only_a_version_tag_uploads_and_only_to_a_draft_release() {
+fn only_the_last_job_publishes_and_only_after_every_check() {
     let workflow = include_str!("../../../.github/workflows/ci.yml");
-    let (_, draft) = workflow.split_once("  draft-release:\n").unwrap();
+    let (_, draft) = workflow.split_once("  publish:\n").unwrap();
     assert!(workflow.contains("tags: ['v*']"));
     assert!(!workflow.contains("pull_request"));
-    assert!(!workflow.contains("branches:"));
-    assert!(draft.contains("startsWith(github.ref, 'refs/tags/v')"));
-    assert!(draft.contains("needs: [checksums]"));
+    assert!(workflow.contains("branches: [main]"));
+    assert!(draft.contains("needs.plan.outputs.publish == 'true'"));
+    assert!(draft.contains("success()"));
+    assert!(draft.contains("needs: [plan, checksums]"));
     assert!(draft.contains("gh release create"));
     assert!(draft.contains("--draft"));
     assert!(draft.contains("--verify-tag"));
-    assert!(draft.contains(r#""v$PF_DISPLAY_VERSION""#));
-    for text in [
-        "--latest",
-        "gh release edit",
-        "--prerelease=false",
-        "softprops/",
-    ] {
-        assert!(!draft.contains(text), "draft release must not use {text}");
-    }
-    // Write access exists only in the draft job, never in testing or packaging.
+    // It is published only after GitHub holds exactly the checked files.
+    let (upload, publish) = draft.split_once("gh release edit").unwrap();
+    assert!(upload.contains("sha256sum -c --strict SHA256SUMS.txt"));
+    assert!(upload.contains(".digest"));
+    assert!(publish.contains("--draft=false"));
+    assert!(!draft.contains("softprops/"));
+    // Write access exists only in the publish job, never in testing or packaging.
     assert_eq!(workflow.matches("contents: write").count(), 1);
     assert!(draft.contains("contents: write"));
 }
@@ -216,7 +216,24 @@ fn native_unix_checks_do_not_package_or_publish_anything() {
     }
     assert!(unix.contains("./.github/actions/check-unix-desktop"));
     assert!(!unix.contains("upload-artifact"));
-    assert!(release.contains("needs: [portable, dataplane, desktop, unix-desktop, web-bundle]"));
+    // Packaging runs beside the checks; the job that lists the downloads, and
+    // so the draft Release after it, waits for every one of them.
+    assert!(release.contains(LISTING_NEEDS));
+    // The optimized program is built once and checked where it is packaged.
+    assert!(unix.contains("release: ${{ needs.plan.outputs.package != 'true' }}"));
+    let (_, package) = release.split_once("  release-unix:\n").unwrap();
+    let (package, _) = package.split_once("  checksums:\n").unwrap();
+    for check in [
+        "scripts/check-elf.py",
+        "lipo \"$binary\" -verify_arch",
+        "scripts/check-build-metadata.py --binary",
+        "scripts/check-proxy-ports.py",
+    ] {
+        assert!(
+            package.contains(check),
+            "shipped binary not checked: {check}"
+        );
+    }
     let action = include_str!("../../../.github/actions/check-unix-desktop/action.yml");
     assert!(action.contains("bash scripts/check-unix-desktop.sh --release"));
     assert!(!action.contains("upload-artifact"));
@@ -249,9 +266,11 @@ fn data_plane_checks_only_run_tests_in_namespaces() {
 fn manually_dispatched_build_includes_the_packaged_guide() {
     let workflow = include_str!("../../../.github/workflows/ci.yml");
     assert!(workflow.contains("agent-readme.md"));
-    assert!(workflow.contains("inputs.mode == 'build'"));
+    let plan = include_str!("../../../scripts/release-plan.sh");
+    assert!(workflow.contains("MODE: ${{ inputs.mode }}"));
+    assert!(plan.contains(r#"[ "${MODE:-test}" = build ]"#));
     assert!(workflow.contains("workflow_dispatch:"));
-    let (before, _) = workflow.split_once("  draft-release:\n").unwrap();
+    let (before, _) = workflow.split_once("  publish:\n").unwrap();
     assert!(!before.contains("contents: write"));
 }
 
@@ -371,7 +390,7 @@ fn windows7_build_is_checked_and_ships_inside_the_one_installer() {
     assert!(workflow.contains("ProxyFilterGUI-$v-windows-setup.exe"));
     assert!(!workflow.contains("windows-$arch-setup.exe"));
     assert!(workflow.contains("needs: [release, release-windows7]"));
-    assert!(workflow.contains("needs: [release-windows-setup, release-unix, check-windows7-setup]"));
+    assert!(workflow.contains(LISTING_NEEDS));
 }
 
 // `bash -p <file>` runs the file, so bash itself stands in for objdump and the
@@ -454,13 +473,21 @@ fn an_install_over_an_older_one_replaces_the_program_and_keeps_the_data() {
     let nsis = include_str!("../../../installer/ProxyFilterGUI.nsi");
     assert!(nsis.contains("Call RemovePreviousVersion"));
     assert!(nsis.contains("Call RefreshBootService"));
-    // The data folder is removed in one place only: the uninstaller, after a
-    // question whose default is to keep it, and never silently.
+    // The data folder is removed in one place only: a box of the uninstaller
+    // that starts unticked, so a silent uninstall never removes it.
     let data = r#"RMDir /r "$LOCALAPPDATA\ProxyFilterGUI""#;
     assert_eq!(nsis.matches(data).count(), 1);
-    let (_, uninstall) = nsis.split_once("Section \"Uninstall\"").unwrap();
-    assert!(uninstall.contains(data));
-    assert!(uninstall.contains("MB_DEFBUTTON2 \"$(KEEP_DATA)\" IDNO keep"));
+    let (_, rest) = nsis
+        .split_once("Section /o \"un.$(UN_DATA)\"")
+        .expect("an unticked section");
+    let (section, _) = rest.split_once("SectionEnd").unwrap();
+    assert!(section.contains(data));
+    assert!(nsis.contains("!insertmacro MUI_UNPAGE_COMPONENTS"));
+    // Over an installed copy there is one question, and updates ask none.
+    assert!(nsis.contains("Page custom MaintenancePage MaintenanceLeave"));
+    assert!(nsis.contains("\"/UPDATE\""));
+    // Both shortcuts start ticked on a first install.
+    assert!(!nsis.contains("Section /o \"$(SEC_"));
 
     // The Unix packages close the program and update its service the same way.
     let service = include_str!("../src/service.rs");
@@ -477,4 +504,123 @@ fn an_install_over_an_older_one_replaces_the_program_and_keeps_the_data() {
         let (_, rest) = components.split_once(&format!("<key>{key}</key>")).unwrap();
         assert!(rest.trim_start().starts_with("<false/>"), "{key}");
     }
+}
+
+// The release page cuts long notes short and installed copies show them from
+// the top, so Chinese and the table of downloads lead; English folds below.
+#[test]
+fn release_notes_lead_with_chinese_and_link_every_download() {
+    let manifest = include_str!("../../../Cargo.toml");
+    let version = manifest
+        .lines()
+        .find_map(|line| line.strip_prefix("display-version = \""))
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap();
+    let path = format!(
+        "{}/../../docs/releases/v{version}.md",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    // Without this file the version is not released.
+    let Ok(notes) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let at = |text: &str| notes.find(text).unwrap_or_else(|| panic!("missing {text}"));
+    assert!(at("### 一般下载哪个") < at("### 更新内容"));
+    assert!(at("### 更新内容") < at("<details>"));
+    let chinese = &notes[..at("<details>")];
+    let mut files = vec!["windows-setup.exe".to_owned()];
+    for arch in ["x86", "x64"] {
+        files.push(format!("windows7-{arch}-setup.exe"));
+        files.push(format!("windows7-{arch}-web-portable.zip"));
+        files.push(format!("windows7-{arch}-web-portable.exe"));
+    }
+    for arch in ["x64", "arm64"] {
+        files.push(format!("windows-{arch}-portable.zip"));
+        files.push(format!("windows-{arch}-portable.exe"));
+        for end in [".deb", ".rpm", ".AppImage", "-portable.tar.gz", "-portable"] {
+            files.push(format!("linux-{arch}{end}"));
+        }
+        for end in [".pkg", ".dmg", "-portable.zip", "-portable"] {
+            files.push(format!("macos-{arch}{end}"));
+        }
+    }
+    assert_eq!(files.len(), 29);
+    let base = format!("releases/download/v{version}");
+    for file in files {
+        let link = format!("{base}/ProxyFilterGUI-{version}-{file})");
+        assert!(chinese.contains(&link), "not linked: {file}");
+    }
+    assert!(chinese.contains(&format!("{base}/SHA256SUMS.txt)")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_version_is_released_once_and_only_when_it_is_ready() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/release-plan.sh");
+    let dir = std::env::temp_dir().join(format!("pf-release-plan-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("docs/releases")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "version = \"0.0.3\"\ndisplay-version = \"0.03\"\n",
+    )
+    .unwrap();
+    // A stand-in for `gh` that answers with the tags and releases of the case.
+    let gh = dir.join("gh");
+    std::fs::write(
+        &gh,
+        "#!/bin/sh\ncase \"$2\" in *matching-refs*) printf '%s\\n' \"$TAGS\";; *) printf '%s\\n' \"$RELEASES\";; esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let plan = |event: &str, git_ref: &str, tags: &str, releases: &str| {
+        let output = dir.join("output");
+        std::fs::write(&output, "").unwrap();
+        let status = std::process::Command::new("bash")
+            .arg(script)
+            .current_dir(&dir)
+            .env("PATH", &path)
+            .env("GITHUB_OUTPUT", &output)
+            .env("EVENT", event)
+            .env("REF", git_ref)
+            .env("REPO", "owner/name")
+            .env("MODE", "build")
+            .env("TAGS", tags)
+            .env("RELEASES", releases)
+            .output()
+            .unwrap()
+            .status;
+        status
+            .success()
+            .then(|| std::fs::read_to_string(&output).unwrap())
+    };
+    let main =
+        |tags: &str, releases: &str| plan("push", "refs/heads/main", tags, releases).unwrap();
+    let released = "v0.02\nv0.01";
+
+    // No release text yet: nothing happens.
+    assert!(main("", released).contains("publish=false"));
+    std::fs::write(dir.join("docs/releases/v0.03.md"), "notes").unwrap();
+    let ready = main("", released);
+    assert!(ready.contains("publish=true") && ready.contains("check=true"));
+    assert!(ready.contains("tag=v0.03") && ready.contains("previous=v0.02"));
+    // Already tagged, or older than what is out: never again.
+    assert!(main("refs/tags/v0.03", released).contains("publish=false"));
+    assert!(main("", "v0.04").contains("publish=false"));
+    // A test build checks and packages, and publishes nothing from any ref.
+    for git_ref in ["refs/heads/main", "refs/tags/v0.03"] {
+        let build = plan("workflow_dispatch", git_ref, "", released).unwrap();
+        assert!(build.contains("package=true") && build.contains("publish=false"));
+    }
+    // A pushed tag must match the version.
+    let tag = |name: &str| plan("push", &format!("refs/tags/{name}"), "", released);
+    assert!(tag("v0.03").unwrap().contains("prerelease=false"));
+    assert!(tag("v0.03-rc1").unwrap().contains("prerelease=true"));
+    assert!(tag("v0.04").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
 }

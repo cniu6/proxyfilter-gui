@@ -111,4 +111,24 @@ crate::i18n::catalog! {
     group_split_hint(shown, total);
     group_manage_tooltip;
     group_action_tooltip;
+    nic_offline;
+    nic_block_on_missing;
+    nic_fallback_on_missing;
+    nic_missing_policy;
+    detail_quick;
+    detail_exit;
+    detail_udp_override;
+    detail_conditions;
+    detail_nic_card;
+    detail_target_card;
+    detail_open_node;
+    detail_probe_node;
+    detail_preview_rule;
+    detail_add_program;
+    detail_top;
+    detail_bottom;
+    detail_no_nic_info;
+    detail_refresh_nic;
+    detail_pick_nic;
+    detail_shadow_note(pos);
 }

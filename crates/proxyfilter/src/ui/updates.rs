@@ -1,16 +1,15 @@
 //! Window-local update state. Closing a prompt never authorizes a later action.
 mod dialog;
+mod notes;
 mod view;
 pub(super) use view::panel;
 
 use super::{NavTab, ProxyFilterApp, SettingsTab};
-use crate::core::update::{Cancel, Check, Download, Fault, Kind, Release, UpdateRoute};
+use crate::core::update::{Cancel, Check, Download, Fault, Kind, Release, Transfer, UpdateRoute};
 use gpui_kit::component::WindowExt;
 use gpui_kit::*;
-use std::{
-    sync::{atomic::AtomicU64, Arc},
-    time::Duration,
-};
+use proxyfilter_engine::EngineStatus;
+use std::{sync::Arc, time::Duration};
 
 #[derive(Default)]
 enum Phase {
@@ -20,7 +19,7 @@ enum Phase {
     Unpublished,
     Current(String),
     Available,
-    Downloading(Arc<AtomicU64>),
+    Downloading(Arc<Transfer>),
     Ready(Download),
     Installing,
     Replaced,
@@ -35,6 +34,8 @@ pub(super) struct Updates {
     proxy_visible: bool,
     request: u64,
     cancel: Option<Cancel>,
+    /// The package was already here from an earlier download.
+    kept: bool,
 }
 
 impl Updates {
@@ -44,6 +45,14 @@ impl Updates {
             job.abort();
             self.phase = Phase::Available;
         }
+    }
+
+    /// A download that failed for a reason another try can get past.
+    fn can_retry(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Failed(Fault::Network | Fault::Proxy | Fault::InvalidAsset)
+        ) && self.release.as_ref().is_some_and(|r| r.asset.is_some())
     }
 
     fn can_check(&self) -> bool {
@@ -95,6 +104,14 @@ impl ProxyFilterApp {
         }
     }
 
+    /// Download the same release again after a failure.
+    fn retry_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.updates.can_retry() {
+            self.updates.phase = Phase::Available;
+            self.download_update(window, cx);
+        }
+    }
+
     /// Abort the current download and restore the available offer.
     pub(super) fn cancel_update_download(&mut self, cx: &mut Context<Self>) {
         self.updates.cancel_download();
@@ -117,13 +134,30 @@ impl ProxyFilterApp {
         self.updates.phase = Phase::Checking;
         self.updates.release = None;
         self.updates.route = None;
+        self.updates.kept = false;
+        let request = self.updates.request;
         let window_handle = window.window_handle();
         let task = self.core.check_release(self.update_proxy_url(cx));
         cx.spawn(async move |weak, cx| {
             let result = task.await.unwrap_or(Err(Fault::Network));
+            // A package from an earlier download is not fetched again.
+            let asset = match &result {
+                Ok((Check::Available(release), _)) => release.asset.clone(),
+                _ => None,
+            };
+            let kept = match asset {
+                Some(asset) => {
+                    let job = weak.update(cx, |app, _| app.core.kept_release(asset));
+                    match job {
+                        Ok(job) => job.await.ok().flatten(),
+                        Err(_) => None,
+                    }
+                }
+                None => None,
+            };
             let mut open_review = false;
             let _ = weak.update(cx, |app, cx| {
-                if app.exiting {
+                if app.exiting || app.updates.request != request {
                     return;
                 }
                 match result {
@@ -138,7 +172,8 @@ impl ProxyFilterApp {
                     Ok((Check::Available(release), route)) => {
                         app.updates.route = Some(route);
                         app.updates.release = Some(release);
-                        app.updates.phase = Phase::Available;
+                        app.updates.kept = kept.is_some();
+                        app.updates.phase = kept.map_or(Phase::Available, Phase::Ready);
                         open_review = true;
                     }
                     Err(fault) => {
@@ -168,12 +203,15 @@ impl ProxyFilterApp {
         let Some(asset) = self.updates.release.as_ref().and_then(|r| r.asset.clone()) else {
             return;
         };
-        let count = Arc::new(AtomicU64::new(0));
+        let transfer = Arc::new(Transfer::default());
         let preferred = self.updates.route.clone();
-        let task =
-            self.core
-                .download_release(self.update_proxy_url(cx), asset, preferred, count.clone());
-        self.updates.phase = Phase::Downloading(count);
+        let task = self.core.download_release(
+            self.update_proxy_url(cx),
+            asset,
+            preferred,
+            transfer.clone(),
+        );
+        self.updates.phase = Phase::Downloading(transfer);
         self.updates.cancel = Some(task.abort_handle());
         self.show_downloading(window, cx);
         let window_handle = window.window_handle();
@@ -275,18 +313,23 @@ impl ProxyFilterApp {
             return;
         };
         let window_handle = window.window_handle();
-        let task = self.core.install_release(download);
+        // The browser page cannot start a replaced portable server again.
+        let relaunch = kind == Kind::Installer || !cfg!(target_arch = "wasm32");
+        let running = matches!(self.core.engine_status(), EngineStatus::Running);
+        let task = self
+            .core
+            .install_release(download, relaunch.then_some(running));
         cx.spawn(async move |weak, cx| {
             let result = task.await.unwrap_or(Err(Fault::Install));
             let mut should_exit = false;
             let mut close_dialog = false;
             let _ = weak.update(cx, |app, cx| {
                 match result {
-                    Ok(()) if kind == Kind::Installer => {
+                    // The installer, or the program just started, takes over.
+                    Ok(()) => {
                         app.updates.phase = Phase::Replaced;
-                        should_exit = true;
+                        should_exit = relaunch;
                     }
-                    Ok(()) => app.updates.phase = Phase::Replaced,
                     Err(fault) => {
                         app.record_update_failed(fault);
                         close_dialog = true;

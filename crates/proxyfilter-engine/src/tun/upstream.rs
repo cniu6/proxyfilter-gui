@@ -1167,6 +1167,57 @@ impl UdpReply {
     }
 }
 
+/// Classify a UDP socket open/handshake failure into a fixed diagnostic tag
+/// without leaking error chains, addresses, or credentials.
+pub(super) fn udp_open_tag(err: &anyhow::Error, proxied: bool) -> &'static str {
+    for cause in err.chain() {
+        if cause.is::<tokio::time::error::Elapsed>() {
+            return "timeout";
+        }
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            return match io.kind() {
+                std::io::ErrorKind::ConnectionRefused => "refused",
+                std::io::ErrorKind::AddrNotAvailable => "addr-not-available",
+                std::io::ErrorKind::TimedOut => "timeout",
+                std::io::ErrorKind::NetworkUnreachable | std::io::ErrorKind::HostUnreachable => {
+                    "unreachable"
+                }
+                _ => match io.raw_os_error() {
+                    Some(10049) => "addr-not-available",
+                    Some(10051 | 10065) => "unreachable",
+                    Some(10061) => "refused",
+                    _ => "io-error",
+                },
+            };
+        }
+    }
+    let msg = err.to_string();
+    if msg.contains("SOCKS5 upstream refused") {
+        "socks5-udp-refused"
+    } else if msg.contains("SOCKS5 UDP 中继不匹配") || msg.contains("SOCKS5 UDP 中继主机无效")
+    {
+        "socks5-relay-mismatch"
+    } else if msg.contains("SOCKS5 UDP 中继端口无效") {
+        "socks5-invalid-port"
+    } else if msg.contains("SOCKS5 upstream rejected the credentials")
+        || msg.contains("SOCKS5 upstream accepts none")
+        || msg.contains("SOCKS5 upstream selected an unsupported")
+    {
+        "socks5-auth-failed"
+    } else if msg.contains("回环") || msg.contains("本地代理端口") || msg.contains("不再送回节点")
+    {
+        "proxy-loop"
+    } else if msg.contains("IPv6 防泄漏") {
+        "ipv6-guard"
+    } else if msg.contains("无法解析") {
+        "resolve-failed"
+    } else if proxied {
+        "proxy-udp-error"
+    } else {
+        "other"
+    }
+}
+
 pub(crate) async fn run_udp(
     req: UpstreamTarget,
     src: SocketAddr,
@@ -1228,12 +1279,13 @@ pub(crate) async fn run_udp(
         Err(err) => {
             let proxied = matches!(req.action, RuleAction::Proxy(_));
             let reason = crate::failure::classify(&err, proxied);
+            let tag = udp_open_tag(&err, proxied);
             crate::failure::log_dial_failure(
                 req.ctx.telemetry.mem_logs(),
                 log_label,
                 req.dst,
                 proxied,
-                format!("TUN UDP open failed -> {} ({reason:?})", req.dst),
+                format!("TUN UDP open failed -> {} ({reason:?}, {tag})", req.dst),
             );
             req.flow.fail_with(reason);
             return;

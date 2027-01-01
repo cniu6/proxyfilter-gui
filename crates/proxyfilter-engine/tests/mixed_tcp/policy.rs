@@ -93,7 +93,10 @@ async fn proxied_tcp_dns_checks_every_frame_before_writing_even_the_length_prefi
         for denied_type in [65, 1] {
             let proxy = local().await;
             let mixed = through(&proxy, ProxyProtocol::Http).await;
-            let mut protection = AdvancedProtectionConfig::default();
+            let mut protection = AdvancedProtectionConfig {
+                block_non_a_aaaa_dns_over_proxy: true,
+                ..Default::default()
+            };
             protection.loop_detection.burst_max_conns_per_target = 1;
             mixed.ctx.protection.store(Arc::new(protection));
             let mut client = mixed.client().await;

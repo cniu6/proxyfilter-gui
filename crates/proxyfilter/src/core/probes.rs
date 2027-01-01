@@ -118,6 +118,7 @@ impl Target {
 
 pub(super) struct Probes {
     states: RwLock<HashMap<String, Status>>,
+    udp_states: RwLock<HashMap<String, UdpStatus>>,
     /// Eight permits bound every probe, batch or single, to the same ceiling.
     /// Batch tasks wait on `acquire_owned`; `launch_probe` uses `try_acquire_owned`
     /// so a single request still fails immediately when all slots are busy.
@@ -135,10 +136,22 @@ enum Status {
     Finished(Observation),
 }
 
+enum UdpStatus {
+    Running(AbortHandle, UdpKey),
+    Finished(proxyfilter_engine::UdpProbeOutcome),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct UdpKey {
+    endpoint: Endpoint,
+    supports_udp: bool,
+}
+
 impl Default for Probes {
     fn default() -> Self {
         Self {
             states: RwLock::new(HashMap::new()),
+            udp_states: RwLock::new(HashMap::new()),
             permits: Arc::new(Semaphore::new(MAX_PROBES)),
             #[cfg(feature = "console")]
             trial: Mutex::default(),
@@ -494,6 +507,7 @@ impl Probes {
                     && prev.cipher == node.cipher
                     && prev.tls_skip_verify == node.tls_skip_verify
                     && prev.dns == node.dns
+                    && prev.supports_udp == node.supports_udp
                     && same_probe
                 {
                     node.latency_ms = prev.latency_ms;
@@ -513,6 +527,15 @@ impl Probes {
                 match status {
                     Status::Running(task) | Status::Queued(task) => task.abort(),
                     Status::Finished(_) => {}
+                }
+            }
+            valid
+        });
+        self.udp_states.write().retain(|id, status| {
+            let valid = keep.contains(id);
+            if !valid {
+                if let UdpStatus::Running(task, _) = status {
+                    task.abort();
                 }
             }
             valid
@@ -673,6 +696,13 @@ impl UnifiedCore {
             .read()
             .values()
             .any(|s| matches!(s, Status::Queued(_) | Status::Running(_)))
+            || self
+                .lifecycle
+                .probes
+                .udp_states
+                .read()
+                .values()
+                .any(|s| matches!(s, UdpStatus::Running(_, _)))
     }
 
     /// Neither a timed request nor a TCP connect verifies UDP support.
@@ -681,6 +711,85 @@ impl UnifiedCore {
             Status::Queued(_) | Status::Running(_) => tr::probing().to_owned(),
             Status::Finished(label) => label.to_string(),
         })
+    }
+
+    /// Latest real UDP relay & NAT mapping check state for one node.
+    pub fn udp_probe_state(&self, id: &str) -> Option<super::shared::UdpProbeState> {
+        Some(match self.lifecycle.probes.udp_states.read().get(id)? {
+            UdpStatus::Running(_, _) => super::shared::UdpProbeState::Running,
+            UdpStatus::Finished(outcome) => super::shared::UdpProbeState::Done(*outcome),
+        })
+    }
+
+    /// Queue real UDP relay & NAT mapping probes for the given node IDs (or
+    /// all UDP-enabled nodes when `ids` is empty). Returns how many probes started.
+    pub fn probe_nodes_udp(&self, ids: &[String]) -> Result<usize> {
+        let ctx = self.probe_context();
+        let _gate = self.probe_gate()?;
+        let cfg = self.config.read();
+        let targets: Vec<String> = if ids.is_empty() {
+            cfg.proxies
+                .iter()
+                .filter(|n| n.supports_udp && n.protocol.supports_mixed_udp())
+                .map(|n| n.id.clone())
+                .collect()
+        } else {
+            ids.to_vec()
+        };
+        let mut started = 0usize;
+        let mut seen = HashSet::new();
+        for id in targets {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let Ok(Target::Node { endpoint, node, .. }) = node_target(&id, &cfg) else {
+                continue;
+            };
+            if !node.supports_udp || !node.protocol.supports_mixed_udp() {
+                continue;
+            }
+            let key = UdpKey {
+                endpoint,
+                supports_udp: node.supports_udp,
+            };
+            if matches!(
+                ctx.probes.udp_states.read().get(&id),
+                Some(UdpStatus::Running(_, _))
+            ) {
+                continue;
+            }
+            let ctx_c = ctx.clone();
+            let id_c = id.clone();
+            let key_c = key.clone();
+            let task = ctx.runtime.spawn(async move {
+                let Ok(_permit) = ctx_c.probes.permits.clone().acquire_owned().await else {
+                    return;
+                };
+                let outcome =
+                    proxyfilter_engine::probe_node_udp(&node, key_c.endpoint.local, &ctx_c.guard)
+                        .await;
+                let mut states = ctx_c.probes.udp_states.write();
+                let still_same = matches!(
+                    states.get(&id_c),
+                    Some(UdpStatus::Running(handle, cur))
+                        if handle.id() == tokio::task::id() && cur == &key_c
+                );
+                if still_same {
+                    states.insert(id_c, UdpStatus::Finished(outcome));
+                }
+            });
+            ctx.probes
+                .udp_states
+                .write()
+                .insert(id, UdpStatus::Running(task.abort_handle(), key));
+            started += 1;
+        }
+        Ok(started)
+    }
+
+    /// Run a single node's real UDP probe on the runtime.
+    pub fn probe_node_udp(&self, id: &str) -> Result<usize> {
+        self.probe_nodes_udp(&[id.to_owned()])
     }
 }
 

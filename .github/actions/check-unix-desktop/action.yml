@@ -1,5 +1,9 @@
 name: Native Unix desktop checks
-description: Build and test the desktop app on Linux or macOS without producing distribution packages.
+description: Build and test the desktop app on Linux or macOS without producing distribution packages. Set up Rust (with clippy) in the job first.
+inputs:
+  release:
+    description: Also build and run the optimized program. Off when the same workflow run builds it for packaging.
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -21,17 +25,17 @@ runs:
         if ! xcrun --sdk macosx metal --version >/dev/null 2>&1; then
           xcodebuild -downloadComponent MetalToolchain
         fi
-    - name: Select stable Rust for the job
-      uses: ./.github/actions/setup-rust-cached
-      with:
-        components: clippy
-        cache-key: unix-desktop
-        extra-key: ${{ env.PF_MAX_GLIBC || runner.os }}
-        save-cache: ${{ github.event_name != 'push' }}
     - name: Check native desktop, version and loopback traffic
+      if: inputs.release == 'true'
       shell: bash
       env:
         RUSTUP_TOOLCHAIN: stable
         CARGO_PROFILE_RELEASE_LTO: thin
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
       run: bash scripts/check-unix-desktop.sh --release
+    - name: Check native desktop, version and loopback traffic (debug build)
+      if: inputs.release != 'true'
+      shell: bash
+      env:
+        RUSTUP_TOOLCHAIN: stable
+      run: bash scripts/check-unix-desktop.sh

@@ -1,0 +1,42 @@
+name: Release notes
+
+# Editing docs/releases/v<version>.md on main updates the text of that published
+# Release. A version not published yet gets its text from ci.yml instead.
+'on':
+  push:
+    branches: [main]
+    paths: ['docs/releases/v*.md']
+
+permissions: {}
+
+concurrency:
+  group: release-notes
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Update the published release text
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Update the releases whose text changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          changed=$(git diff --name-only --diff-filter=AM "$BEFORE" "$GITHUB_SHA" -- 'docs/releases/v*.md')
+          for file in $changed; do
+            tag=$(basename "$file" .md)
+            if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+              gh release edit "$tag" --notes-file "$file"
+            else
+              echo "$tag is not published: nothing to update"
+            fi
+          done

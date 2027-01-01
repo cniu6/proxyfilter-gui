@@ -152,5 +152,17 @@
   "picker_choose_members": "Выбрать участников",
   "picker_stale": "Запись изменили в другом месте, поэтому показана сохранённая версия",
   "picker_now": "Сейчас {name}",
-  "picker_chain_editor": "Редактор цепочки прокси"
+  "picker_chain_editor": "Редактор цепочки прокси",
+  "udp_probing": "Проверка UDP…",
+  "udp_ok_full_cone": "UDP OK · Full-Cone {ms} ms",
+  "udp_ok_symmetric": "UDP OK · Симметр. {ms} ms",
+  "udp_ok": "UDP OK {ms} ms",
+  "udp_timeout": "UDP без ответа",
+  "udp_refused": "UDP отклонён",
+  "udp_failed": "Ошибка UDP",
+  "udp_unsupported": "Нет UDP",
+  "udp_test_action": "Тест UDP",
+  "udp_tip_full_cone": "Два независимых STUN-сервера вернули один и тот же внешний адрес (Full-Cone / EIM) — подходит для игр и P2P.",
+  "udp_tip_symmetric": "Два STUN-сервера вернули разные порты (симметричный NAT); некоторые P2P-игры могут ограничиваться.",
+  "udp_tip_timeout": "Соединение установлено или пакеты отправлены, но ответ UDP не пришёл. Проверьте порт UDP и брандмауэр сервера."
 }

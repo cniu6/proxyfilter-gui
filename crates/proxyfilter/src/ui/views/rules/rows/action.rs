@@ -28,6 +28,13 @@ pub struct ActionView {
     /// Friendly adapter name for `via_nic`/`DirectNic`, or the fixed masked
     /// label 「指定网卡」. Never contains the adapter identifier itself.
     pub nic_label: Option<String>,
+    /// Internal adapter identifier used only for read-only lookups against the
+    /// loaded interface list (never displayed verbatim to users).
+    pub nic_id: Option<String>,
+    /// Behavior when the bound adapter is absent or disconnected.
+    pub nic_missing_policy: proxyfilter_core::NicMissingPolicy,
+    /// Target node, proxy group, or proxy chain ID when `Proxy(id)` is active.
+    pub proxy_id: Option<String>,
 }
 
 /// Resolve one action against both single nodes and logical proxy groups.

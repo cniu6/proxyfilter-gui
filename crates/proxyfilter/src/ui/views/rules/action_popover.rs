@@ -70,6 +70,7 @@ pub(super) struct State {
     pub(super) initial: ActionChoice,
     pub(super) clears_via_nic_on_non_proxy: bool,
     pub(super) has_udp_override: bool,
+    pub(super) picking_nic: bool,
     pub(super) title: String,
 }
 
@@ -131,15 +132,17 @@ pub(super) fn open(
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
+    app.ensure_interfaces_loaded(cx);
     let panel = PanelState::new(window, cx);
     let (opened_revision, title, initial, clears_via_nic_on_non_proxy, has_udp_override) = {
         let (revision, cfg) = app.core.config_snapshot();
         let (title, initial, clears_via_nic_on_non_proxy, has_udp_override) = match &target {
             PopoverTarget::Default => {
                 let init = match &cfg.default_action {
-                    RuleAction::Direct | RuleAction::Block | RuleAction::Proxy(_) => {
-                        ActionChoice::Action(cfg.default_action.clone())
-                    }
+                    RuleAction::Direct
+                    | RuleAction::Block
+                    | RuleAction::Proxy(_)
+                    | RuleAction::DirectNic(_) => ActionChoice::Action(cfg.default_action.clone()),
                     _ => ActionChoice::KeepCurrent,
                 };
                 (
@@ -154,9 +157,10 @@ pub(super) fn open(
                     return;
                 };
                 let init = match &rule.action {
-                    RuleAction::Direct | RuleAction::Block | RuleAction::Proxy(_) => {
-                        ActionChoice::Action(rule.action.clone())
-                    }
+                    RuleAction::Direct
+                    | RuleAction::Block
+                    | RuleAction::Proxy(_)
+                    | RuleAction::DirectNic(_) => ActionChoice::Action(rule.action.clone()),
                     _ => ActionChoice::KeepCurrent,
                 };
                 let clears_nic =
@@ -174,9 +178,12 @@ pub(super) fn open(
                 };
                 let init = match &rule.udp_action {
                     None => ActionChoice::FollowTcp,
-                    Some(a @ (RuleAction::Direct | RuleAction::Block | RuleAction::Proxy(_))) => {
-                        ActionChoice::Action(a.clone())
-                    }
+                    Some(
+                        a @ (RuleAction::Direct
+                        | RuleAction::Block
+                        | RuleAction::Proxy(_)
+                        | RuleAction::DirectNic(_)),
+                    ) => ActionChoice::Action(a.clone()),
                     Some(_) => ActionChoice::KeepCurrent,
                 };
                 let clears_nic = rule.via_nic.is_some() && !is_proxied(&rule.action);
@@ -187,7 +194,10 @@ pub(super) fn open(
                     .filter(|a| {
                         matches!(
                             a,
-                            RuleAction::Direct | RuleAction::Block | RuleAction::Proxy(_)
+                            RuleAction::Direct
+                                | RuleAction::Block
+                                | RuleAction::Proxy(_)
+                                | RuleAction::DirectNic(_)
                         )
                     })
                     .map(ActionChoice::Action)
@@ -218,7 +228,10 @@ pub(super) fn open(
                     .filter(|a| {
                         matches!(
                             a,
-                            RuleAction::Direct | RuleAction::Block | RuleAction::Proxy(_)
+                            RuleAction::Direct
+                                | RuleAction::Block
+                                | RuleAction::Proxy(_)
+                                | RuleAction::DirectNic(_)
                         )
                     })
                     .map(ActionChoice::Action)
@@ -249,6 +262,7 @@ pub(super) fn open(
             has_udp_override,
         )
     };
+    let picking_nic = matches!(&initial, ActionChoice::Action(RuleAction::DirectNic(_)));
     app.rule_screen.popover = Some(RulePopover::Action(State {
         slot,
         target,
@@ -258,6 +272,7 @@ pub(super) fn open(
         initial,
         clears_via_nic_on_non_proxy,
         has_udp_override,
+        picking_nic,
         title,
     }));
     cx.notify();
@@ -535,10 +550,21 @@ fn open_inner(
     open(app, slot, target, window, cx);
 }
 
-fn choice_label(cfg: &AppConfig, choice: &ActionChoice) -> String {
+fn choice_label(
+    cfg: &AppConfig,
+    choice: &ActionChoice,
+    adapters: &[proxyfilter_core::NetworkInterfaceInfo],
+) -> String {
     match choice {
         ActionChoice::KeepCurrent => tr::popover_keep_current().to_owned(),
         ActionChoice::FollowTcp => tr::popover_follow_tcp().to_owned(),
+        ActionChoice::Action(RuleAction::DirectNic(id)) => {
+            let names = super::rows::all_nic_names(adapters);
+            match crate::ui::widgets::egress_picker::nic_set_name(id, |m| names.get(m).cloned()) {
+                Some(name) => tr::list::nic_pill(name),
+                None => crate::i18n::rule_editor::adapter_direct().to_owned(),
+            }
+        }
         ActionChoice::Action(action) => {
             super::rows::describe_action_with_groups(
                 action,
@@ -557,11 +583,15 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
     };
     let theme = cx.theme();
     let is_udp = state.is_udp();
+    let picking_nic = state.picking_nic;
     let current_choice = state.choice.clone();
     let can_confirm = state.can_confirm();
     let (rows, preview) = {
         let cfg = app.core.config.read();
-        (collect_rows(&cfg), choice_label(&cfg, &current_choice))
+        (
+            collect_rows(&cfg),
+            choice_label(&cfg, &current_choice, app.adapters()),
+        )
     };
     let choice_non_proxy = match &current_choice {
         ActionChoice::Action(a) => !is_proxied(a),
@@ -570,7 +600,7 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
     };
 
     let quick_btn = |id: &'static str, label: &'static str, choice: ActionChoice| {
-        let active = current_choice == choice;
+        let active = !picking_nic && current_choice == choice;
         let e = entity.clone();
         let mut btn = Button::new(id).h(CONTROL_H);
         if active {
@@ -581,6 +611,7 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
                 let choice = choice.clone();
                 let _ = e.update(cx, |this, cx| {
                     if let Some(RulePopover::Action(s)) = &mut this.rule_screen.popover {
+                        s.picking_nic = false;
                         s.choice = choice;
                     }
                     cx.notify();
@@ -589,10 +620,36 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
             .into_any_element()
     };
 
+    let nic_active = picking_nic
+        || matches!(
+            &current_choice,
+            ActionChoice::Action(RuleAction::DirectNic(_))
+        );
+    let nic_e = entity.clone();
+    let mut nic_btn = Button::new("act-pop-direct-nic").h(CONTROL_H);
+    if nic_active {
+        nic_btn = nic_btn.primary().icon(AssetIcon::EthernetPort);
+    } else {
+        nic_btn = nic_btn.icon(AssetIcon::EthernetPort);
+    }
+    let nic_btn = nic_btn
+        .text_label(tr::direct_nic())
+        .on_click(move |_, _, cx| {
+            let _ = nic_e.update(cx, |this, cx| {
+                this.ensure_interfaces_loaded(cx);
+                if let Some(RulePopover::Action(s)) = &mut this.rule_screen.popover {
+                    s.picking_nic = true;
+                }
+                cx.notify();
+            });
+        })
+        .into_any_element();
+
     let mut panel = Panel::new(
         rows,
         Rc::new(|this, row, double, window, cx| {
             if let Some(RulePopover::Action(s)) = &mut this.rule_screen.popover {
+                s.picking_nic = false;
                 s.choice = ActionChoice::Action(RuleAction::Proxy(row.id.clone()));
             }
             if double {
@@ -620,11 +677,89 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
         tr::direct(),
         ActionChoice::Action(RuleAction::Direct),
     ));
+    panel.quick.push(nic_btn);
     panel.quick.push(quick_btn(
         "act-pop-block",
         tr::block(),
         ActionChoice::Action(RuleAction::Block),
     ));
+    if nic_active {
+        let selected_nic = match &current_choice {
+            ActionChoice::Action(RuleAction::DirectNic(id)) => Some(id.as_str()),
+            _ => None,
+        };
+        let refresh_e = entity.clone();
+        let header = h_flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(CAPTION)
+                    .text_color(theme.muted_foreground)
+                    .child(tr::detail_pick_nic()),
+            )
+            .child(
+                Button::new("act-pop-refresh-nic")
+                    .dense()
+                    .ghost()
+                    .icon(AssetIcon::RefreshCw)
+                    .tooltip(tr::detail_refresh_nic())
+                    .on_click(move |_, window, cx| {
+                        let _ = refresh_e.update(cx, |this, cx| {
+                            this.refresh_interfaces(window, cx);
+                        });
+                    }),
+            );
+        let mut grid = h_flex().w_full().flex_wrap().gap_1p5();
+        for (ix, nic) in app.adapters().iter().enumerate() {
+            let active = selected_nic == Some(nic.id.as_str());
+            let name = if nic.friendly_name.is_empty() {
+                nic.name.clone()
+            } else {
+                nic.friendly_name.clone()
+            };
+            let label = match (nic.is_up, nic.ipv4.first()) {
+                (true, Some(ip)) => format!("{name} ({ip})"),
+                (false, _) => format!("{name} · {}", tr::nic_offline()),
+                _ => name,
+            };
+            let id = nic.id.clone();
+            let pick_e = entity.clone();
+            let mut btn = Button::new(SharedString::from(format!("act-pop-nic-{ix}")))
+                .dense()
+                .disabled(!nic.is_up);
+            if active {
+                btn = btn.primary().icon(AssetIcon::Check);
+            }
+            grid = grid.child(btn.text_label(label).on_click(move |_, _, cx| {
+                let id = id.clone();
+                let _ = pick_e.update(cx, |this, cx| {
+                    if let Some(RulePopover::Action(s)) = &mut this.rule_screen.popover {
+                        s.picking_nic = true;
+                        s.choice = ActionChoice::Action(RuleAction::DirectNic(id));
+                    }
+                    cx.notify();
+                });
+            }));
+        }
+        panel.notes.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(header)
+                .child(if app.adapters().is_empty() {
+                    div()
+                        .text_size(CAPTION)
+                        .text_color(theme.muted_foreground)
+                        .child(tr::detail_no_nic_info())
+                } else {
+                    grid
+                })
+                .into_any_element(),
+        );
+    }
     if state.clears_via_nic_on_non_proxy && choice_non_proxy {
         panel.notes.push(
             div()

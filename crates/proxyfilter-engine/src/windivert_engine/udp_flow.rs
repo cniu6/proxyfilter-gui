@@ -123,6 +123,7 @@ mod tests {
             orig_dst: dst,
             host: host.map(str::to_owned),
             named,
+            is_quic: false,
             pid: 7,
             process_name: "app.exe".into(),
             process_path: String::new(),

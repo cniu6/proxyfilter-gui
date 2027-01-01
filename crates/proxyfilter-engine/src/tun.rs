@@ -514,7 +514,10 @@ impl TrafficEngine for TunEngine {
                 cfg.mtu,
                 cfg.ipv4_addr,
                 cfg.ipv4_prefix,
-                cfg.bypass_ips.len()
+                cfg.bypass_ips
+                    .iter()
+                    .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+                    .count()
             ),
         );
 

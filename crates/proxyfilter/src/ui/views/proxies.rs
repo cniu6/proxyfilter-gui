@@ -13,6 +13,7 @@ mod rows;
 mod table;
 
 pub(in crate::ui) use batch::BatchState;
+pub(in crate::ui) use rows::describe_udp_probe;
 
 use crate::i18n::nodes as tr;
 use crate::ui::views::{batch_io, ports};
@@ -79,6 +80,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                         Ok(n) => this.message(tr::probe_all_started(n)),
                         Err(err) => this.problem(&err),
                     }
+                    let _ = this.core.probe_nodes_udp(&[]);
                     cx.notify();
                 })),
         )
@@ -562,6 +564,7 @@ impl ProxyFilterApp {
                 Ok(count) => self.message(tr::probe_all_started(count)),
                 Err(err) => self.problem(&err),
             }
+            let _ = self.core.probe_nodes_udp(&node_ids);
         }
         cx.notify();
     }

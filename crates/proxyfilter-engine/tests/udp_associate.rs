@@ -320,6 +320,7 @@ async fn udp_proxy_preserves_domain_and_revalidates_dns_each_time() {
         let client = UdpSocket::bind(LOCAL).await.unwrap();
         route_proxy(&server, node(&upstream));
         let mut protection = server.ctx.protection.load_full().as_ref().clone();
+        protection.block_non_a_aaaa_dns_over_proxy = true;
         protection.loop_detection.burst_max_conns_per_target = 1;
         server.ctx.protection.store(Arc::new(protection));
         let (mut control, relay) = server.associate(None).await;

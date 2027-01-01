@@ -38,6 +38,7 @@ pub(super) struct FlowFingerprint {
     pub sticky_group_id: Option<String>,
     pub auto_bypass: bool,
     pub named: Option<Target>,
+    pub is_quic: bool,
 }
 
 /// Compute a stable hash of a proxy node's dial/auth/protocol/DNS settings,
@@ -72,11 +73,7 @@ pub(super) fn route_endpoint_sig(route: &UpstreamRoute) -> u64 {
     h.finish()
 }
 
-/// Lightweight check for whether a UDP:443 datagram starts with a QUIC Long
-/// Header (Form bit = 1, Fixed bit = 1 per RFC 9000).
-fn looks_like_quic_long_header(payload: &[u8]) -> bool {
-    payload.first().is_some_and(|b| (b & 0xc0) == 0xc0)
-}
+use crate::tun::stack::looks_like_quic_packet;
 
 #[derive(Clone)]
 pub(super) struct Policy {
@@ -191,42 +188,48 @@ impl Policy {
             .block();
     }
 
-    /// Return the policy block detail and whether the block comes from a
-    /// port-443 QUIC fallback/blocking toggle (`DropUdp443ToForceTcp` or
-    /// `BlockQuic443OnRuleMatch`).
-    fn reject_detail(&self, port: u16, proxied: bool) -> Option<(&'static str, bool)> {
+    /// Return the policy block detail, restricting port-443 QUIC policies
+    /// (`DropUdp443ToForceTcp`, `BlockQuic443OnRuleMatch`, `ProxyOverSocks5Udp`,
+    /// `DirectUdp`) to payloads identified as QUIC when `is_quic` is provided.
+    fn reject_detail_for(
+        &self,
+        port: u16,
+        proxied: bool,
+        is_quic: Option<bool>,
+    ) -> Option<&'static str> {
+        let quic_match = port == 443 && is_quic.unwrap_or(true);
         // Neither a bypass preference nor a protocol mismatch grants permission
         // to turn a winning Proxy/Block rule into an unbound Direct socket.
         match self.protection.udp_policy {
             UdpPolicy::FollowRules => {}
             UdpPolicy::BlockAllUdpOnRuleMatch => {
-                return Some(("UDP 策略已阻止全部 UDP (BlockAllUdpOnRuleMatch)", false));
+                return Some("UDP 策略已阻止全部 UDP (BlockAllUdpOnRuleMatch)");
             }
-            UdpPolicy::BlockQuic443OnRuleMatch if port == 443 => {
-                return Some(("UDP 策略已阻止 UDP:443 (BlockQuic443OnRuleMatch)", true));
+            UdpPolicy::BlockQuic443OnRuleMatch if quic_match => {
+                return Some("UDP 策略已阻止 UDP:443 (BlockQuic443OnRuleMatch)");
             }
             UdpPolicy::BlockQuic443OnRuleMatch => {}
             UdpPolicy::BypassUdp if proxied => {
-                return Some(("UDP 策略禁止经代理转发 (BypassUdp)", false));
+                return Some("UDP 策略禁止经代理转发 (BypassUdp)");
             }
             UdpPolicy::BypassUdp => {}
             UdpPolicy::ProxyUdpViaSocks5 if !proxied => {
-                return Some(("UDP 策略禁止直连转发 (ProxyUdpViaSocks5)", false));
+                return Some("UDP 策略禁止直连转发 (ProxyUdpViaSocks5)");
             }
             UdpPolicy::ProxyUdpViaSocks5 => {}
         }
-        if port == 443 {
+        if quic_match {
             match self.dns.quic_policy {
                 QuicFallbackPolicy::FollowRules => {}
                 QuicFallbackPolicy::DropUdp443ToForceTcp => {
-                    return Some(("QUIC 回退策略已丢弃 UDP:443 (DropUdp443ToForceTcp)", true));
+                    return Some("QUIC 回退策略已丢弃 UDP:443 (DropUdp443ToForceTcp)");
                 }
                 QuicFallbackPolicy::ProxyOverSocks5Udp if !proxied => {
-                    return Some(("QUIC 策略禁止 UDP:443 直连 (ProxyOverSocks5Udp)", false));
+                    return Some("QUIC 策略禁止 UDP:443 直连 (ProxyOverSocks5Udp)");
                 }
                 QuicFallbackPolicy::ProxyOverSocks5Udp => {}
                 QuicFallbackPolicy::DirectUdp if proxied => {
-                    return Some(("QUIC 策略禁止 UDP:443 走代理 (DirectUdp)", false));
+                    return Some("QUIC 策略禁止 UDP:443 走代理 (DirectUdp)");
                 }
                 QuicFallbackPolicy::DirectUdp => {}
             }
@@ -235,7 +238,7 @@ impl Policy {
     }
 
     fn rejects(&self, port: u16, proxied: bool) -> bool {
-        self.reject_detail(port, proxied).is_some()
+        self.reject_detail_for(port, proxied, None).is_some()
     }
 
     pub fn invalid_address(&self, ip: IpAddr) -> bool {
@@ -540,7 +543,11 @@ impl Policy {
                 {
                     return false;
                 }
-                if !auto_bypass && self.rejects(target.port, false) {
+                if !auto_bypass
+                    && self
+                        .reject_detail_for(target.port, false, Some(fp.is_quic))
+                        .is_some()
+                {
                     return false;
                 }
                 if ip.is_none() {
@@ -603,7 +610,11 @@ impl Policy {
                 {
                     return false;
                 }
-                if !auto_bypass && self.rejects(target.port, true) {
+                if !auto_bypass
+                    && self
+                        .reject_detail_for(target.port, true, Some(fp.is_quic))
+                        .is_some()
+                {
                     return false;
                 }
                 if resolved_ip.is_some_and(|up_ip| self.blocks_ipv6(target, up_ip)) {
@@ -880,14 +891,15 @@ impl Route {
                 Some(route)
             }
         };
+        let is_quic = looks_like_quic_packet(packet.payload);
         if auto_bypass.is_none() {
-            if let Some((detail, is_443_quic)) = policy.reject_detail(target.port, node.is_some()) {
-                let msg = if is_443_quic && !looks_like_quic_long_header(packet.payload) {
-                    format!("{detail} (non-QUIC payload, e.g. STUN/DTLS/game)")
-                } else {
-                    detail.to_owned()
-                };
-                return blocked((RuleSource::UdpPolicy, "UDP / QUIC 策略限制"), Some(msg));
+            if let Some(detail) =
+                policy.reject_detail_for(target.port, node.is_some(), Some(is_quic))
+            {
+                return blocked(
+                    (RuleSource::UdpPolicy, "UDP / QUIC 策略限制"),
+                    Some(detail.to_owned()),
+                );
             }
         }
         if let Some(reason) = policy.dns_check(session, packet, node.is_some()) {
@@ -946,6 +958,7 @@ impl Route {
             sticky_group_id,
             auto_bypass: auto_bypass.is_some(),
             named: named.clone(),
+            is_quic,
         };
         Some(Self {
             outcome,

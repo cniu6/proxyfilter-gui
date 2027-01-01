@@ -66,7 +66,8 @@ const COLUMNS: [(Field, Column); 9] = [
     // column still there at the default window size.
     (Field::Server, column("server", Col::grow(133.), 3)),
     (Field::Exit, column("exit", Col::grow(133.), 5)),
-    (Field::Status, column("status", Col::fixed(102.), 1)),
+    // Wide enough for TCP status plus a compact UDP probe pill.
+    (Field::Status, column("status", Col::fixed(168.), 1)),
     (Field::Traffic, column("traffic", Col::fixed(92.).end(), 6)),
     (Field::Actions, column("actions", Col::fixed(126.).end(), 0)),
 ];
@@ -241,6 +242,9 @@ pub(super) fn visible(app: &ProxyFilterApp) -> Vec<ProxyRow> {
     let mut rows = searched(rows, &Terms::new(&app.proxy_terms), &cfg.proxy_groups);
     drop(cfg);
     for row in &mut rows {
+        if row.kind == Kind::Node {
+            row.udp_probe = app.core.udp_probe_state(&row.id);
+        }
         row.places = [
             row.server_v4.map(IpAddr::V4),
             row.server_v6.map(IpAddr::V6),
@@ -1303,6 +1307,19 @@ fn status(row: &ProxyRow, cx: &App) -> Div {
                 })
                 .child(row.status.clone()),
         )
+        .when_some(row.udp_probe, |h, udp| {
+            let (label, tip, tone) = rows::describe_udp_probe(udp);
+            let pill = crate::ui::widgets::pill::tag_pill(label, tone, cx);
+            h.child(match tip {
+                Some(tip) => div()
+                    .id(SharedString::from(format!("udp-badge-{}", row.id)))
+                    .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                    .flex_shrink_0()
+                    .child(pill)
+                    .into_any_element(),
+                None => div().flex_shrink_0().child(pill).into_any_element(),
+            })
+        })
 }
 
 /// Manual groups: the member is chosen right in the row, from the dropdown
@@ -1364,9 +1381,9 @@ fn actions(row: &ProxyRow, member_of: Option<&str>, cx: &Context<ProxyFilterApp>
     );
     let probe_id = row.id.clone();
     let probe_tip = match row.kind {
-        Kind::Group => tr::probe_group(),
-        Kind::Chain => crate::i18n::chains::probe(),
-        Kind::Node => tr::probe(),
+        Kind::Group => tr::probe_group().to_owned(),
+        Kind::Chain => crate::i18n::chains::probe().to_owned(),
+        Kind::Node => format!("{} / {}", tr::probe(), tr::udp_test_action()),
     };
     let (kind, id) = (row.kind, row.id.clone());
     let name = row.name.clone();
@@ -1384,12 +1401,16 @@ fn actions(row: &ProxyRow, member_of: Option<&str>, cx: &Context<ProxyFilterApp>
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(
-            dt::icon_action(format!("probe-{key}"), AssetIcon::Activity, probe_tip)
-                .accessibility_label(format!("{probe_tip} · {}", row.name))
-                .disabled(row.kind == Kind::Node && row.probe_ids.is_empty())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.refresh_servers_for(std::slice::from_ref(&probe_id), cx);
-                })),
+            dt::icon_action(
+                format!("probe-{key}"),
+                AssetIcon::Activity,
+                probe_tip.clone(),
+            )
+            .accessibility_label(format!("{probe_tip} · {}", row.name))
+            .disabled(row.kind == Kind::Node && row.probe_ids.is_empty())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.refresh_servers_for(std::slice::from_ref(&probe_id), cx);
+            })),
         )
         .child(control::refresh_button(
             format!("refresh-ip-{key}-spin"),

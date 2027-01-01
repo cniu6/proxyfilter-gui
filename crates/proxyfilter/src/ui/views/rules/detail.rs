@@ -1,6 +1,9 @@
 //! Details of the selected rule, beside the list or below it: full condition
 //! chips plus edit, clone and remove. With the details turned off the toolbar
 //! carries those instead. Buttons come from `actions.rs`, never duplicated.
+mod quick;
+mod target_card;
+
 use super::nav_state::{ActionState, DEFAULT_RULE_ID};
 use super::rows::{self, HostLogic, RuleRow};
 use super::{action_popover, actions, nav_state, InlineFields};
@@ -227,6 +230,9 @@ pub(super) fn render(
                 h_flex()
                     .items_center()
                     .gap_1()
+                    .when(!wide, |h| {
+                        h.child(quick::enable_switch(row, app.rules_locked(cx), cx))
+                    })
                     .child(if app.rules_locked(cx) || editing_inline(app) {
                         hint(tr::editing(), cx)
                     } else {
@@ -235,7 +241,35 @@ pub(super) fn render(
                     .child(close_button(cx)),
             ),
     );
+    if !wide {
+        if let Some(pos) = row.shadowed_by {
+            panel = panel.child(
+                div()
+                    .text_size(CAPTION)
+                    .text_color(cx.theme().warning)
+                    .child(crate::i18n::rules::detail_shadow_note(pos)),
+            );
+        }
+        panel = panel.child(quick::section(app, row, &state, app.rules_locked(cx), cx));
+        panel = panel.child(
+            div()
+                .pt_1()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .text_size(CAPTION)
+                .text_color(cx.theme().muted_foreground)
+                .child(crate::i18n::rules::detail_conditions()),
+        );
+    }
     panel = panel.child(chips(app, row, wide, cx));
+    if !wide {
+        if let Some(card) = target_card::nic_card(app, row, app.rules_locked(cx), cx) {
+            panel = panel.child(card);
+        }
+        if let Some(card) = target_card::proxy_card(app, row, cx) {
+            panel = panel.child(card);
+        }
+    }
     if editing_inline(app) {
         panel = panel.child(inline_footer(app, cx));
     }
@@ -394,14 +428,41 @@ fn chips(app: &ProxyFilterApp, row: &RuleRow, wide: bool, cx: &Context<ProxyFilt
     };
     // An open field takes a whole line of its own.
     let editor = |fields: Div| div().w_full().child(fields);
-    let apps = match draft {
+    let apps_section = match draft {
         Some(draft) if open.apps => editor(super::editor::apps::fields(draft, cx)),
         // Program chips are the widest: two fit side by side.
-        _ => line(tr::application(), apps, "detail-edit-apps", |f| {
-            f.apps = true
-        })
-        .when(wide, |block| block.min_w(px(300.))),
+        _ => {
+            let block = line(tr::application(), apps, "detail-edit-apps", |f| {
+                f.apps = true
+            })
+            .when(wide, |block| block.min_w(px(300.)));
+            if !wide && !locked {
+                let id = row.id.clone();
+                v_flex().gap_1().child(block).child(
+                    h_flex().pl(px(82.)).child(
+                        Button::new("detail-pick-apps")
+                            .dense()
+                            .ghost()
+                            .icon(AssetIcon::Plus)
+                            .text_label(crate::i18n::rules::detail_add_program())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.edit_rule_inline(&id, |f| f.apps = true, window, cx);
+                                this.open_program_picker(
+                                    super::proc_modal::ProcModalTarget::DraftApps,
+                                    super::proc_modal::Source::Running,
+                                    Vec::new(),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ),
+                )
+            } else {
+                block
+            }
+        }
     };
+    let apps = apps_section;
     let hosts = match draft {
         Some(draft) if open.hosts => editor(super::editor::hosts::fields(draft, cx)),
         _ => line(tr::host(), hosts, "detail-edit-hosts", |f| f.hosts = true),
@@ -422,9 +483,15 @@ fn chips(app: &ProxyFilterApp, row: &RuleRow, wide: bool, cx: &Context<ProxyFilt
                     .items_center()
                     .child(caption(tr::action())),
             )
-            .child(action_line(app, row, cx))
+            .child(action_line(app, row, false, cx))
     } else {
-        action_line(app, row, cx).mt_1()
+        v_flex()
+            .gap_1p5()
+            .pt_1()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(caption(crate::i18n::rules::detail_exit()))
+            .child(action_line(app, row, true, cx))
     };
     div()
         .flex()
@@ -441,7 +508,20 @@ fn chips(app: &ProxyFilterApp, row: &RuleRow, wide: bool, cx: &Context<ProxyFilt
         .child(action)
 }
 
-fn action_line(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
+fn action_line(
+    app: &ProxyFilterApp,
+    row: &RuleRow,
+    show_udp_slot: bool,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
+    let tcp_label = match (&row.action.kind, &row.action.nic_label) {
+        (super::rows::ActionKind::DirectNic, Some(nic))
+            if nic != crate::i18n::rules::select_adapter() =>
+        {
+            tr::nic_pill(nic)
+        }
+        _ => row.action.label.clone(),
+    };
     let mut line = h_flex()
         .items_center()
         .gap_2()
@@ -450,7 +530,7 @@ fn action_line(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>
             app,
             format!("detail-action-btn-{}", row.id),
             row.action.kind,
-            row.action.label.clone(),
+            tcp_label,
             tr::click_change_action(),
             action_popover::PopoverSlot::Detail,
             action_popover::PopoverTarget::Rule(row.id.clone()),
@@ -458,7 +538,9 @@ fn action_line(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>
             cx,
         ));
     if let Some(nic) = &row.action.nic_label {
-        line = line.child(tag_pill(tr::via(nic), TagTone::Neutral, cx));
+        if row.action.kind != super::rows::ActionKind::DirectNic {
+            line = line.child(tag_pill(tr::via(nic), TagTone::Neutral, cx));
+        }
     }
     if let Some(udp) = &row.action.udp_label {
         let udp_kind = row.action.udp_kind.unwrap_or(row.action.kind);
@@ -473,6 +555,29 @@ fn action_line(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>
             app.rules_locked(cx),
             cx,
         ));
+    } else if show_udp_slot && !row.is_default && row.protocol == TransportProtocol::Any {
+        line = line.child(
+            h_flex()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    div()
+                        .text_size(CAPTION)
+                        .text_color(cx.theme().muted_foreground)
+                        .child(crate::i18n::rules::detail_udp_override()),
+                )
+                .child(action_popover::pill_trigger(
+                    app,
+                    format!("detail-udp-btn-{}", row.id),
+                    row.action.kind,
+                    crate::i18n::rules::popover_follow_tcp().to_owned(),
+                    tr::click_change_action(),
+                    action_popover::PopoverSlot::Detail,
+                    action_popover::PopoverTarget::RuleUdp(row.id.clone()),
+                    app.rules_locked(cx),
+                    cx,
+                )),
+        );
     }
     line
 }

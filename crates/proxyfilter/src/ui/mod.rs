@@ -412,6 +412,7 @@ pub struct ProxyFilterApp {
     custom_locale: Option<String>,
     crash_log_count: usize,
     pending_crash_scan: bool,
+    pending_interfaces_load: bool,
     #[cfg(target_arch = "wasm32")]
     pending_service_refresh: bool,
     settings_tab: SettingsTab,
@@ -835,6 +836,7 @@ impl ProxyFilterApp {
             custom_locale,
             crash_log_count: 0,
             pending_crash_scan: false,
+            pending_interfaces_load: false,
             #[cfg(target_arch = "wasm32")]
             pending_service_refresh: false,
             settings_tab: SettingsTab::default(),
@@ -1143,6 +1145,9 @@ impl ProxyFilterApp {
             }
             if next == NavTab::Protection {
                 self.refresh_dns_stats();
+            }
+            if matches!(next, NavTab::Rules | NavTab::Proxies) {
+                self.pending_interfaces_load = true;
             }
             self.profile_form = None;
             if !self.profile_modal.as_ref().is_some_and(|m| m.busy) {

@@ -81,8 +81,60 @@ pub(super) struct ProxyRow {
     /// or probes. Read-only display data, never an exit IP.
     pub server_v4: Option<Ipv4Addr>,
     pub server_v6: Option<Ipv6Addr>,
+    /// Latest real UDP relay & NAT mapping check for single nodes.
+    pub udp_probe: Option<crate::core::shared::UdpProbeState>,
     /// Where each of the addresses above is; filled in after the rows.
     pub places: Vec<(IpAddr, Place)>,
+}
+
+/// Label, tooltip, and tone key for one node's UDP probe state.
+pub(in crate::ui) fn describe_udp_probe(
+    state: crate::core::shared::UdpProbeState,
+) -> (
+    String,
+    Option<&'static str>,
+    crate::ui::widgets::pill::TagTone,
+) {
+    use crate::core::shared::UdpProbeState;
+    use crate::ui::widgets::pill::TagTone;
+    use proxyfilter_engine::UdpProbeOutcome;
+    match state {
+        UdpProbeState::Running => (tr::udp_probing().to_owned(), None, TagTone::Neutral),
+        UdpProbeState::Done(UdpProbeOutcome::Supported {
+            latency_ms,
+            full_cone: Some(true),
+        }) => (
+            tr::udp_ok_full_cone(latency_ms),
+            Some(tr::udp_tip_full_cone()),
+            TagTone::Success,
+        ),
+        UdpProbeState::Done(UdpProbeOutcome::Supported {
+            latency_ms,
+            full_cone: Some(false),
+        }) => (
+            tr::udp_ok_symmetric(latency_ms),
+            Some(tr::udp_tip_symmetric()),
+            TagTone::Warning,
+        ),
+        UdpProbeState::Done(UdpProbeOutcome::Supported {
+            latency_ms,
+            full_cone: None,
+        }) => (tr::udp_ok(latency_ms), None, TagTone::Success),
+        UdpProbeState::Done(UdpProbeOutcome::Timeout) => (
+            tr::udp_timeout().to_owned(),
+            Some(tr::udp_tip_timeout()),
+            TagTone::Danger,
+        ),
+        UdpProbeState::Done(UdpProbeOutcome::RelayRefused) => {
+            (tr::udp_refused().to_owned(), None, TagTone::Danger)
+        }
+        UdpProbeState::Done(UdpProbeOutcome::Unsupported) => {
+            (tr::udp_unsupported().to_owned(), None, TagTone::Neutral)
+        }
+        UdpProbeState::Done(UdpProbeOutcome::Failed) => {
+            (tr::udp_failed().to_owned(), None, TagTone::Danger)
+        }
+    }
 }
 
 type ExitIps = (Option<Ipv4Addr>, Option<Ipv6Addr>, bool, bool);
@@ -310,6 +362,7 @@ fn group_row(group: &ProxyGroup, ctx: &Context<'_>) -> ProxyRow {
         ip_failed,
         server_v4,
         server_v6,
+        udp_probe: None,
         places: Vec::new(),
     }
 }
@@ -386,6 +439,7 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         ip_failed,
         server_v4,
         server_v6,
+        udp_probe: None,
         places: Vec::new(),
     }
 }

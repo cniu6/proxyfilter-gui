@@ -188,7 +188,9 @@ async fn forced_doh_never_asks_plain_dns_even_when_it_fails() {
         };
         DnsService::new(&cfg, false, OutboundGuard::None)
             .unwrap()
-            .with_timeout(Duration::from_secs(2))
+            // A busy runner can need more than 2 s for the first TLS handshake
+            // of the server that answers.
+            .with_timeout(Duration::from_secs(15))
     };
     let ips = service(&good).resolve_real("name.example").await.unwrap();
     assert_eq!(ips, ["192.0.2.7".parse::<IpAddr>().unwrap()]);

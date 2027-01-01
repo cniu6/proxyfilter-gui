@@ -152,5 +152,17 @@
   "picker_choose_members": "בחירת חברים",
   "picker_stale": "הרשומה שונתה במקום אחר, ולכן מוצגת הגרסה השמורה",
   "picker_now": "כעת {name}",
-  "picker_chain_editor": "עורך שרשרת פרוקסי"
+  "picker_chain_editor": "עורך שרשרת פרוקסי",
+  "udp_probing": "בודק UDP…",
+  "udp_ok_full_cone": "UDP תקין · Full-Cone {ms} ms",
+  "udp_ok_symmetric": "UDP תקין · סימטרי {ms} ms",
+  "udp_ok": "UDP תקין {ms} ms",
+  "udp_timeout": "אין תגובת UDP",
+  "udp_refused": "UDP נדחה",
+  "udp_failed": "בדיקת UDP נכשלה",
+  "udp_unsupported": "ללא UDP",
+  "udp_test_action": "בדוק UDP",
+  "udp_tip_full_cone": "שני שרתי STUN בלתי תלויים החזירו את אותה כתובת חיצונית (Full-Cone / EIM), מתאים למשחקים ול-P2P.",
+  "udp_tip_symmetric": "שני שרתי STUN החזירו פורטים שונים (NAT סימטרי); חלק ממשחקי P2P עשויים להיות מוגבלים.",
+  "udp_tip_timeout": "הלחיצה הצליחה או נשלחו חבילות אך לא התקבלה תגובת UDP. בדוק את פורט ה-UDP וחומת האש בשרת."
 }

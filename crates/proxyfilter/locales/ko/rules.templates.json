@@ -8,5 +8,7 @@
   "proxy_core_direct": "프록시 코어 루프 방지 직접",
   "block_quic": "QUIC 차단",
   "block_quic_hint": "QUIC 차단 · UDP 443",
-  "anti_loop_direct": "루프 방지 · 프록시 코어 직접"
+  "anti_loop_direct": "루프 방지 · 프록시 코어 직접",
+  "mcbe_game": "Minecraft 베드락 / Xbox",
+  "mcbe_game_name": "MC-BE / Xbox"
 }

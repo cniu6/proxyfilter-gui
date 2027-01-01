@@ -73,14 +73,24 @@ mod tests {
             frames.push(&msg[5..], &guard, &protection, true),
             Ok(msg.clone())
         );
-        // A proxied non-A/AAAA question closes the stream.
+        // Under the default protection config, proxied non-A/AAAA queries are allowed.
+        let txt_proxied = query(2, 16);
         assert_eq!(
-            frames.push(&query(2, 16), &guard, &protection, true),
+            frames.push(&txt_proxied, &guard, &protection, true),
+            Ok(txt_proxied)
+        );
+        // When strict non-A/AAAA blocking is enabled, a proxied TXT question closes the stream.
+        let strict = AdvancedProtectionConfig {
+            block_non_a_aaaa_dns_over_proxy: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            frames.push(&query(4, 16), &guard, &strict, true),
             Err("dns-type-blocked")
         );
-        // Direct DNS may ask any type.
+        // Direct DNS may ask any type even with strict proxied blocking enabled.
         let mut direct = DnsFrames::default();
         let txt = query(3, 16);
-        assert_eq!(direct.push(&txt, &guard, &protection, false), Ok(txt));
+        assert_eq!(direct.push(&txt, &guard, &strict, false), Ok(txt));
     }
 }

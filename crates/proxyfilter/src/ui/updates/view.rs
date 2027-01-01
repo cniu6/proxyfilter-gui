@@ -1,12 +1,11 @@
-use super::{Fault, Phase, ProxyFilterApp, UpdateRoute, Updates};
+use super::{Fault, Phase, ProxyFilterApp, Transfer, UpdateRoute, Updates};
 use crate::format::format_bytes;
 use crate::i18n::{common, update as tr};
 use crate::ui::{
-    animations_enabled,
     components::{card, hint},
     fields::choice,
     palette,
-    tokens::{BODY, CARD_RADIUS},
+    tokens::{BODY, CAPTION},
     widgets::control::ControlExt,
 };
 use gpui_kit::component::{
@@ -14,104 +13,14 @@ use gpui_kit::component::{
     h_flex,
     progress::Progress,
     theme::ActiveTheme,
-    Disableable, Selectable, StyledExt, WindowExt,
+    v_flex, Disableable, Selectable, StyledExt, WindowExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use std::{sync::atomic::Ordering, time::Duration};
+use std::sync::atomic::Ordering;
 
 fn fault_text(fault: Fault) -> String {
     format!("{} · {}", fault.message(), fault.code())
-}
-
-/// Chrome-like multi-color rim around an update surface.
-///
-/// The pinned GPUI gradient has only two stops, so four short gradients are
-/// stacked around the perimeter. The caller's own themed surface stays inside;
-/// only the two-pixel edge and a soft colored halo are added.
-pub(in crate::ui) fn update_glow(content: impl IntoElement, cx: &mut App) -> AnyElement {
-    let stroke = px(2.);
-    let blue: Hsla = rgb(0x4285F4).into();
-    let red: Hsla = rgb(0xEA4335).into();
-    let yellow: Hsla = rgb(0xFBBC05).into();
-    let green: Hsla = rgb(0x34A853).into();
-    // Each strip ends on a matching rounded corner. Only the outside shadow
-    // changes intensity, keeping progress text and controls fully opaque.
-    let background = cx.theme().tokens.background;
-    let gradient = |angle, from, to| {
-        linear_gradient(
-            angle,
-            linear_color_stop(from, 0.),
-            linear_color_stop(to, 1.),
-        )
-    };
-    let horizontal = || {
-        div()
-            .absolute()
-            .left(CARD_RADIUS)
-            .right(CARD_RADIUS)
-            .h(stroke)
-    };
-    let vertical = || {
-        div()
-            .absolute()
-            .top(CARD_RADIUS)
-            .bottom(CARD_RADIUS)
-            .w(stroke)
-    };
-    let corner = || div().absolute().size(CARD_RADIUS * 2.).rounded_full();
-    let shell = div()
-        .relative()
-        .p(stroke)
-        .rounded(CARD_RADIUS)
-        .bg(background)
-        .child(corner().top_0().left_0().bg(blue))
-        .child(corner().top_0().right_0().bg(red))
-        .child(corner().bottom_0().right_0().bg(yellow))
-        .child(corner().bottom_0().left_0().bg(green))
-        .child(horizontal().top_0().bg(gradient(90., blue, red)))
-        .child(horizontal().bottom_0().bg(gradient(90., green, yellow)))
-        .child(vertical().left_0().bg(gradient(180., blue, green)))
-        .child(vertical().right_0().bg(gradient(180., red, yellow)))
-        .child(
-            div()
-                .relative()
-                .min_w_0()
-                .rounded(CARD_RADIUS - stroke)
-                .bg(background)
-                .child(content),
-        );
-    let halo = move |strength: f32| {
-        [
-            (blue, -4., -4.),
-            (red, 4., -4.),
-            (yellow, 4., 4.),
-            (green, -4., 4.),
-        ]
-        .into_iter()
-        .map(|(color, x, y)| {
-            BoxShadow::new(px(x), px(y), color.opacity(0.19 * strength))
-                .blur_radius(px(12. * strength))
-        })
-        .collect::<Vec<_>>()
-    };
-    if animations_enabled() && !cx.reduce_motion() {
-        shell
-            .with_animation(
-                "update-glow",
-                Animation::new(Duration::from_secs(2)).repeat(),
-                move |el, delta| {
-                    let breath = 1. - 0.15 * (std::f32::consts::TAU * delta).cos();
-                    el.shadow(halo(breath))
-                },
-            )
-            .into_any_element()
-    } else if super::super::render_env::low_overhead() {
-        // Skip four Gaussian blur shadow passes on software/remote renderers.
-        shell.into_any_element()
-    } else {
-        shell.shadow(halo(1.)).into_any_element()
-    }
 }
 
 pub(super) fn route_name(route: &UpdateRoute) -> String {
@@ -126,6 +35,69 @@ pub(super) fn percentage(bytes: u64, total: u64) -> u64 {
     (bytes.min(total) * 100)
         .checked_div(total)
         .unwrap_or_default()
+}
+
+/// A download under way, the same in the card and in its window: how far,
+/// how fast, which route, and that a slow one was left.
+pub(super) fn transfer_view(id: &'static str, transfer: &Transfer, total: u64, cx: &App) -> Div {
+    let received = transfer.received.load(Ordering::Relaxed);
+    let speed = transfer.speed.load(Ordering::Relaxed);
+    let route = transfer.route.lock().clone();
+    let percent = percentage(received, total);
+    let status = tr::progress(percent, format_bytes(received), format_bytes(total));
+    let muted = cx.theme().muted_foreground;
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap_2()
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_baseline()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(24.))
+                        .font_semibold()
+                        .child(format!("{percent}%")),
+                )
+                .child(div().text_size(CAPTION).text_color(muted).child(format!(
+                    "{} / {}",
+                    format_bytes(received),
+                    format_bytes(total)
+                ))),
+        )
+        .child(
+            Progress::new(id)
+                .h(px(8.))
+                .color(palette::progress(cx))
+                .value(percent as f32)
+                .accessibility_label(status),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .justify_between()
+                .gap_2()
+                .text_size(CAPTION)
+                .text_color(muted)
+                .child(
+                    route
+                        .as_ref()
+                        .map_or_else(String::new, |route| tr::route_label(route_name(route))),
+                )
+                .child(format!("{}/s", format_bytes(speed))),
+        )
+        .when(transfer.left.load(Ordering::Relaxed) > 0, |view| {
+            view.when_some(route.as_ref(), |view, route| {
+                view.child(hint(tr::switched(route_name(route)), cx))
+            })
+        })
 }
 
 impl Updates {
@@ -168,14 +140,19 @@ impl Updates {
 
 pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> AnyElement {
     let state = &app.updates;
-    let received = match &state.phase {
-        Phase::Downloading(count) => Some(count.load(Ordering::Relaxed)),
+    let transfer = match &state.phase {
+        Phase::Downloading(transfer) => Some(transfer.clone()),
         _ => None,
     };
-    let status = state.status(received.unwrap_or(0));
+    let status = match &transfer {
+        // The progress below says it all.
+        Some(_) => String::new(),
+        None => state.status(0),
+    };
     let route_text = state
         .route
         .as_ref()
+        .filter(|_| transfer.is_none() && !state.kept)
         .map(|route| tr::route_label(route_name(route)));
     let actions = h_flex()
         .min_w_0()
@@ -204,6 +181,14 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
                         window.close_dialog(cx);
                         this.cancel_update_download(cx);
                     })),
+            )
+        })
+        .when(state.can_retry(), |row| {
+            row.child(
+                Button::new("update-retry")
+                    .primary()
+                    .text_label(tr::retry())
+                    .on_click(cx.listener(|this, _, window, cx| this.retry_download(window, cx))),
             )
         })
         .when(
@@ -269,13 +254,13 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
                     .when_some(route_text, |row, label| row.child(hint(label, cx))),
             )
         })
-        .when_some(received, |body, count| {
-            body.child(
-                Progress::new("release-progress")
-                    .color(palette::progress(cx))
-                    .value(percentage(count, state.size()) as f32)
-                    .accessibility_label(status),
-            )
+        .when_some(transfer, |body, transfer| {
+            body.child(transfer_view(
+                "release-progress",
+                &transfer,
+                state.size(),
+                cx,
+            ))
         })
         .when(state.proxy_visible && state.can_check(), |body| {
             let current = app.update_proxy.text(cx);
@@ -336,11 +321,7 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
                 .child(chips)
                 .child(hint(tr::proxy_hint(), cx))
         });
-    if matches!(state.phase, Phase::Downloading(_)) {
-        update_glow(body, cx)
-    } else {
-        body.into_any_element()
-    }
+    body.into_any_element()
 }
 
 #[cfg(test)]

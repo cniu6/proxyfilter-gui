@@ -564,11 +564,18 @@ async fn udp_hop(protocol: ProxyProtocol) -> (ProxyNode, Arc<AtomicUsize>) {
         let (addr, forwarded) = udp_fixtures::socks5_server().await;
         return (udp_fixtures::node(addr, protocol), forwarded);
     }
-    let mut node = server(protocol, ShadowsocksCipher::Aes256Gcm).await.node;
-    let socket = UdpSocket::bind(("127.0.0.1", node.port)).await.unwrap();
-    let forwarded = udp_fixtures::shadowsocks_relay(socket, &node);
-    node.supports_udp = true;
-    (node, forwarded)
+    // The port was picked for TCP. Windows reserves some ranges for UDP alone
+    // and refuses the bind there, so take another server then.
+    for _ in 0..16 {
+        let mut node = server(protocol, ShadowsocksCipher::Aes256Gcm).await.node;
+        let Ok(socket) = UdpSocket::bind(("127.0.0.1", node.port)).await else {
+            continue;
+        };
+        let forwarded = udp_fixtures::shadowsocks_relay(socket, &node);
+        node.supports_udp = true;
+        return (node, forwarded);
+    }
+    panic!("no port free for both TCP and UDP");
 }
 
 async fn free_port() -> SocketAddr {

@@ -36,5 +36,11 @@
   "integrity": "The file is incomplete, its source is unexpected or its SHA-256 is missing or invalid. Update stopped. Visit the releases page.",
   "storage": "Couldn’t write the file safely. Check free space and write access to the application folder.",
   "elevated": "Quit and reopen the app as a standard user before installing updates.",
-  "launch": "Couldn’t open the installer. Download the correct package from the releases page."
+  "launch": "Couldn’t open the installer. Download the correct package from the releases page.",
+  "restart_install": "Install and restart",
+  "restart_warning": "The app quits, installs the update and opens again by itself.",
+  "retry": "Download again",
+  "kept": "Already downloaded. It still matches the published SHA-256, so there is nothing to download again.",
+  "switched": "A slower route was left. Now downloading through {route}.",
+  "full_notes": "Full release notes"
 }

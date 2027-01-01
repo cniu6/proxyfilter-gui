@@ -1,13 +1,18 @@
 //! Desktop release checks are independent of the traffic engine and its routing policy.
-pub(crate) use super::shared::{Asset, Check, Fault, Kind, Release, UpdateRoute};
+pub(crate) use super::shared::{Asset, Check, Fault, Kind, Release, Transfer, UpdateRoute};
+mod cache;
 pub(crate) mod install;
 mod release;
+pub(crate) mod restart;
+#[cfg(feature = "desktop")]
+pub(crate) use restart::wait_for_exit;
+use restart::Restart;
 #[cfg(test)]
 mod tests;
 mod transport;
 
 use super::UnifiedCore;
-use std::sync::{atomic::AtomicU64, Arc};
+use std::sync::Arc;
 use tokio::task::JoinHandle;
 
 /// What stops a running download.
@@ -47,12 +52,25 @@ impl UnifiedCore {
         &self,
         proxy: String,
     ) -> JoinHandle<Result<(Check, UpdateRoute), Fault>> {
+        let data_dir = self.data_dir.clone();
         self.runtime().spawn(async move {
             let target = tokio::task::spawn_blocking(install::target)
                 .await
                 .map_err(|_| Fault::Storage)??;
-            transport::latest(&proxy, target).await
+            let found = transport::latest(&proxy, target).await?;
+            // Whatever was kept has been installed by now.
+            if matches!(found.0, Check::Current(_)) {
+                let _ = tokio::task::spawn_blocking(move || cache::clear(&data_dir)).await;
+            }
+            Ok(found)
         })
+    }
+
+    /// The package for `asset` that an earlier download left, still matching.
+    pub(crate) fn kept_release(&self, asset: Asset) -> JoinHandle<Option<Download>> {
+        let data_dir = self.data_dir.clone();
+        self.runtime()
+            .spawn_blocking(move || cache::reuse(&data_dir, &asset))
     }
 
     /// Only accepts an asset selected and validated by the release parser.
@@ -61,15 +79,38 @@ impl UnifiedCore {
         proxy: String,
         asset: Asset,
         preferred: Option<UpdateRoute>,
-        count: Arc<AtomicU64>,
+        transfer: Arc<Transfer>,
     ) -> JoinHandle<Result<(Download, UpdateRoute), Fault>> {
-        self.runtime()
-            .spawn(async move { transport::download(&proxy, asset, preferred, &count).await })
+        let data_dir = self.data_dir.clone();
+        self.runtime().spawn(async move {
+            let (download, route) =
+                transport::download(&proxy, asset, preferred, &transfer).await?;
+            tokio::task::spawn_blocking(move || {
+                // Failing to keep a copy only costs a second download.
+                if let Err(error) = cache::keep(&data_dir, &download) {
+                    tracing::debug!(%error, "update package not kept");
+                }
+                (download, route)
+            })
+            .await
+            .map_err(|_| Fault::Storage)
+        })
     }
 
     /// A separate, explicitly confirmed action, never called by the downloader.
-    pub(crate) fn install_release(&self, download: Download) -> JoinHandle<Result<(), Fault>> {
-        self.runtime().spawn_blocking(move || download.install())
+    /// `engine_running` is `None` when the program must not be started again.
+    pub(crate) fn install_release(
+        &self,
+        download: Download,
+        engine_running: Option<bool>,
+    ) -> JoinHandle<Result<(), Fault>> {
+        let restart = engine_running.map(|engine_running| Restart {
+            engine_running,
+            data_dir: (self.data_dir != crate::core::cli::default_data_dir())
+                .then(|| self.data_dir.clone()),
+        });
+        self.runtime()
+            .spawn_blocking(move || download.install(restart.as_ref()))
     }
 }
 

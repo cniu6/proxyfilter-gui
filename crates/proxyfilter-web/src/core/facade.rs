@@ -7,7 +7,7 @@ use super::shared::{
     CONNECTIONS_SENT,
 };
 use super::task::Task;
-use super::update::{self, Asset, Checked, Download, Fault, UpdateRoute};
+use super::update::{self, Asset, Checked, Download, Fault, Transfer, UpdateRoute};
 use crate::problem::Problem;
 use crate::remote;
 use crate::web::{settings::WebSettings, WebError, WebStatus};
@@ -479,6 +479,10 @@ impl UnifiedCore {
         self.seen.read().probe_status.get(id).cloned()
     }
 
+    pub fn udp_probe_state(&self, id: &str) -> Option<crate::core::shared::UdpProbeState> {
+        self.seen.read().udp_probe.get(id).copied()
+    }
+
     pub fn node_server_ips(&self, id: &str) -> (Option<Ipv4Addr>, Option<Ipv6Addr>) {
         self.seen
             .read()
@@ -761,6 +765,10 @@ impl UnifiedCore {
         self.change_then_poll("probe_all_nodes", json!([ids]))
     }
 
+    pub fn probe_nodes_udp(&self, ids: &[String]) -> Result<usize> {
+        self.change_then_poll("probe_nodes_udp", json!([ids]))
+    }
+
     pub(crate) fn refresh_node_ips(&self, ids: &[String]) -> Result<usize> {
         self.change_then_poll("refresh_node_ips", json!([ids]))
     }
@@ -808,13 +816,25 @@ impl UnifiedCore {
         proxy: String,
         _: Asset,
         preferred: Option<UpdateRoute>,
-        count: Arc<AtomicU64>,
+        transfer: Arc<Transfer>,
     ) -> Task<std::result::Result<(Download, UpdateRoute), Fault>> {
-        update::download(proxy, preferred, count)
+        update::download(proxy, preferred, transfer)
     }
 
-    pub(crate) fn install_release(&self, _: Download) -> Task<std::result::Result<(), Fault>> {
-        let answer = remote::later::<std::result::Result<(), String>>("install_release", json!([]));
+    pub(crate) fn kept_release(&self, _: Asset) -> Task<Option<Download>> {
+        let answer = remote::later::<bool>("kept_release", json!([]));
+        Task::new(async move { matches!(answer.await, Ok(true)).then_some(Download) })
+    }
+
+    pub(crate) fn install_release(
+        &self,
+        _: Download,
+        engine_running: Option<bool>,
+    ) -> Task<std::result::Result<(), Fault>> {
+        let answer = remote::later::<std::result::Result<(), String>>(
+            "install_release",
+            json!([engine_running.unwrap_or(false)]),
+        );
         Task::new(async move {
             match answer.await {
                 Ok(installed) => installed.map_err(|code| update::fault(&code)),

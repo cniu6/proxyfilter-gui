@@ -43,7 +43,10 @@ fn same_question_ignores_id_case_route_and_edns_but_keeps_type_and_class() {
 #[test]
 fn type_filter_is_proxy_only_and_independent_of_recursion() {
     let guard = LoopGuard::new();
-    let mut cfg = AdvancedProtectionConfig::default();
+    let mut cfg = AdvancedProtectionConfig {
+        block_non_a_aaaa_dns_over_proxy: true,
+        ..Default::default()
+    };
     cfg.loop_detection.infinite_dns_loop_detection = false;
     for qtype in [1, 28] {
         assert_eq!(

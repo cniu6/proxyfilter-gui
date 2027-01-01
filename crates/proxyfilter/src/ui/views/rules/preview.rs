@@ -46,6 +46,26 @@ impl TestFlow {
         self.target.refresh(window, cx);
         self.port.refresh(window, cx);
     }
+
+    pub(in crate::ui) fn prefill(
+        &mut self,
+        process: &str,
+        target: &str,
+        port: &str,
+        protocol: TransportProtocol,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.process.set_text(process, window, cx);
+        self.target.set_text(target, window, cx);
+        self.port.set_text(port, window, cx);
+        self.protocol = if protocol == TransportProtocol::Any {
+            TransportProtocol::Tcp
+        } else {
+            protocol
+        };
+        self.result = None;
+    }
 }
 
 pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {

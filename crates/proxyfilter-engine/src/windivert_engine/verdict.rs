@@ -87,6 +87,8 @@ pub(super) struct UdpDecision {
     /// The name decided, so the proxy is asked for the name instead of the
     /// address local DNS returned.
     pub named: bool,
+    /// Whether the flow's first UDP datagram looked like a QUIC Long Header.
+    pub is_quic: bool,
 }
 
 struct Verdict {
@@ -158,6 +160,7 @@ impl UdpVerdicts {
                 None,
                 verdict.decision.host.as_deref(),
                 id.1,
+                Some(verdict.decision.is_quic),
             );
             if !fingerprint_still_valid(old_fp, &new_fp, snapshot, TransportProtocol::Udp) {
                 evicted.push((id, verdict.seq));
@@ -284,6 +287,7 @@ mod tests {
             outcome,
             host: Some(format!("{id}.example")),
             named: true,
+            is_quic: false,
         }
     }
 
@@ -373,6 +377,7 @@ mod tests {
         seen.revalidate(tok1, &ctx, &snap1, &prot1, &dns1, idle);
         let mut exact_decision = outcome("r-quic", RuleAction::Proxy("n1".into()));
         exact_decision.host = Some("video.example".into());
+        exact_decision.is_quic = true;
         let fp = fingerprint_from_outcome(
             &snap1,
             &prot1,
@@ -384,6 +389,7 @@ mod tests {
             id.1,
             false,
             false,
+            Some(true),
         );
         seen.put(
             id,
@@ -480,6 +486,7 @@ mod tests {
             None,
             None,
             id.1,
+            Some(false),
         );
         fp.action = RuleAction::Proxy("n2".into());
         fp.outbound_key = Some(UdpOutboundKey::Proxy {

@@ -578,7 +578,8 @@ mod win_worker {
     };
     use crate::tun::fragments::{self, Reassembler};
     use crate::tun::stack::{
-        build_frag_needed, build_port_unreachable, effective_udp_mtu, udp_policy_block_reason,
+        build_frag_needed, build_port_unreachable, effective_udp_mtu, looks_like_quic_packet,
+        udp_policy_block_reason_for_payload,
     };
     use crate::tun::upstream::{self, UdpReply, UpstreamTarget};
     use crate::EngineContext;
@@ -606,15 +607,6 @@ mod win_worker {
     const MAX_PENDING_PKTS_PER_FLOW: usize = 32;
 
     type ReplyAddrMap<A> = Arc<RwLock<HashMap<SocketAddr, (A, Instant)>>>;
-
-    /// Diagnostic suffix appended when a UDP:443 policy block drops non-QUIC traffic.
-    pub(super) fn non_quic_443_hint(dst_port: u16, payload: &[u8]) -> &'static str {
-        if dst_port == 443 && payload.first().is_none_or(|b| b & 0x80 == 0) {
-            " (non-QUIC payload, e.g. STUN/DTLS/game)"
-        } else {
-            ""
-        }
-    }
 
     #[inline]
     fn canonical_addr(addr: SocketAddr) -> SocketAddr {
@@ -790,6 +782,7 @@ mod win_worker {
         Eim {
             transport_key: EimTransportKey,
             tx: mpsc::Sender<EimCommand>,
+            alive: eim::SubflowAlive,
         },
         Dedicated(mpsc::Sender<Vec<u8>>),
     }
@@ -799,6 +792,7 @@ mod win_worker {
         owner: (u32, String, String),
         announced: Option<String>,
         named: bool,
+        is_quic: bool,
         fingerprint: UdpRouteFingerprint,
         effective_mtu: u16,
         last_active: Instant,
@@ -808,7 +802,7 @@ mod win_worker {
     impl RelayUdpSession {
         fn is_closed(&self) -> bool {
             match &self.channel {
-                RelayUdpChannel::Eim { tx, .. } => tx.is_closed(),
+                RelayUdpChannel::Eim { tx, alive, .. } => tx.is_closed() || !alive.is_alive(),
                 RelayUdpChannel::Dedicated(tx) => tx.is_closed(),
             }
         }
@@ -824,7 +818,10 @@ mod win_worker {
         ) -> std::result::Result<(), Vec<u8>> {
             self.last_active = Instant::now();
             match &self.channel {
-                RelayUdpChannel::Eim { tx, .. } => {
+                RelayUdpChannel::Eim { tx, alive, .. } => {
+                    if !alive.is_alive() {
+                        return Err(payload);
+                    }
                     let pkt = EimOutboundPacket {
                         orig_dst,
                         target_domain: self.announced.clone(),
@@ -832,6 +829,7 @@ mod win_worker {
                         is_fake_ip: false,
                         payload,
                         flow: None,
+                        alive: None,
                         effective_mtu: self.effective_mtu,
                     };
                     match tx.try_send(EimCommand::Send(pkt)) {
@@ -1020,18 +1018,56 @@ mod win_worker {
         pub(crate) udp_port: u16,
     }
 
-    impl RelaySockets {
-        pub(crate) fn bind() -> Result<Self> {
+    fn bind_dual_stack_tcp_pair() -> Result<(TcpListener, TcpListener, u16)> {
+        let mut last_err = None;
+        for _ in 0..16 {
             let tcp4 = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))
                 .context("无法绑定 WinDivert IPv4 TCP 中继端口")?;
-            let tcp_port = tcp4.local_addr()?.port();
-            let tcp6 = TcpListener::bind((Ipv6Addr::UNSPECIFIED, tcp_port))
-                .context("无法绑定 WinDivert IPv6 TCP 中继端口")?;
+            let port = tcp4.local_addr()?.port();
+            match TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)) {
+                Ok(tcp6) => return Ok((tcp4, tcp6, port)),
+                Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                    last_err = Some(err);
+                    drop(tcp4);
+                }
+                Err(err) => {
+                    return Err(err).context("无法绑定 WinDivert IPv6 TCP 中继端口");
+                }
+            }
+        }
+        Err(last_err
+            .map(anyhow::Error::from)
+            .unwrap_or_else(|| anyhow::anyhow!("端口冲突")))
+        .context("无法绑定 WinDivert IPv6 TCP 中继端口")
+    }
+
+    fn bind_dual_stack_udp_pair() -> Result<(UdpSocket, UdpSocket, u16)> {
+        let mut last_err = None;
+        for _ in 0..16 {
             let udp4 = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
                 .context("无法绑定 WinDivert IPv4 UDP 中继端口")?;
-            let udp_port = udp4.local_addr()?.port();
-            let udp6 = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, udp_port))
-                .context("无法绑定 WinDivert IPv6 UDP 中继端口")?;
+            let port = udp4.local_addr()?.port();
+            match UdpSocket::bind((Ipv6Addr::UNSPECIFIED, port)) {
+                Ok(udp6) => return Ok((udp4, udp6, port)),
+                Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                    last_err = Some(err);
+                    drop(udp4);
+                }
+                Err(err) => {
+                    return Err(err).context("无法绑定 WinDivert IPv6 UDP 中继端口");
+                }
+            }
+        }
+        Err(last_err
+            .map(anyhow::Error::from)
+            .unwrap_or_else(|| anyhow::anyhow!("端口冲突")))
+        .context("无法绑定 WinDivert IPv6 UDP 中继端口")
+    }
+
+    impl RelaySockets {
+        pub(crate) fn bind() -> Result<Self> {
+            let (tcp4, tcp6, tcp_port) = bind_dual_stack_tcp_pair()?;
+            let (udp4, udp6, udp_port) = bind_dual_stack_udp_pair()?;
             crate::widen_relay_window(&tcp4);
             crate::widen_relay_window(&tcp6);
             crate::udp_socket::configure_std_udp_socket(&udp4);
@@ -1117,6 +1153,15 @@ mod win_worker {
                         errors = consecutive_errors,
                         "{} recv failed repeatedly; stopping packet loop",
                         H::NAME
+                    );
+                    ctx_swap.load().telemetry.mem_logs().push(
+                        MemLogLevel::Error,
+                        MemLogCategory::Error,
+                        H::NAME,
+                        format!(
+                            "{} recv failed {consecutive_errors} times in a row; packet loop stopped",
+                            H::NAME
+                        ),
                     );
                     break;
                 }
@@ -1596,10 +1641,15 @@ mod win_worker {
             .then(|| verdicts.get(&(meta.src, meta.dst), pid, idle))
             .flatten();
         let repeated = known.is_some();
+        let first_payload = (meta.proto == 17)
+            .then(|| packets.front().and_then(udp_payload))
+            .flatten();
+        let packet_is_quic = first_payload.as_deref().is_some_and(looks_like_quic_packet);
         let UdpDecision {
             mut outcome,
             host,
             named,
+            is_quic,
         } = known.unwrap_or_else(|| {
             let host = (meta.proto == 17
                 && sniff::wants_host(ctx, &snapshot, app, meta.dst, transport))
@@ -1612,6 +1662,7 @@ mod win_worker {
                 named,
                 outcome: outcome.clone(),
                 host: host.clone(),
+                is_quic: packet_is_quic,
             };
             if meta.proto == 17 {
                 let fp = eim::fingerprint_from_outcome(
@@ -1625,6 +1676,7 @@ mod win_worker {
                     meta.dst,
                     false,
                     false,
+                    Some(packet_is_quic),
                 );
                 verdicts.put(
                     (meta.src, meta.dst),
@@ -1644,11 +1696,12 @@ mod win_worker {
             && !action_fails_closed(&outcome.action)
             && outcome.rule_source != RuleSource::LoopGuard
         {
-            udp_policy_block_reason(
+            udp_policy_block_reason_for_payload(
                 &protection,
                 &dns,
                 meta.dst.port(),
                 matches!(outcome.action, RuleAction::Proxy(_)),
+                Some(is_quic),
             )
         } else {
             None
@@ -1687,7 +1740,6 @@ mod win_worker {
             }
             // Fail closed for Block and an unresolved AdaptiveGroup. The app gets
             // a reset / ICMP Port Unreachable instead of a long wait.
-            let first_payload = packets.front().and_then(udp_payload);
             if is_syn {
                 for pkt in &packets {
                     if let Some(mut reply) = crate::tun::stack::build_tcp_reset(&pkt.bytes) {
@@ -1712,16 +1764,12 @@ mod win_worker {
                 proc_name.as_str()
             };
             if let Some(reason) = policy_block_reason {
-                let hint = non_quic_443_hint(
-                    meta.dst.port(),
-                    first_payload.as_deref().unwrap_or_default(),
-                );
                 ctx.telemetry.mem_logs().push(
                     MemLogLevel::Warn,
                     MemLogCategory::Bypass,
                     log_proc,
                     format!(
-                        "{} UDP blocked by policy ({reason}) -> {}{hint}",
+                        "{} UDP blocked by policy ({reason}) -> {}",
                         H::MODE.short_name(),
                         meta.dst
                     ),
@@ -1821,6 +1869,7 @@ mod win_worker {
                     orig_dst: meta.dst,
                     host,
                     named,
+                    is_quic,
                     pid,
                     process_name: proc_name,
                     process_path: proc_path,
@@ -1930,6 +1979,7 @@ mod win_worker {
                 None,
                 session.announced.as_deref(),
                 key.dst,
+                Some(session.is_quic),
             );
             if eim::fingerprint_still_valid(
                 &session.fingerprint,
@@ -2163,6 +2213,7 @@ mod win_worker {
                         let nic_missing_policy = dgram.flow.nic_missing_policy;
                         let host = dgram.flow.host.clone();
                         let named = dgram.flow.named;
+                        let is_quic = dgram.flow.is_quic;
                         let pid = dgram.flow.pid;
                         let proc_name = dgram.flow.process_name.clone();
                         let proc_path = dgram.flow.process_path.clone();
@@ -2198,6 +2249,7 @@ mod win_worker {
                             orig_dst,
                             false,
                             false,
+                            Some(is_quic),
                         );
                         let effective_mtu = effective_udp_mtu(
                             &target.action,
@@ -2213,51 +2265,111 @@ mod win_worker {
                                 app_src: orig_src,
                                 outbound: outbound_key.clone(),
                             };
+                            let make_cfg = || EimTransportConfig {
+                                ctx: Arc::clone(&ctx),
+                                app_src: orig_src,
+                                outbound: outbound_key.clone(),
+                                action: target.action.clone(),
+                                node: target.node.clone(),
+                                nic: target.nic.clone(),
+                                nic_missing_policy: target.nic_missing_policy,
+                                guard: OutboundGuard::None,
+                                pid,
+                                process_name: proc_name.clone(),
+                                process_path: proc_path.clone(),
+                                idle_timeout,
+                                reply: EimReplySink::Datagram(eim_reply_tx.clone()),
+                                initial_dst: orig_dst,
+                            };
                             if eim_transports
                                 .get(&transport_key)
                                 .is_some_and(EimTransportHandle::is_closed)
                             {
                                 eim_transports.remove(&transport_key);
                             }
-                            let eim_handle =
-                                eim_transports.entry(transport_key.clone()).or_insert_with(|| {
-                                    eim::spawn_eim_transport(
-                                        &rt_handle,
-                                        EimTransportConfig {
-                                            ctx: Arc::clone(&ctx),
-                                            app_src: orig_src,
-                                            outbound: outbound_key,
-                                            action: target.action.clone(),
-                                            node: target.node.clone(),
-                                            nic: target.nic.clone(),
-                                            nic_missing_policy: target.nic_missing_policy,
-                                            guard: OutboundGuard::None,
-                                            pid,
-                                            process_name: proc_name.clone(),
-                                            process_path: proc_path.clone(),
-                                            idle_timeout,
-                                            reply: EimReplySink::Datagram(eim_reply_tx.clone()),
-                                            initial_dst: orig_dst,
-                                        },
-                                    )
-                                });
-                            let tx = eim_handle.tx.clone();
-                            let _ = eim_handle.try_send(EimOutboundPacket {
+                            if !eim_transports.contains_key(&transport_key) {
+                                eim_transports.insert(
+                                    transport_key.clone(),
+                                    eim::spawn_eim_transport(&rt_handle, make_cfg()),
+                                );
+                            }
+                            let (alive, alive_guard) = eim::SubflowAlive::new();
+                            let first_pkt = EimOutboundPacket {
                                 orig_dst,
                                 target_domain: announced.clone(),
                                 named,
                                 is_fake_ip: false,
                                 payload,
                                 flow: Some(target.flow),
+                                alive: Some(alive_guard),
                                 effective_mtu,
-                            });
+                            };
+                            let mut tx = eim_transports
+                                .get(&transport_key)
+                                .expect("transport inserted")
+                                .tx
+                                .clone();
+                            let first_res = eim_transports
+                                .get_mut(&transport_key)
+                                .expect("transport inserted")
+                                .try_send(first_pkt);
+                            let queued = match first_res {
+                                Ok(()) => true,
+                                Err(mpsc::error::TrySendError::Closed(EimCommand::Send(pkt))) => {
+                                    let mut fresh =
+                                        eim::spawn_eim_transport(&rt_handle, make_cfg());
+                                    tx = fresh.tx.clone();
+                                    match fresh.try_send(pkt) {
+                                        Ok(()) => {
+                                            eim_transports.insert(transport_key.clone(), fresh);
+                                            true
+                                        }
+                                        Err(mpsc::error::TrySendError::Closed(
+                                            EimCommand::Send(pkt),
+                                        ))
+                                        | Err(mpsc::error::TrySendError::Full(
+                                            EimCommand::Send(pkt),
+                                        )) => {
+                                            eim_transports.remove(&transport_key);
+                                            if let Some(f) = pkt.flow {
+                                                f.close();
+                                            }
+                                            false
+                                        }
+                                        Err(mpsc::error::TrySendError::Closed(
+                                            EimCommand::DropFlow(_),
+                                        ))
+                                        | Err(mpsc::error::TrySendError::Full(
+                                            EimCommand::DropFlow(_),
+                                        )) => unreachable!(),
+                                    }
+                                }
+                                Err(mpsc::error::TrySendError::Full(EimCommand::Send(pkt))) => {
+                                    if let Some(f) = pkt.flow {
+                                        f.close();
+                                    }
+                                    false
+                                }
+                                Err(mpsc::error::TrySendError::Closed(EimCommand::DropFlow(_)))
+                                | Err(mpsc::error::TrySendError::Full(EimCommand::DropFlow(_))) => {
+                                    unreachable!()
+                                }
+                            };
+                            if !queued {
+                                continue;
+                            }
                             udp_sessions.insert(
                                 session_key,
                                 RelayUdpSession {
-                                    channel: RelayUdpChannel::Eim { transport_key, tx },
+                                    channel: RelayUdpChannel::Eim {
+                                        transport_key,
+                                        tx,
+                                        alive,
+                                    },
                                     owner: (pid, proc_name, proc_path),
                                     announced,
                                     named,
+                                    is_quic,
                                     fingerprint,
                                     effective_mtu,
                                     last_active: Instant::now(),
@@ -2275,6 +2387,7 @@ mod win_worker {
                                     owner: (pid, proc_name, proc_path),
                                     announced,
                                     named,
+                                    is_quic,
                                     fingerprint,
                                     effective_mtu,
                                     last_active: Instant::now(),
@@ -2656,6 +2769,7 @@ mod win_worker {
                 orig_dst: dst,
                 host: None,
                 named: false,
+                is_quic: false,
                 pid: 42,
                 process_name: "mc.exe".into(),
                 process_path: String::new(),
@@ -2745,7 +2859,7 @@ mod win_worker {
         }
 
         #[test]
-        fn udp_policy_block_sets_rule_source_sends_icmp_and_hints_non_quic_443() {
+        fn udp_443_quic_policy_blocks_quic_and_allows_non_quic_payloads() {
             let ctx = crate::transparent::tests::ctx(RuleAction::Direct);
             let mut prot = (*ctx.protection.load_full()).clone();
             prot.udp_policy = UdpPolicy::BlockQuic443OnRuleMatch;
@@ -2764,28 +2878,60 @@ mod win_worker {
 
             let app: SocketAddr = "192.168.1.50:55000".parse().unwrap();
             let dst: SocketAddr = "198.51.100.7:443".parse().unwrap();
-            // STUN Binding Request (first byte 0x00 -> non-QUIC payload).
-            let raw = make_udp_packet(
+            let stamp = tok_stamp(&epoch, &ctx);
+
+            // STUN Binding Request on UDP:443 must pass through directly (no ICMP block).
+            let stun_raw = make_udp_packet(
                 app,
                 dst,
                 &[0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xa4, 0x42],
                 false,
             );
-            let meta = inspect_packet(&raw).unwrap();
-            let mut pkts = VecDeque::new();
-            pkts.push_back(PendingPacket {
-                meta,
-                bytes: raw,
+            let stun_meta = inspect_packet(&stun_raw).unwrap();
+            let mut stun_pkts = VecDeque::new();
+            stun_pkts.push_back(PendingPacket {
+                meta: stun_meta,
+                bytes: stun_raw,
                 addr: TestAddr::with_mtu(1500),
             });
-
             dispatch_resolved_flow(
-                pkts,
+                stun_pkts,
                 None,
                 u32::MAX,
                 &handle,
                 &ctx,
-                tok_stamp(&epoch, &ctx),
+                stamp,
+                &bitmap,
+                &fast_path,
+                &flows,
+                &mut verdicts,
+                41001,
+                &udp_tx,
+                &next_id,
+            );
+            let stun_sent = handle.take_sent();
+            assert_eq!(stun_sent.len(), 1);
+            assert_eq!(stun_sent[0].0[9], 17, "STUN UDP:443 must be passed through");
+            assert_eq!(ctx.telemetry.snapshot(10).blocked_connections, 0);
+
+            // QUIC Long Header on UDP:443 must be blocked with ICMP Port Unreachable.
+            let app_quic: SocketAddr = "192.168.1.50:55001".parse().unwrap();
+            let quic_raw =
+                make_udp_packet(app_quic, dst, &[0xc0, 0x00, 0x00, 0x00, 0x01, 0x08], false);
+            let quic_meta = inspect_packet(&quic_raw).unwrap();
+            let mut quic_pkts = VecDeque::new();
+            quic_pkts.push_back(PendingPacket {
+                meta: quic_meta,
+                bytes: quic_raw,
+                addr: TestAddr::with_mtu(1500),
+            });
+            dispatch_resolved_flow(
+                quic_pkts,
+                None,
+                u32::MAX,
+                &handle,
+                &ctx,
+                stamp,
                 &bitmap,
                 &fast_path,
                 &flows,
@@ -2795,7 +2941,6 @@ mod win_worker {
                 &next_id,
             );
 
-            // Must emit ICMPv4 Port Unreachable (Type 3 Code 3).
             let sent = handle.take_sent();
             assert_eq!(sent.len(), 1);
             let (icmp, addr, _) = &sent[0];
@@ -2804,15 +2949,8 @@ mod win_worker {
             assert_eq!(icmp[20], 3);
             assert_eq!(icmp[21], 3);
 
-            // Telemetry record must attribute RuleSource::UdpPolicy.
             let conns = ctx.telemetry.snapshot(10).recent_connections;
             assert!(conns.iter().any(|c| c.rule_source == RuleSource::UdpPolicy));
-
-            // mem_logs must contain the non-QUIC UDP:443 diagnostic hint.
-            let logs = ctx.telemetry.mem_logs().snapshot("", None, 64).entries;
-            assert!(logs.iter().any(|e| e
-                .message
-                .contains("(non-QUIC payload, e.g. STUN/DTLS/game)")));
         }
 
         fn tok_stamp(epoch: &AtomicU64, ctx: &EngineContext) -> PolicyStamp {
@@ -2914,6 +3052,7 @@ mod win_worker {
                     orig_dst: dst,
                     host: None,
                     named: false,
+                    is_quic: false,
                     pid: 99,
                     process_name: "game.exe".into(),
                     process_path: String::new(),
@@ -3007,5 +3146,27 @@ mod queue_tests {
         // After draining `f1`, a new flow may be queued again.
         assert!(queue.enqueue(f3, 100));
         assert_eq!(queue.take(&f3).into_iter().collect::<Vec<_>>(), vec![100]);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod relay_bind_tests {
+    #[test]
+    fn relay_sockets_bind_dual_stack_tcp_and_udp_pairs() {
+        let relays = super::win_worker::RelaySockets::bind().expect("dual-stack relay bind");
+        assert_eq!(relays.tcp4.local_addr().unwrap().port(), relays.tcp_port);
+        assert_eq!(relays.tcp6.local_addr().unwrap().port(), relays.tcp_port);
+        assert_eq!(relays.udp4.local_addr().unwrap().port(), relays.udp_port);
+        assert_eq!(relays.udp6.local_addr().unwrap().port(), relays.udp_port);
+    }
+
+    #[test]
+    fn windivert_open_error_describes_transient_retry_codes() {
+        assert!(
+            super::ffi::describe_open_error(1072).contains("1072")
+                || super::ffi::describe_open_error(1072)
+                    .contains("ERROR_SERVICE_MARKED_FOR_DELETE")
+        );
+        assert!(super::ffi::describe_open_error(170).contains("ERROR_BUSY"));
     }
 }
