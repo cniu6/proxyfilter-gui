@@ -113,6 +113,14 @@ impl WfpCompileReport {
     pub fn drop_default_block(&mut self) {
         self.specs.retain(|spec| spec.weight != DEFAULT_WEIGHT);
     }
+
+    /// Next to another engine, drop duplicate hard leak-guard blocks (such as
+    /// unconditional IPv6 blocks and port-only UDP:443 blocks) so the primary
+    /// data plane enforces them per flow without killing direct IPv6 or
+    /// non-QUIC UDP:443 traffic (STUN/DTLS/games).
+    pub fn drop_leak_guards(&mut self) {
+        self.specs.retain(|spec| spec.weight != LEAK_WEIGHT);
+    }
 }
 
 pub fn ipv4_prefix_mask(prefix: u8) -> u32 {
@@ -181,6 +189,7 @@ pub fn compile_wfp_specs(
     dns_ip_leak_protection: bool,
     self_exe: Option<&str>,
     programs: &[Program],
+    beside_engine: bool,
 ) -> WfpCompileReport {
     let mut report = WfpCompileReport::default();
 
@@ -233,15 +242,42 @@ pub fn compile_wfp_specs(
     // permit, so a block further down does not swallow its exception.
     let first = report.specs.len();
     let rules = snapshot.reachable_rules();
+    let mut skipped_permits: Vec<SkippedPermit> = Vec::new();
+    let mut skipped_permit_blocks_default = false;
     for rule in rules.into_iter().filter(|rule| rule.enabled) {
         for (protocol, action) in actions_of(rule) {
+            if requires_domain_matching(rule) {
+                report.skipped_domain_rules += 1;
+                // Beside another engine that sees the name, leave the traffic to
+                // it. Alone, this firewall is the only thing enforcing the
+                // blocks below, so they stay.
+                if beside_engine && action == WfpAction::Permit {
+                    if let Some(skipped) = SkippedPermit::from_rule(rule, protocol) {
+                        if protocols_may_overlap(protocol, TransportProtocol::Tcp)
+                            || protocols_may_overlap(protocol, TransportProtocol::Udp)
+                        {
+                            skipped_permit_blocks_default = true;
+                        }
+                        skipped_permits.push(skipped);
+                    }
+                }
+                continue;
+            }
+            if action == WfpAction::Block
+                && skipped_permits
+                    .iter()
+                    .any(|p| p.may_overlap_block(rule, protocol))
+            {
+                continue;
+            }
             compile_single_rule(rule, protocol, action, programs, &mut report);
         }
         if report.truncated {
             break;
         }
     }
-    let default_block = matches!(snapshot.fallback_action(), RuleAction::Block);
+    let default_block =
+        matches!(snapshot.fallback_action(), RuleAction::Block) && !skipped_permit_blocks_default;
     // Permits with no block after them change nothing.
     while !default_block
         && report.specs.len() > first
@@ -427,6 +463,190 @@ fn push_bounded(report: &mut WfpCompileReport, spec: WfpFilterSpec) {
     report.specs.push(spec);
 }
 
+fn requires_domain_matching(rule: &RoutingRule) -> bool {
+    // Rules requiring domain matching (including domain+CIDR AND rules, and
+    // match_any_host rules with no CIDRs to constrain ALE filtering) cannot be
+    // enforced safely at WFP ALE without DNS mapping; skipping avoids over-blocking.
+    !rule.domains.is_empty() && (!rule.match_any_host || rule.cidrs.is_empty())
+}
+
+fn port_bounds(port: WfpPortMatch) -> (u16, u16) {
+    match port {
+        WfpPortMatch::Exact(p) => (p, p),
+        WfpPortMatch::Range(lo, hi) => (lo, hi),
+    }
+}
+
+fn norm_protocol(proto: TransportProtocol) -> TransportProtocol {
+    match proto {
+        TransportProtocol::Quic => TransportProtocol::Udp,
+        other => other,
+    }
+}
+
+fn protocols_may_overlap(a: TransportProtocol, b: TransportProtocol) -> bool {
+    match (norm_protocol(a), norm_protocol(b)) {
+        (TransportProtocol::Any, _) | (_, TransportProtocol::Any) => true,
+        (lhs, rhs) => lhs == rhs,
+    }
+}
+
+fn has_wildcards(pattern: &str) -> bool {
+    pattern.contains('*') || pattern.contains('?')
+}
+
+fn file_basename(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+fn process_sets_may_overlap(a: &[String], b: &[String]) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return true;
+    }
+    for pa in a {
+        for pb in b {
+            match (concrete_app_path(pa), concrete_app_path(pb)) {
+                (Some(fa), Some(fb)) => {
+                    if fa.eq_ignore_ascii_case(&fb) {
+                        return true;
+                    }
+                }
+                (Some(fa), None) => {
+                    if program_matches(std::slice::from_ref(pb), file_basename(&fa), &fa) {
+                        return true;
+                    }
+                }
+                (None, Some(fb)) => {
+                    if program_matches(std::slice::from_ref(pa), file_basename(&fb), &fb) {
+                        return true;
+                    }
+                }
+                (None, None) => {
+                    let wa = has_wildcards(pa);
+                    let wb = has_wildcards(pb);
+                    if !wa && !wb {
+                        if pa.eq_ignore_ascii_case(pb) {
+                            return true;
+                        }
+                    } else if wa && !wb {
+                        if program_matches(std::slice::from_ref(pa), pb, pb) {
+                            return true;
+                        }
+                    } else if !wa && wb {
+                        if program_matches(std::slice::from_ref(pb), pa, pa) {
+                            return true;
+                        }
+                    } else {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn cidrs_may_overlap(a: &[IpNet], b: &[IpNet]) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return true;
+    }
+    a.iter().any(|na| {
+        b.iter().any(|nb| match (na, nb) {
+            (IpNet::V4(va), IpNet::V4(vb)) => {
+                va.contains(&vb.network()) || vb.contains(&va.network())
+            }
+            (IpNet::V6(va), IpNet::V6(vb)) => {
+                va.contains(&vb.network()) || vb.contains(&va.network())
+            }
+            _ => false,
+        })
+    })
+}
+
+fn ports_may_overlap(a: &[WfpPortMatch], b: &[WfpPortMatch]) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return true;
+    }
+    a.iter().any(|&pa| {
+        let (alo, ahi) = port_bounds(pa);
+        b.iter().any(|&pb| {
+            let (blo, bhi) = port_bounds(pb);
+            alo <= bhi && blo <= ahi
+        })
+    })
+}
+
+fn rule_effective_ports(
+    rule: &RoutingRule,
+    protocol: TransportProtocol,
+) -> Option<Vec<WfpPortMatch>> {
+    if protocol == TransportProtocol::Quic && rule.ports.is_empty() {
+        return Some(vec![WfpPortMatch::Exact(443)]);
+    }
+    if rule.ports.is_empty() {
+        return Some(Vec::new());
+    }
+    let parsed: Vec<_> = rule
+        .ports
+        .iter()
+        .filter_map(|p| parse_port_spec(p))
+        .collect();
+    (!parsed.is_empty()).then_some(parsed)
+}
+
+/// A higher-priority `Permit` rule skipped because WFP ALE cannot match domains.
+struct SkippedPermit {
+    protocol: TransportProtocol,
+    processes: Vec<String>,
+    cidrs: Vec<IpNet>,
+    ports: Vec<WfpPortMatch>,
+}
+
+impl SkippedPermit {
+    fn from_rule(rule: &RoutingRule, protocol: TransportProtocol) -> Option<Self> {
+        let cidrs = if rule.cidrs.is_empty() {
+            Vec::new()
+        } else {
+            let parsed = rule_networks(rule);
+            if parsed.is_empty() {
+                return None;
+            }
+            parsed
+        };
+        let ports = rule_effective_ports(rule, protocol)?;
+        Some(Self {
+            protocol,
+            processes: rule.processes.clone(),
+            cidrs,
+            ports,
+        })
+    }
+
+    fn may_overlap_block(&self, rule: &RoutingRule, protocol: TransportProtocol) -> bool {
+        if !protocols_may_overlap(self.protocol, protocol) {
+            return false;
+        }
+        if !process_sets_may_overlap(&self.processes, &rule.processes) {
+            return false;
+        }
+        let block_cidrs = if rule.cidrs.is_empty() {
+            Vec::new()
+        } else {
+            rule_networks(rule)
+        };
+        if !rule.cidrs.is_empty() && block_cidrs.is_empty() {
+            return false;
+        }
+        if !cidrs_may_overlap(&self.cidrs, &block_cidrs) {
+            return false;
+        }
+        let Some(block_ports) = rule_effective_ports(rule, protocol) else {
+            return false;
+        };
+        ports_may_overlap(&self.ports, &block_ports)
+    }
+}
+
 fn compile_single_rule(
     rule: &RoutingRule,
     protocol: TransportProtocol,
@@ -434,10 +654,7 @@ fn compile_single_rule(
     programs: &[Program],
     report: &mut WfpCompileReport,
 ) {
-    // Rules requiring domain matching (including domain+CIDR AND rules, and
-    // match_any_host rules with no CIDRs to constrain ALE filtering) cannot be
-    // enforced safely at WFP ALE without DNS mapping; skipping avoids over-blocking.
-    if !rule.domains.is_empty() && (!rule.match_any_host || rule.cidrs.is_empty()) {
+    if requires_domain_matching(rule) {
         report.skipped_domain_rules += 1;
         return;
     }
@@ -572,7 +789,14 @@ mod tests {
             ..Default::default()
         };
 
-        let report = compile_wfp_specs(&snap, &dns, true, Some(r"C:\App\proxyfilter.exe"), &[]);
+        let report = compile_wfp_specs(
+            &snap,
+            &dns,
+            true,
+            Some(r"C:\App\proxyfilter.exe"),
+            &[],
+            false,
+        );
         assert_eq!(report.skipped_domain_rules, 1);
         assert_eq!(report.unmatched_apps, 1);
         assert!(!report.truncated);
@@ -639,7 +863,7 @@ mod tests {
             ..Default::default()
         }];
         let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
-        let report = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), true, None, &[]);
+        let report = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), true, None, &[], false);
         let icmp_specs: Vec<_> = report
             .specs
             .iter()
@@ -691,7 +915,7 @@ mod tests {
             },
         ];
         let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
-        let report = compile_wfp_specs(&snap, &dns, false, None, &[]);
+        let report = compile_wfp_specs(&snap, &dns, false, None, &[], false);
         assert!(!report
             .specs
             .iter()
@@ -762,7 +986,7 @@ mod tests {
 
     fn rule_specs(rules: Vec<RoutingRule>) -> Vec<WfpFilterSpec> {
         let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
-        compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), false, None, &[])
+        compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), false, None, &[], false)
             .specs
             .into_iter()
             .filter(|s| s.weight == RULE_WEIGHT)
@@ -856,7 +1080,7 @@ mod tests {
             quic_policy: QuicFallbackPolicy::DropUdp443ToForceTcp,
             ..Default::default()
         };
-        let specs = compile_wfp_specs(&snap, &dns, false, None, &[]).specs;
+        let specs = compile_wfp_specs(&snap, &dns, false, None, &[], false).specs;
         let of = |name: &str| {
             let spec = specs.iter().find(|s| s.name.contains(name)).unwrap();
             spec.full_weight()
@@ -883,7 +1107,7 @@ mod tests {
             program(r"C:\Windows\System32\svchost.exe"),
         ];
         let snap = CompiledRuleSnapshot::compile(1, rules, vec![], default);
-        compile_wfp_specs(&snap, dns, false, None, &programs)
+        compile_wfp_specs(&snap, dns, false, None, &programs, false)
     }
 
     #[test]
@@ -988,5 +1212,129 @@ mod tests {
             .specs
             .iter()
             .any(|s| s.name.ends_with("Default: block")));
+    }
+
+    #[test]
+    fn companion_mode_drops_default_and_leak_guard_blocks() {
+        let dns = DnsAndLeakConfig {
+            quic_policy: QuicFallbackPolicy::DropUdp443ToForceTcp,
+            ipv6_policy: Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4,
+            ..Default::default()
+        };
+        let rule = RoutingRule {
+            cidrs: vec!["203.0.113.0/24".into()],
+            ..block("explicit")
+        };
+        let snap = CompiledRuleSnapshot::compile(1, vec![rule], vec![], RuleAction::Block);
+        let mut report = compile_wfp_specs(&snap, &dns, true, None, &[], false);
+        assert!(report.specs.iter().any(|s| s.weight == DEFAULT_WEIGHT));
+        assert!(report.specs.iter().any(|s| s.weight == LEAK_WEIGHT));
+
+        report.drop_default_block();
+        report.drop_leak_guards();
+        assert!(!report.specs.iter().any(|s| s.weight == DEFAULT_WEIGHT));
+        assert!(!report.specs.iter().any(|s| s.weight == LEAK_WEIGHT));
+        assert!(report
+            .specs
+            .iter()
+            .any(|s| s.name.ends_with("explicit") && s.action == WfpAction::Block));
+    }
+
+    #[test]
+    fn beside_an_engine_a_skipped_domain_permit_suppresses_overlapping_blocks() {
+        let permit_domain = RoutingRule {
+            id: "allow-dom".into(),
+            name: "Allow Domain".into(),
+            enabled: true,
+            priority: 100,
+            domains: vec!["allowed.example".into()],
+            action: RuleAction::Direct,
+            ..Default::default()
+        };
+        let broad_block = RoutingRule {
+            priority: 50,
+            cidrs: vec!["0.0.0.0/0".into()],
+            ..block("broad-block")
+        };
+        let snap = CompiledRuleSnapshot::compile(
+            1,
+            vec![permit_domain, broad_block],
+            vec![],
+            RuleAction::Block,
+        );
+        let report = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), false, None, &[], true);
+        assert_eq!(report.skipped_domain_rules, 1);
+        assert!(
+            !report.specs.iter().any(|s| s.action == WfpAction::Block),
+            "must not emit broad or default block beneath a skipped domain permit: {:?}",
+            report.specs
+        );
+
+        // With nothing else running, the firewall is all that enforces the
+        // blocks: a rule it cannot read must not open them.
+        let alone = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), false, None, &[], false);
+        assert!(alone.specs.iter().any(|s| s.name.ends_with("broad-block")));
+        assert!(alone
+            .specs
+            .iter()
+            .any(|s| s.name.ends_with("Default: block")));
+
+        // Disjoint protocol/process blocks remain active.
+        let p1 = proxyfilter_core::ProxyNode {
+            id: "p1".into(),
+            name: "p1".into(),
+            protocol: proxyfilter_core::ProxyProtocol::Socks5,
+            host: "127.0.0.1".into(),
+            port: 1080,
+            username: None,
+            password: None,
+            cipher: None,
+            tls_skip_verify: false,
+            supports_udp: true,
+            bind_nic_id: None,
+            dns: Vec::new(),
+            tags: Vec::new(),
+            latency_ms: None,
+            healthy: true,
+        };
+        let tcp_permit_domain = RoutingRule {
+            id: "allow-tcp-dom".into(),
+            name: "Allow TCP Domain".into(),
+            enabled: true,
+            priority: 100,
+            domains: vec!["allowed.example".into()],
+            processes: vec![r"C:\Apps\browser.exe".into()],
+            protocol: TransportProtocol::Tcp,
+            action: RuleAction::Proxy("p1".into()),
+            ..Default::default()
+        };
+        let other_app_block = RoutingRule {
+            priority: 50,
+            processes: vec![r"C:\Apps\blocked.exe".into()],
+            ..block("other-app")
+        };
+        let udp_block = RoutingRule {
+            priority: 40,
+            processes: vec![r"C:\Apps\browser.exe".into()],
+            protocol: TransportProtocol::Udp,
+            ..block("browser-udp")
+        };
+        let snap2 = CompiledRuleSnapshot::compile(
+            2,
+            vec![tcp_permit_domain, other_app_block, udp_block],
+            vec![p1],
+            RuleAction::Direct,
+        );
+        let report2 =
+            compile_wfp_specs(&snap2, &DnsAndLeakConfig::default(), false, None, &[], true);
+        assert_eq!(report2.skipped_domain_rules, 1);
+        assert!(report2
+            .specs
+            .iter()
+            .any(|s| s.name.ends_with("other-app") && s.action == WfpAction::Block));
+        assert!(report2
+            .specs
+            .iter()
+            .any(|s| s.name.ends_with("browser-udp") && s.action == WfpAction::Block));
     }
 }

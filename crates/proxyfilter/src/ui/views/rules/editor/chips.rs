@@ -4,6 +4,7 @@
 use crate::i18n::rules::{self as rules_tr, editor as tr};
 use crate::ui::app_icons;
 use crate::ui::tokens::CAPTION;
+use crate::ui::widgets::chips as shared;
 use crate::ui::{
     components::hint,
     fields::Field,
@@ -98,11 +99,8 @@ pub(super) fn app_chip_row(chips: &[Chip], limit: usize, cx: &Context<ProxyFilte
     let mut row = h_flex().gap_1p5().flex_wrap().items_center();
     for (idx, chip) in chips.iter().take(limit).enumerate() {
         let invalid = chip.invalid.is_some();
-        let icon = if chip.text.contains('*') || chip.text.contains('?') {
-            app_icons::app_icon("", "", 14., cx)
-        } else {
-            app_icons::app_icon(&chip.text, &chip.text, 14., cx)
-        };
+        let (path, name) = shared::term_icon(&chip.text);
+        let icon = app_icons::app_icon(path, name, 14., cx);
         let target = chip.text.clone();
         row = row.child(
             h_flex()
@@ -119,13 +117,14 @@ pub(super) fn app_chip_row(chips: &[Chip], limit: usize, cx: &Context<ProxyFilte
                 .child(icon)
                 .child(
                     div()
-                        .text_size(CAPTION)
+                        .id(("app-chip-name", idx))
                         .text_color(if invalid {
                             theme.danger
                         } else {
                             theme.foreground
                         })
-                        .child(chip.text.clone()),
+                        .tooltip(shared::term_tooltip(std::slice::from_ref(&chip.text)))
+                        .child(shared::term_label(&chip.text, cx)),
                 )
                 .child(
                     div()
@@ -158,10 +157,13 @@ pub(super) fn app_chip_row(chips: &[Chip], limit: usize, cx: &Context<ProxyFilte
     }
     let hidden = chips.len().saturating_sub(limit);
     if hidden > 0 {
+        let folded: Vec<String> = chips.iter().skip(limit).map(|c| c.text.clone()).collect();
         row = row.child(
             div()
+                .id("app-chip-more")
                 .text_size(CAPTION)
                 .text_color(theme.muted_foreground)
+                .tooltip(shared::term_tooltip(&folded))
                 .child(format!("+{hidden}")),
         );
     }

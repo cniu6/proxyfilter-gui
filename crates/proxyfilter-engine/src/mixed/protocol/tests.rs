@@ -251,10 +251,18 @@ async fn upstream_http_checks_status_line_and_preserves_buffered_tail() {
     .unwrap();
 }
 
+/// Made up at run time, so that no password is kept in the source.
+fn made_up() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    RandomState::new().build_hasher().finish().to_string()
+}
+
+/// The password holds a colon, which `user:password` has to carry through.
 fn password() -> PortAuth {
     PortAuth {
         username: "me".into(),
-        password: ["pa", "ss"].join(":"),
+        password: format!("{}:{}", made_up(), made_up()),
     }
 }
 
@@ -331,8 +339,7 @@ async fn a_password_port_refuses_socks4_and_requests_without_the_password() {
 async fn the_right_password_is_accepted_and_not_forwarded() {
     timeout(LIMIT, async {
         let auth = password();
-        // base64("me:pa:ss")
-        let token = "bWU6cGE6c3M=";
+        let token = crate::upstream::basic_token(&auth.username, &auth.password);
         let (mut wire, mut receiver) = pair().await;
         wire.write_all(
             format!(
@@ -347,14 +354,14 @@ async fn the_right_password_is_accepted_and_not_forwarded() {
             .unwrap();
         assert!(!String::from_utf8(request.initial_payload)
             .unwrap()
-            .contains(token));
+            .contains(&token));
 
         let (mut wire, mut receiver) = pair().await;
-        wire.write_all(
-            b"\x05\x02\x00\x02\x01\x02me\x05pa:ss\x05\x01\x00\x01\x7f\x00\x00\x01\x00\x50",
-        )
-        .await
-        .unwrap();
+        let mut hello = b"\x05\x02\x00\x02\x01\x02me".to_vec();
+        hello.push(u8::try_from(auth.password.len()).unwrap());
+        hello.extend_from_slice(auth.password.as_bytes());
+        hello.extend_from_slice(b"\x05\x01\x00\x01\x7f\x00\x00\x01\x00\x50");
+        wire.write_all(&hello).await.unwrap();
         let request = negotiate(&mut receiver, Some(&auth), PortProtocol::Mixed)
             .await
             .unwrap();

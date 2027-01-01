@@ -65,7 +65,7 @@
   "reversed_ports": "Port aralığının başı sonundan büyük.",
   "domain_suffix": "Geçerli bir alan adı soneki girin.",
   "domain_keyword": "Geçerli bir alan adı anahtar sözcüğü girin.",
-  "domain": "Tam alan adı, .suffix, *.suffix veya *keyword* kullanın.",
+  "domain": "Tam alan adı, .suffix, *.suffix veya *keyword* kullanın ya da herhangi bir bölgesel uzantı için .* ile bitirin.",
   "process_pattern": "Geçerli bir işlem adı veya yolu girin.",
   "network_range": "Adres aralığını denetleyin ve ağ sayısını azaltın.",
   "via_nic_id": "Geçerli bir giden ağ arabirimi seçin.",

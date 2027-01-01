@@ -4338,16 +4338,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "minhook"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "455e088cb1600ffa5f1524c9702c9eeb0ba3604e0f4932efa165b99973272a8d"
-dependencies = [
- "cc",
- "tracing",
-]
-
-[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5563,6 +5553,7 @@ dependencies = [
  "anyhow",
  "arc-swap",
  "chrono",
+ "flate2",
  "futures-channel",
  "getrandom 0.2.17",
  "gpui-kit",
@@ -5661,15 +5652,6 @@ dependencies = [
  "webpki-roots",
  "windows 0.54.0",
  "windows 0.61.3",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "proxyfilter-hook"
-version = "0.0.1"
-dependencies = [
- "libc",
- "minhook",
  "windows-sys 0.61.2",
 ]
 

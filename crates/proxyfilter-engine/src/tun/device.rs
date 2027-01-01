@@ -169,23 +169,25 @@ impl OutboundGuard {
                 }
                 const IP_BOUND_IF: libc::c_int = 25;
                 const IPV6_BOUND_IF: libc::c_int = 125;
+                let (live_v4, live_v6) = super::unix_tun::resolve_mac_egress(index, Some(index));
                 if ip.is_ipv6() {
-                    (libc::IPPROTO_IPV6, IPV6_BOUND_IF, index)
+                    (libc::IPPROTO_IPV6, IPV6_BOUND_IF, live_v6.unwrap_or(index))
                 } else {
-                    (libc::IPPROTO_IP, IP_BOUND_IF, index)
+                    (libc::IPPROTO_IP, IP_BOUND_IF, live_v4)
                 }
             }
             #[cfg(target_os = "macos")]
             Self::MacBoundInterfaces { v4, v6 } => {
                 const IP_BOUND_IF: libc::c_int = 25;
                 const IPV6_BOUND_IF: libc::c_int = 125;
+                let (live_v4, live_v6) = super::unix_tun::resolve_mac_egress(v4, v6);
                 let index = if ip.is_ipv6() {
-                    match v6 {
+                    match live_v6 {
                         Some(index) if index != 0 => index,
                         _ => return Ok(()), // no physical v6 gateway; do not pin
                     }
-                } else if v4 != 0 {
-                    v4
+                } else if live_v4 != 0 {
+                    live_v4
                 } else {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidInput,
@@ -230,10 +232,7 @@ impl OutboundGuard {
         socket: &impl std::os::windows::io::AsRawSocket,
         target: SocketAddr,
     ) -> std::io::Result<()> {
-        use windows::Win32::Networking::WinSock::{
-            setsockopt, WSAGetLastError, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, IP_UNICAST_IF,
-            SOCKET, SOCKET_ERROR,
-        };
+        use windows::Win32::Networking::WinSock::SOCKET;
 
         let ip = target.ip().to_canonical();
         if matches!(
@@ -253,36 +252,8 @@ impl OutboundGuard {
                 if super::windows_wintun::routed_around_tunnel(ip) {
                     return Ok(());
                 }
-                // Winsock's IPv4 IP_UNICAST_IF expects a DWORD in network byte order;
-                // IPV6_UNICAST_IF expects host byte order (matching `nic/windows_nic.rs`).
-                let (level, option, bytes) = match ip {
-                    IpAddr::V4(_) => {
-                        if v4 == 0 {
-                            return Err(std::io::Error::new(
-                                std::io::ErrorKind::InvalidInput,
-                                "无效的 IPv4 物理网卡接口索引",
-                            ));
-                        }
-                        (IPPROTO_IP.0, IP_UNICAST_IF, v4.to_be_bytes())
-                    }
-                    IpAddr::V6(_) => match v6 {
-                        Some(0) => {
-                            return Err(std::io::Error::new(
-                                std::io::ErrorKind::InvalidInput,
-                                "无效的 IPv6 物理网卡接口索引",
-                            ));
-                        }
-                        Some(v6_if) => (IPPROTO_IPV6.0, IPV6_UNICAST_IF, v6_if.to_ne_bytes()),
-                        None => return Ok(()),
-                    },
-                };
                 let handle = SOCKET(socket.as_raw_socket() as usize);
-                // SAFETY: `handle` is borrowed from a live WinSock socket and `bytes` is a 4-byte DWORD.
-                if unsafe { setsockopt(handle, level, option, Some(&bytes)) } == SOCKET_ERROR {
-                    let code = unsafe { WSAGetLastError().0 };
-                    return Err(std::io::Error::from_raw_os_error(code));
-                }
-                Ok(())
+                super::windows_egress::protect_socket(handle, v4, v6, target)
             }
             Self::FwMark(_) | Self::BoundInterface(_) | Self::MacBoundInterfaces { .. } => {
                 Err(std::io::Error::new(
@@ -291,6 +262,77 @@ impl OutboundGuard {
                 ))
             }
         }
+    }
+
+    /// Preferred physical local IP to pre-bind on Windows TUN outbound UDP sockets.
+    pub fn preferred_bind_ip(&self, target: SocketAddr) -> Option<IpAddr> {
+        #[cfg(windows)]
+        {
+            let ip = target.ip().to_canonical();
+            if ip.is_loopback() || super::windows_wintun::routed_around_tunnel(ip) {
+                return None;
+            }
+            if let Self::WindowsUnicastIf { v4, v6 } = *self {
+                return super::windows_egress::bind_source_ip(v4, v6, target);
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = target;
+        None
+    }
+
+    /// Whether `ip` bypasses the tunnel on its own (loopback, LAN, static
+    /// route, or secondary NIC) and must not be pinned to the WAN egress.
+    pub fn routed_around_tunnel(&self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
+        match *self {
+            Self::None | Self::FwMark(_) => false,
+            Self::BoundInterface(_) | Self::MacBoundInterfaces { .. } => {
+                #[cfg(target_os = "macos")]
+                {
+                    ip.is_loopback() || leaves_outside_tunnel(ip, active_tun_ipv4())
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    ip.is_loopback()
+                }
+            }
+            Self::WindowsUnicastIf { .. } => {
+                #[cfg(windows)]
+                {
+                    ip.is_loopback() || super::windows_wintun::routed_around_tunnel(ip)
+                }
+                #[cfg(not(windows))]
+                {
+                    ip.is_loopback()
+                }
+            }
+        }
+    }
+
+    /// Monotonic egress generation counter for detecting physical interface,
+    /// source IP, or gateway switches on long-lived direct UDP sockets.
+    pub fn egress_generation(&self) -> u64 {
+        match *self {
+            #[cfg(windows)]
+            Self::WindowsUnicastIf { .. } => super::windows_egress::egress_generation(),
+            #[cfg(target_os = "macos")]
+            Self::BoundInterface(_) | Self::MacBoundInterfaces { .. } => {
+                super::unix_tun::mac_egress_generation()
+            }
+            _ => 0,
+        }
+    }
+
+    /// Active physical egress interface MTU (`NlMtu`) for IPv4 or IPv6, if known.
+    pub fn physical_mtu(&self, is_ipv6: bool) -> Option<u16> {
+        #[cfg(windows)]
+        if matches!(self, Self::WindowsUnicastIf { .. }) {
+            return super::windows_egress::physical_mtu(is_ipv6);
+        }
+        #[cfg(not(windows))]
+        let _ = is_ipv6;
+        None
     }
 
     /// Fallback no-op on targets that are neither Unix nor Windows.
@@ -414,10 +456,18 @@ pub trait TunDevice: Send + Sync {
     fn displaced(&self) -> bool {
         false
     }
+    /// Take one pending informational notice (such as a physical egress switch).
+    fn take_egress_notice(&self) -> Option<String> {
+        None
+    }
     /// Guard the stack must put on its own outbound sockets for this device.
     fn outbound_guard(&self) -> OutboundGuard {
         OutboundGuard::None
     }
+    /// Synchronize upstream proxy host bypass routes (`/32` / `/128`) after a
+    /// live policy/node reload. Platforms without per-host bypass routes keep
+    /// the default no-op.
+    fn sync_bypass_ips(&self, _ips: &[IpAddr]) {}
 }
 
 /// Thread-safe in-memory TUN device used for deterministic headless packet tests.

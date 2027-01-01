@@ -37,14 +37,12 @@ impl ElevationTarget {
         match self {
             Self::Engine(EngineMode::Tun) => "engine:tun",
             Self::Engine(EngineMode::WinDivert) => "engine:windivert",
-            Self::Engine(EngineMode::WfpCalloutRedirect) => "engine:wfp-redirect",
             Self::Engine(EngineMode::WfpFirewall) => "engine:wfp",
             Self::Engine(EngineMode::MixedInbound) => "engine:mixed",
             Self::Engine(EngineMode::NftRedirect) => "engine:nft",
             Self::Engine(EngineMode::EbpfRedirect) => "engine:ebpf",
             Self::Engine(EngineMode::PfRedirect) => "engine:pf",
             Self::Engine(EngineMode::NetworkExtension) => "engine:ne",
-            Self::Engine(EngineMode::ProcessHook) => "engine:inject",
             Self::Engine(EngineMode::NdisFilter) => "engine:ndis",
             Self::Engine(EngineMode::Gateway) => "engine:gateway",
             Self::ElevateOnly => "elevate",
@@ -56,14 +54,12 @@ impl ElevationTarget {
         match token.trim() {
             "engine:tun" => Some(Self::Engine(EngineMode::Tun)),
             "engine:windivert" => Some(Self::Engine(EngineMode::WinDivert)),
-            "engine:wfp-redirect" => Some(Self::Engine(EngineMode::WfpCalloutRedirect)),
             "engine:wfp" => Some(Self::Engine(EngineMode::WfpFirewall)),
             "engine:mixed" => Some(Self::Engine(EngineMode::MixedInbound)),
             "engine:nft" => Some(Self::Engine(EngineMode::NftRedirect)),
             "engine:ebpf" => Some(Self::Engine(EngineMode::EbpfRedirect)),
             "engine:pf" => Some(Self::Engine(EngineMode::PfRedirect)),
             "engine:ne" => Some(Self::Engine(EngineMode::NetworkExtension)),
-            "engine:inject" => Some(Self::Engine(EngineMode::ProcessHook)),
             "engine:ndis" => Some(Self::Engine(EngineMode::NdisFilter)),
             "engine:gateway" => Some(Self::Engine(EngineMode::Gateway)),
             "engine:start" => Some(Self::StartActiveEngine),
@@ -78,14 +74,12 @@ impl ElevationTarget {
         match self {
             Self::Engine(EngineMode::Tun) => e_tr::tun_name(),
             Self::Engine(EngineMode::WinDivert) => e_tr::divert_name(),
-            Self::Engine(EngineMode::WfpCalloutRedirect) => e_tr::callout_name(),
             Self::Engine(EngineMode::WfpFirewall) => e_tr::firewall_name(),
             Self::Engine(EngineMode::MixedInbound) => e_tr::mixed_name(),
             Self::Engine(EngineMode::NftRedirect) => e_tr::nft_name(),
             Self::Engine(EngineMode::EbpfRedirect) => e_tr::ebpf_name(),
             Self::Engine(EngineMode::PfRedirect) => e_tr::pf_name(),
             Self::Engine(EngineMode::NetworkExtension) => e_tr::ne_name(),
-            Self::Engine(EngineMode::ProcessHook) => e_tr::inject_name(),
             Self::Engine(EngineMode::NdisFilter) => e_tr::ndis_name(),
             Self::Engine(EngineMode::Gateway) => e_tr::gateway_name(),
             Self::ElevateOnly => e_tr::host_elevated_yes(),
@@ -188,7 +182,10 @@ struct VerifyPayload {
     pid: u32,
 }
 
-fn write_new_regular(path: &Path, body: &[u8]) -> Result<()> {
+/// Create `path` anew, never through a link. `mode` is applied to the open file:
+/// the folder belongs to the user, so by the time a root process looked the name
+/// up again it could lead to any other file.
+fn write_new_regular(path: &Path, body: &[u8], mode: Option<u32>) -> Result<()> {
     use std::io::Write;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -207,6 +204,13 @@ fn write_new_regular(path: &Path, body: &[u8]) -> Result<()> {
         .open(path)
         .context("unable to create elevation verification file")?;
     file.write_all(body)?;
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
     Ok(())
 }
 
@@ -219,7 +223,7 @@ pub(crate) fn init_verify_file(data_dir: &Path, nonce: &str) -> Result<PathBuf> 
         is_elevated: false,
         pid: std::process::id(),
     })?;
-    write_new_regular(&path, &body)?;
+    write_new_regular(&path, &body, None)?;
     Ok(path)
 }
 
@@ -233,13 +237,8 @@ pub(crate) fn write_verified_result(data_dir: &Path, nonce: &str, is_elevated: b
         pid: std::process::id(),
     })?;
     let _ = std::fs::remove_file(&tmp);
-    write_new_regular(&tmp, &body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // Ensure the non-root parent can read the non-secret status even under umask 0077.
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644));
-    }
+    // The non-root parent has to read this non-secret status even under umask 0077.
+    write_new_regular(&tmp, &body, Some(0o644))?;
     if let Err(err) = std::fs::rename(&tmp, &path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(anyhow::Error::new(err).context("unable to commit elevation verification"));

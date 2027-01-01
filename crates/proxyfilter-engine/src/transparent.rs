@@ -1,5 +1,5 @@
 //! Shared data plane for redirect engines (nftables, eBPF, pf, Network
-//! Extension, WFP connect redirect).
+//! Extension).
 //!
 //! The operating system hands these engines an accepted socket or datagram
 //! together with the destination the app originally asked for. From there the
@@ -9,7 +9,9 @@
 
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_sock;
+#[cfg(unix)]
 pub(crate) mod runner;
+#[cfg(unix)]
 pub(crate) mod serve;
 // Windows redirects TCP only, so the UDP return path is unused there.
 #[cfg_attr(windows, allow(dead_code))]
@@ -111,7 +113,7 @@ impl Relay {
             protocol,
         );
         let node = match &outcome.action {
-            RuleAction::Proxy(id) => snapshot.lookup_route(id),
+            RuleAction::Proxy(id) => snapshot.lookup_route_for(id, protocol),
             _ => None,
         };
         let nic = match &outcome.action {
@@ -234,52 +236,85 @@ impl Relay {
         };
         let req = decision.target;
         let start = Instant::now();
-        let upstream = match upstream::connect_tcp(&req, req.dst).await {
-            Ok(stream) => stream,
-            Err(err) => {
-                // A failed connection is listed by name too, if its app has spoken.
-                let mut first = vec![0u8; 16 * 1024];
-                if let Ok(n) = client.try_read(&mut first) {
-                    sniff::NameProbe::new(&req.flow).stream(&req.flow, &first[..n]);
-                }
-                let proxied = matches!(req.action, RuleAction::Proxy(_));
-                req.flow.fail_with(crate::failure::classify(&err, proxied));
-                ctx.telemetry.mem_logs().push(
-                    MemLogLevel::Error,
-                    MemLogCategory::Error,
-                    &decision.label,
-                    format!(
-                        "{} TCP dial failed -> {}: {err}",
-                        self.mode.short_name(),
-                        req.dst
-                    ),
-                );
+        let upstream = tokio::select! {
+            biased;
+            _ = req.flow.aborted() => {
+                req.flow.close();
                 reset(&client);
                 return;
+            }
+            res = upstream::connect_tcp(&req, req.dst) => match res {
+                Ok(stream) => stream,
+                Err(err) => {
+                    // A failed connection is listed by name too, if its app has spoken.
+                    let mut first = vec![0u8; 16 * 1024];
+                    if let Ok(n) = client.try_read(&mut first) {
+                        sniff::NameProbe::new(&req.flow).stream(&req.flow, &first[..n]);
+                    }
+                    let proxied = matches!(req.action, RuleAction::Proxy(_));
+                    req.flow.fail_with(crate::failure::classify(&err, proxied));
+                    crate::failure::log_dial_failure(
+                        ctx.telemetry.mem_logs(),
+                        &decision.label,
+                        req.dst,
+                        proxied,
+                        format!(
+                            "{} TCP dial failed -> {}: {err}",
+                            self.mode.short_name(),
+                            req.dst
+                        ),
+                    );
+                    reset(&client);
+                    return;
+                }
             }
         };
         req.flow
             .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
         let mut client = client;
-        let (client_in, client_out) = client.split();
-        let (up_in, up_out) = upstream.into_split();
         let dns = (req.dst.port() == 53).then(|| {
             let proxied = matches!(req.action, RuleAction::Proxy(_));
             (&*ctx.loop_guard, &*ctx.protection, proxied)
         });
-        let result = tokio::try_join!(
-            pump(client_in, up_out, &req.flow, true, dns),
-            pump(up_in, client_out, &req.flow, false, None),
-        );
-        match result {
-            Ok(_) => req.flow.close(),
-            Err(err) => {
-                if cut_off(err.kind()) {
-                    // A plain close would make a broken download look complete.
-                    reset(&client);
-                }
-                req.flow.end_relay(crate::failure::io_reason(err.kind()));
+        splice(&mut client, upstream, req.flow, dns).await;
+    }
+}
+
+/// Move bytes both ways between a connected client and its upstream until either
+/// side ends or the user disconnects the flow, then record how it ended.
+pub(crate) async fn splice(
+    client: &mut TcpStream,
+    upstream: crate::upstream::UpstreamStream,
+    flow: FlowGuard,
+    dns: DnsCheck<'_>,
+) {
+    crate::udp_socket::configure_tcp_keepalive(client);
+    let result = {
+        let (client_in, client_out) = client.split();
+        let (up_in, up_out) = upstream.into_split();
+        tokio::select! {
+            biased;
+            _ = flow.aborted() => None,
+            res = async {
+                tokio::try_join!(
+                    pump(client_in, up_out, &flow, true, dns),
+                    pump(up_in, client_out, &flow, false, None),
+                )
+            } => Some(res),
+        }
+    };
+    match result {
+        None => {
+            reset(client);
+            flow.close();
+        }
+        Some(Ok(_)) => flow.close(),
+        Some(Err(err)) => {
+            if cut_off(err.kind()) {
+                // A plain close would make a broken download look complete.
+                reset(client);
             }
+            flow.end_relay(crate::failure::io_reason(err.kind()));
         }
     }
 }
@@ -296,6 +331,13 @@ pub(crate) fn reset(stream: &TcpStream) {
 pub(crate) fn cut_off(kind: std::io::ErrorKind) -> bool {
     use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, TimedOut};
     matches!(kind, ConnectionReset | ConnectionAborted | TimedOut)
+}
+
+/// Whether a `shutdown()` error simply means the peer already closed its end,
+/// so the opposite relay direction must still be allowed to drain its tail bytes.
+pub(crate) fn is_peer_closed_error(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset, NotConnected};
+    matches!(kind, NotConnected | BrokenPipe | ConnectionReset)
 }
 
 /// Port-53 checks for an upload direction: the guard, live protection
@@ -351,12 +393,19 @@ pub(crate) async fn pump(
             buf.resize((buf.len() * 2).min(MAX_RELAY_BUF), 0);
         }
     }
-    output.shutdown().await
+    if let Err(err) = output.shutdown().await {
+        if !is_peer_closed_error(err.kind()) {
+            return Err(err);
+        }
+    }
+    Ok(())
 }
 
 /// Count of live relays, released when the guard drops.
+#[cfg(any(unix, test))]
 pub(crate) struct Slots(Arc<std::sync::atomic::AtomicUsize>);
 
+#[cfg(any(unix, test))]
 impl Slots {
     pub(crate) fn new() -> Self {
         Self(Arc::new(std::sync::atomic::AtomicUsize::new(0)))
@@ -384,8 +433,10 @@ impl Slots {
 }
 
 /// One occupied relay slot.
+#[cfg(any(unix, test))]
 pub(crate) struct SlotGuard(Arc<std::sync::atomic::AtomicUsize>);
 
+#[cfg(any(unix, test))]
 impl Drop for SlotGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
@@ -394,3 +445,90 @@ impl Drop for SlotGuard {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod half_close_tests {
+    use super::*;
+    use std::io;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    struct ShutdownErrWriter(io::ErrorKind);
+
+    impl AsyncWrite for ShutdownErrWriter {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Err(io::Error::from(self.0)))
+        }
+    }
+
+    #[tokio::test]
+    async fn half_close_peer_closed_error_preserves_opposite_tail_bytes() {
+        let store = Arc::new(proxyfilter_core::TelemetryStore::new());
+        let record = proxyfilter_core::ConnectionRecord {
+            id: 1,
+            timestamp_ms: 0,
+            pid: 0,
+            process_name: "test".into(),
+            process_path: String::new(),
+            protocol: TransportProtocol::Tcp,
+            is_ipv6: false,
+            src_addr: "127.0.0.1:1".into(),
+            dst_host: "127.0.0.1".into(),
+            dst_ip: None,
+            dst_port: 80,
+            rule_name: "test".into(),
+            rule_source: proxyfilter_core::RuleSource::User,
+            action_label: "Direct".into(),
+            engine_used: EngineMode::NftRedirect,
+            nic_name: String::new(),
+            up_bytes: 0,
+            down_bytes: 0,
+            rtt_ms: 0,
+            lifetime_ms: 0,
+            state: proxyfilter_core::ConnectionState::Active,
+            failure: None,
+        };
+        let flow = store.begin_flow(record, 0, &RuleAction::Direct, true);
+
+        for kind in [
+            io::ErrorKind::NotConnected,
+            io::ErrorKind::BrokenPipe,
+            io::ErrorKind::ConnectionReset,
+        ] {
+            let up = pump(
+                std::io::Cursor::new(b"hi".as_slice()),
+                ShutdownErrWriter(kind),
+                &flow,
+                true,
+                None,
+            );
+            let down = async {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                let mut out = Vec::new();
+                pump(
+                    std::io::Cursor::new(b"final-bytes".as_slice()),
+                    &mut out,
+                    &flow,
+                    false,
+                    None,
+                )
+                .await?;
+                Ok::<_, io::Error>(out)
+            };
+            let ((), drained) = tokio::try_join!(up, down).unwrap();
+            assert_eq!(drained, b"final-bytes", "kind={kind:?}");
+        }
+    }
+}

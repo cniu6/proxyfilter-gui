@@ -21,6 +21,8 @@ use tokio::sync::{mpsc, watch};
 
 /// How long the extension may take to send a header.
 const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
+/// Grace window for flushing queued UDP reply frames when the bridge closes.
+const WRITER_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Accept bridge connections until shutdown.
 pub(crate) async fn serve(
@@ -127,10 +129,11 @@ async fn resolve_host(host: &str, port: u16) -> Option<SocketAddr> {
         .strip_prefix('[')
         .and_then(|h| h.strip_suffix(']'))
         .unwrap_or(host);
-    tokio::time::timeout(HEADER_TIMEOUT, tokio::net::lookup_host((bare, port)))
+    tokio::time::timeout(HEADER_TIMEOUT, crate::dns::resolve_direct(bare, port))
         .await
         .ok()?
         .ok()?
+        .into_iter()
         .find(wire::valid_address)
 }
 
@@ -165,15 +168,10 @@ fn classify_udp_domain(
     let proxied = match &outcome.action {
         RuleAction::Block | RuleAction::AdaptiveGroup { .. } => return UdpDomainKind::Block,
         RuleAction::Proxy(id) => {
-            let Some(route) = snapshot.lookup_route(id) else {
+            let Some(route) = snapshot.lookup_route_for(id, TransportProtocol::Udp) else {
                 return UdpDomainKind::Block;
             };
-            let n = &route.exit;
-            if route.is_chain()
-                || !n.supports_udp
-                || !n.protocol.supports_mixed_udp()
-                || n.auth_issue().is_some()
-            {
+            if !route.carries_udp() {
                 return UdpDomainKind::Block;
             }
             true
@@ -210,8 +208,9 @@ async fn udp(
                 return;
             }
         }
+        let _ = wr.flush().await;
     });
-    let mut hub = UdpHub::new(relay, Arc::new(Framed(tx)));
+    let mut hub = UdpHub::new(relay, Arc::new(Framed(tx.clone())));
     let mut dns_cache: HashMap<(String, u16), (SocketAddr, Instant)> = HashMap::new();
     let rt = tokio::runtime::Handle::current();
     while let Ok((ep, payload)) = wire::read_frame(&mut rd).await {
@@ -262,9 +261,22 @@ async fn udp(
         };
         hub.dispatch(&cur_ctx, flow, payload, &rt);
     }
-    // The extension closed the flow: end every session and the writer.
+    // The extension closed the flow: drop the hub and sender so the writer can
+    // drain queued reply frames cleanly within a bounded grace period.
     drop(hub);
-    writer.abort();
+    drop(tx);
+    drain_writer(writer).await;
+}
+
+/// Wait briefly for queued reply frames to flush before aborting a stalled writer.
+async fn drain_writer(writer: tokio::task::JoinHandle<()>) {
+    let abort = writer.abort_handle();
+    if tokio::time::timeout(WRITER_DRAIN_TIMEOUT, writer)
+        .await
+        .is_err()
+    {
+        abort.abort();
+    }
 }
 
 /// Replies go back over the bridge, stamped with the address they came from.
@@ -298,5 +310,51 @@ impl ReturnSink for FramedSink {
             Err(mpsc::error::TrySendError::Full(_)) => Err(io::ErrorKind::WouldBlock.into()),
             Err(mpsc::error::TrySendError::Closed(_)) => Err(io::ErrorKind::BrokenPipe.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod bridge_tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+
+    #[tokio::test]
+    async fn resolve_host_handles_literal_and_rejects_invalid_ip() {
+        assert_eq!(
+            resolve_host("[198.51.100.7]", 5353).await,
+            Some("198.51.100.7:5353".parse().unwrap())
+        );
+        assert_eq!(resolve_host("0.0.0.0", 53).await, None);
+    }
+
+    #[tokio::test]
+    async fn drain_writer_flushes_queued_frames_before_returning() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (client, (server, _)) =
+            tokio::try_join!(TcpStream::connect(addr), listener.accept()).unwrap();
+        let (rd, mut wr) = server.into_split();
+        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(8);
+        let writer = tokio::spawn(async move {
+            while let Some(frame) = rx.recv().await {
+                if wr.write_all(&frame).await.is_err() {
+                    return;
+                }
+            }
+            let _ = wr.flush().await;
+        });
+        tx.send(b"frame-1".to_vec()).await.unwrap();
+        tx.send(b"frame-2".to_vec()).await.unwrap();
+        drop(tx);
+        drain_writer(writer).await;
+        drop(rd);
+
+        let mut buf = Vec::new();
+        let mut client = client;
+        tokio::time::timeout(Duration::from_secs(2), client.read_to_end(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(buf, b"frame-1frame-2");
     }
 }

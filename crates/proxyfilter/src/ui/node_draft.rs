@@ -53,7 +53,7 @@ impl NodeDraft {
                 window,
                 cx,
             ),
-            host: Field::new(
+            host: Field::new_host(
                 node.map(|n| n.host.clone()).unwrap_or_default(),
                 tr::host_placeholder,
                 window,
@@ -93,6 +93,20 @@ impl NodeDraft {
             interface: node.and_then(|n| n.bind_nic_id.clone()),
             original: source,
         }
+    }
+
+    /// The saved node changed or went away since the editor opened.
+    pub(in crate::ui) fn outdated(&self, cfg: &proxyfilter_core::AppConfig) -> bool {
+        crate::ui::shell::returns::changed(
+            self.original.as_ref(),
+            self.editing_id()
+                .and_then(|id| cfg.proxies.iter().find(|n| n.id == id)),
+        )
+    }
+
+    /// ID of the existing node being edited, if any.
+    pub(in crate::ui) fn editing_id(&self) -> Option<&str> {
+        self.original.as_ref().map(|n| n.id.as_str())
     }
 
     /// Switch protocol and update protocol-specific defaults and placeholders.
@@ -373,17 +387,19 @@ impl GroupDraft {
             strategy: grp.map_or(ProxyGroupStrategy::Manual, |g| g.strategy),
             members: grp.map(|g| g.members.clone()).unwrap_or_default(),
             selected_member: grp.and_then(|g| g.selected_member.clone()),
-            max_latency: Field::new(
+            max_latency: Field::new_uint(
                 grp.map(|g| g.max_latency_ms.to_string())
                     .unwrap_or_else(|| "2500".to_owned()),
                 || "2500",
+                9,
                 window,
                 cx,
             ),
-            tolerance: Field::new(
+            tolerance: Field::new_uint(
                 grp.map(|g| g.tolerance_ms.to_string())
                     .unwrap_or_else(|| "30".to_owned()),
                 || "30",
+                9,
                 window,
                 cx,
             ),
@@ -403,6 +419,16 @@ impl GroupDraft {
         for field in [&self.name, &self.max_latency, &self.tolerance, &self.notes] {
             field.refresh(window, cx);
         }
+    }
+
+    /// The saved group changed or went away since the editor opened.
+    pub(in crate::ui) fn outdated(&self, cfg: &proxyfilter_core::AppConfig) -> bool {
+        crate::ui::shell::returns::changed(
+            self.original.as_ref(),
+            self.original
+                .as_ref()
+                .and_then(|old| cfg.proxy_groups.iter().find(|g| g.id == old.id)),
+        )
     }
 
     pub(in crate::ui) fn is_dirty(&self, cx: &App) -> bool {

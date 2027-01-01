@@ -57,8 +57,6 @@ crate::i18n::catalog! {
     col_auto;
     col_name;
     col_action;
-    move_up;
-    move_down;
     disconnecting;
     signal;
     connect;

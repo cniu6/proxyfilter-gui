@@ -46,8 +46,7 @@
   "no_upstreams": "Aún no hay upstreams. Añade uno en la página Proxies y vuelve; este borrador se conserva.",
   "proxy_nodes": "Nodos proxy",
   "udp_upstream_nodes": "Nodos upstream UDP / QUIC",
-  "udp_node_hint": "Solo SOCKS5 y Shadowsocks pueden hacer de proxy para UDP; HTTP, SOCKS4a y las cadenas solo llevan TCP. Se pueden elegir los nodos marcados «UDP desactivado».",
-  "unprobed": "Sin sondear",
+  "udp_node_hint": "Solo SOCKS5 y Shadowsocks pueden hacer de proxy para UDP; HTTP y SOCKS4a solo llevan TCP. Una cadena necesita UDP en todos sus saltos. Se pueden elegir los nodos marcados «UDP desactivado».",
   "egress_nic": "Adaptador de salida",
   "select_nic": "Elegir adaptador",
   "system_default": "Predeterminado",
@@ -94,7 +93,7 @@
   "udp_will_enable": "UDP se activa al guardar",
   "udp_enable_note": "Al guardar la regla se activa «El nodo admite UDP» en el nodo elegido. Las demás reglas cuyo UDP sigue a TCP hoy solo envían TCP y bloquean UDP; después su UDP también pasará por este nodo. Comprueba que el servidor proxy admita UDP.",
   "udp_unsupported_protocol": "El protocolo no admite UDP",
-  "udp_unsupported_chain": "Las cadenas solo llevan TCP",
+  "udp_unsupported_chain": "Un salto no lleva UDP",
   "udp_bad_credentials": "Credenciales incompletas",
   "udp_empty_group": "Ningún nodo UDP en el grupo"
 }

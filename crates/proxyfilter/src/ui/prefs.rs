@@ -532,7 +532,7 @@ mod tests {
         assert!(prefs.close_to_tray);
         assert!(!prefs.always_on_top);
         assert!(!prefs.system_frame);
-        assert_eq!(prefs.ui_scale, 100);
+        assert_eq!(prefs.ui_scale, zoom::DEFAULT);
         assert_eq!(prefs.backdrop, BackdropChoice::Auto);
         let dir = dir();
         std::fs::write(
@@ -542,7 +542,7 @@ mod tests {
         .unwrap();
         let loaded = UiPrefs::load(&dir);
         assert!(!loaded.onboarded && loaded.trim_memory);
-        assert_eq!(loaded.ui_scale, 100);
+        assert_eq!(loaded.ui_scale, zoom::DEFAULT);
         assert_eq!(loaded.backdrop, BackdropChoice::Auto);
         std::fs::remove_dir_all(&dir).ok();
     }

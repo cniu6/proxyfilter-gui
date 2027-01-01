@@ -1,8 +1,9 @@
 //! Built-in DNS / FakeIP card for the protection page.
 use super::controls::{dropdown, toggle};
-use crate::i18n::{fakeip as tr, protection as common};
+use crate::i18n::{common as common_tr, fakeip as tr, protection as common};
 use crate::ui::components::{card, hint, horizontal_rule, section_header};
-use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::suggest::{self, dns_port_suggestions, fakeip_pool_suggestions};
 use crate::ui::{tokens, ProxyFilterApp};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -65,6 +66,16 @@ pub(super) fn render(
             |cfg, on| cfg.dns_and_leak.server.enabled = on,
             cx,
         ))
+        .when(crate::core::os_is("windows"), |col| {
+            col.child(toggle(
+                "sw-takeover-system-dns",
+                tr::takeover_dns(),
+                tr::takeover_dns_detail(),
+                server.takeover_system_dns,
+                |cfg, on| cfg.dns_and_leak.server.takeover_system_dns = on,
+                cx,
+            ))
+        })
         .child(dropdown(
             "builtin-dns-mode",
             tr::mode(),
@@ -81,15 +92,25 @@ pub(super) fn render(
             v_flex()
                 .gap_1p5()
                 .child(label(tr::pool(), cx))
-                .child(control::input(
-                    &app.fakeip_inputs.pool.entity(),
-                    tr::pool_placeholder(),
-                ))
+                .child(
+                    suggest::SuggestInput::input(
+                        &app.fakeip_inputs.pool.entity(),
+                        tr::pool_placeholder(),
+                        fakeip_pool_suggestions,
+                    )
+                    .common_heading(common_tr::suggest_common_hosts())
+                    .min_popup_width(px(280.)),
+                )
                 .child(label(tr::listen_port(), cx))
-                .child(control::input(
-                    &app.fakeip_inputs.port.entity(),
-                    tr::listen_port_placeholder(),
-                ))
+                .child(
+                    suggest::SuggestInput::input(
+                        &app.fakeip_inputs.port.entity(),
+                        tr::listen_port_placeholder(),
+                        dns_port_suggestions,
+                    )
+                    .common_heading(common_tr::suggest_common_ports())
+                    .min_popup_width(px(240.)),
+                )
                 .child(
                     h_flex()
                         .gap_2()

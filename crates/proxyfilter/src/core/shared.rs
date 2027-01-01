@@ -162,6 +162,16 @@ pub(crate) struct Reached {
 pub(crate) struct PortStats {
     pub running: bool,
     pub active: u64,
+    #[serde(default)]
+    pub active_tcp: u64,
+    #[serde(default)]
+    pub active_udp: u64,
+    #[serde(default)]
+    pub total_tcp: u64,
+    #[serde(default)]
+    pub total_udp: u64,
+    #[serde(default)]
+    pub rejected: u64,
     pub up_bytes: u64,
     pub down_bytes: u64,
     pub up_bps: u64,
@@ -326,6 +336,81 @@ pub(crate) enum Place {
     Known(Attribution),
 }
 
+/// Conservative public-address classification. Stable Rust still marks
+/// `IpAddr::is_global` unstable, so the non-global ranges are listed explicitly.
+/// This is a privacy filter: when in doubt the address stays local.
+pub(crate) fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            if v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_unspecified()
+                || o[0] == 0
+                || o[0] >= 240
+            {
+                return false;
+            }
+            // CGNAT 100.64/10, documentation 192.0.2/24, 198.51.100/24 and
+            // 203.0.113/24, benchmarking 198.18/15, and reserved 192.0.0/24.
+            !(o[0] == 100 && (64..=127).contains(&o[1]))
+                && !(o[0] == 192 && o[1] == 0 && (o[2] == 2 || o[2] == 0))
+                && !(o[0] == 198 && (o[1] == 51 && o[2] == 100))
+                && !(o[0] == 203 && o[1] == 0 && o[2] == 113)
+                && !(o[0] == 198 && (o[1] == 18 || o[1] == 19))
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
+                return false;
+            }
+            let s = v6.segments();
+            // Unique local fc00::/7, link-local fe80::/10, IPv4-mapped addresses
+            // must be reclassified by their v4 part.
+            if s[0] & 0xfe00 == 0xfc00 || s[0] & 0xffc0 == 0xfe80 {
+                return false;
+            }
+            match v6.to_ipv4_mapped() {
+                Some(v4) => is_public(IpAddr::V4(v4)),
+                None => {
+                    // Only currently allocated global unicast space, excluding
+                    // documentation, protocol assignments and 6to4 transitions.
+                    (s[0] & 0xe000) == 0x2000
+                        && s[0] != 0x2002
+                        && !(s[0] == 0x2001 && (s[1] == 0x0db8 || s[1] < 0x200))
+                        && !(s[0] == 0x3fff && s[1] < 0x1000)
+                }
+            }
+        }
+    }
+}
+
+/// What to call an address that is never looked up.
+pub(crate) fn local_place(ip: IpAddr) -> Option<Place> {
+    if is_public(ip) {
+        return None;
+    }
+    let lan = match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_private() || v4.is_link_local() || (o[0] == 100 && (64..=127).contains(&o[1]))
+        }
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+        }
+    };
+    Some(if ip.is_loopback() {
+        Place::Loopback
+    } else if lan {
+        Place::Lan
+    } else {
+        Place::Reserved
+    })
+}
+
 /// `浙江省` reads as `浙江`, `丽水市` as `丽水`.
 pub(crate) fn short_name(name: &str) -> &str {
     [
@@ -412,6 +497,28 @@ pub(crate) struct NodeIps {
     pub(crate) v6: Option<Ipv6Addr>,
     pub(crate) running: bool,
     pub(crate) failed: bool,
+}
+
+/// What one layer of the chain editor's route shows.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) enum Layer {
+    Untested,
+    Testing,
+    Passed(u32),
+    Failed(Problem),
+}
+
+/// What the chain editor shows of hops that need not be saved, as the web
+/// console's server sends it.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct DraftView {
+    pub(crate) layers: Vec<Layer>,
+    pub(crate) exit: NodeIps,
+    pub(crate) problem: Option<Problem>,
+    /// Where each exit address is.
+    pub(crate) places: Vec<(IpAddr, Place)>,
 }
 
 // --- startup scripts ---
@@ -754,6 +861,131 @@ pub(crate) struct Asset {
 
 // --- web console ---
 
+/// Compact Base64 codec (RFC 4648 standard alphabet with `=` padding) for
+/// binary icon payloads in the web console without extra crate dependencies.
+#[cfg(feature = "console")]
+pub(crate) mod b64 {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    pub(crate) fn encode(input: &[u8]) -> String {
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        let (chunks, rem) = input.as_chunks::<3>();
+        for chunk in chunks {
+            let n = (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
+            out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+            out.push(TABLE[(n & 0x3f) as usize] as char);
+        }
+        if rem.len() == 1 {
+            let n = u32::from(rem[0]) << 16;
+            out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+            out.push('=');
+            out.push('=');
+        } else if rem.len() == 2 {
+            let n = (u32::from(rem[0]) << 16) | (u32::from(rem[1]) << 8);
+            out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+            out.push('=');
+        }
+        out
+    }
+
+    // Used by the wasm web console and unit tests.
+    #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
+    fn val(byte: u8) -> Option<u32> {
+        match byte {
+            b'A'..=b'Z' => Some(u32::from(byte - b'A')),
+            b'a'..=b'z' => Some(u32::from(byte - b'a' + 26)),
+            b'0'..=b'9' => Some(u32::from(byte - b'0' + 52)),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+
+    // Used by the wasm web console and unit tests.
+    #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
+    pub(crate) fn decode(input: &str) -> Option<Vec<u8>> {
+        let bytes = input.as_bytes();
+        if !bytes.len().is_multiple_of(4) {
+            return None;
+        }
+        let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+        let len = bytes.len();
+        let (chunks, _) = bytes.as_chunks::<4>();
+        for (idx, chunk) in chunks.iter().enumerate() {
+            let last = idx * 4 + 4 == len;
+            let a = val(chunk[0])?;
+            let b = val(chunk[1])?;
+            match (chunk[2], chunk[3]) {
+                (b'=', b'=') if last => {
+                    out.push(((a << 2) | (b >> 4)) as u8);
+                }
+                (c, b'=') if last => {
+                    let c = val(c)?;
+                    out.push(((a << 2) | (b >> 4)) as u8);
+                    out.push((((b & 0x0f) << 4) | (c >> 2)) as u8);
+                }
+                (c, d) => {
+                    let c = val(c)?;
+                    let d = val(d)?;
+                    out.push(((a << 2) | (b >> 4)) as u8);
+                    out.push((((b & 0x0f) << 4) | (c >> 2)) as u8);
+                    out.push((((c & 0x03) << 6) | d) as u8);
+                }
+            }
+        }
+        Some(out)
+    }
+}
+
+/// DNS counter snapshot mirrored with each poll to avoid render-time RPCs.
+#[cfg(feature = "console")]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct DnsStatsWire {
+    pub queries: u64,
+    pub fake_answers: u64,
+    pub forwarded: u64,
+    pub upstream_errors: u64,
+    pub fail_closed: u64,
+    pub pool_mappings: usize,
+    pub pool_capacity: usize,
+}
+
+/// Optional options object passed as the third argument to `mirror`.
+#[cfg(feature = "console")]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct MirrorOptions {
+    /// Maximum recent connections to send (defaults to `CONNECTIONS_SENT`).
+    pub connections: Option<usize>,
+    /// `(since_seq, known_clears, known_used)` for incremental log deltas.
+    pub logs_since: Option<(u64, u64, usize)>,
+    /// Whether to include `host` even if nothing changed (defaults to `true`).
+    pub want_host: Option<bool>,
+    /// Whether to attach the one-shot startup bootstrap bundle.
+    pub want_startup: Option<bool>,
+}
+
+/// One-shot startup state sent with the initial `mirror` call so the web page
+/// boots in a single HTTP round-trip instead of a serial waterfall.
+#[cfg(feature = "console")]
+#[derive(serde::Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+pub(crate) struct StartupMirror {
+    pub engines: Vec<proxyfilter_engine::EngineDescriptor>,
+    pub host_compat: proxyfilter_engine::HostCompat,
+    pub ui_prefs: Option<String>,
+    pub profile_order: Option<String>,
+    pub autostart: bool,
+    pub service_status: String,
+    pub profiles: Vec<proxyfilter_core::ProfileInfo>,
+}
+
 /// Facts about the computer the program runs on.
 #[cfg(feature = "console")]
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -774,6 +1006,14 @@ pub(crate) struct HostFacts {
     pub exe: String,
     pub data_dir: std::path::PathBuf,
     pub default_data_dir: std::path::PathBuf,
+    /// Whether this server build hosts an in-process desktop window (which owns Wi-Fi ticks).
+    #[serde(default)]
+    pub has_desktop_window: bool,
+    /// Manual service commands cached with host facts to avoid render-time RPCs.
+    #[serde(default)]
+    pub manual_install_command: Option<String>,
+    #[serde(default)]
+    pub manual_uninstall_command: Option<String>,
 }
 
 /// Everything the window reads while it draws, sent to the page in one piece.
@@ -781,7 +1021,8 @@ pub(crate) struct HostFacts {
 #[derive(serde::Serialize)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 pub(crate) struct Mirror {
-    pub host: HostFacts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<HostFacts>,
     pub revision: u64,
     /// The profile as JSON, left out while the page already has this revision.
     pub config: Option<String>,
@@ -797,6 +1038,8 @@ pub(crate) struct Mirror {
     pub system_proxy_applied: bool,
     pub running_ports: usize,
     pub port_stats: HashMap<String, PortStats>,
+    #[serde(default)]
+    pub forward_stats: HashMap<String, PortStats>,
     pub strict: StrictStatus,
     pub recovery_notice: bool,
     pub diagnostic: Option<String>,
@@ -804,6 +1047,13 @@ pub(crate) struct Mirror {
     pub telemetry: proxyfilter_core::TelemetrySnapshot,
     /// Omitted when the page already holds the same log buffer version.
     pub logs: Option<proxyfilter_core::MemoryLogSnapshot>,
+    /// Incremental log entries when `logs_since` can be advanced without a full reset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_delta: Option<proxyfilter_core::MemoryLogDelta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_stats: Option<DnsStatsWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup: Option<StartupMirror>,
     pub hits: HashMap<String, u64>,
     pub default_hits: u64,
     pub loop_diagnostics: proxyfilter_engine::loop_guard::LoopDiagnostics,
@@ -836,4 +1086,28 @@ pub(crate) fn agent_prompt_for(locale: crate::i18n::Locale, exe: &str) -> String
             ("env", &PASSPHRASE_FILE_ENV),
         ],
     )
+}
+
+#[cfg(all(test, feature = "console"))]
+mod b64_tests {
+    use super::b64;
+
+    #[test]
+    fn base64_round_trips_all_padding_shapes() {
+        for sample in [
+            b"".as_slice(),
+            b"f",
+            b"fo",
+            b"foo",
+            b"foob",
+            b"fooba",
+            b"foobar",
+            &[0, 1, 2, 250, 254, 255],
+        ] {
+            let encoded = b64::encode(sample);
+            assert_eq!(b64::decode(&encoded).as_deref(), Some(sample));
+        }
+        assert!(b64::decode("abc").is_none());
+        assert!(b64::decode("****").is_none());
+    }
 }

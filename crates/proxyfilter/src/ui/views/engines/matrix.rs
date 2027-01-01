@@ -43,8 +43,8 @@ fn entry(
 ) -> Div {
     let theme = cx.theme();
     let on = desc.mode == view.mode;
-    let blocked = availability::blocker(desc, &app.host_env);
-    let fix = availability::fix(desc, &app.host_env).map(|fix| {
+    let (blocked, fix) = availability::inspect(desc, &app.host_env, &app.missing_deps);
+    let fix = fix.map(|fix| {
         let id = ("guide-fix", desc.mode as usize);
         availability::install_button(id, fix, app, cx)
     });

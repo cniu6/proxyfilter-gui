@@ -25,6 +25,7 @@ const GLOBAL: &[Entry] = &[
     (&["?", "f1"], tr::k_help),
     (&["ctrl"], tr::k_hold),
     (&["secondary-0"], tr::k_zoom_reset),
+    (&["alt-left"], tr::k_back),
     (&["escape"], tr::k_escape),
 ];
 const LISTS: &[Entry] = &[
@@ -33,6 +34,7 @@ const LISTS: &[Entry] = &[
     (&["home", "end", "pageup", "pagedown"], tr::k_ends),
     (&["secondary-a"], tr::k_all),
     (&["secondary-c"], tr::k_copy),
+    (&["secondary-v"], tr::k_paste_rules),
     (&["space"], tr::k_tick),
     (&["enter"], tr::k_open),
     (&["left", "right"], tr::k_fold),

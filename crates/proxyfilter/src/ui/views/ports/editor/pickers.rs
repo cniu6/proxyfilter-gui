@@ -3,10 +3,12 @@ use super::*;
 use crate::ui::views::ports::listens::{self, Listen};
 use crate::ui::widgets::egress_picker::{egress_picker, EgressPicker};
 use crate::ui::widgets::nic_picker::{nic_picker, NicOption, NicPicked, NicPicker, NoAdapter};
+use crate::ui::widgets::segmented::segmented;
+use crate::ui::widgets::upstream_picker;
 use gpui_kit::prelude::FluentBuilder;
 /// Addresses a port can actually use on this adapter: concrete, not loopback,
 /// not link-local, and none while it is offline.
-fn usable_addresses(nic: &NetworkInterfaceInfo) -> Vec<String> {
+pub(in crate::ui::views::ports) fn usable_addresses(nic: &NetworkInterfaceInfo) -> Vec<String> {
     if !nic.is_up {
         return Vec::new();
     }
@@ -23,7 +25,7 @@ fn usable_addresses(nic: &NetworkInterfaceInfo) -> Vec<String> {
 }
 
 /// The loopback adapter is not offered: the first card already stands for it.
-fn is_loopback(nic: &NetworkInterfaceInfo) -> bool {
+pub(in crate::ui::views::ports) fn is_loopback(nic: &NetworkInterfaceInfo) -> bool {
     let mut addresses = nic.ipv4.iter().chain(&nic.ipv6).peekable();
     addresses.peek().is_some()
         && addresses.all(|raw| {
@@ -173,68 +175,57 @@ pub(super) fn outbound_grid(
 }
 
 pub(super) fn route_picker(
+    app: &ProxyFilterApp,
     draft: &Draft,
-    cfg: &AppConfig,
-    entity: &WeakEntity<ProxyFilterApp>,
+    cx: &Context<ProxyFilterApp>,
 ) -> Div {
-    let label = match &draft.route {
-        RouteChoice::FollowRules => tr::route_follow().into(),
-        RouteChoice::Direct => tr::route_direct().into(),
-        RouteChoice::Proxy(id) => cfg
-            .proxies
-            .iter()
-            .find(|p| p.id == *id)
-            .map(|p| p.name.clone())
-            .or_else(|| {
-                cfg.proxy_groups
-                    .iter()
-                    .find(|g| g.id == *id)
-                    .map(|g| g.name.clone())
-            })
-            .or_else(|| {
-                cfg.proxy_chains
-                    .iter()
-                    .find(|c| c.id == *id)
-                    .map(|c| crate::i18n::chains::badge(&c.name))
-            })
-            .unwrap_or_else(|| id.clone()),
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Kind {
+        FollowRules,
+        Direct,
+        Proxy,
+    }
+    let current = match &draft.route {
+        RouteChoice::FollowRules => Kind::FollowRules,
+        RouteChoice::Direct => Kind::Direct,
+        RouteChoice::Proxy(_) => Kind::Proxy,
     };
-    let mut options: Vec<(String, RouteChoice)> = vec![
-        (tr::route_follow().into(), RouteChoice::FollowRules),
-        (tr::route_direct().into(), RouteChoice::Direct),
+    let options = [
+        (Kind::FollowRules, tr::route_follow()),
+        (Kind::Direct, tr::route_direct()),
+        (Kind::Proxy, crate::i18n::rules::editor::proxy()),
     ];
-    options.extend(
-        cfg.proxies
-            .iter()
-            .map(|p| (p.name.clone(), RouteChoice::Proxy(p.id.clone()))),
-    );
-    options.extend(
-        cfg.proxy_groups
-            .iter()
-            .map(|g| (g.name.clone(), RouteChoice::Proxy(g.id.clone()))),
-    );
-    // 代理链只走 TCP；固定端口上的 UDP 会被拦截，不会绕过前面的跳。
-    options.extend(cfg.proxy_chains.iter().map(|c| {
-        (
-            crate::i18n::chains::badge(&c.name),
-            RouteChoice::Proxy(c.id.clone()),
-        )
-    }));
-    let entity = entity.clone();
-    control::picker("ports-route-picker")
-        .text_label(label)
-        .picker_menu(move |mut menu, _, _| {
-            for (text, choice) in options.iter().cloned() {
-                let handle = entity.clone();
-                menu = menu.item(control::menu_item(text).on_click(move |_, _, cx| {
-                    let _ = handle.update(cx, |this, cx| {
-                        if let Some(draft) = &mut this.ports.draft {
-                            draft.route = choice.clone();
-                        }
-                        cx.notify();
-                    });
-                }));
+    let mut block = v_flex().gap_2().child(segmented(
+        "ports-route-kind",
+        &options,
+        current,
+        move |this, kind, _, _| {
+            if let Some(draft) = &mut this.ports.draft {
+                draft.route = match kind {
+                    Kind::FollowRules => RouteChoice::FollowRules,
+                    Kind::Direct => RouteChoice::Direct,
+                    Kind::Proxy => match &draft.route {
+                        RouteChoice::Proxy(id) => RouteChoice::Proxy(id.clone()),
+                        _ => RouteChoice::Proxy(String::new()),
+                    },
+                };
             }
-            menu
-        })
+        },
+        cx,
+    ));
+    if let RouteChoice::Proxy(selected_id) = &draft.route {
+        block = block.child(upstream_picker::single_field(
+            app,
+            "ports-upstream",
+            (!selected_id.is_empty()).then_some(selected_id.as_str()),
+            false,
+            |this, id| {
+                if let Some(draft) = &mut this.ports.draft {
+                    draft.route = RouteChoice::Proxy(id);
+                }
+            },
+            cx,
+        ));
+    }
+    block
 }

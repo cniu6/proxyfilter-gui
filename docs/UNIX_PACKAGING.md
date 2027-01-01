@@ -105,11 +105,11 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist \
 | 第三方许可 | 同目录 `THIRD-PARTY-NOTICES.txt` | `Contents/Resources/THIRD-PARTY-NOTICES.txt` |
 | 应用入口 | `/usr/share/applications/proxyfiltergui.desktop` | `/Applications/ProxyFilterGUI.app` |
 
-包内不含 maintainer、postinstall 或 `chown -R` 脚本，`.rpm` 也没有 `%pre`/`%post`；macOS 直接用 `pkgbuild --root ... --install-location /Applications`，`.dmg` 只含应用和指向 `/Applications` 的快捷方式。安装不启动程序、不创建服务、不登录自启、不改网络设置。系统代理、TUN、Network Extension 等必须由用户在界面明确授权，签名公证与系统扩展限制见 [`macos/NetworkExtension/README.md`](../macos/NetworkExtension/README.md)。
+覆盖安装和卸载时的脚本只做三件事：让正在运行的已装版本正常退出（SIGTERM，不强杀）、让已开启的开机服务改用新程序、卸载时移除运行该程序的服务。它们不读写任何用户目录。`.deb` 与 `.rpm` 共用 [`installer/unix/linux/package.sh`](../installer/unix/linux/package.sh)；macOS 的 `.pkg` 带 [`preinstall`](../installer/unix/macos/preinstall)（退出旧版、删除旧应用包）、[`postinstall`](../installer/unix/macos/postinstall)（更新开机服务）和 [`component.plist`](../installer/unix/macos/component.plist)（固定装到 `/Applications`、允许装回旧版本）。`.dmg` 只含应用和指向 `/Applications` 的快捷方式。安装不启动程序、不创建服务、不登录自启、不改网络设置。系统代理、TUN、Network Extension 等必须由用户在界面明确授权，签名公证与系统扩展限制见 [`macos/NetworkExtension/README.md`](../macos/NetworkExtension/README.md)。
 
 ## 验证
 
-`installer/unix/smoke-test.sh` 在隔离 `mktemp` 目录用小型合成 ELF/Mach-O 二进制验证四个目标的便携资产（Linux `.tar.gz`、macOS `.zip` 内的 `.app` 与 `Info.plist` 版本）、架构拒绝、非法版本拒绝，并调用真实 `dpkg-deb` 和 `rpmbuild` 检查 `.deb`、`.rpm` 的结构、架构与元数据。它不安装软件包、不启动引擎、不改系统配置。macOS `.pkg`、`.dmg` 的真实构建、签名公证、Gatekeeper 与实窗安装需在 macOS 实机完成，当前未执行。
+`installer/unix/smoke-test.sh` 在隔离 `mktemp` 目录用小型合成 ELF/Mach-O 二进制验证四个目标的便携资产（Linux `.tar.gz`、macOS `.zip` 内的 `.app` 与 `Info.plist` 版本）、架构拒绝、非法版本拒绝，并调用真实 `dpkg-deb` 和 `rpmbuild` 检查 `.deb`、`.rpm` 的结构、架构与元数据。它不安装软件包、不启动引擎、不改系统配置。覆盖升级由 [`installer/check-upgrade.sh`](../installer/check-upgrade.sh) 和 [`check-upgrade.ps1`](../installer/check-upgrade.ps1) 检查：先装已发布的旧版，再装新包，核对旧程序已关闭、开机服务换成新程序、用户数据不变。[Upgrade check](../.github/workflows/upgrade-check.yml) 工作流在一次性的 Linux、macOS 和 Windows 机器上运行它们。签名公证、Gatekeeper 与实窗安装仍需实机完成。
 
 ## 六个目标一起打包
 
@@ -123,6 +123,6 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist \
 | macOS Intel | `macos-15-intel` | `.pkg`、`.dmg` | `.zip`、原始文件 |
 | macOS Apple Silicon | `macos-15` | `.pkg`、`.dmg` | `.zip`、原始文件 |
 
-Linux 两个目标另有 `.AppImage`；Windows 有一个通用安装包（含 [Windows 7 网页界面版](INSTALL.md#系统要求与旧电脑)，由 `installer/build-setup.sh` 把四个便携包合成），四个便携包的 ZIP 和单文件 `.exe` 也原样发布，所以共 27 个文件。汇总步骤会核对文件清单，多一个或少一个都失败。
+Linux 两个目标另有 `.AppImage`；Windows 有一个通用安装包（含 [Windows 7 网页界面版](INSTALL.md#系统要求与旧电脑)，由 `installer/build-setup.sh` 把四个便携包合成），四个便携包的 ZIP 和单文件 `.exe` 也原样发布，另有两个 Windows 7 带浏览器的安装包，所以共 29 个文件。汇总步骤会核对文件清单，多一个或少一个都失败。
 
-推送 `v*` 版本标签（例如 `v0.01`，必须等于 `Cargo.toml` 的产品版本）也会触发同样的检查和打包，之后 `draft-release` 任务把 27 个文件、`SHA256SUMS.txt` 和 `agent-readme.md` 上传到同名的**草稿** Release。草稿不公开，应用内更新也看不到，维护者核对后在 GitHub 上手动点发布。写权限只给这一个任务。工作流不签名、不公证。Linux 选 Ubuntu 22.04 构建，使包只要求 glibc 2.35。
+推送 `v*` 版本标签（例如 `v0.01`，必须等于 `Cargo.toml` 的产品版本）也会触发同样的检查和打包，之后 `draft-release` 任务把 29 个文件、`SHA256SUMS.txt` 和 `agent-readme.md` 上传到同名的**草稿** Release。草稿不公开，应用内更新也看不到，维护者核对后在 GitHub 上手动点发布。写权限只给这一个任务。工作流不签名、不公证。Linux 选 Ubuntu 22.04 构建，使包只要求 glibc 2.35。

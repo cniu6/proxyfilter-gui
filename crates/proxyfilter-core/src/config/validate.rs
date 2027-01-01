@@ -91,6 +91,7 @@ impl AppConfig {
         );
         let listener = self.listener()?;
         self.validate_ports(listener)?;
+        self.validate_forwards(listener)?;
         if let Some(auth) = &self.mixed_auth {
             auth.validate()?;
         }

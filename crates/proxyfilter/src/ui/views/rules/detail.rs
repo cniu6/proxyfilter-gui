@@ -3,29 +3,50 @@
 //! carries those instead. Buttons come from `actions.rs`, never duplicated.
 use super::nav_state::{ActionState, DEFAULT_RULE_ID};
 use super::rows::{self, HostLogic, RuleRow};
-use super::{action_popover, actions, nav_state};
+use super::{action_popover, actions, nav_state, InlineFields};
+use crate::i18n::rule_editor as re_tr;
 use crate::i18n::rules::{actions as a_tr, list as tr};
 use crate::ui::components::{card, hint};
 use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::widgets::chips::{app_chip_list, chip_list, text_chip_list};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    v_flex, IconName, StyledExt,
+    v_flex, Disableable, IconName, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
+
+/// Whether the details on screen are the open draft's.
+pub(super) fn editing_inline(app: &ProxyFilterApp) -> bool {
+    let shown = app.rule_screen.selected.as_deref();
+    app.rule_screen.inline.is_some()
+        && wanted(app)
+        && app
+            .rule
+            .as_ref()
+            .is_some_and(|draft| draft.original_id() == shown)
+}
 
 /// The selected rule's details show, unless the user turned them off.
 pub(super) fn wanted(app: &ProxyFilterApp) -> bool {
     app.desk.details && app.rule_screen.selected.is_some()
 }
 
-pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyFilterApp>) -> Div {
+/// `wide`: the details sit under the list, so the conditions and the action
+/// share one row and leave the height to the table.
+pub(super) fn render(
+    app: &ProxyFilterApp,
+    rows: &[RuleRow],
+    wide: bool,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
     if app.rule_screen.selected.as_deref() == Some(DEFAULT_RULE_ID) {
         let row_pos = rows
             .iter()
@@ -49,7 +70,7 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                 .gap_2()
                 .child(
                     div()
-                        .w(px(74.))
+                        .when(!wide, |label| label.w(px(74.)))
                         .flex_shrink_0()
                         .whitespace_nowrap()
                         .text_size(CAPTION)
@@ -113,8 +134,10 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                     ),
             )
             .child(
-                v_flex()
-                    .gap_1()
+                div()
+                    .flex()
+                    .when(!wide, |conditions| conditions.flex_col().gap_1())
+                    .when(wide, |conditions| conditions.gap_6().flex_wrap())
                     .child(cond_line(tr::application()))
                     .child(cond_line(tr::host()))
                     .child(cond_line(tr::port())),
@@ -132,7 +155,7 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                         tr::click_change_action(),
                         action_popover::PopoverSlot::Detail,
                         action_popover::PopoverTarget::Default,
-                        app.rule.is_some(),
+                        app.rules_locked(cx),
                         cx,
                     )),
             );
@@ -146,6 +169,7 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
     let search = app.rule_screen.search.text(cx);
     let state = ActionState::for_selection(
         app,
+        cx,
         Some(row.position.saturating_sub(1)),
         app.core.config.read().rules.len() + 1,
         &search,
@@ -203,7 +227,7 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                 h_flex()
                     .items_center()
                     .gap_1()
-                    .child(if app.rule.is_some() {
+                    .child(if app.rules_locked(cx) || editing_inline(app) {
                         hint(tr::editing(), cx)
                     } else {
                         row_actions(&state, &row.id, cx)
@@ -211,9 +235,49 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                     .child(close_button(cx)),
             ),
     );
-    panel = panel.child(chips(row, cx));
-    panel = panel.child(action_line(app, row, cx));
+    panel = panel.child(chips(app, row, wide, cx));
+    if editing_inline(app) {
+        panel = panel.child(inline_footer(app, cx));
+    }
     panel
+}
+
+/// Save or drop what was typed into the details.
+fn inline_footer(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
+    let reminded = app.rule_screen.reminders != app.rule_screen.reminders_seen;
+    let changed = app.rule_holds_work(cx);
+    if reminded && changed {
+        return div().child(super::draft_bar::in_editor(app, cx));
+    }
+    h_flex()
+        .gap_2()
+        .items_center()
+        .flex_wrap()
+        .child(
+            Button::new("inline-rule-save")
+                .primary()
+                .text_label(re_tr::save_apply())
+                .disabled(!changed)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.save_rule(window, cx);
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("inline-rule-cancel")
+                .text_label(crate::i18n::common::cancel())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.request_close_rule_editor(cx);
+                })),
+        )
+        .child(
+            Button::new("inline-rule-full")
+                .ghost()
+                .text_label(tr::full_editor())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.resume_rule_editor(cx);
+                })),
+        )
 }
 
 /// Hide the detail bar so the list gets its full height back.
@@ -224,6 +288,14 @@ fn close_button(cx: &Context<ProxyFilterApp>) -> Button {
         .accessibility_label(crate::i18n::common::close())
         .tooltip(crate::i18n::common::close())
         .on_click(cx.listener(|this, _, _, cx| {
+            if this.rule_screen.inline.is_some() {
+                // Unsaved conditions are asked about before the details go.
+                let changed = this.rule_holds_work(cx);
+                this.request_close_rule_editor(cx);
+                if changed {
+                    return;
+                }
+            }
             this.rule_screen.selected = None;
             cx.notify();
         }))
@@ -238,22 +310,58 @@ fn proto_label(proto: TransportProtocol) -> &'static str {
 }
 
 /// Full, unfolded condition lists: the detail bar is where everything shows.
-fn chips(row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
-    let line = |label: &'static str, chips: Div| {
-        h_flex()
-            .items_start()
-            .gap_2()
-            .child(
-                div()
-                    .w(px(74.))
-                    .flex_shrink_0()
-                    .whitespace_nowrap()
-                    .text_size(CAPTION)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(label),
-            )
-            .child(div().flex_1().min_w_0().child(chips))
+/// Each one opens in place for editing.
+fn chips(app: &ProxyFilterApp, row: &RuleRow, wide: bool, cx: &Context<ProxyFilterApp>) -> Div {
+    let draft = app.rule.as_ref().filter(|_| editing_inline(app));
+    let open = app
+        .rule_screen
+        .inline
+        .filter(|_| draft.is_some())
+        .unwrap_or_default();
+    let locked = app.rules_locked(cx) && draft.is_none();
+    let caption = |label: &'static str| {
+        div()
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .text_size(CAPTION)
+            .text_color(cx.theme().muted_foreground)
+            .child(label)
     };
+    let line =
+        |label: &'static str, chips: Div, button: &'static str, field: fn(&mut InlineFields)| {
+            let id = row.id.clone();
+            let pen = Button::new(button)
+                .dense()
+                .ghost()
+                .icon(AssetIcon::SquarePen)
+                .accessibility_label(format!("{} {label}", a_tr::edit()))
+                .tooltip(a_tr::edit())
+                .disabled(locked)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.edit_rule_inline(&id, field, window, cx);
+                }));
+            if wide {
+                v_flex()
+                    .flex_1()
+                    .min_w(px(150.))
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(caption(label))
+                            .child(pen),
+                    )
+                    .child(chips)
+            } else {
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .child(caption(label).w(px(74.)))
+                    .child(div().flex_1().min_w_0().child(chips))
+                    .child(pen)
+            }
+        };
     let apps = if row.apps.is_empty() {
         hint(tr::any(), cx)
     } else {
@@ -284,11 +392,53 @@ fn chips(row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
     } else {
         text_chip_list(&row.ports, usize::MAX, cx)
     };
-    v_flex()
-        .gap_1()
-        .child(line(tr::application(), apps))
-        .child(line(tr::host(), hosts))
-        .child(line(tr::port(), ports))
+    // An open field takes a whole line of its own.
+    let editor = |fields: Div| div().w_full().child(fields);
+    let apps = match draft {
+        Some(draft) if open.apps => editor(super::editor::apps::fields(draft, cx)),
+        // Program chips are the widest: two fit side by side.
+        _ => line(tr::application(), apps, "detail-edit-apps", |f| {
+            f.apps = true
+        })
+        .when(wide, |block| block.min_w(px(300.))),
+    };
+    let hosts = match draft {
+        Some(draft) if open.hosts => editor(super::editor::hosts::fields(draft, cx)),
+        _ => line(tr::host(), hosts, "detail-edit-hosts", |f| f.hosts = true),
+    };
+    let ports = match draft {
+        Some(draft) if open.ports => editor(super::editor::ports::fields(draft, cx)),
+        _ => line(tr::port(), ports, "detail-edit-ports", |f| f.ports = true),
+    };
+    let action = if wide {
+        v_flex()
+            .flex_1()
+            .min_w(px(150.))
+            .gap_1()
+            // As tall as a caption with its edit button.
+            .child(
+                h_flex()
+                    .h(px(24.))
+                    .items_center()
+                    .child(caption(tr::action())),
+            )
+            .child(action_line(app, row, cx))
+    } else {
+        action_line(app, row, cx).mt_1()
+    };
+    div()
+        .flex()
+        .when(wide, |all| {
+            all.items_start().flex_wrap().gap_x_4().gap_y_2()
+        })
+        .when(!wide, |all| {
+            all.flex_col()
+                .gap(px(if draft.is_some() { 10. } else { 4. }))
+        })
+        .child(apps)
+        .child(hosts)
+        .child(ports)
+        .child(action)
 }
 
 fn action_line(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
@@ -304,7 +454,7 @@ fn action_line(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>
             tr::click_change_action(),
             action_popover::PopoverSlot::Detail,
             action_popover::PopoverTarget::Rule(row.id.clone()),
-            app.rule.is_some(),
+            app.rules_locked(cx),
             cx,
         ));
     if let Some(nic) = &row.action.nic_label {
@@ -320,7 +470,7 @@ fn action_line(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>
             tr::click_change_action(),
             action_popover::PopoverSlot::Detail,
             action_popover::PopoverTarget::RuleUdp(row.id.clone()),
-            app.rule.is_some(),
+            app.rules_locked(cx),
             cx,
         ));
     }

@@ -45,6 +45,7 @@ impl Default for DnsAndLeakConfig {
                 "v2ray.exe".to_string(),
                 "sing-box.exe".to_string(),
                 "mihomo.exe".to_string(),
+                "verge-mihomo.exe".to_string(),
                 "flclash.exe".to_string(),
                 "v2rayn.exe".to_string(),
                 "clash-verge.exe".to_string(),
@@ -77,8 +78,8 @@ pub enum DnsServerMode {
     Normal,
 }
 
-/// Built-in DNS resolver. It never edits the host's DNS settings; users (or
-/// the TUN engine) point clients at it explicitly.
+/// Built-in DNS resolver. Users (or the TUN engine) point clients at it
+/// explicitly; only `takeover_system_dns` changes what the system asks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DnsServerConfig {
@@ -109,6 +110,11 @@ pub struct DnsServerConfig {
     /// Forced DoH: never fall back to plain DNS.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub doh_only: bool,
+    /// TUN on Windows: make the system ask the built-in resolver. The tunnel
+    /// adapter gets it as its DNS server, port 53 outside the tunnel is
+    /// blocked, and the DNS Client service stops being exempt.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub takeover_system_dns: bool,
 }
 
 /// DoH servers offered until the user writes their own. Numeric, so reaching
@@ -143,6 +149,7 @@ impl Default for DnsServerConfig {
             doh: false,
             doh_urls: default_doh_urls(),
             doh_only: false,
+            takeover_system_dns: false,
         }
     }
 }
@@ -401,6 +408,11 @@ pub const BUILTIN_PROXY_CORES: &[&str] = &[
 ];
 
 impl DnsAndLeakConfig {
+    /// Whether the TUN engine should answer the system's own DNS queries.
+    pub fn takes_over_system_dns(&self) -> bool {
+        self.server.enabled && self.server.takeover_system_dns
+    }
+
     /// Checks verified local peer identity for proxy-core recursion or Windows Dnscache port-53 loops.
     pub fn check_auto_bypass(
         &self,
@@ -523,6 +535,14 @@ mod tests {
             cfg.check_auto_bypass("", "/opt/clash/mihomo", 7890),
             Some(AutoBypassReason::ProxyCore)
         );
+        assert_eq!(
+            cfg.check_auto_bypass("verge-mihomo.exe", "", 443),
+            Some(AutoBypassReason::ProxyCore)
+        );
+        assert!(cfg
+            .exempt_process_names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case("verge-mihomo.exe")));
         assert_eq!(cfg.check_auto_bypass("clash-verge-rev", "", 443), None);
         // Saved configs keep their old list; built-in names still apply.
         let old = DnsAndLeakConfig {

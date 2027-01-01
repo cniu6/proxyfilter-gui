@@ -14,16 +14,43 @@ use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 static UDP4_TABLE_BUF: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static UDP6_TABLE_BUF: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-/// Reuses a bounded per-family scratch buffer so nested v4 + dual-stack v6
-/// lookups each hit a single `GetExtendedUdpTable` call without heap churn.
-fn with_udp_table<R>(family: u32, inspect: impl FnOnce(&[u32]) -> Option<R>) -> Option<R> {
+/// Reserve +25% headroom when resizing so concurrent socket churn does not
+/// exhaust the retry budget on `ERROR_INSUFFICIENT_BUFFER`.
+fn grown_table_words(required_bytes: u32) -> usize {
+    let bytes = required_bytes as usize;
+    bytes.saturating_add(bytes / 4).div_ceil(size_of::<u32>())
+}
+
+struct UdpTableBuf {
+    family: u32,
+    words: Vec<u32>,
+}
+
+impl Drop for UdpTableBuf {
+    fn drop(&mut self) {
+        if self.words.capacity() <= MAX_RETAINED_TABLE_WORDS {
+            let scratch = if self.family == u32::from(AF_INET6.0) {
+                &UDP6_TABLE_BUF
+            } else {
+                &UDP4_TABLE_BUF
+            };
+            let mut slot = scratch.lock();
+            if slot.capacity() < self.words.capacity() {
+                *slot = std::mem::take(&mut self.words);
+            }
+        }
+    }
+}
+
+/// Snapshot one UDP address family independently using a bounded scratch buffer.
+fn fetch_udp_table(family: u32) -> Option<UdpTableBuf> {
     let scratch = if family == u32::from(AF_INET6.0) {
         &UDP6_TABLE_BUF
     } else {
         &UDP4_TABLE_BUF
     };
     let mut words = std::mem::take(&mut *scratch.lock());
-    let mut result_val = None;
+    let mut ok = false;
     for _ in 0..4 {
         let mut bytes = (words.len() * size_of::<u32>()) as u32;
         let buf = (!words.is_empty()).then_some(words.as_mut_ptr().cast());
@@ -31,21 +58,16 @@ fn with_udp_table<R>(family: u32, inspect: impl FnOnce(&[u32]) -> Option<R>) -> 
         let result =
             unsafe { GetExtendedUdpTable(buf, &mut bytes, false, family, UDP_TABLE_OWNER_PID, 0) };
         if result == 0 {
-            result_val = inspect(&words);
+            ok = true;
             break;
         }
         if result != ERROR_INSUFFICIENT_BUFFER.0 || !(4..=8 * 1024 * 1024).contains(&bytes) {
             break;
         }
-        words.resize((bytes as usize).div_ceil(size_of::<u32>()), 0);
+        words.resize(grown_table_words(bytes), 0);
     }
-    if words.capacity() <= MAX_RETAINED_TABLE_WORDS {
-        let mut slot = scratch.lock();
-        if slot.capacity() < words.capacity() {
-            *slot = words;
-        }
-    }
-    result_val
+    let holder = UdpTableBuf { family, words };
+    ok.then_some(holder)
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -167,97 +189,75 @@ fn find_v4_with_dual_stack(
     }
 }
 
+/// When the IPv4 table snapshot failed, match only explicit `::ffff:ip` rows so
+/// an unrelated IPv6-only `[::]:port` wildcard cannot shadow an unread IPv4 row.
+fn find_v4_mapped_exact_in_v6(
+    v6_table: &[MIB_UDP6ROW_OWNER_PID],
+    local: SocketAddrV4,
+) -> Option<u32> {
+    let mapped_ip = local.ip().to_ipv6_mapped().octets();
+    let target_port = local.port();
+    let mut exact = PidMatch::None;
+    for row in v6_table {
+        if u16::from_be(row.dwLocalPort as u16) == target_port && row.ucLocalAddr == mapped_ip {
+            exact.record(row.dwOwningPid);
+        }
+    }
+    exact.into_option()
+}
+
+fn resolve_udp_batch_pids(
+    locals: &[SocketAddr],
+    v4_rows: Option<&[MIB_UDPROW_OWNER_PID]>,
+    v6_rows: Option<&[MIB_UDP6ROW_OWNER_PID]>,
+) -> Vec<Option<u32>> {
+    locals
+        .iter()
+        .map(|&local| match local {
+            SocketAddr::V4(v4) => match (v4_rows, v6_rows) {
+                (Some(v4_tbl), Some(v6_tbl)) => find_v4_with_dual_stack(v4_tbl, v6_tbl, v4),
+                (Some(v4_tbl), None) => find_v4_pid(v4_tbl, v4),
+                (None, Some(v6_tbl)) => find_v4_mapped_exact_in_v6(v6_tbl, v4),
+                (None, None) => None,
+            },
+            SocketAddr::V6(v6) => v6_rows.and_then(|v6_tbl| find_v6_pid(v6_tbl, v6)),
+        })
+        .collect()
+}
+
+fn lookup_udp_pids(locals: &[SocketAddr]) -> Vec<Option<u32>> {
+    let any_v4 = locals.iter().any(SocketAddr::is_ipv4);
+    let any_v6 = locals.iter().any(SocketAddr::is_ipv6);
+    let v4_buf = if any_v4 {
+        fetch_udp_table(AF_INET.0.into())
+    } else {
+        None
+    };
+    let v6_buf = if any_v4 || any_v6 {
+        fetch_udp_table(AF_INET6.0.into())
+    } else {
+        None
+    };
+    let v4_rows = v4_buf.as_ref().and_then(|b| unsafe {
+        rows::<MIB_UDPROW_OWNER_PID>(&b.words, offset_of!(MIB_UDPTABLE_OWNER_PID, table))
+    });
+    let v6_rows = v6_buf.as_ref().and_then(|b| unsafe {
+        rows::<MIB_UDP6ROW_OWNER_PID>(&b.words, offset_of!(MIB_UDP6TABLE_OWNER_PID, table))
+    });
+    resolve_udp_batch_pids(locals, v4_rows, v6_rows)
+}
+
 /// Identify the unambiguous owner of a local UDP socket endpoint.
 pub(super) fn lookup_udp_owner(local: SocketAddr) -> Option<RunningProcessInfo> {
-    let pid = match local {
-        SocketAddr::V4(v4) => {
-            // Dual-stack AF_INET6 UDP sockets (`[::]:port` / `[::ffff:ip]:port`)
-            // appear exclusively in the AF_INET6 table on Windows.
-            let v4_exact = with_udp_table(AF_INET.0.into(), |v4_data| {
-                let v4_rows = unsafe {
-                    rows::<MIB_UDPROW_OWNER_PID>(
-                        v4_data,
-                        offset_of!(MIB_UDPTABLE_OWNER_PID, table),
-                    )?
-                };
-                match with_udp_table(AF_INET6.0.into(), |v6_data| {
-                    let v6_rows = unsafe {
-                        rows::<MIB_UDP6ROW_OWNER_PID>(
-                            v6_data,
-                            offset_of!(MIB_UDP6TABLE_OWNER_PID, table),
-                        )?
-                    };
-                    Some(find_v4_with_dual_stack(v4_rows, v6_rows, v4))
-                }) {
-                    Some(result) => result,
-                    None => find_v4_pid(v4_rows, v4),
-                }
-            });
-            v4_exact?
-        }
-        SocketAddr::V6(v6) => with_udp_table(AF_INET6.0.into(), |data| {
-            let table = unsafe {
-                rows::<MIB_UDP6ROW_OWNER_PID>(data, offset_of!(MIB_UDP6TABLE_OWNER_PID, table))?
-            };
-            find_v6_pid(table, v6)
-        })?,
-    };
+    let pid = lookup_udp_pids(&[local]).into_iter().next()??;
     query_pid(pid)
 }
 
-/// Resolve a batch of local UDP socket owners using at most one IPv4 and one
-/// IPv6 `GetExtendedUdpTable` snapshot for the whole batch.
+/// Resolve a batch of local UDP socket owners using independent IPv4 and IPv6
+/// `GetExtendedUdpTable` snapshots so failure in one family never blocks the other.
 pub(crate) fn lookup_udp_batch(locals: &[SocketAddr]) -> Vec<Option<RunningProcessInfo>> {
-    let mut pids = vec![None; locals.len()];
-    let any_v4 = locals.iter().any(SocketAddr::is_ipv4);
-    let any_v6 = locals.iter().any(SocketAddr::is_ipv6);
-    if any_v4 {
-        let _ = with_udp_table(AF_INET.0.into(), |v4_data| {
-            let v4_rows = unsafe {
-                rows::<MIB_UDPROW_OWNER_PID>(v4_data, offset_of!(MIB_UDPTABLE_OWNER_PID, table))?
-            };
-            let v6_ok = with_udp_table(AF_INET6.0.into(), |v6_data| {
-                let v6_rows = unsafe {
-                    rows::<MIB_UDP6ROW_OWNER_PID>(
-                        v6_data,
-                        offset_of!(MIB_UDP6TABLE_OWNER_PID, table),
-                    )?
-                };
-                for (slot, &local) in pids.iter_mut().zip(locals) {
-                    match local {
-                        SocketAddr::V4(v4) => {
-                            *slot = find_v4_with_dual_stack(v4_rows, v6_rows, v4);
-                        }
-                        SocketAddr::V6(v6) => {
-                            *slot = find_v6_pid(v6_rows, v6);
-                        }
-                    }
-                }
-                Some(())
-            });
-            if v6_ok.is_none() {
-                for (slot, &local) in pids.iter_mut().zip(locals) {
-                    if let SocketAddr::V4(v4) = local {
-                        *slot = find_v4_pid(v4_rows, v4);
-                    }
-                }
-            }
-            Some(())
-        });
-    } else if any_v6 {
-        let _ = with_udp_table(AF_INET6.0.into(), |v6_data| {
-            let v6_rows = unsafe {
-                rows::<MIB_UDP6ROW_OWNER_PID>(v6_data, offset_of!(MIB_UDP6TABLE_OWNER_PID, table))?
-            };
-            for (slot, &local) in pids.iter_mut().zip(locals) {
-                if let SocketAddr::V6(v6) = local {
-                    *slot = find_v6_pid(v6_rows, v6);
-                }
-            }
-            Some(())
-        });
-    }
-    pids.into_iter()
+    lookup_udp_pids(locals)
+        .into_iter()
         .map(|pid| pid.and_then(query_pid))
         .collect()
 }
@@ -357,6 +357,54 @@ mod tests {
             v6_row(Ipv6Addr::UNSPECIFIED, 5301, 300),
         ];
         assert_eq!(find_v6_pid(&ambiguous_wildcard, query), None);
+    }
+
+    #[test]
+    fn grown_table_words_adds_headroom() {
+        assert_eq!(
+            grown_table_words(100),
+            (125usize).div_ceil(size_of::<u32>())
+        );
+        assert_eq!(
+            grown_table_words(400),
+            (500usize).div_ceil(size_of::<u32>())
+        );
+    }
+
+    #[test]
+    fn resolve_udp_batch_pids_decouples_v4_and_v6_snapshots() {
+        let v4_exact_addr: SocketAddr = "198.18.0.1:5300".parse().unwrap();
+        let v4_mapped_addr: SocketAddr = "198.18.0.2:5301".parse().unwrap();
+        let v4_unmapped_addr: SocketAddr = "198.18.0.3:5302".parse().unwrap();
+        let v6_addr: SocketAddr = "[2001:db8::2]:5303".parse().unwrap();
+        let locals = [v4_exact_addr, v4_mapped_addr, v4_unmapped_addr, v6_addr];
+
+        let v4_rows = [v4_row(Ipv4Addr::new(198, 18, 0, 1), 5300, 100)];
+        let v6_rows = [
+            v6_row(Ipv4Addr::new(198, 18, 0, 2).to_ipv6_mapped(), 5301, 200),
+            v6_row(Ipv6Addr::UNSPECIFIED, 5302, 300),
+            v6_row("2001:db8::2".parse().unwrap(), 5303, 400),
+        ];
+
+        assert_eq!(
+            resolve_udp_batch_pids(&locals, Some(&v4_rows), Some(&v6_rows)),
+            vec![Some(100), Some(200), Some(300), Some(400)]
+        );
+        // IPv6 table failure must not lose IPv4 answers.
+        assert_eq!(
+            resolve_udp_batch_pids(&locals, Some(&v4_rows), None),
+            vec![Some(100), None, None, None]
+        );
+        // IPv4 table failure must not lose IPv6 or exact mapped-v4 answers, and
+        // must not let `[::]:5302` wildcard shadow an unread IPv4 entry.
+        assert_eq!(
+            resolve_udp_batch_pids(&locals, None, Some(&v6_rows)),
+            vec![None, Some(200), None, Some(400)]
+        );
+        assert_eq!(
+            resolve_udp_batch_pids(&locals, None, None),
+            vec![None, None, None, None]
+        );
     }
 
     #[test]

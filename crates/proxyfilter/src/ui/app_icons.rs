@@ -169,6 +169,8 @@ fn load(path: &str, cache_key: String) -> Option<Arc<RenderImage>> {
         let image = found.and_then(to_image);
         if let (Some(image), Ok(mut guard)) = (image, store().lock()) {
             guard.by_path.insert(cache_key, Some(image));
+            drop(guard);
+            crate::core::wake_ui();
         }
     });
     None

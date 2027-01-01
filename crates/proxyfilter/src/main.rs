@@ -38,6 +38,11 @@ use std::process::ExitCode;
 /// Human-readable version shared by the GUI, CLI, diagnostics and update requests.
 pub(crate) const VERSION: &str = env!("PF_DISPLAY_VERSION");
 
+/// The folder, beside the program, of the browser that the Windows 7 installer
+/// with a browser inside puts there.
+#[cfg(windows)]
+pub(crate) const BROWSER_FOLDER: &str = "browser";
+
 #[cfg(windows)]
 pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -79,11 +84,6 @@ fn main() -> ExitCode {
 const REMOVE_NDIS_FLAG: &str = "--remove-ndis-driver";
 
 fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
-    // First: what follows `run` belongs to the program being started, and it
-    // must not inherit the raised open-file limit below.
-    if let Some(result) = crate::core::run_program::run_command(&args) {
-        return result.map_err(|error| crate::core::cli_cmd::json_exit(&error));
-    }
     if let Some(result) = crate::core::strict_mode::run_command(&args) {
         return result;
     }

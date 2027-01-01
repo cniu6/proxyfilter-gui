@@ -10,6 +10,7 @@
   "mode_replace": "Tout remplacer",
   "paste_hint": "Collez ici du texte TOML ou JSON. L’aperçu n’affiche que des nombres, jamais d’adresses ni d’identifiants.",
   "clipboard_empty": "Le presse-papiers est vide ou ne contient pas de texte.",
+  "not_rules": "Le presse-papiers ne contient pas de règles",
   "nothing_to_copy": "Rien à copier.",
   "apply": "Importer",
   "copied_rules": "Règles copiées en TOML : {count}.",

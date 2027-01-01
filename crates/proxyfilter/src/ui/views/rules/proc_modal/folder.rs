@@ -1,10 +1,13 @@
 //! Tab 文件夹: programs on disk, whether or not they are running.
 use super::rows::{self, column, Cell, Layout, Sheet};
+use super::ruled;
 use super::select::Program;
 use super::{ProcModalState, Source};
 use crate::format::format_bytes;
 use crate::i18n::rules::programs as tr;
-use crate::system::programs::{inspect, scan, ProgramFile, Scan};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::system::programs::scan;
+use crate::system::programs::{inspect, ProgramFile, Scan};
 use crate::ui::components::hint;
 use crate::ui::widgets::columns;
 use crate::ui::widgets::control::{input, ControlExt};
@@ -125,59 +128,135 @@ pub(super) fn load(
     };
     modal.show_new(Source::Folder, window, cx);
     let cancel = modal.folder.restart();
-    let watch = cancel.clone();
-    let task = cx.background_executor().spawn(async move {
-        if let [folder] = paths.as_slice() {
-            if is_folder(folder) {
-                return Loaded::Folder(folder.clone(), scan(folder, &watch));
-            }
-        }
-        let programs: Vec<ProgramFile> = paths.iter().filter_map(|path| inspect(path)).collect();
-        Loaded::Files {
-            rejected: paths.len() - programs.len(),
-            programs,
-        }
-    });
-    cx.spawn(async move |weak, cx| {
-        let loaded = task.await;
-        let _ = weak.update(cx, |app, cx| {
-            // A newer choice or a closed dialog has cancelled this one.
-            if cancel.load(Ordering::Relaxed) {
-                return;
-            }
-            let Some(modal) = &mut app.proc_modal else {
-                return;
+    #[cfg(target_arch = "wasm32")]
+    {
+        cx.spawn(async move |weak, cx| {
+            let loaded = if let [folder] = paths.as_slice() {
+                if is_folder(folder) {
+                    Loaded::Folder(
+                        folder.clone(),
+                        crate::system::programs::scan_async(folder.clone()).await,
+                    )
+                } else {
+                    let mut programs = Vec::new();
+                    for path in &paths {
+                        if let Some(file) =
+                            crate::system::programs::inspect_async(path.clone()).await
+                        {
+                            programs.push(file);
+                        }
+                    }
+                    Loaded::Files {
+                        rejected: paths.len() - programs.len(),
+                        programs,
+                    }
+                }
+            } else {
+                let mut programs = Vec::new();
+                for path in &paths {
+                    if let Some(file) = crate::system::programs::inspect_async(path.clone()).await {
+                        programs.push(file);
+                    }
+                }
+                Loaded::Files {
+                    rejected: paths.len() - programs.len(),
+                    programs,
+                }
             };
-            let state = &mut modal.folder;
-            state.busy = false;
-            match loaded {
-                Loaded::Folder(folder, Ok(found)) => {
-                    state.folder = Some(folder);
-                    state.programs = found.programs;
-                    state.truncated = found.truncated;
-                    state.unreadable = found.unreadable;
+            let _ = weak.update(cx, |app, cx| {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
                 }
-                Loaded::Folder(_, Err(error)) => {
-                    if error.kind() != ErrorKind::Interrupted {
-                        state.failure = Some(Failure::Unreadable);
+                let Some(modal) = &mut app.proc_modal else {
+                    return;
+                };
+                let state = &mut modal.folder;
+                state.busy = false;
+                match loaded {
+                    Loaded::Folder(folder, Ok(found)) => {
+                        state.folder = Some(folder);
+                        state.programs = found.programs;
+                        state.truncated = found.truncated;
+                        state.unreadable = found.unreadable;
+                    }
+                    Loaded::Folder(_, Err(error)) => {
+                        if error.kind() != ErrorKind::Interrupted {
+                            state.failure = Some(Failure::Unreadable);
+                        }
+                    }
+                    Loaded::Files { programs, rejected } => {
+                        for file in &programs {
+                            modal.ticks.add(program(file));
+                        }
+                        state.programs = programs;
+                        state.rejected = rejected;
                     }
                 }
-                Loaded::Files { programs, rejected } => {
-                    // Someone who picks a file has already made the choice.
-                    for file in &programs {
-                        modal.ticks.add(program(file));
-                    }
-                    state.programs = programs;
-                    state.rejected = rejected;
+                for file in &state.programs {
+                    app_icons::warm_name_index(&file.name, &file.path.to_string_lossy());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let watch = cancel.clone();
+        let task = cx.background_executor().spawn(async move {
+            if let [folder] = paths.as_slice() {
+                if is_folder(folder) {
+                    return Loaded::Folder(folder.clone(), scan(folder, &watch));
                 }
             }
-            for file in &state.programs {
-                app_icons::warm_name_index(&file.name, &file.path.to_string_lossy());
+            let programs: Vec<ProgramFile> =
+                paths.iter().filter_map(|path| inspect(path)).collect();
+            Loaded::Files {
+                rejected: paths.len() - programs.len(),
+                programs,
             }
-            cx.notify();
         });
-    })
-    .detach();
+        cx.spawn(async move |weak, cx| {
+            let loaded = task.await;
+            let _ = weak.update(cx, |app, cx| {
+                // A newer choice or a closed dialog has cancelled this one.
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let Some(modal) = &mut app.proc_modal else {
+                    return;
+                };
+                let state = &mut modal.folder;
+                state.busy = false;
+                match loaded {
+                    Loaded::Folder(folder, Ok(found)) => {
+                        state.folder = Some(folder);
+                        state.programs = found.programs;
+                        state.truncated = found.truncated;
+                        state.unreadable = found.unreadable;
+                    }
+                    Loaded::Folder(_, Err(error)) => {
+                        if error.kind() != ErrorKind::Interrupted {
+                            state.failure = Some(Failure::Unreadable);
+                        }
+                    }
+                    Loaded::Files { programs, rejected } => {
+                        // Someone who picks a file has already made the choice.
+                        for file in &programs {
+                            modal.ticks.add(program(file));
+                        }
+                        state.programs = programs;
+                        state.rejected = rejected;
+                    }
+                }
+                for file in &state.programs {
+                    app_icons::warm_name_index(&file.name, &file.path.to_string_lossy());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
     cx.notify();
 }
 
@@ -303,6 +382,7 @@ const LAYOUT: Layout = Layout {
     columns: &[
         column("program", Col::grow_by(200., 1.), 0),
         column("path", Col::grow_by(240., 2.), 1),
+        column("has_rule", Col::grow_by(120., 0.8), 1),
         column("size", Col::fixed(92.).end(), 2),
     ],
 };
@@ -394,7 +474,12 @@ pub(super) fn table(
     }
     let count = filtered(modal, query).len();
     let list = if count > 0 {
-        let labels = [tr::col_program(), tr::col_path(), tr::col_size()];
+        let labels = [
+            tr::col_program(),
+            tr::col_path(),
+            tr::col_has_rule(),
+            tr::col_size(),
+        ];
         let mut sheet = Sheet::new(LAYOUT, room, &labels, cx);
         natural(&mut sheet, &filtered(modal, query), cx);
         rows::table(
@@ -423,6 +508,7 @@ pub(super) fn table(
                         let cells: Vec<Cell> = vec![
                             name,
                             rows::path_cell(&program.path, cx),
+                            ruled::cell(modal, &program, cx),
                             dt::muted(format_bytes(file.size), cx).into_any_element(),
                         ];
                         rows::row(modal, ix, &program, None, LAYOUT, shown, cells, cx)

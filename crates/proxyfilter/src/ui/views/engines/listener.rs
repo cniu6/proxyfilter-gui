@@ -10,7 +10,8 @@ use crate::i18n::{connections as conn_tr, engines as tr};
 use crate::ui::components::{card, engine_status_tag, hint, horizontal_rule};
 use crate::ui::mode_icons::mode_icon;
 use crate::ui::views::connections::{display, proxy_names};
-use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::suggest::{self, listen_suggestions};
 use crate::ui::{tokens, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -24,6 +25,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::EngineMode;
 use proxyfilter_engine::EngineStatus;
+use std::rc::Rc;
 
 pub(super) fn render(
     app: &ProxyFilterApp,
@@ -82,12 +84,25 @@ pub(super) fn render(
         .when(app.compact, |row| row.flex_wrap())
         .items_center()
         .gap_2()
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(220.))
-                .child(control::input(&app.listener.entity(), tr::endpoint())),
-        )
+        .child(div().flex_1().min_w(px(220.)).child({
+            let used_addrs = Rc::new({
+                let cfg = app.core.config.read();
+                let mut used: Vec<String> = cfg
+                    .proxy_ports
+                    .iter()
+                    .flat_map(|p| p.addresses().into_iter().map(|a| a.to_string()))
+                    .collect();
+                used.extend(cfg.port_forwards.iter().map(|f| f.listen_addr.clone()));
+                used
+            });
+            suggest::SuggestInput::input(
+                &app.listener.entity(),
+                tr::endpoint(),
+                move |query, typed| listen_suggestions(query, typed, false, None, &used_addrs, &[]),
+            )
+            .common_heading(crate::i18n::common::suggest_common_listens())
+            .min_popup_width(px(260.))
+        }))
         .when(dirty, |row| {
             row.child(
                 Button::new("revert-listener")
@@ -98,6 +113,7 @@ pub(super) fn render(
         })
         .child(
             Button::new("save-listener")
+                .icon(AssetIcon::Check)
                 .text_label(tr::save())
                 .disabled(!dirty)
                 .on_click(click(view, Event::Check, cx)),
@@ -209,7 +225,7 @@ fn status_button(
         .text_label(if stop { tr::stop() } else { tr::start() })
         .on_click(click(view, Event::Select(action), cx));
     Some(if stop {
-        button.into_any_element()
+        button.danger().into_any_element()
     } else {
         button.primary().into_any_element()
     })

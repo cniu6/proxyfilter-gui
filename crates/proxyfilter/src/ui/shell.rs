@@ -8,6 +8,7 @@ pub(super) mod keys;
 mod navbar;
 pub(super) mod overlay;
 pub(super) mod pagebar;
+pub(super) mod returns;
 mod ripple;
 mod scroll;
 mod shortcuts;
@@ -221,7 +222,7 @@ impl Render for ProxyFilterApp {
                     .rounded_bl(tokens::CARD_RADIUS)
                     .child(self.pagebar(inset, cx))
             });
-        let pane = if let Some(state) = self.busy() {
+        let pane = if let Some(state) = self.page_cover() {
             pane.child(busy::render(self.active_tab, state, inset, cx))
         } else {
             let body = self.active_tab.page(self, cx);
@@ -239,7 +240,7 @@ impl Render for ProxyFilterApp {
             let showing = format!(
                 "page-{}-{}{}{}{}",
                 self.page_epoch,
-                u8::from(self.rule.is_some()),
+                u8::from(!self.rules_listed()),
                 u8::from(self.node.is_some()),
                 u8::from(self.group.is_some()),
                 u8::from(self.chain.is_some()),
@@ -285,6 +286,11 @@ impl Render for ProxyFilterApp {
                     window.blur(cx);
                 }
             })
+            // The mouse's back button leaves a visit to the node page.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, window, cx| this.go_back(window, cx)),
+            )
             .child(self.titlebar(window, cx))
             .when(on_top, |root| root.child(self.navbar(window, cx)))
             .child(

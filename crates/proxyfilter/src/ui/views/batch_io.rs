@@ -12,6 +12,7 @@ use crate::ui::widgets::prose::prose;
 use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::{control::ControlExt, segmented::segmented};
 use crate::ui::{Confirm, NavTab, ProxyFilterApp};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
@@ -356,6 +357,64 @@ fn apply_import(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<
     });
 }
 
+/// Ctrl+V on the rules list: append the copied rules without the dialog.
+/// They rank below the existing rules and above a trailing Default rule.
+pub(in crate::ui) fn paste_rules(
+    app: &mut ProxyFilterApp,
+    window: &mut Window,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    crate::ui::clipboard::paste(app, window, cx, |app, text, window, cx| {
+        // A browser answers later, when the page or an editor may have changed.
+        if app.active_tab != NavTab::Rules || app.rule.is_some() {
+            return;
+        }
+        let Some(raw) = text.filter(|s| !s.trim().is_empty()) else {
+            app.error(tr::clipboard_empty());
+            cx.notify();
+            return;
+        };
+        let Ok(rules) = parse_rules_batch(&raw) else {
+            app.error(tr::not_rules());
+            cx.notify();
+            return;
+        };
+        let frame = app.frame();
+        if !app.allows(frame) {
+            return;
+        }
+        let mut candidate = app.core.config.read().clone();
+        let known: HashSet<String> = candidate.rules.iter().map(|r| r.id.clone()).collect();
+        let count =
+            match apply_rules_batch(&mut candidate, rules, BatchImportMode::Append, fresh_id) {
+                Ok(count) => count,
+                Err(err) => {
+                    app.problem(&err);
+                    cx.notify();
+                    return;
+                }
+            };
+        let first = candidate
+            .rules
+            .iter()
+            .find(|r| !known.contains(&r.id))
+            .map(|r| r.id.clone());
+        app.apply_async(frame, candidate, "", window, cx, move |app, ok, cx| {
+            if ok {
+                app.rule_batch.clear();
+                app.sync_rule_selection(cx);
+                if let Some(id) = &first {
+                    app.reveal_saved_rule(id, cx);
+                }
+                if app.gate.same_visit(frame) {
+                    app.success(tr::imported_rules(count));
+                }
+            }
+        });
+        cx.notify();
+    });
+}
+
 const SPEC: Spec = Spec {
     key: "batch_io",
     width: 680.,
@@ -412,7 +471,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .gap_1p5()
                 .child(
                     Button::new("batch-io-paste")
-                        .icon(IconName::Copy)
+                        .icon(AssetIcon::ClipboardPaste)
                         .text_label(tr::paste_clipboard())
                         .on_click(cx.listener(|this, _, window, cx| {
                             crate::ui::clipboard::paste(

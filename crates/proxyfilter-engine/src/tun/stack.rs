@@ -7,6 +7,10 @@
 
 use super::buffer::{self, AdaptiveStagingBuffer, ResolvedTunBuffer, TunBufferStats};
 use super::device::{OutboundGuard, TunConfig, TunDevice, Waker};
+use super::eim::{
+    self, EimCommand, EimOutboundPacket, EimReplySink, EimTransportConfig, EimTransportHandle,
+    EimTransportKey, UdpRouteFingerprint, EIM_CHANNEL_CAPACITY,
+};
 use super::fragments::{self, Reassembler};
 use super::upstream::{self, UpstreamTarget};
 use crate::EngineContext;
@@ -14,7 +18,8 @@ use arc_swap::ArcSwap;
 use proxyfilter_core::{
     is_multicast_or_link_local, AdvancedProtectionConfig, CompiledRuleSnapshot, ConnectionRecord,
     ConnectionState, DnsAndLeakConfig, EngineMode, FlowQuery, MatchOutcome, MemLogCategory,
-    MemLogLevel, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol, UdpPolicy,
+    MemLogLevel, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol,
+    UdpPolicy, UpstreamRoute,
 };
 use smoltcp::iface::{Config as IfaceConfig, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
@@ -78,7 +83,7 @@ pub(super) fn is_valid_tcp_syn(flags: u8, pkt: &[u8]) -> bool {
 }
 
 /// Packets kept for one flow while its app is being identified.
-pub(super) const PENDING_PACKETS: usize = 8;
+pub(super) const PENDING_PACKETS: usize = 32;
 /// A refused UDP flow is not decided again (or its app looked up) for this long.
 pub(super) const UDP_REFUSED_FOR: Duration = Duration::from_secs(10);
 
@@ -102,6 +107,57 @@ pub struct ParsedIpPacket<'a> {
     pub proto: u8, // 6 = TCP, 17 = UDP
     pub tcp_flags: u8,
     pub payload: &'a [u8],
+}
+
+/// Maximum number of chained IPv6 extension headers skipped before giving up.
+const MAX_IPV6_EXT_HEADERS: usize = 8;
+
+/// Walk up to [`MAX_IPV6_EXT_HEADERS`] standard IPv6 extension headers and
+/// return the next-header value plus remaining slice.
+///
+/// Fragment headers (`44`) are returned verbatim so callers can either detect
+/// them (`is_ip_fragment`) or decline to parse them as L4 headers (`parse_ip_packet`).
+pub(crate) fn skip_ipv6_ext_headers(
+    mut next_header: u8,
+    mut payload: &[u8],
+) -> Option<(u8, &[u8])> {
+    for _ in 0..MAX_IPV6_EXT_HEADERS {
+        match next_header {
+            // Hop-by-Hop (0), Routing (43), Destination Options (60),
+            // Mobility (135), Host Identity (139), Shim6 (140).
+            0 | 43 | 60 | 135 | 139 | 140 => {
+                if payload.len() < 2 {
+                    return None;
+                }
+                let hdr_len = (usize::from(payload[1]) + 1) * 8;
+                if payload.len() < hdr_len {
+                    return None;
+                }
+                next_header = payload[0];
+                payload = &payload[hdr_len..];
+            }
+            // Authentication Header (51): length counted in 4-octet units minus 2.
+            51 => {
+                if payload.len() < 2 {
+                    return None;
+                }
+                let hdr_len = (usize::from(payload[1]) + 2) * 4;
+                if payload.len() < hdr_len {
+                    return None;
+                }
+                next_header = payload[0];
+                payload = &payload[hdr_len..];
+            }
+            // Fragment Header (44): return verbatim for caller inspection.
+            44 => return Some((44, payload)),
+            _ => return Some((next_header, payload)),
+        }
+    }
+    // Check if the 9th header is already an upper-layer/fragment header vs. too many extensions.
+    match next_header {
+        0 | 43 | 51 | 60 | 135 | 139 | 140 => None,
+        _ => Some((next_header, payload)),
+    }
 }
 
 /// Parse an IPv4 or IPv6 packet's TCP/UDP header cleanly without panicking on truncated input.
@@ -135,7 +191,7 @@ pub fn parse_ip_packet(pkt: &[u8]) -> Option<ParsedIpPacket<'_>> {
             if 40 + payload_len > pkt.len() {
                 return None;
             }
-            let proto = pkt[6];
+            let (proto, l4) = skip_ipv6_ext_headers(pkt[6], &pkt[40..40 + payload_len])?;
             let mut src_bytes = [0u8; 16];
             let mut dst_bytes = [0u8; 16];
             src_bytes.copy_from_slice(&pkt[8..24]);
@@ -144,7 +200,7 @@ pub fn parse_ip_packet(pkt: &[u8]) -> Option<ParsedIpPacket<'_>> {
                 IpAddr::V6(Ipv6Addr::from(src_bytes)),
                 IpAddr::V6(Ipv6Addr::from(dst_bytes)),
                 proto,
-                &pkt[40..40 + payload_len],
+                l4,
             )
         }
         _ => None,
@@ -340,6 +396,168 @@ pub(crate) fn build_port_unreachable(
     }
 }
 
+/// Build an ICMPv4 Type 3 Code 4 (Fragmentation Needed) or ICMPv6 Type 2 Code 0
+/// (Packet Too Big) message notifying the local application of `next_hop_mtu`.
+pub(crate) fn build_frag_needed(
+    app: SocketAddr,
+    dst: SocketAddr,
+    orig_pkt: &[u8],
+    next_hop_mtu: u16,
+) -> Option<Vec<u8>> {
+    if orig_pkt.is_empty() {
+        return None;
+    }
+    match (app.ip().to_canonical(), dst.ip().to_canonical()) {
+        (IpAddr::V4(app_ip), IpAddr::V4(dst_ip)) => {
+            let quoted = &orig_pkt[..orig_pkt.len().min(576 - 28)];
+            let total = 28 + quoted.len();
+            let mut p = vec![0u8; total];
+            p[0] = 0x45;
+            p[2..4].copy_from_slice(&u16::try_from(total).ok()?.to_be_bytes());
+            p[8] = 64;
+            p[9] = 1; // ICMPv4
+            p[12..16].copy_from_slice(&dst_ip.octets());
+            p[16..20].copy_from_slice(&app_ip.octets());
+            let ip_csum = internet_checksum(0, &p[..20]);
+            p[10..12].copy_from_slice(&ip_csum.to_be_bytes());
+
+            p[20] = 3; // Destination Unreachable
+            p[21] = 4; // Fragmentation Needed and DF set
+                       // bytes 24..26 unused (0), bytes 26..28 = Next-Hop MTU (RFC 1191)
+            p[26..28].copy_from_slice(&next_hop_mtu.to_be_bytes());
+            p[28..].copy_from_slice(quoted);
+            let icmp_csum = internet_checksum(0, &p[20..]);
+            p[22..24].copy_from_slice(&icmp_csum.to_be_bytes());
+            Some(p)
+        }
+        (IpAddr::V6(app_ip), IpAddr::V6(dst_ip)) => {
+            let quoted = &orig_pkt[..orig_pkt.len().min(1280 - 48)];
+            let length = 8 + quoted.len();
+            let mut p = vec![0u8; 40 + length];
+            p[0] = 0x60;
+            p[4..6].copy_from_slice(&u16::try_from(length).ok()?.to_be_bytes());
+            p[6] = 58; // ICMPv6
+            p[7] = 64;
+            p[8..24].copy_from_slice(&dst_ip.octets());
+            p[24..40].copy_from_slice(&app_ip.octets());
+
+            p[40] = 2; // Packet Too Big
+            p[41] = 0; // Code 0
+            p[44..48].copy_from_slice(&u32::from(next_hop_mtu).to_be_bytes());
+            p[48..].copy_from_slice(quoted);
+            let pseudo = p[8..40]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u32::from(u16::from_be_bytes(*c)))
+                .sum::<u32>()
+                + 58
+                + length as u32;
+            let icmp_csum = internet_checksum(pseudo, &p[40..]);
+            p[42..44].copy_from_slice(&icmp_csum.to_be_bytes());
+            Some(p)
+        }
+        _ => None,
+    }
+}
+
+/// Effective inner IP MTU for outbound UDP datagrams after accounting for
+/// upstream proxy encapsulation (SOCKS5 UDP header or Shadowsocks AEAD salt/tag)
+/// so outer frames stay below common WAN / PPPoE MTUs without IP fragmentation.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn effective_udp_mtu(
+    action: &RuleAction,
+    node: Option<&UpstreamRoute>,
+    is_ipv6: bool,
+) -> u16 {
+    effective_udp_mtu_with_physical(action, node, is_ipv6, None)
+}
+
+/// Effective inner IP MTU for outbound UDP datagrams accounting for both the
+/// active physical egress interface MTU (`min(1500, physical_mtu)`, e.g. PPPoE
+/// 1492 or VPN 1400–1420) and upstream proxy encapsulation overhead.
+pub(crate) fn effective_udp_mtu_with_physical(
+    action: &RuleAction,
+    node: Option<&UpstreamRoute>,
+    is_ipv6: bool,
+    physical_mtu: Option<u16>,
+) -> u16 {
+    let base = physical_mtu
+        .filter(|&m| m >= 576)
+        .map_or(1500, |m| m.min(1500));
+    let overhead: u16 = match action {
+        RuleAction::Direct | RuleAction::DirectNic(_) => 0,
+        RuleAction::Proxy(_) => match node.map(|route| route.exit.protocol) {
+            Some(ProxyProtocol::Shadowsocks) => {
+                if is_ipv6 {
+                    100
+                } else {
+                    80
+                }
+            }
+            _ => {
+                if is_ipv6 {
+                    60
+                } else {
+                    48
+                }
+            }
+        },
+        _ => 0,
+    };
+    let min_mtu = if is_ipv6 { 1280 } else { 576 };
+    base.saturating_sub(overhead).max(min_mtu)
+}
+
+/// Lightweight check for a QUIC Long Header (RFC 9000 §17.2) used only to
+/// annotate diagnostic logs when a UDP:443 policy blocks non-QUIC traffic.
+fn looks_like_quic_long_header(payload: &[u8]) -> bool {
+    payload.len() >= 5 && (payload[0] & 0xC0) == 0xC0
+}
+
+/// Captured inbound UDP datagram along with DF flag and minimal IP prefix for
+/// zero-RTT PMTUD ICMP Frag Needed / Packet Too Big feedback.
+pub(super) struct InboundUdpDatagram {
+    pub(super) payload: Vec<u8>,
+    pub(super) df_set: bool,
+    pub(super) orig_len: usize,
+    pub(super) orig_prefix: Vec<u8>,
+}
+
+impl InboundUdpDatagram {
+    pub(super) fn from_packet(pkt: &[u8], payload: &[u8]) -> Self {
+        let is_v6 = pkt.first().is_some_and(|b| b >> 4 == 6);
+        let df_set = if is_v6 {
+            true
+        } else {
+            pkt.len() >= 20 && (pkt[6] & 0x40) != 0
+        };
+        let orig_len = pkt.len();
+        // Avoid copying IP headers for normal packets smaller than the lowest
+        // effective proxy MTU (1400 bytes for Shadowsocks IPv6).
+        let orig_prefix = if df_set && orig_len > 1399 {
+            let cap = if is_v6 { 1280 - 48 } else { 576 - 28 };
+            pkt[..pkt.len().min(cap)].to_vec()
+        } else {
+            Vec::new()
+        };
+        Self {
+            payload: payload.to_vec(),
+            df_set,
+            orig_len,
+            orig_prefix,
+        }
+    }
+
+    pub(super) fn quote_for_icmp(&self, src: SocketAddr, dst: SocketAddr) -> Option<Vec<u8>> {
+        if !self.orig_prefix.is_empty() {
+            Some(self.orig_prefix.clone())
+        } else {
+            build_udp_packet(src, dst, &self.payload)
+        }
+    }
+}
+
 /// Virtual `smoltcp::phy::Device` buffering packets between `TunDevice` and `smoltcp::iface::Interface`.
 struct QueuePhy {
     mtu: usize,
@@ -406,6 +624,7 @@ impl Device for QueuePhy {
         let mut caps = DeviceCapabilities::default();
         caps.medium = Medium::Ip;
         caps.max_transmission_unit = self.mtu;
+        caps.checksum.tcp = smoltcp::phy::Checksum::Tx;
         caps
     }
 }
@@ -427,17 +646,181 @@ struct TcpBridge {
     closed_at: Option<Instant>,
 }
 
+pub(super) enum UdpSessionChannel {
+    /// Shared Full-Cone EIM+EIF transport keyed by `(app_src, UdpOutboundKey)`.
+    Eim {
+        transport_key: EimTransportKey,
+        tx: mpsc::Sender<EimCommand>,
+    },
+    /// Dedicated worker channel (built-in DNS hijack or DNS-over-TCP fallback).
+    Dedicated(mpsc::Sender<Vec<u8>>),
+}
+
 pub(super) struct UdpSessionEntry {
-    pub(super) tx: mpsc::Sender<Vec<u8>>,
+    pub(super) channel: UdpSessionChannel,
+    pub(super) owner: (u32, String, String),
+    pub(super) domain: Option<String>,
+    pub(super) announced: Option<String>,
+    pub(super) fingerprint: UdpRouteFingerprint,
+    pub(super) effective_mtu: u16,
+    pub(super) is_dns_hijack: bool,
     pub(super) last_active: Instant,
     pub(super) idle_timeout: Duration,
+}
+
+impl UdpSessionEntry {
+    pub(super) fn is_closed(&self) -> bool {
+        match &self.channel {
+            UdpSessionChannel::Eim { tx, .. } => tx.is_closed(),
+            UdpSessionChannel::Dedicated(tx) => tx.is_closed(),
+        }
+    }
+
+    pub(super) fn owner_tuple(&self) -> (u32, &str, &str) {
+        (self.owner.0, &self.owner.1, &self.owner.2)
+    }
+
+    /// Forward `payload` to the active transport/worker. Returns `Err(payload)`
+    /// only when the backing channel has already closed so the caller can re-open.
+    pub(super) fn try_send(
+        &mut self,
+        orig_dst: SocketAddr,
+        payload: Vec<u8>,
+    ) -> Result<(), Vec<u8>> {
+        self.last_active = Instant::now();
+        match &self.channel {
+            UdpSessionChannel::Eim { tx, .. } => {
+                let pkt = EimOutboundPacket {
+                    orig_dst,
+                    target_domain: self.domain.clone().or_else(|| self.announced.clone()),
+                    named: self.domain.is_none() && self.announced.is_some(),
+                    is_fake_ip: self.domain.is_some(),
+                    payload,
+                    flow: None,
+                    effective_mtu: self.effective_mtu,
+                };
+                match tx.try_send(EimCommand::Send(pkt)) {
+                    Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => Ok(()),
+                    Err(mpsc::error::TrySendError::Closed(EimCommand::Send(pkt))) => {
+                        Err(pkt.payload)
+                    }
+                    Err(mpsc::error::TrySendError::Closed(EimCommand::DropFlow(_))) => {
+                        unreachable!()
+                    }
+                }
+            }
+            UdpSessionChannel::Dedicated(tx) => match tx.try_send(payload) {
+                Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => Ok(()),
+                Err(mpsc::error::TrySendError::Closed(pkt)) => Err(pkt),
+            },
+        }
+    }
 }
 
 /// Result of admitting and starting a UDP flow, shared by `smoltcp` and the
 /// Windows System Stack loop.
 pub(super) enum UdpOutcome {
-    Refused { send_unreachable: bool },
-    Started(UdpSessionEntry),
+    Refused {
+        send_unreachable: bool,
+    },
+    /// Every initial datagram exceeded `effective_mtu` with DF set; reply with
+    /// ICMP Frag Needed / PTB without refusing or opening an empty flow.
+    PmtudOnly {
+        icmp_packets: Vec<Vec<u8>>,
+    },
+    Started {
+        entry: Box<UdpSessionEntry>,
+        icmp_packets: Vec<Vec<u8>>,
+    },
+}
+
+/// Revalidate existing UDP sessions per-flow when policy snapshots change,
+/// keeping unaffected sessions (and their shared EIM `UDP ASSOCIATE`) alive
+/// while immediately evicting sessions whose route or policy changed.
+pub(super) fn refresh_udp_policy(
+    ctx: &EngineContext,
+    policy: &mut Option<(
+        Arc<CompiledRuleSnapshot>,
+        Arc<AdvancedProtectionConfig>,
+        Arc<DnsAndLeakConfig>,
+    )>,
+    sessions: &mut HashMap<FlowKey, UdpSessionEntry>,
+    transports: &mut HashMap<EimTransportKey, EimTransportHandle>,
+    refused: &mut HashMap<FlowKey, (Instant, bool)>,
+) -> Arc<DnsAndLeakConfig> {
+    let rules = ctx.rules.snapshot();
+    let protection = ctx.protection.load_full();
+    let dns_cfg = ctx.dns_cfg.load_full();
+    let current = policy.as_ref().is_some_and(|(r, p, d)| {
+        Arc::ptr_eq(r, &rules) && Arc::ptr_eq(p, &protection) && Arc::ptr_eq(d, &dns_cfg)
+    });
+    if !current {
+        refused.clear();
+        let new_idle = Duration::from_secs(dns_cfg.udp_session_timeout_secs.clamp(1, 86_400));
+        let mut evicted = Vec::new();
+        for (&key, entry) in sessions.iter_mut() {
+            let new_fp = eim::compute_udp_fingerprint(
+                ctx,
+                &rules,
+                &protection,
+                &dns_cfg,
+                entry.owner_tuple(),
+                entry.domain.as_deref(),
+                entry.announced.as_deref(),
+                key.1,
+            );
+            if eim::fingerprint_still_valid(
+                &entry.fingerprint,
+                &new_fp,
+                &rules,
+                TransportProtocol::Udp,
+            ) {
+                entry.idle_timeout = new_idle;
+            } else {
+                evicted.push(key);
+            }
+        }
+        for key in evicted {
+            if let Some(entry) = sessions.remove(&key) {
+                if let UdpSessionChannel::Eim { transport_key, .. } = entry.channel {
+                    if let Some(handle) = transports.get(&transport_key) {
+                        handle.drop_flow(key.1);
+                    }
+                }
+            }
+        }
+        transports.retain(|_, h| !h.is_closed());
+        *policy = Some((rules, protection, Arc::clone(&dns_cfg)));
+    }
+    dns_cfg
+}
+
+/// Reap expired or closed UDP sessions and notify shared EIM transports of
+/// expired subflows.
+pub(super) fn reap_udp_sessions(
+    sessions: &mut HashMap<FlowKey, UdpSessionEntry>,
+    transports: &mut HashMap<EimTransportKey, EimTransportHandle>,
+    refused: &mut HashMap<FlowKey, (Instant, bool)>,
+) {
+    let mut expired = Vec::new();
+    for (&key, s) in sessions.iter() {
+        if s.is_closed() || s.last_active.elapsed() >= s.idle_timeout {
+            expired.push((key, s.last_active.elapsed() >= s.idle_timeout));
+        }
+    }
+    for (key, timed_out) in expired {
+        if let Some(entry) = sessions.remove(&key) {
+            if timed_out {
+                if let UdpSessionChannel::Eim { transport_key, .. } = entry.channel {
+                    if let Some(handle) = transports.get(&transport_key) {
+                        handle.drop_flow(key.1);
+                    }
+                }
+            }
+        }
+    }
+    transports.retain(|_, h| !h.is_closed());
+    refused.retain(|_, (at, _)| at.elapsed() < UDP_REFUSED_FOR);
 }
 
 /// Complete user-space TCP/UDP TUN packet processor backed by `smoltcp 0.14`.
@@ -452,6 +835,7 @@ pub struct TunStack {
     sockets: SocketSet<'static>,
     tcp_sessions: HashMap<(SocketAddr, SocketAddr), TcpBridge>,
     udp_sessions: HashMap<(SocketAddr, SocketAddr), UdpSessionEntry>,
+    eim_transports: HashMap<EimTransportKey, EimTransportHandle>,
     udp_policy: Option<(
         Arc<CompiledRuleSnapshot>,
         Arc<AdvancedProtectionConfig>,
@@ -469,12 +853,12 @@ pub struct TunStack {
     /// New flows waiting for the lookup thread to name their app. The stack
     /// keeps moving every other flow meanwhile.
     pending_tcp: HashMap<FlowKey, Vec<Vec<u8>>>,
-    pending_udp: HashMap<FlowKey, Vec<Vec<u8>>>,
+    pending_udp: HashMap<FlowKey, Vec<InboundUdpDatagram>>,
     /// UDP flows whose app is known but whose QUIC hello is only half here,
     /// with the time they are decided anyway. Their datagrams stay in
     /// `pending_udp`.
     half_hello: HashMap<FlowKey, (Option<crate::process::RunningProcessInfo>, Instant)>,
-    udp_refused: HashMap<FlowKey, Instant>,
+    udp_refused: HashMap<FlowKey, (Instant, bool)>,
     fragments: Reassembler,
     next_fragment_id: u32,
     owners_tx: std::sync::mpsc::Sender<OwnerAnswer>,
@@ -509,7 +893,7 @@ impl TunStack {
             let _ = iface.routes_mut().add_default_ipv6_route(cfg.ipv6_addr);
         }
 
-        let (udp_reply_tx, udp_reply_rx) = mpsc::channel(256);
+        let (udp_reply_tx, udp_reply_rx) = mpsc::channel(1024);
         let (owners_tx, owners_rx) = std::sync::mpsc::channel();
         Self {
             started,
@@ -519,6 +903,7 @@ impl TunStack {
             sockets: SocketSet::new(vec![]),
             tcp_sessions: HashMap::new(),
             udp_sessions: HashMap::new(),
+            eim_transports: HashMap::new(),
             udp_policy: None,
             wake: Arc::new(|| {}),
             udp_reply_tx,
@@ -591,13 +976,13 @@ impl TunStack {
         while let Ok((proto, key, owner)) = self.owners_rx.try_recv() {
             done += 1;
             if proto == TransportProtocol::Udp {
-                if let Some(payloads) = self.pending_udp.remove(&key) {
-                    if hello_cut_short(ctx, key.1, owner.as_ref(), &payloads) {
-                        self.pending_udp.insert(key, payloads);
+                if let Some(datagrams) = self.pending_udp.remove(&key) {
+                    if hello_cut_short(ctx, key.1, owner.as_ref(), &datagrams) {
+                        self.pending_udp.insert(key, datagrams);
                         self.half_hello
                             .insert(key, (owner, Instant::now() + crate::sniff::QUIC_WAIT));
                     } else {
-                        self.open_udp(key, owner, payloads, ctx, rt);
+                        self.open_udp(key, owner, datagrams, ctx, rt);
                     }
                 }
             } else if let Some(packets) = self.pending_tcp.remove(&key) {
@@ -619,17 +1004,18 @@ impl TunStack {
             .iter()
             .filter(|(key, (_, until))| {
                 now >= *until
-                    || self
-                        .pending_udp
-                        .get(*key)
-                        .is_none_or(|p| crate::sniff::quic_host(p) != crate::sniff::Found::More)
+                    || self.pending_udp.get(*key).is_none_or(|dgrams| {
+                        let payloads: Vec<Vec<u8>> =
+                            dgrams.iter().map(|d| d.payload.clone()).collect();
+                        crate::sniff::quic_host(&payloads) != crate::sniff::Found::More
+                    })
             })
             .map(|(key, _)| *key)
             .collect();
         for key in ready {
             let owner = self.half_hello.remove(&key).and_then(|(owner, _)| owner);
-            if let Some(payloads) = self.pending_udp.remove(&key) {
-                self.open_udp(key, owner, payloads, ctx, rt);
+            if let Some(datagrams) = self.pending_udp.remove(&key) {
+                self.open_udp(key, owner, datagrams, ctx, rt);
             }
         }
     }
@@ -656,6 +1042,13 @@ impl TunStack {
         rt: &tokio::runtime::Handle,
     ) -> usize {
         self.buffer_cfg = ResolvedTunBuffer::from(&ctx.protection.load().tun_buffer);
+        refresh_udp_policy(
+            ctx,
+            &mut self.udp_policy,
+            &mut self.udp_sessions,
+            &mut self.eim_transports,
+            &mut self.udp_refused,
+        );
         let mut processed = self.take_owner_answers(ctx, rt);
         // 1. Pull up to 256 inbound IP packets from the TUN device so large windows drain in one step.
         for _ in 0..256 {
@@ -714,10 +1107,11 @@ impl TunStack {
         }
 
         // 6. Reap closed or idle UDP sessions periodically.
-        self.udp_sessions
-            .retain(|_, s| !s.tx.is_closed() && s.last_active.elapsed() < s.idle_timeout);
-        self.udp_refused
-            .retain(|_, at| at.elapsed() < UDP_REFUSED_FOR);
+        reap_udp_sessions(
+            &mut self.udp_sessions,
+            &mut self.eim_transports,
+            &mut self.udp_refused,
+        );
 
         processed
     }
@@ -748,8 +1142,8 @@ impl TunStack {
         match parsed.proto {
             6 => self.handle_tcp_packet(parsed.src, parsed.dst, parsed.tcp_flags, pkt, ctx, rt),
             17 => {
-                let payload = parsed.payload.to_vec();
-                self.handle_udp_packet(parsed.src, parsed.dst, payload, ctx, rt);
+                let dgram = InboundUdpDatagram::from_packet(&pkt, parsed.payload);
+                self.handle_udp_packet(parsed.src, parsed.dst, dgram, ctx, rt);
             }
             _ => {}
         }
@@ -1106,47 +1500,62 @@ impl TunStack {
         &mut self,
         src: SocketAddr,
         dst: SocketAddr,
-        payload: Vec<u8>,
+        dgram: InboundUdpDatagram,
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) {
-        let rules = ctx.rules.snapshot();
-        let protection = ctx.protection.load_full();
-        let dns_cfg = ctx.dns_cfg.load_full();
-        let policy_current = self.udp_policy.as_ref().is_some_and(|(r, p, d)| {
-            Arc::ptr_eq(r, &rules) && Arc::ptr_eq(p, &protection) && Arc::ptr_eq(d, &dns_cfg)
-        });
-        if !policy_current {
-            self.udp_sessions.clear();
-            self.udp_refused.clear();
-            self.udp_policy = Some((rules, protection, dns_cfg));
-        }
+        let dns_cfg = refresh_udp_policy(
+            ctx,
+            &mut self.udp_policy,
+            &mut self.udp_sessions,
+            &mut self.eim_transports,
+            &mut self.udp_refused,
+        );
         let key = (src, dst);
-        let payload = if let Some(existing) = self.udp_sessions.get_mut(&key) {
-            existing.last_active = Instant::now();
-            match existing.tx.try_send(payload) {
-                Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => return,
-                Err(mpsc::error::TrySendError::Closed(pkt)) => {
+        let dgram = if let Some(existing) = self.udp_sessions.get_mut(&key) {
+            if !existing.is_dns_hijack
+                && dgram.df_set
+                && dgram.orig_len > usize::from(existing.effective_mtu)
+            {
+                if let Some(quote) = dgram.quote_for_icmp(src, dst) {
+                    if let Some(icmp) = build_frag_needed(src, dst, &quote, existing.effective_mtu)
+                    {
+                        self.phy.tx_queue.push_back(icmp);
+                    }
+                }
+                return;
+            }
+            let df_set = dgram.df_set;
+            let orig_len = dgram.orig_len;
+            let orig_prefix = dgram.orig_prefix;
+            match existing.try_send(dst, dgram.payload) {
+                Ok(()) => return,
+                Err(payload) => {
                     self.udp_sessions.remove(&key);
-                    pkt
+                    InboundUdpDatagram {
+                        payload,
+                        df_set,
+                        orig_len,
+                        orig_prefix,
+                    }
                 }
             }
         } else {
-            payload
+            dgram
         };
         if let Some(waiting) = self.pending_udp.get_mut(&key) {
             if waiting.len() < PENDING_PACKETS {
-                waiting.push(payload);
+                waiting.push(dgram);
             }
             return;
         }
-        if self
-            .udp_refused
-            .get(&key)
-            .is_some_and(|at| at.elapsed() < UDP_REFUSED_FOR)
-        {
-            self.reject_datagram(key, &payload);
-            return;
+        if let Some(&(at, send_unreachable)) = self.udp_refused.get(&key) {
+            if at.elapsed() < UDP_REFUSED_FOR {
+                if send_unreachable {
+                    self.reject_datagram(key, &dgram.payload);
+                }
+                return;
+            }
         }
         let limit = crate::limits::tun_udp_limit(ctx);
         if self.udp_sessions.len() + self.pending_udp.len() >= limit {
@@ -1154,25 +1563,27 @@ impl TunStack {
             return;
         }
 
-        let dns = ctx.dns_cfg.load_full();
-        if dns.bypass_lan_multicast && is_multicast_or_link_local(dst.ip()) {
+        if dns_cfg.bypass_lan_multicast && is_multicast_or_link_local(dst.ip()) {
             return;
         }
         if !self.inline_owner_lookup {
-            self.pending_udp.insert(key, vec![payload]);
+            self.pending_udp.insert(key, vec![dgram]);
             self.queue_owner_lookup(TransportProtocol::Udp, key);
             return;
         }
         let owner = crate::process::lookup_udp_owner(src, dst);
-        self.open_udp(key, owner, vec![payload], ctx, rt);
+        self.open_udp(key, owner, vec![dgram], ctx, rt);
     }
 
     /// Remember that a UDP flow is refused and tell the app, so that it falls
     /// back (a browser from QUIC to TCP) instead of waiting for an answer.
-    fn refuse_udp(&mut self, key: FlowKey, payloads: &[Vec<u8>]) {
-        self.udp_refused.insert(key, Instant::now());
-        if let Some(first) = payloads.first() {
-            self.reject_datagram(key, first);
+    fn refuse_udp(&mut self, key: FlowKey, first_payload: Option<&[u8]>, send_unreachable: bool) {
+        self.udp_refused
+            .insert(key, (Instant::now(), send_unreachable));
+        if send_unreachable {
+            if let Some(first) = first_payload {
+                self.reject_datagram(key, first);
+            }
         }
     }
 
@@ -1188,32 +1599,34 @@ impl TunStack {
         &mut self,
         key: FlowKey,
         owner: Option<crate::process::RunningProcessInfo>,
-        payloads: Vec<Vec<u8>>,
+        datagrams: Vec<InboundUdpDatagram>,
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) {
+        let first_payload = datagrams.first().map(|d| d.payload.clone());
         match start_udp_flow(
             key,
             owner,
-            payloads.clone(),
+            datagrams,
             ctx,
             rt,
             self.guard,
             &self.udp_reply_tx,
             &self.wake,
+            &mut self.eim_transports,
         ) {
-            UdpOutcome::Started(entry) => {
-                self.udp_sessions.insert(key, entry);
-            }
-            UdpOutcome::Refused {
-                send_unreachable: true,
+            UdpOutcome::Started {
+                entry,
+                icmp_packets,
             } => {
-                self.refuse_udp(key, &payloads);
+                self.udp_sessions.insert(key, *entry);
+                self.phy.tx_queue.extend(icmp_packets);
             }
-            UdpOutcome::Refused {
-                send_unreachable: false,
-            } => {
-                self.udp_refused.insert(key, Instant::now());
+            UdpOutcome::PmtudOnly { icmp_packets } => {
+                self.phy.tx_queue.extend(icmp_packets);
+            }
+            UdpOutcome::Refused { send_unreachable } => {
+                self.refuse_udp(key, first_payload.as_deref(), send_unreachable);
             }
         }
     }
@@ -1237,24 +1650,52 @@ impl TunStack {
     }
 }
 
-/// Evaluate rules, FakeIP restoration, DNS hijack, DNS-over-TCP fallback, and
-/// UDP policies for a newly observed UDP flow, then spawn its worker on `rt`.
+/// Evaluate rules, FakeIP restoration, DNS hijack, DNS-over-TCP fallback,
+/// PMTUD enforcement, and UDP policies for a newly observed UDP flow, then
+/// attach it to a shared Full-Cone EIM transport (or dedicated DNS worker) on `rt`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start_udp_flow(
     key: FlowKey,
     owner: Option<crate::process::RunningProcessInfo>,
-    payloads: Vec<Vec<u8>>,
+    datagrams: Vec<InboundUdpDatagram>,
     ctx: &Arc<EngineContext>,
     rt: &tokio::runtime::Handle,
     guard: OutboundGuard,
     reply_tx: &mpsc::Sender<Vec<u8>>,
     wake: &Waker,
+    eim_transports: &mut HashMap<EimTransportKey, EimTransportHandle>,
+) -> UdpOutcome {
+    start_udp_flow_with_dns(
+        key,
+        owner,
+        datagrams,
+        ctx,
+        rt,
+        guard,
+        reply_tx,
+        wake,
+        eim_transports,
+        crate::dns::current(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_udp_flow_with_dns(
+    key: FlowKey,
+    owner: Option<crate::process::RunningProcessInfo>,
+    datagrams: Vec<InboundUdpDatagram>,
+    ctx: &Arc<EngineContext>,
+    rt: &tokio::runtime::Handle,
+    guard: OutboundGuard,
+    reply_tx: &mpsc::Sender<Vec<u8>>,
+    wake: &Waker,
+    eim_transports: &mut HashMap<EimTransportKey, EimTransportHandle>,
+    dns_svc: Option<Arc<crate::dns::DnsService>>,
 ) -> UdpOutcome {
     let (src, dst) = key;
     let dns = ctx.dns_cfg.load_full();
     let (proc_pid, proc_name, proc_path) = owner_fields(owner);
     let snapshot = ctx.rules.snapshot();
-    let dns_svc = crate::dns::current();
     let is_dns_gateway =
         dst.port() == 53 && dns_svc.as_ref().is_some_and(|s| s.is_gateway(dst.ip()));
     let domain = if is_dns_gateway {
@@ -1290,7 +1731,10 @@ pub(super) fn start_udp_flow(
             dst,
             TransportProtocol::Udp,
         ))
-    .then(|| crate::sniff::quic_host(&payloads).host())
+    .then(|| {
+        let payloads: Vec<Vec<u8>> = datagrams.iter().map(|d| d.payload.clone()).collect();
+        crate::sniff::quic_host(&payloads).host()
+    })
     .flatten();
     let shown_host = domain.as_deref().or(announced.as_deref());
     let (outcome, by_name) = crate::sniff::evaluate_named(
@@ -1301,9 +1745,9 @@ pub(super) fn start_udp_flow(
         eval_dst,
         TransportProtocol::Udp,
     );
-    let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
+    let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port(), is_dns_gateway, &dns));
     let node = match &outcome.action {
-        RuleAction::Proxy(id) => snapshot.lookup_route(id),
+        RuleAction::Proxy(id) => snapshot.lookup_route_for(id, TransportProtocol::Udp),
         _ => None,
     };
     let protection = ctx.protection.load_full();
@@ -1314,50 +1758,137 @@ pub(super) fn start_udp_flow(
             .clone()
             .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
     };
-    let mut record = build_record_for_target(
-        EngineMode::Tun,
-        "tun-client",
-        proc_pid,
-        &proc_name,
-        &proc_path,
-        TransportProtocol::Udp,
-        src,
-        shown_host,
-        dst,
-        &outcome,
-        nic.as_deref(),
-    );
-    if domain.is_none() {
-        record.dst_ip = Some(dst.ip());
-        record.is_ipv6 = dst.is_ipv6();
-    }
-    let flow = ctx.telemetry.begin_flow(
-        record,
-        outcome.eval_ns,
-        &outcome.action,
-        protection.handle_direct_connections,
-    );
+    let action_blocked = matches!(
+        outcome.action,
+        RuleAction::Block | RuleAction::AdaptiveGroup { .. }
+    ) || (is_dns_gateway && hijack.is_none());
+    let proxy_unusable = hijack.is_none()
+        && !action_blocked
+        && matches!(outcome.action, RuleAction::Proxy(_))
+        && !node
+            .as_ref()
+            .is_some_and(|route| dst.port() == 53 || route.carries_udp());
+    let policy_block_reason = if hijack.is_none()
+        && !action_blocked
+        && !proxy_unusable
+        && outcome.rule_source != RuleSource::LoopGuard
+    {
+        udp_policy_block_reason(&protection, &dns, dst.port(), node.is_some())
+    } else {
+        None
+    };
+
+    let build_flow_record = || {
+        let mut record = build_record_for_target(
+            EngineMode::Tun,
+            "tun-client",
+            proc_pid,
+            &proc_name,
+            &proc_path,
+            TransportProtocol::Udp,
+            src,
+            shown_host,
+            dst,
+            &outcome,
+            nic.as_deref(),
+        );
+        if domain.is_none() {
+            record.dst_ip = Some(dst.ip());
+            record.is_ipv6 = dst.is_ipv6();
+        }
+        if policy_block_reason.is_some() {
+            record.rule_source = RuleSource::UdpPolicy;
+        }
+        record
+    };
     let log_proc = if proc_name.is_empty() {
         "tun"
     } else {
         &proc_name
     };
 
-    if matches!(
-        outcome.action,
-        RuleAction::Block | RuleAction::AdaptiveGroup { .. }
-    ) || (is_dns_gateway && hijack.is_none())
-    {
+    if action_blocked {
+        let flow = ctx.telemetry.begin_flow(
+            build_flow_record(),
+            outcome.eval_ns,
+            &outcome.action,
+            protection.handle_direct_connections,
+        );
         flow.block();
         return UdpOutcome::Refused {
             send_unreachable: true,
         };
     }
+    if proxy_unusable {
+        let flow = ctx.telemetry.begin_flow(
+            build_flow_record(),
+            outcome.eval_ns,
+            &outcome.action,
+            protection.handle_direct_connections,
+        );
+        flow.block();
+        ctx.telemetry.mem_logs().push(
+            MemLogLevel::Warn,
+            MemLogCategory::Bypass,
+            log_proc,
+            format!("TUN UDP proxy rejected -> {dst} (requires SOCKS5/Shadowsocks UDP)"),
+        );
+        return UdpOutcome::Refused {
+            send_unreachable: true,
+        };
+    }
+    if let Some(reason) = policy_block_reason {
+        let flow = ctx.telemetry.begin_flow(
+            build_flow_record(),
+            outcome.eval_ns,
+            &outcome.action,
+            protection.handle_direct_connections,
+        );
+        flow.block();
+        let non_quic_hint = if dst.port() == 443
+            && datagrams
+                .first()
+                .is_some_and(|d| !looks_like_quic_long_header(&d.payload))
+        {
+            " (non-QUIC payload, e.g. STUN/DTLS/game)"
+        } else {
+            ""
+        };
+        ctx.telemetry.mem_logs().push(
+            MemLogLevel::Warn,
+            MemLogCategory::Bypass,
+            log_proc,
+            format!("TUN UDP blocked by policy ({reason}) -> {dst}{non_quic_hint}"),
+        );
+        return UdpOutcome::Refused {
+            send_unreachable: true,
+        };
+    }
+
+    let idle_timeout = Duration::from_secs(dns.udp_session_timeout_secs.clamp(1, 86_400));
+    let fingerprint = eim::fingerprint_from_outcome(
+        &snapshot,
+        &protection,
+        &dns,
+        &outcome,
+        by_name,
+        domain.as_deref(),
+        announced.as_deref(),
+        dst,
+        is_dns_gateway,
+        hijack.is_some(),
+    );
+
     if let Some(service) = hijack {
-        let idle_timeout = Duration::from_secs(dns.udp_session_timeout_secs.clamp(1, 86_400));
-        let (tx, rx) = mpsc::channel::<Vec<u8>>(32);
-        for payload in payloads {
-            let _ = tx.try_send(payload);
+        let flow = ctx.telemetry.begin_flow(
+            build_flow_record(),
+            outcome.eval_ns,
+            &outcome.action,
+            protection.handle_direct_connections,
+        );
+        let (tx, rx) = mpsc::channel::<Vec<u8>>(EIM_CHANNEL_CAPACITY);
+        for dgram in datagrams {
+            let _ = tx.try_send(dgram.payload);
         }
         let reply_tx = reply_tx.clone();
         let wake = Arc::clone(wake);
@@ -1373,61 +1904,143 @@ pub(super) fn start_udp_flow(
             .await;
             flow.close();
         });
-        return UdpOutcome::Started(UdpSessionEntry {
-            tx,
-            last_active: Instant::now(),
-            idle_timeout,
-        });
-    }
-    if matches!(outcome.action, RuleAction::Proxy(_)) {
-        let relayed = node
-            .as_ref()
-            .is_some_and(|route| dst.port() == 53 || upstream::carries_udp(route));
-        if !relayed {
-            flow.block();
-            ctx.telemetry.mem_logs().push(
-                MemLogLevel::Warn,
-                MemLogCategory::Bypass,
-                log_proc,
-                format!("TUN UDP proxy rejected -> {dst} (requires SOCKS5/Shadowsocks UDP)"),
-            );
-            return UdpOutcome::Refused {
-                send_unreachable: true,
-            };
-        }
-    }
-    if outcome.rule_source != RuleSource::LoopGuard
-        && udp_policy_rejects(&protection, &dns, dst.port(), node.is_some())
-    {
-        flow.block();
-        ctx.telemetry.mem_logs().push(
-            MemLogLevel::Warn,
-            MemLogCategory::Bypass,
-            log_proc,
-            format!("TUN UDP blocked by policy -> {dst}"),
-        );
-        return UdpOutcome::Refused {
-            send_unreachable: true,
+        return UdpOutcome::Started {
+            entry: Box::new(UdpSessionEntry {
+                channel: UdpSessionChannel::Dedicated(tx),
+                owner: (proc_pid, proc_name, proc_path),
+                domain,
+                announced,
+                fingerprint,
+                effective_mtu: 1500,
+                is_dns_hijack: true,
+                last_active: Instant::now(),
+                idle_timeout,
+            }),
+            icmp_packets: Vec::new(),
         };
     }
 
-    let idle_timeout = Duration::from_secs(dns.udp_session_timeout_secs.clamp(1, 86_400));
-    let (tx, rx) = mpsc::channel::<Vec<u8>>(32);
-    for payload in payloads {
+    let effective_mtu = effective_udp_mtu_with_physical(
+        &outcome.action,
+        node.as_ref(),
+        dst.is_ipv6(),
+        guard.physical_mtu(dst.is_ipv6()),
+    );
+    let mut valid_payloads = Vec::with_capacity(datagrams.len());
+    let mut icmp_packets = Vec::new();
+    for dgram in datagrams {
+        if !is_dns_gateway && dgram.df_set && dgram.orig_len > usize::from(effective_mtu) {
+            if let Some(quote) = dgram.quote_for_icmp(src, dst) {
+                if let Some(icmp) = build_frag_needed(src, dst, &quote, effective_mtu) {
+                    icmp_packets.push(icmp);
+                }
+            }
+        } else {
+            valid_payloads.push(dgram.payload);
+        }
+    }
+    if valid_payloads.is_empty() && !icmp_packets.is_empty() {
+        snapshot.uncount(&outcome);
+        return UdpOutcome::PmtudOnly { icmp_packets };
+    }
+
+    let flow = ctx.telemetry.begin_flow(
+        build_flow_record(),
+        outcome.eval_ns,
+        &outcome.action,
+        protection.handle_direct_connections,
+    );
+
+    let named = by_name && domain.is_none() && matches!(outcome.action, RuleAction::Proxy(_));
+    let target_domain = domain
+        .clone()
+        .or_else(|| announced.clone().filter(|_| named));
+
+    if let Some(outbound_key) = fingerprint.outbound_key.clone() {
+        let transport_key = EimTransportKey {
+            app_src: upstream::canonical(src),
+            outbound: outbound_key.clone(),
+        };
+        if eim_transports
+            .get(&transport_key)
+            .is_some_and(EimTransportHandle::is_closed)
+        {
+            eim_transports.remove(&transport_key);
+        }
+        let handle = eim_transports
+            .entry(transport_key.clone())
+            .or_insert_with(|| {
+                eim::spawn_eim_transport(
+                    rt,
+                    EimTransportConfig {
+                        ctx: Arc::clone(ctx),
+                        app_src: upstream::canonical(src),
+                        outbound: outbound_key,
+                        action: outcome.action.clone(),
+                        node,
+                        nic,
+                        nic_missing_policy: outcome.nic_missing_policy,
+                        guard,
+                        pid: proc_pid,
+                        process_name: proc_name.clone(),
+                        process_path: proc_path.clone(),
+                        idle_timeout,
+                        reply: EimReplySink::TunIp {
+                            tx: reply_tx.clone(),
+                            wake: Arc::clone(wake),
+                        },
+                        initial_dst: dst,
+                    },
+                )
+            });
+        let is_fake_ip = domain.is_some();
+        let mut flow_opt = Some(flow);
+        for payload in valid_payloads {
+            let pkt = EimOutboundPacket {
+                orig_dst: dst,
+                target_domain: target_domain.clone(),
+                named,
+                is_fake_ip,
+                payload,
+                flow: flow_opt.take(),
+                effective_mtu,
+            };
+            let _ = handle.try_send(pkt);
+        }
+        if let Some(unused_flow) = flow_opt {
+            unused_flow.close();
+        }
+        let tx = handle.tx.clone();
+        return UdpOutcome::Started {
+            entry: Box::new(UdpSessionEntry {
+                channel: UdpSessionChannel::Eim { transport_key, tx },
+                owner: (proc_pid, proc_name, proc_path),
+                domain,
+                announced: announced.filter(|_| named),
+                fingerprint,
+                effective_mtu,
+                is_dns_hijack: false,
+                last_active: Instant::now(),
+                idle_timeout,
+            }),
+            icmp_packets,
+        };
+    }
+
+    // DNS-over-TCP fallback (port 53 behind a non-UDP proxy or proxy chain).
+    let (tx, rx) = mpsc::channel::<Vec<u8>>(EIM_CHANNEL_CAPACITY);
+    for payload in valid_payloads {
         let _ = tx.try_send(payload);
     }
     let reply_tx = reply_tx.clone();
-    // A direct flow keeps the address the app chose.
-    let named = by_name && domain.is_none() && matches!(outcome.action, RuleAction::Proxy(_));
-    let domain = domain.or_else(|| announced.filter(|_| named));
     let req = UpstreamTarget {
         ctx: Arc::clone(ctx),
         dst,
-        domain,
+        domain: target_domain,
         named,
         pid: proc_pid,
-        process_name: proc_name,
-        process_path: proc_path,
+        process_name: proc_name.clone(),
+        process_path: proc_path.clone(),
         action: outcome.action,
         node,
         nic,
@@ -1446,11 +2059,20 @@ pub(super) fn start_udp_flow(
         )
         .await;
     });
-    UdpOutcome::Started(UdpSessionEntry {
-        tx,
-        last_active: Instant::now(),
-        idle_timeout,
-    })
+    UdpOutcome::Started {
+        entry: Box::new(UdpSessionEntry {
+            channel: UdpSessionChannel::Dedicated(tx),
+            owner: (proc_pid, proc_name, proc_path),
+            domain,
+            announced: announced.filter(|_| named),
+            fingerprint,
+            effective_mtu,
+            is_dns_hijack: false,
+            last_active: Instant::now(),
+            idle_timeout,
+        }),
+        icmp_packets,
+    }
 }
 
 /// Whether a UDP flow's rules may hinge on a host name that the datagrams so
@@ -1459,9 +2081,10 @@ pub(super) fn hello_cut_short(
     ctx: &EngineContext,
     dst: SocketAddr,
     owner: Option<&crate::process::RunningProcessInfo>,
-    payloads: &[Vec<u8>],
+    datagrams: &[InboundUdpDatagram],
 ) -> bool {
-    crate::sniff::quic_host(payloads) == crate::sniff::Found::More
+    let payloads: Vec<Vec<u8>> = datagrams.iter().map(|d| d.payload.clone()).collect();
+    crate::sniff::quic_host(&payloads) == crate::sniff::Found::More
         && known_only_by_address(dst)
         && crate::sniff::wants_host(
             ctx,
@@ -1543,7 +2166,9 @@ pub(super) fn decide_tcp(
         eval_dst,
         TransportProtocol::Tcp,
     );
-    let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
+    let dns_cfg = ctx.dns_cfg.load();
+    let hijack =
+        dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port(), is_dns_gateway, &dns_cfg));
     let node = match &outcome.action {
         RuleAction::Proxy(id) => snapshot.lookup_route(id),
         _ => None,
@@ -1680,18 +2305,31 @@ pub(crate) fn build_tcp_reset(syn: &[u8]) -> Option<Vec<u8>> {
 
 /// DNS sent into the tunnel is answered by the built-in resolver unless a rule
 /// blocks it or the sender is exempt (proxy cores, our own process).
-fn dns_hijack_applies(outcome: &MatchOutcome, port: u16) -> bool {
+pub(super) fn dns_hijack_applies(
+    outcome: &MatchOutcome,
+    port: u16,
+    // The query is addressed to the resolver itself.
+    to_resolver: bool,
+    dns: &DnsAndLeakConfig,
+) -> bool {
+    let dns_client =
+        || outcome.rule_name == proxyfilter_core::AutoBypassReason::DnsCacheLoop.labels().0;
     port == 53
-        && outcome.rule_source != RuleSource::LoopGuard
         && !matches!(
             outcome.action,
             RuleAction::Block | RuleAction::AdaptiveGroup { .. }
         )
+        // The loop guard keeps our own programs and the DNS Client service out
+        // of the hijack. A query sent to the resolver can only be answered by
+        // it, and taking over system DNS means answering the service too.
+        && (outcome.rule_source != RuleSource::LoopGuard
+            || to_resolver
+            || (dns.takes_over_system_dns() && dns_client()))
 }
 
 /// Mask out a FakeIP address while keeping the family and port so CIDR rules
 /// on the pool range do not shadow rules matching the restored domain.
-fn unspecified_peer(dst: SocketAddr) -> SocketAddr {
+pub(super) fn unspecified_peer(dst: SocketAddr) -> SocketAddr {
     let ip = if dst.is_ipv6() {
         IpAddr::V6(Ipv6Addr::UNSPECIFIED)
     } else {
@@ -1700,27 +2338,50 @@ fn unspecified_peer(dst: SocketAddr) -> SocketAddr {
     SocketAddr::new(ip, dst.port())
 }
 
+pub(crate) fn udp_policy_block_reason(
+    protection: &AdvancedProtectionConfig,
+    dns: &DnsAndLeakConfig,
+    port: u16,
+    proxied: bool,
+) -> Option<&'static str> {
+    let udp_reason = match protection.udp_policy {
+        UdpPolicy::FollowRules => None,
+        UdpPolicy::BlockAllUdpOnRuleMatch => Some("udp_policy=BlockAllUdpOnRuleMatch"),
+        UdpPolicy::BlockQuic443OnRuleMatch if port == 443 => {
+            Some("udp_policy=BlockQuic443OnRuleMatch")
+        }
+        UdpPolicy::BlockQuic443OnRuleMatch => None,
+        UdpPolicy::BypassUdp if proxied => Some("udp_policy=BypassUdp"),
+        UdpPolicy::BypassUdp => None,
+        UdpPolicy::ProxyUdpViaSocks5 if !proxied => Some("udp_policy=ProxyUdpViaSocks5"),
+        UdpPolicy::ProxyUdpViaSocks5 => None,
+    };
+    if udp_reason.is_some() {
+        return udp_reason;
+    }
+    if port == 443 {
+        return match dns.quic_policy {
+            QuicFallbackPolicy::FollowRules => None,
+            QuicFallbackPolicy::DropUdp443ToForceTcp => Some("quic_policy=DropUdp443ToForceTcp"),
+            QuicFallbackPolicy::ProxyOverSocks5Udp if !proxied => {
+                Some("quic_policy=ProxyOverSocks5Udp")
+            }
+            QuicFallbackPolicy::ProxyOverSocks5Udp => None,
+            QuicFallbackPolicy::DirectUdp if proxied => Some("quic_policy=DirectUdp"),
+            QuicFallbackPolicy::DirectUdp => None,
+        };
+    }
+    None
+}
+
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) fn udp_policy_rejects(
     protection: &AdvancedProtectionConfig,
     dns: &DnsAndLeakConfig,
     port: u16,
     proxied: bool,
 ) -> bool {
-    let udp_blocked = match protection.udp_policy {
-        UdpPolicy::FollowRules => false,
-        UdpPolicy::BlockAllUdpOnRuleMatch => true,
-        UdpPolicy::BlockQuic443OnRuleMatch => port == 443,
-        UdpPolicy::BypassUdp => proxied,
-        UdpPolicy::ProxyUdpViaSocks5 => !proxied,
-    };
-    udp_blocked
-        || (port == 443
-            && match dns.quic_policy {
-                QuicFallbackPolicy::FollowRules => false,
-                QuicFallbackPolicy::DropUdp443ToForceTcp => true,
-                QuicFallbackPolicy::ProxyOverSocks5Udp => !proxied,
-                QuicFallbackPolicy::DirectUdp => proxied,
-            })
+    udp_policy_block_reason(protection, dns, port, proxied).is_some()
 }
 
 /// Unpack an owner for records and rules; an unknown app has pid 0 and no name.
@@ -1767,7 +2428,6 @@ pub(crate) fn evaluate_flow_target(
 
 /// Evaluate the same query as [`evaluate_flow_target`] without bumping hit counters
 /// or advancing round-robin load-balance cursors.
-#[cfg_attr(not(any(target_os = "macos", all(test, unix))), allow(dead_code))]
 pub(crate) fn preview_flow_target(
     dns: &DnsAndLeakConfig,
     snapshot: &CompiledRuleSnapshot,
@@ -2003,6 +2663,11 @@ pub fn run_stack_loop(
             fault = Some(proxyfilter_core::issue::Issue::TunRival);
             break;
         }
+        if let Some(notice) = device.take_egress_notice() {
+            ctx.telemetry
+                .mem_logs()
+                .push(MemLogLevel::Info, MemLogCategory::Engine, "tun", notice);
+        }
         let count = stack.step(device.as_ref(), &ctx, &rt);
         if count == 0 {
             let wait = if stack.has_pending() || stack.has_active_tcp() {
@@ -2153,6 +2818,38 @@ mod tests {
             dns_cfg,
             AdvancedProtectionConfig::default(),
         )
+    }
+
+    #[test]
+    fn a_query_from_the_dns_client_is_answered_when_nothing_else_can_or_when_asked() {
+        let mut dns = DnsAndLeakConfig::default();
+        dns.server.enabled = true;
+        let ctx = make_ctx(RuleAction::Direct, dns.clone());
+        let snapshot = ctx.rules.snapshot();
+        let from_dns_client = |server: &str| {
+            preview_flow_target(
+                &dns,
+                &snapshot,
+                &ctx.loop_guard,
+                (900, "svchost.exe", r"C:\Windows\System32\svchost.exe"),
+                None,
+                server.parse().unwrap(),
+                TransportProtocol::Udp,
+            )
+        };
+        // By default the service's own queries go where it sent them.
+        let elsewhere = from_dns_client("8.8.8.8:53");
+        assert!(!dns_hijack_applies(&elsewhere, 53, false, &dns));
+        // Sent to the built-in resolver, only the resolver can answer.
+        let to_resolver = from_dns_client("198.18.0.1:53");
+        assert!(dns_hijack_applies(&to_resolver, 53, true, &dns));
+        // Taking over system DNS answers the service wherever it asks.
+        let mut takeover = dns.clone();
+        takeover.server.takeover_system_dns = true;
+        assert!(dns_hijack_applies(&elsewhere, 53, false, &takeover));
+        // Without the built-in resolver the switch does nothing.
+        takeover.server.enabled = false;
+        assert!(!dns_hijack_applies(&elsewhere, 53, false, &takeover));
     }
 
     fn proxy_node(
@@ -3126,6 +3823,31 @@ mod tests {
         assert!(udp_policy_rejects(&proxy_only, &dns, 53, false));
         assert!(!udp_policy_rejects(&proxy_only, &dns, 53, true));
 
+        let follow = AdvancedProtectionConfig::default();
+        let drop_quic = DnsAndLeakConfig {
+            quic_policy: QuicFallbackPolicy::DropUdp443ToForceTcp,
+            ..Default::default()
+        };
+        assert_eq!(udp_policy_block_reason(&follow, &dns, 443, false), None);
+        assert_eq!(udp_policy_block_reason(&follow, &dns, 443, true), None);
+        assert_eq!(
+            udp_policy_block_reason(&follow, &drop_quic, 443, false),
+            Some("quic_policy=DropUdp443ToForceTcp")
+        );
+        assert_eq!(
+            udp_policy_block_reason(&follow, &drop_quic, 443, true),
+            Some("quic_policy=DropUdp443ToForceTcp")
+        );
+        assert_eq!(udp_policy_block_reason(&follow, &drop_quic, 53, true), None);
+        let block_all = AdvancedProtectionConfig {
+            udp_policy: UdpPolicy::BlockAllUdpOnRuleMatch,
+            ..Default::default()
+        };
+        assert_eq!(
+            udp_policy_block_reason(&block_all, &dns, 53, false),
+            Some("udp_policy=BlockAllUdpOnRuleMatch")
+        );
+
         let loop_ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
         assert!(upstream::ensure_no_upstream_loop(
             &loop_ctx,
@@ -3167,10 +3889,40 @@ mod tests {
         drop(dead_rx);
         let (live_tx, _live_rx) = mpsc::channel::<Vec<u8>>(4);
 
+        let snap = ctx.rules.snapshot();
+        let prot = ctx.protection.load_full();
+        let dns = ctx.dns_cfg.load_full();
+        let dead_fp = eim::compute_udp_fingerprint(
+            &ctx,
+            &snap,
+            &prot,
+            &dns,
+            (0, "", ""),
+            None,
+            None,
+            dead_key.1,
+        );
+        let live_fp = eim::compute_udp_fingerprint(
+            &ctx,
+            &snap,
+            &prot,
+            &dns,
+            (0, "", ""),
+            None,
+            None,
+            live_key.1,
+        );
+
         stack.udp_sessions.insert(
             dead_key,
             UdpSessionEntry {
-                tx: dead_tx,
+                channel: UdpSessionChannel::Dedicated(dead_tx),
+                owner: (0, String::new(), String::new()),
+                domain: None,
+                announced: None,
+                fingerprint: dead_fp,
+                effective_mtu: 1500,
+                is_dns_hijack: false,
                 last_active: Instant::now(),
                 idle_timeout: Duration::from_secs(3600),
             },
@@ -3178,7 +3930,13 @@ mod tests {
         stack.udp_sessions.insert(
             live_key,
             UdpSessionEntry {
-                tx: live_tx,
+                channel: UdpSessionChannel::Dedicated(live_tx),
+                owner: (0, String::new(), String::new()),
+                domain: None,
+                announced: None,
+                fingerprint: live_fp,
+                effective_mtu: 1500,
+                is_dns_hijack: false,
                 last_active: Instant::now(),
                 idle_timeout: Duration::from_secs(3600),
             },
@@ -3591,5 +4349,680 @@ mod tests {
         // Upstream receiver also observes clean channel closure once its 1 queued item is read.
         let _ = to_up_rx.recv().await;
         assert!(to_up_rx.recv().await.is_none());
+    }
+
+    #[test]
+    fn socks5_cloud_nat_private_bnd_addr_falls_back_to_public_hop() {
+        let public_hop = IpAddr::V4(Ipv4Addr::new(8, 138, 85, 130));
+        // Cloud 1:1 NAT / container private BND.ADDR falls back safely to public hop.
+        assert_eq!(
+            upstream::validate_socks5_relay_host("172.18.0.5", "proxy.cloud.example", public_hop)
+                .unwrap(),
+            public_hop
+        );
+        assert_eq!(
+            upstream::validate_socks5_relay_host("10.0.0.4", "8.138.85.130", public_hop).unwrap(),
+            public_hop
+        );
+        // Cross-public-host third-party redirect must still be rejected.
+        assert!(
+            upstream::validate_socks5_relay_host("1.2.3.4", "8.138.85.130", public_hop).is_err()
+        );
+        assert!(upstream::validate_socks5_relay_host(
+            "198.51.100.9",
+            "127.0.0.1",
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        )
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn full_cone_eim_reuses_single_udp_associate_and_eif_delivers_third_party_while_enforcing_block_rules(
+    ) {
+        let socks_tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let socks_addr = socks_tcp.local_addr().unwrap();
+        let socks_udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let relay_port = socks_udp.local_addr().unwrap().port();
+
+        let assoc_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let assoc_count_srv = Arc::clone(&assoc_count);
+        let client_udp_ports = Arc::new(parking_lot::Mutex::new(Vec::<u16>::new()));
+        let ports_srv = Arc::clone(&client_udp_ports);
+        let targets_seen = Arc::new(parking_lot::Mutex::new(Vec::<SocketAddr>::new()));
+        let targets_srv = Arc::clone(&targets_seen);
+        let (done_tx, mut done_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let third_party: SocketAddr = "203.0.113.99:44444".parse().unwrap();
+        let blocked_dst: SocketAddr = "192.0.2.99:9999".parse().unwrap();
+
+        let socks_task = tokio::spawn(async move {
+            let mut controls = Vec::new();
+            let mut buf = [0u8; 2048];
+            let mut injected_eif = false;
+            loop {
+                tokio::select! {
+                    _ = &mut done_rx => break,
+                    Ok((mut ctl, _)) = socks_tcp.accept() => {
+                        let mut greet = [0u8; 3];
+                        if ctl.read_exact(&mut greet).await.is_err() {
+                            continue;
+                        }
+                        let _ = ctl.write_all(&[5, 0]).await;
+                        let mut assoc = [0u8; 10];
+                        if ctl.read_exact(&mut assoc).await.is_err() {
+                            continue;
+                        }
+                        // Verify RFC 1928 wildcard 0.0.0.0:0.
+                        assert_eq!(assoc, [5, 3, 0, 1, 0, 0, 0, 0, 0, 0]);
+                        assoc_count_srv.fetch_add(1, Ordering::SeqCst);
+                        let mut rep = vec![5, 0, 0, 1, 127, 0, 0, 1];
+                        rep.extend_from_slice(&relay_port.to_be_bytes());
+                        let _ = ctl.write_all(&rep).await;
+                        controls.push(ctl);
+                    }
+                    Ok((n, peer)) = socks_udp.recv_from(&mut buf) => {
+                        let frame = wire::Datagram::parse(&buf[..n]).expect("valid SOCKS5 UDP frame");
+                        let dst = SocketAddr::new(frame.target.ip().unwrap(), frame.target.port);
+                        ports_srv.lock().push(peer.port());
+                        targets_srv.lock().push(dst);
+                        let mut reply = wire::header(dst);
+                        reply.extend_from_slice(b"echo:");
+                        reply.extend_from_slice(frame.payload);
+                        let _ = socks_udp.send_to(&reply, peer).await;
+
+                        // After seeing 2 distinct targets, inject unsolicited EIF packets:
+                        // 1) from a blocked peer (must be dropped by EIF policy check)
+                        // 2) from an allowed 3rd external peer (must reach local app!)
+                        if !injected_eif && targets_srv.lock().len() >= 2 {
+                            injected_eif = true;
+                            let mut blocked_eif = wire::header(blocked_dst);
+                            blocked_eif.extend_from_slice(b"must-drop-blocked-eif");
+                            let _ = socks_udp.send_to(&blocked_eif, peer).await;
+
+                            let mut allowed_eif = wire::header(third_party);
+                            allowed_eif.extend_from_slice(b"hello-from-third-party-eif");
+                            let _ = socks_udp.send_to(&allowed_eif, peer).await;
+                        }
+                    }
+                }
+            }
+        });
+
+        let node = proxy_node("socks-eim", ProxyProtocol::Socks5, socks_addr, true);
+        let block_rule = proxyfilter_core::RoutingRule {
+            id: "block-peer".into(),
+            name: "Block 192.0.2.99".into(),
+            enabled: true,
+            priority: 100,
+            cidrs: vec!["192.0.2.99/32".into()],
+            action: RuleAction::Block,
+            ..Default::default()
+        };
+        let ctx = make_ctx_with(
+            vec![node.clone()],
+            RuleAction::Proxy("socks-eim".into()),
+            DnsAndLeakConfig::default(),
+            AdvancedProtectionConfig::default(),
+        );
+        ctx.rules.hot_reload(
+            vec![block_rule],
+            vec![node],
+            RuleAction::Proxy("socks-eim".into()),
+        );
+
+        let mock = MockTunDevice::new(1500);
+        let mut stack = TunStack::new(&TunConfig::default());
+        let handle = tokio::runtime::Handle::current();
+
+        let src = SocketAddr::from(([198, 18, 0, 2], 7551));
+        let dst1 = SocketAddr::from(([203, 0, 113, 10], 19132));
+        let dst2 = SocketAddr::from(([198, 51, 100, 20], 19132));
+
+        mock.inject_from_host(build_udp_packet(src, dst1, b"pkt1").unwrap());
+        mock.inject_from_host(build_udp_packet(src, dst2, b"pkt2").unwrap());
+        mock.inject_from_host(build_udp_packet(src, blocked_dst, b"blocked-out").unwrap());
+
+        let mut received = Vec::<(SocketAddr, Vec<u8>)>::new();
+        let mut got_icmp_unreachable = false;
+        for _ in 0..120 {
+            stack.step(&mock, &ctx, &handle);
+            while let Some(pkt) = mock.take_to_host() {
+                if pkt.len() >= 28
+                    && (pkt[0] >> 4) == 4
+                    && pkt[9] == 1
+                    && pkt[20] == 3
+                    && pkt[21] == 3
+                {
+                    got_icmp_unreachable = true;
+                } else if let Some(parsed) = parse_ip_packet(&pkt) {
+                    if parsed.proto == 17 && parsed.dst == src {
+                        received.push((parsed.src, parsed.payload.to_vec()));
+                    }
+                }
+            }
+            if received.iter().any(|(from, _)| *from == third_party)
+                && received.iter().any(|(from, _)| *from == dst1)
+                && received.iter().any(|(from, _)| *from == dst2)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let _ = done_tx.send(());
+        socks_task.await.unwrap();
+
+        assert_eq!(
+            assoc_count.load(Ordering::SeqCst),
+            1,
+            "EIM must reuse a single SOCKS5 UDP ASSOCIATE for both targets from the same local port"
+        );
+        let ports = client_udp_ports.lock().clone();
+        assert_eq!(ports.len(), 2);
+        assert_eq!(
+            ports[0], ports[1],
+            "both targets must leave from the same mapped UDP port (EIM)"
+        );
+        let seen = targets_seen.lock().clone();
+        assert!(
+            !seen.contains(&blocked_dst),
+            "blocked target must never be sent into the EIM transport"
+        );
+        assert!(
+            got_icmp_unreachable,
+            "blocked outbound UDP gets ICMP unreachable"
+        );
+        assert!(received.contains(&(dst1, b"echo:pkt1".to_vec())));
+        assert!(received.contains(&(dst2, b"echo:pkt2".to_vec())));
+        assert!(
+            received.contains(&(third_party, b"hello-from-third-party-eif".to_vec())),
+            "EIF must deliver allowed third-party peer datagrams to the local app"
+        );
+        assert!(
+            !received.iter().any(|(from, _)| *from == blocked_dst),
+            "EIF must drop inbound datagrams from peers matching a Block rule"
+        );
+    }
+
+    #[tokio::test]
+    async fn policy_hot_reload_keeps_unrelated_udp_associate_alive_and_evicts_blocked_flow() {
+        let socks_tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let socks_addr = socks_tcp.local_addr().unwrap();
+        let socks_udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let relay_port = socks_udp.local_addr().unwrap().port();
+
+        let assoc_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let assoc_srv = Arc::clone(&assoc_count);
+        let udp_rx_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let udp_rx_srv = Arc::clone(&udp_rx_count);
+        let (done_tx, mut done_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let socks_task = tokio::spawn(async move {
+            let mut controls = Vec::new();
+            let mut buf = [0u8; 2048];
+            loop {
+                tokio::select! {
+                    _ = &mut done_rx => break,
+                    Ok((mut ctl, _)) = socks_tcp.accept() => {
+                        let mut greet = [0u8; 3];
+                        if ctl.read_exact(&mut greet).await.is_err() {
+                            continue;
+                        }
+                        let _ = ctl.write_all(&[5, 0]).await;
+                        let mut assoc = [0u8; 10];
+                        if ctl.read_exact(&mut assoc).await.is_err() {
+                            continue;
+                        }
+                        assoc_srv.fetch_add(1, Ordering::SeqCst);
+                        let mut rep = vec![5, 0, 0, 1, 127, 0, 0, 1];
+                        rep.extend_from_slice(&relay_port.to_be_bytes());
+                        let _ = ctl.write_all(&rep).await;
+                        controls.push(ctl);
+                    }
+                    Ok((n, peer)) = socks_udp.recv_from(&mut buf) => {
+                        udp_rx_srv.fetch_add(1, Ordering::SeqCst);
+                        let _ = socks_udp.send_to(&buf[..n], peer).await;
+                    }
+                }
+            }
+        });
+
+        let main_node = proxy_node("main-socks", ProxyProtocol::Socks5, socks_addr, true);
+        let other_node = proxy_node(
+            "other-socks",
+            ProxyProtocol::Socks5,
+            SocketAddr::from(([127, 0, 0, 1], 19999)),
+            true,
+        );
+        let ctx = make_ctx_with(
+            vec![main_node.clone(), other_node.clone()],
+            RuleAction::Proxy("main-socks".into()),
+            DnsAndLeakConfig::default(),
+            AdvancedProtectionConfig::default(),
+        );
+        let mock = MockTunDevice::new(1500);
+        let mut stack = TunStack::new(&TunConfig::default());
+        let handle = tokio::runtime::Handle::current();
+
+        let src = SocketAddr::from(([198, 18, 0, 2], 7552));
+        let dst = SocketAddr::from(([203, 0, 113, 42], 19132));
+
+        // 1. Establish initial UDP ASSOCIATE.
+        mock.inject_from_host(build_udp_packet(src, dst, b"p1").unwrap());
+        let mut got_p1 = false;
+        for _ in 0..80 {
+            stack.step(&mock, &ctx, &handle);
+            while let Some(pkt) = mock.take_to_host() {
+                if let Some(p) = parse_ip_packet(&pkt) {
+                    if p.payload == b"p1" {
+                        got_p1 = true;
+                    }
+                }
+            }
+            if got_p1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(got_p1);
+        assert_eq!(assoc_count.load(Ordering::SeqCst), 1);
+
+        // 2. Hot reload an unrelated rule AND update latency on another node.
+        let mut other_updated = other_node.clone();
+        other_updated.latency_ms = Some(77);
+        let unrelated_rule = proxyfilter_core::RoutingRule {
+            id: "unrelated".into(),
+            name: "Unrelated".into(),
+            enabled: true,
+            priority: 10,
+            cidrs: vec!["198.51.100.250/32".into()],
+            action: RuleAction::Block,
+            ..Default::default()
+        };
+        ctx.rules.hot_reload(
+            vec![unrelated_rule],
+            vec![main_node.clone(), other_updated],
+            RuleAction::Proxy("main-socks".into()),
+        );
+
+        mock.inject_from_host(build_udp_packet(src, dst, b"p2-keepalive").unwrap());
+        let mut got_p2 = false;
+        for _ in 0..80 {
+            stack.step(&mock, &ctx, &handle);
+            while let Some(pkt) = mock.take_to_host() {
+                if let Some(p) = parse_ip_packet(&pkt) {
+                    if p.payload == b"p2-keepalive" {
+                        got_p2 = true;
+                    }
+                }
+            }
+            if got_p2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(got_p2);
+        assert_eq!(
+            assoc_count.load(Ordering::SeqCst),
+            1,
+            "unrelated hot reload must preserve the live UDP ASSOCIATE without reconnecting"
+        );
+        assert_eq!(udp_rx_count.load(Ordering::SeqCst), 2);
+
+        // 3. Change target rule to Block -> session must be immediately evicted and blocked.
+        let block_target = proxyfilter_core::RoutingRule {
+            id: "block-target".into(),
+            name: "Block Target".into(),
+            enabled: true,
+            priority: 200,
+            cidrs: vec!["203.0.113.42/32".into()],
+            action: RuleAction::Block,
+            ..Default::default()
+        };
+        ctx.rules.hot_reload(
+            vec![block_target],
+            vec![main_node],
+            RuleAction::Proxy("main-socks".into()),
+        );
+
+        mock.inject_from_host(build_udp_packet(src, dst, b"p3-must-block").unwrap());
+        stack.step(&mock, &ctx, &handle);
+        assert_unreachable(
+            &mock
+                .take_to_host()
+                .expect("blocking rule must immediately evict session and reply unreachable"),
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            udp_rx_count.load(Ordering::SeqCst),
+            2,
+            "blocked datagram must not reach the upstream SOCKS5 relay"
+        );
+        assert_eq!(ctx.telemetry.snapshot(5).blocked_connections, 1);
+
+        let _ = done_tx.send(());
+        socks_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pmtud_ipv4_df_probe_emits_icmp_frag_needed_and_df0_passes() {
+        let socks_node = proxy_node(
+            "socks-pmtud",
+            ProxyProtocol::Socks5,
+            SocketAddr::from(([127, 0, 0, 1], 1080)),
+            true,
+        );
+        let ss_node = ProxyNode {
+            protocol: ProxyProtocol::Shadowsocks,
+            cipher: Some(proxyfilter_core::ShadowsocksCipher::Aes256Gcm),
+            password: Some("pw".into()),
+            ..socks_node.clone()
+        };
+        assert_eq!(effective_udp_mtu(&RuleAction::Direct, None, false), 1500);
+        assert_eq!(
+            effective_udp_mtu(&RuleAction::DirectNic("eth0".into()), None, true),
+            1500
+        );
+        assert_eq!(
+            effective_udp_mtu(
+                &RuleAction::Proxy("s".into()),
+                Some(&UpstreamRoute::direct(socks_node.clone())),
+                false
+            ),
+            1452
+        );
+        assert_eq!(
+            effective_udp_mtu(
+                &RuleAction::Proxy("s".into()),
+                Some(&UpstreamRoute::direct(socks_node.clone())),
+                true
+            ),
+            1440
+        );
+        assert_eq!(
+            effective_udp_mtu(
+                &RuleAction::Proxy("ss".into()),
+                Some(&UpstreamRoute::direct(ss_node.clone())),
+                false
+            ),
+            1420
+        );
+        assert_eq!(
+            effective_udp_mtu(
+                &RuleAction::Proxy("ss".into()),
+                Some(&UpstreamRoute::direct(ss_node)),
+                true
+            ),
+            1400
+        );
+
+        let ctx = make_ctx_with(
+            vec![socks_node],
+            RuleAction::Proxy("socks-pmtud".into()),
+            DnsAndLeakConfig::default(),
+            AdvancedProtectionConfig::default(),
+        );
+        let mock = MockTunDevice::new(1500);
+        let mut stack = TunStack::new(&TunConfig::default());
+        let handle = tokio::runtime::Handle::current();
+
+        // Simulate RakNet 1492-byte MTU probe (20 IP + 8 UDP + 1464 payload = 1492) with DF=1.
+        let src = SocketAddr::from(([198, 18, 0, 2], 7553));
+        let dst = SocketAddr::from(([203, 0, 113, 88], 19132));
+        let mut probe_df1 = build_udp_packet(src, dst, &[0xEE; 1464]).unwrap();
+        assert_eq!(probe_df1.len(), 1492);
+        probe_df1[6] |= 0x40; // Set IPv4 DF bit
+        probe_df1[10..12].fill(0);
+        let ip_csum = internet_checksum(0, &probe_df1[..20]);
+        probe_df1[10..12].copy_from_slice(&ip_csum.to_be_bytes());
+
+        mock.inject_from_host(probe_df1);
+        stack.step(&mock, &ctx, &handle);
+
+        let icmp = mock
+            .take_to_host()
+            .expect("DF=1 UDP probe exceeding SOCKS5 effective MTU must emit ICMP Frag Needed");
+        let ip = Ipv4Packet::new_checked(&icmp[..]).unwrap();
+        assert!(ip.verify_checksum());
+        assert_eq!(icmp[9], 1, "protocol must be ICMPv4");
+        assert_eq!(icmp[20], 3, "ICMP Type must be Destination Unreachable (3)");
+        assert_eq!(icmp[21], 4, "ICMP Code must be Fragmentation Needed (4)");
+        assert_eq!(
+            u16::from_be_bytes([icmp[26], icmp[27]]),
+            1452,
+            "Next-Hop MTU must advertise SOCKS5 IPv4 effective MTU (1452)"
+        );
+        assert_eq!(internet_checksum(0, &icmp[20..]), 0);
+        assert!(icmp.len() <= 576);
+
+        // A DF=0 1492-byte IPv4 UDP packet must NOT trigger ICMP Frag Needed.
+        let probe_df0 = build_udp_packet(src, dst, &[0xDD; 1464]).unwrap();
+        assert_eq!(probe_df0[6] & 0x40, 0);
+        mock.inject_from_host(probe_df0);
+        stack.step(&mock, &ctx, &handle);
+        assert!(
+            mock.take_to_host().is_none(),
+            "DF=0 packet must not emit ICMP Fragmentation Needed"
+        );
+    }
+
+    #[tokio::test]
+    async fn unmapped_fakeip_repeated_udp_datagrams_never_send_icmp_unreachable() {
+        let dns_srv_cfg = proxyfilter_core::DnsServerConfig {
+            enabled: true,
+            mode: proxyfilter_core::DnsServerMode::FakeIp,
+            ..Default::default()
+        };
+        let dns_svc = Arc::new(
+            crate::dns::DnsService::new(&dns_srv_cfg, false, OutboundGuard::None).unwrap(),
+        );
+
+        let ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+        let mock = MockTunDevice::new(1500);
+        let mut stack = TunStack::new(&TunConfig::default());
+        let handle = tokio::runtime::Handle::current();
+
+        let src = SocketAddr::from(([198, 18, 0, 2], 43001));
+        // An unmapped address inside the default FakeIP pool (198.18.0.0/15, not the .1 gateway).
+        let unmapped_fake = SocketAddr::from(([198, 18, 200, 55], 443));
+        assert!(matches!(
+            crate::dns::restore(Some(&dns_svc), unmapped_fake.ip()),
+            crate::dns::FakeLookup::Unmapped
+        ));
+
+        let pkt1 = build_udp_packet(src, unmapped_fake, b"first-unmapped").unwrap();
+        let dgram1 = InboundUdpDatagram::from_packet(&pkt1, b"first-unmapped");
+        let outcome = start_udp_flow_with_dns(
+            (src, unmapped_fake),
+            None,
+            vec![dgram1],
+            &ctx,
+            &handle,
+            OutboundGuard::None,
+            &stack.udp_reply_tx,
+            &stack.wake,
+            &mut stack.eim_transports,
+            Some(dns_svc),
+        );
+        assert!(
+            matches!(
+                outcome,
+                UdpOutcome::Refused {
+                    send_unreachable: false
+                }
+            ),
+            "unmapped FakeIP must refuse silently without ICMP Port Unreachable"
+        );
+        stack.refuse_udp((src, unmapped_fake), Some(b"first-unmapped"), false);
+        assert!(
+            mock.take_to_host().is_none(),
+            "first unmapped FakeIP packet must not emit ICMP unreachable"
+        );
+
+        // Send 2nd and 3rd datagrams hitting the negative refused cache -> still NO ICMP unreachable!
+        for payload in [b"second-unmapped".as_slice(), b"third-unmapped".as_slice()] {
+            mock.inject_from_host(build_udp_packet(src, unmapped_fake, payload).unwrap());
+            stack.step(&mock, &ctx, &handle);
+            assert!(
+                mock.take_to_host().is_none(),
+                "repeated unmapped FakeIP datagrams must never emit ICMP Port Unreachable"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn udp_policy_block_sets_rule_source_udp_policy_and_logs_non_quic_443_hint() {
+        let dns = DnsAndLeakConfig {
+            quic_policy: QuicFallbackPolicy::DropUdp443ToForceTcp,
+            ..Default::default()
+        };
+        let ctx = make_ctx(RuleAction::Direct, dns);
+        let mock = MockTunDevice::new(1500);
+        let mut stack = TunStack::new(&TunConfig::default());
+        let handle = tokio::runtime::Handle::current();
+
+        // STUN Binding Request on UDP:443 (first byte 0x00, not QUIC Long Header 0xC0).
+        let stun_payload = [0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42];
+        let pkt = build_udp_packet(
+            SocketAddr::from(([198, 18, 0, 2], 43100)),
+            SocketAddr::from(([1, 1, 1, 1], 443)),
+            &stun_payload,
+        )
+        .unwrap();
+        mock.inject_from_host(pkt);
+        stack.step(&mock, &ctx, &handle);
+
+        let snap = ctx.telemetry.snapshot(5);
+        assert_eq!(snap.blocked_connections, 1);
+        assert_eq!(
+            snap.recent_connections[0].rule_source,
+            RuleSource::UdpPolicy,
+            "UDP policy block must attribute RuleSource::UdpPolicy"
+        );
+        let logs = ctx.telemetry.mem_logs().snapshot("", None, 16);
+        assert!(
+            logs.entries.iter().any(|e| e
+                .message
+                .contains("(non-QUIC payload, e.g. STUN/DTLS/game)")),
+            "blocking non-QUIC UDP:443 must log diagnostic hint"
+        );
+    }
+
+    #[test]
+    fn effective_udp_mtu_with_physical_respects_pppoe_vpn_and_min_bounds() {
+        let socks_node = proxy_node(
+            "socks-mtu",
+            ProxyProtocol::Socks5,
+            SocketAddr::from(([127, 0, 0, 1], 1080)),
+            true,
+        );
+        let ss_node = ProxyNode {
+            protocol: ProxyProtocol::Shadowsocks,
+            cipher: Some(proxyfilter_core::ShadowsocksCipher::Aes256Gcm),
+            password: Some("pw".into()),
+            ..socks_node.clone()
+        };
+        let socks_route = UpstreamRoute::direct(socks_node);
+        let ss_route = UpstreamRoute::direct(ss_node);
+
+        // None or jumbo (>1500) caps base at 1500.
+        assert_eq!(
+            effective_udp_mtu_with_physical(&RuleAction::Direct, None, false, Some(9000)),
+            1500
+        );
+        assert_eq!(
+            effective_udp_mtu_with_physical(&RuleAction::Direct, None, false, Some(1492)),
+            1492
+        );
+        // PPPoE 1492 minus SOCKS5 v4 (48) / SS v4 (80).
+        assert_eq!(
+            effective_udp_mtu_with_physical(
+                &RuleAction::Proxy("s".into()),
+                Some(&socks_route),
+                false,
+                Some(1492)
+            ),
+            1444
+        );
+        assert_eq!(
+            effective_udp_mtu_with_physical(
+                &RuleAction::Proxy("ss".into()),
+                Some(&ss_route),
+                false,
+                Some(1492)
+            ),
+            1412
+        );
+        // VPN 1400 IPv6 SS clamps cleanly to IPv6 minimum MTU 1280.
+        assert_eq!(
+            effective_udp_mtu_with_physical(
+                &RuleAction::Proxy("ss".into()),
+                Some(&ss_route),
+                true,
+                Some(1400)
+            ),
+            1300
+        );
+        assert_eq!(
+            effective_udp_mtu_with_physical(
+                &RuleAction::Proxy("ss".into()),
+                Some(&ss_route),
+                true,
+                Some(1320)
+            ),
+            1280
+        );
+    }
+
+    #[test]
+    fn parse_ip_packet_skips_bounded_ipv6_ext_headers_and_preserves_fragment_detection() {
+        let src: SocketAddr = "[2001:db8::1]:40000".parse().unwrap();
+        let dst: SocketAddr = "[2001:db8::2]:19132".parse().unwrap();
+        let payload = b"mcbe-ext";
+        let base = build_udp_packet(src, dst, payload).unwrap();
+        let udp_slice = &base[40..];
+
+        // Hop-by-Hop (0, 8 bytes) -> Destination Options (60, 8 bytes) -> UDP (17).
+        let mut ext = Vec::new();
+        ext.extend_from_slice(&[60, 0, 0, 0, 0, 0, 0, 0]);
+        ext.extend_from_slice(&[17, 0, 0, 0, 0, 0, 0, 0]);
+        let mut pkt = vec![0u8; 40 + ext.len() + udp_slice.len()];
+        pkt[..40].copy_from_slice(&base[..40]);
+        pkt[4..6].copy_from_slice(&((ext.len() + udp_slice.len()) as u16).to_be_bytes());
+        pkt[6] = 0; // Hop-by-Hop
+        pkt[40..40 + ext.len()].copy_from_slice(&ext);
+        pkt[40 + ext.len()..].copy_from_slice(udp_slice);
+
+        let parsed = parse_ip_packet(&pkt).expect("IPv6 packet with valid ext headers must parse");
+        assert_eq!(parsed.proto, 17);
+        assert_eq!(parsed.src, src);
+        assert_eq!(parsed.dst, dst);
+        assert_eq!(parsed.payload, payload);
+
+        // Hop-by-Hop (0) -> Fragment (44): skip returns (44, _), parse_ip_packet returns None.
+        let mut frag_pkt = vec![0u8; 40 + 8 + 8 + udp_slice.len()];
+        frag_pkt[..40].copy_from_slice(&base[..40]);
+        frag_pkt[4..6].copy_from_slice(&((16 + udp_slice.len()) as u16).to_be_bytes());
+        frag_pkt[6] = 0;
+        frag_pkt[40..48].copy_from_slice(&[44, 0, 0, 0, 0, 0, 0, 0]);
+        frag_pkt[48..56].copy_from_slice(&[17, 0, 0, 1, 0, 0, 0, 1]);
+        frag_pkt[56..].copy_from_slice(udp_slice);
+        let (nh, rest) =
+            skip_ipv6_ext_headers(frag_pkt[6], &frag_pkt[40..]).expect("fragment header preserved");
+        assert_eq!(nh, 44);
+        assert!(rest.len() >= 8);
+        assert!(parse_ip_packet(&frag_pkt).is_none());
+
+        // > 8 chained extension headers must be rejected cleanly (bounded loop).
+        let mut too_many = vec![0u8; 40 + 9 * 8 + udp_slice.len()];
+        too_many[..40].copy_from_slice(&base[..40]);
+        too_many[4..6].copy_from_slice(&((9 * 8 + udp_slice.len()) as u16).to_be_bytes());
+        too_many[6] = 60;
+        for i in 0..9 {
+            let off = 40 + i * 8;
+            too_many[off] = if i == 8 { 17 } else { 60 };
+        }
+        too_many[40 + 9 * 8..].copy_from_slice(udp_slice);
+        assert!(skip_ipv6_ext_headers(too_many[6], &too_many[40..]).is_none());
+        assert!(parse_ip_packet(&too_many).is_none());
     }
 }

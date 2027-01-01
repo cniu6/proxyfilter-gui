@@ -65,7 +65,7 @@
   "reversed_ports": "Le début de la plage de ports dépasse sa fin.",
   "domain_suffix": "Saisissez un suffixe de domaine valide.",
   "domain_keyword": "Saisissez un mot-clé de domaine valide.",
-  "domain": "Utilisez un domaine exact, .suffix, *.suffix ou *keyword*.",
+  "domain": "Utilisez un domaine exact, .suffix, *.suffix ou *keyword*, ou terminez par .* pour toute extension régionale.",
   "process_pattern": "Saisissez un nom ou un chemin de processus valide.",
   "network_range": "Vérifiez la plage d’adresses et réduisez le nombre de réseaux.",
   "via_nic_id": "Choisissez une carte de sortie valide.",

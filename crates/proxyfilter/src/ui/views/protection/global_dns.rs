@@ -2,9 +2,10 @@
 //! switched on, the ones used in place of the system's.
 use super::controls::toggle;
 use super::fakeip::{label, parse_upstreams};
-use crate::i18n::{fakeip as tr, protection as common};
+use crate::i18n::{common as common_tr, fakeip as tr, protection as common};
 use crate::ui::components::{card, hint, horizontal_rule, section_header, setting_switch_row};
-use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::suggest::{self, dns_suggestions, DnsKind};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -93,15 +94,34 @@ pub(super) fn render(
             v_flex()
                 .gap_1p5()
                 .child(label(tr::upstreams(), cx))
-                .child(control::input(
-                    &app.fakeip_inputs.upstreams.entity(),
-                    tr::upstreams_placeholder(),
-                ))
+                .child(
+                    suggest::SuggestInput::input(
+                        &app.fakeip_inputs.upstreams.entity(),
+                        tr::upstreams_placeholder(),
+                        |query, typed| dns_suggestions(query, typed, DnsKind::PlainOnly, &[], None),
+                    )
+                    .common_heading(common_tr::suggest_common_dns())
+                    .min_popup_width(px(280.)),
+                )
                 .when(server.doh, |view| {
-                    view.child(label(tr::doh_urls(), cx)).child(control::input(
-                        &app.fakeip_inputs.doh.entity(),
-                        tr::doh_urls_placeholder(),
-                    ))
+                    let prefer_ip = server.doh_only || server.upstreams.is_empty();
+                    view.child(label(tr::doh_urls(), cx)).child(
+                        suggest::SuggestInput::input(
+                            &app.fakeip_inputs.doh.entity(),
+                            tr::doh_urls_placeholder(),
+                            move |query, typed| {
+                                dns_suggestions(
+                                    query,
+                                    typed,
+                                    DnsKind::DohOnly { prefer_ip },
+                                    &[],
+                                    None,
+                                )
+                            },
+                        )
+                        .common_heading(common_tr::suggest_common_doh())
+                        .min_popup_width(px(320.)),
+                    )
                 })
                 .child(
                     h_flex()

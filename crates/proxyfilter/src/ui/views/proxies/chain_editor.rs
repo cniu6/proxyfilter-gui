@@ -5,6 +5,7 @@
 use crate::i18n::{chains as tr, common};
 use crate::ui::tokens::SUBCARD_RADIUS;
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::upstream_picker::{self, collect_rows, Panel, TargetKind, UpstreamRow};
 use crate::ui::{
     chain_draft::ChainDraft,
     components::{card, hint, section_header},
@@ -15,15 +16,18 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    v_flex, Disableable, IconName, StyledExt,
+    v_flex, IconName, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{ProxyChain, ProxyGroup, ProxyNode, MAX_CHAIN_HOPS};
 use std::collections::HashSet;
+use std::rc::Rc;
 
 #[path = "chain_editor/path.rs"]
 mod path;
+#[path = "chain_editor/reach.rs"]
+mod reach;
 
 /// Why a hop would keep the chain from connecting, in words for the editor.
 fn hop_warning(
@@ -106,7 +110,7 @@ pub(super) fn render(
                 .items_start()
                 .gap_3()
                 .child(path::render(app, draft, &cfg, cx))
-                .child(palette(draft, &cfg, cx)),
+                .child(palette(app, draft, cx)),
         )
         .child(div().border_t_1().border_color(cx.theme().border))
         .child(
@@ -155,42 +159,103 @@ fn panel(title: &'static str, cx: &App) -> Div {
         .child(hint(title, cx).font_medium())
 }
 
-/// What can still be added as a hop, one button each.
-fn palette(draft: &ChainDraft, cfg: &Lists<'_>, cx: &Context<ProxyFilterApp>) -> Div {
-    let full = draft.hops.len() >= MAX_CHAIN_HOPS;
-    let pickable = cfg
-        .nodes
-        .iter()
-        .map(|n| (n.id.clone(), n.name.clone(), AssetIcon::Plus))
-        .chain(
-            cfg.groups
-                .iter()
-                .filter(|g| !holds_chain(&g.id, cfg.groups, cfg.chains, &mut HashSet::new()))
-                .map(|g| (g.id.clone(), g.name.clone(), AssetIcon::Layers)),
-        )
-        .filter(|(id, ..)| !draft.hops.contains(id));
-    let buttons: Vec<_> = pickable
-        .enumerate()
-        .map(|(i, (id, name, icon))| {
-            Button::new(("chain-pick", i))
-                .icon(icon)
-                .text_label(name)
-                .disabled(full)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(c) = &mut this.chain {
-                        c.toggle(&id);
-                    }
-                    cx.notify();
-                }))
+/// What can still be added as a hop, this machine's own ports first. A group
+/// that holds a chain and a hop already on the path are not offered.
+fn offered(app: &ProxyFilterApp) -> Vec<(Option<reach::Reach>, UpstreamRow)> {
+    let Some(draft) = &app.chain else {
+        return Vec::new();
+    };
+    // A copy, so no lock is held while the core is asked for addresses.
+    let config = app.core.config.read().clone();
+    let cfg = Lists {
+        nodes: &config.proxies,
+        groups: &config.proxy_groups,
+        chains: &config.proxy_chains,
+    };
+    let mut rows: Vec<_> = collect_rows(&config)
+        .into_iter()
+        .filter(|row| !draft.hops.contains(&row.id))
+        .filter(|row| match row.kind {
+            TargetKind::Node => true,
+            TargetKind::Group => !holds_chain(&row.id, cfg.groups, cfg.chains, &mut HashSet::new()),
+            TargetKind::Chain => false,
         })
+        .map(|row| (reach::of_hop(app, &row.id, &cfg), row))
         .collect();
-    let empty = buttons.is_empty();
+    // Stable, so each reach keeps the list's order.
+    rows.sort_by_key(|(reach, _)| reach.unwrap_or(reach::Reach::Public));
+    rows
+}
+
+/// A local or LAN port goes to the front of the path, because only the first
+/// hop can be dialed there; a second one cannot also be first.
+fn add_hop(app: &mut ProxyFilterApp, id: &str) {
+    let front = {
+        let config = app.core.config.read().clone();
+        let cfg = Lists {
+            nodes: &config.proxies,
+            groups: &config.proxy_groups,
+            chains: &config.proxy_chains,
+        };
+        let near =
+            |id: &str| reach::of_hop(app, id, &cfg).is_some_and(|r| r != reach::Reach::Public);
+        near(id)
+            && !app
+                .chain
+                .as_ref()
+                .and_then(|c| c.hops.first())
+                .is_some_and(|first| near(first))
+    };
+    if let Some(chain) = &mut app.chain {
+        if front {
+            chain.add_front(id);
+        } else {
+            chain.toggle(id);
+        }
+    }
+}
+
+fn palette(app: &ProxyFilterApp, draft: &ChainDraft, cx: &Context<ProxyFilterApp>) -> Div {
+    let full = draft.hops.len() >= MAX_CHAIN_HOPS;
+    let empty = offered(app).is_empty();
+    let trigger = Button::new("chain-add-hop")
+        .primary()
+        .dropdown_caret(true)
+        .icon(AssetIcon::Plus)
+        .text_label(crate::i18n::nodes::picker_add_hop());
+    let dropdown = upstream_picker::dropdown(
+        app,
+        "chain-hop",
+        trigger,
+        full,
+        |app, _, _| {
+            let mut extra = std::collections::HashMap::new();
+            let mut rows = Vec::new();
+            for (reach, row) in offered(app) {
+                if let Some(reach) = reach.filter(|r| *r != reach::Reach::Public) {
+                    extra.insert(row.id.clone(), path::reach_label(reach).into());
+                }
+                rows.push(row);
+            }
+            let mut panel = Panel::new(
+                rows,
+                Rc::new(|this, row, _, _, cx| {
+                    this.upstream_menu = None;
+                    add_hop(this, &row.id);
+                    cx.notify();
+                }),
+            );
+            panel.extra = extra;
+            panel
+        },
+        cx,
+    );
     panel(tr::available(), cx)
         .flex_1()
         .min_w(px(220.))
         .when(empty, |p| p.child(hint(tr::all_added(), cx)))
         .when(full, |p| p.child(hint(tr::length_error(), cx)))
-        .child(h_flex().flex_wrap().gap_2().children(buttons))
+        .child(h_flex().child(dropdown))
 }
 
 #[cfg(test)]

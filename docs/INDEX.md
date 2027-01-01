@@ -6,7 +6,7 @@
 | --- | --- |
 | 首次构建、启动、使用本地代理 | [项目说明](../README.md) |
 | macOS Network Extension 打包、签名、公证与首次允许 | [macOS 系统扩展](../macos/NetworkExtension/README.md) |
-| Windows WFP 重定向驱动编译、测试签名与认证签名 | [Windows 重定向驱动](../windows/wfp-redirect/README.md) |
+| 移除 WFP 内核重定向与进程注入的原因与盘点 | [引擎清理记录](ENGINE_CLEANUP_2026-12.md) |
 | 每个系统下载哪个文件、怎么安装、macOS 未签名时怎么打开 | [下载与安装](INSTALL.md) |
 | 键盘与读屏操作、正式版检查、代理、安装与回退 | [更新与无障碍](UPDATES_AND_ACCESSIBILITY.md) |
 | 让 Agent 从帮助发现参数、隔离运行 CLI | [随包使用指南](../agent-readme.md) |
@@ -15,7 +15,7 @@
 
 | 想了解什么 | 从这里开始 |
 | --- | --- |
-| L1–L8 引擎边界、默认 TUN 不开端口、各系统不注入的按程序重定向、Mixed 独立入口、路由规则与进程/网卡归属 | [引擎与分流](ENGINES_AND_ROUTING.md) |
+| L1–L8 引擎边界、默认 TUN 不开端口、Full-Cone NAT 与 PMTUD、各系统按程序重定向、Mixed 独立入口、路由规则、单会话热重载与进程/网卡归属 | [引擎与分流](ENGINES_AND_ROUTING.md) |
 | 规则页、配置弹窗、选择程序弹窗（窗口定位、子程序、文件夹）、连接/网卡选择器与规则表格 | [规则页与配置档案](RULES_PAGE.md) |
 | 多个代理入口、客户端白名单、监听与出口网卡、系统代理 | [独立代理端口](PROXY_PORTS.md) |
 | 代理链（节点嵌套）：链模型、逐跳握手、测速、界面与导入导出取舍 | [代理链方案](PROXY_CHAIN.md) |
@@ -25,7 +25,7 @@
 | 多网卡已保存网络、优先级和自动连接 | [无线网络](WIFI.md) |
 | 公网归属、节点服务器地址、双栈出口与缓存 | [IP 信息](IP_INFO.md) |
 | 系统级 IPv6 分流与路由撤销 | [IPv6 TUN](IPV6_TUN.md) |
-| 各项开关在哪些引擎生效、本机代理内核自动绕过、并发连接上限、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
+| 各项开关在哪些引擎生效、UDP:443 策略与 WFP 伴随边界、FakeIP 绕过与对冲、本机代理内核自动绕过、并发连接上限、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
 | 磨砂材质、三态主题、三端自绘窗口外框、动效与控件体系 | [外观与主题](APPEARANCE_AND_THEME.md) |
 | 语言如何选择、文案在哪、错误与崩溃怎样留存 | [本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md) |
 | 内存实测、跨平台开机启动、首次引导、托盘服务与安装包 | [安装、开机启动与内存](INSTALL_STARTUP_AND_MEMORY.md) |
@@ -55,6 +55,7 @@
 | 想了解什么 | 从这里开始 |
 | --- | --- |
 | 选型依据、产品差异与用户工单 | [一手资料](REFERENCES.md) |
+| Proxifier v4.14 静态分析、与历史 WFP 驱动对比及未来参考方案 | [Proxifier WFP 分析记录](archive/PROXIFIER_WFP_ANALYSIS.md) |
 | 桌面改版、本地化和诊断怎么做、每批由谁交付 | [第二阶段执行计划](archive/NEXT_PHASE_PLAN.md) |
 | 为什么像 Windows 11、Argus 做法与剩余工作 | [界面风格研究与剩余工作](archive/STYLE_STUDY_AND_REMAINING_WORK.md) |
 | 逐项对照 Argus：它怎么做、我们原来怎样、现在怎样、哪些不做 | [Argus 界面对照表](archive/ARGUS_UI_REVIEW.md) |

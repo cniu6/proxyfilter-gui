@@ -120,6 +120,11 @@ impl UnifiedCore {
         PortStats {
             running: entry.running(),
             active: totals.active,
+            active_tcp: totals.active_tcp,
+            active_udp: totals.active_udp,
+            total_tcp: totals.total_tcp,
+            total_udp: totals.total_udp,
+            rejected: totals.rejected,
             up_bytes: totals.up_bytes,
             down_bytes: totals.down_bytes,
             up_bps: totals.up_bps,

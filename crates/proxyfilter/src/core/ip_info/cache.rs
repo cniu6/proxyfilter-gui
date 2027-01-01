@@ -101,6 +101,41 @@ impl IpCache {
         }
     }
 
+    /// Queue one exit lookup. `false` when the same question is already waiting.
+    pub(super) fn enqueue(
+        &self,
+        inner: &mut model::Inner,
+        id: &str,
+        route: Option<UpstreamRoute>,
+    ) -> bool {
+        let path = path(route.as_ref());
+        if let Some(slot) = inner.nodes.get_mut(id) {
+            let waiting = slot.running.is_some() || slot.cached.is_none();
+            if waiting && slot.path == path {
+                return false;
+            }
+            // The path goes another way now: the old question is moot.
+            if let Some(handle) = slot.running.take() {
+                handle.abort();
+            }
+            inner.pending.retain(|job| job.id != id);
+        }
+        inner.nodes.insert(
+            id.to_owned(),
+            NodeSlot {
+                path,
+                epoch: self.next_generation(),
+                running: None,
+                cached: None,
+            },
+        );
+        inner.pending.push_back(Job {
+            id: id.to_owned(),
+            route,
+        });
+        true
+    }
+
     pub(super) fn manual_state(&self) -> LookupState {
         match &self.inner.lock().manual {
             ManualState::Idle => LookupState::Idle,

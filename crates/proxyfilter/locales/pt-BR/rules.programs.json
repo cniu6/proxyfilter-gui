@@ -4,7 +4,7 @@
   "subtitle_draft": "Marque os programas para adicionar a esta regra. As marcações de todas as abas se somam.",
   "tab_running": "Em execução ({count})",
   "tab_window": "Por janela",
-  "tab_connections": "Conexões ({count})",
+  "tab_connections": "Sistema ({count})",
   "tab_folder": "Pasta",
   "target_button": "Arrastar até a janela",
   "target_tooltip": "Mantenha pressionado, arraste até a janela de um programa e solte para escolhê-lo com os processos auxiliares.",
@@ -24,6 +24,9 @@
   "family_note": "Os programas indicados como Iniciado por ele estão instalados em outro lugar e podem servir a outros apps, por isso não são marcados. Marque-os para roteá-los também.",
   "role_origin": "Esta janela",
   "role_same": "Mesmo app",
+  "col_has_rule": "Regra existente",
+  "rule_off": "{name} (desativada)",
+  "open_rule": "Abrir esta regra",
   "role_launched": "Iniciado por ele",
   "col_program": "Programa",
   "col_path": "Local do arquivo",
@@ -66,5 +69,10 @@
   "snapshot_at": "Lido às {time}",
   "make_rule": "Criar regra com os marcados…",
   "no_program_ticked": "Nenhuma das conexões marcadas tem um programa conhecido.",
-  "open_picker": "Escolher programas…"
+  "open_picker": "Escolher programas…",
+  "subtitle_hosts": "Marque conexões para adicionar destinos ao rascunho (programas ou portas opcionais).",
+  "tab_recent": "Recentes ({count})",
+  "include_apps": "Incluir nomes de programa",
+  "include_hosts": "Incluir destinos",
+  "add_hosts_to_draft": "Adicionar {count} condição(ões)"
 }

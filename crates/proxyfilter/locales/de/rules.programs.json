@@ -4,7 +4,7 @@
   "subtitle_draft": "Programme anhaken, die zur Regel gehören sollen. Häkchen aus allen Tabs zählen zusammen.",
   "tab_running": "Laufend ({count})",
   "tab_window": "Per Fenster",
-  "tab_connections": "Verbindungen ({count})",
+  "tab_connections": "System ({count})",
   "tab_folder": "Ordner",
   "target_button": "Auf ein Fenster ziehen",
   "target_tooltip": "Gedrückt halten, auf das Fenster eines Programms ziehen und loslassen, um es samt Hilfsprozessen auszuwählen.",
@@ -24,6 +24,9 @@
   "family_note": "Programme mit „Davon gestartet“ sind anderswo installiert und können auch anderen Apps dienen, daher sind sie nicht angehakt. Zum Mitleiten anhaken.",
   "role_origin": "Dieses Fenster",
   "role_same": "Gleiche App",
+  "col_has_rule": "Vorhandene Regel",
+  "rule_off": "{name} (deaktiviert)",
+  "open_rule": "Diese Regel öffnen",
   "role_launched": "Davon gestartet",
   "col_program": "Programm",
   "col_path": "Speicherort",
@@ -66,5 +69,10 @@
   "snapshot_at": "Gelesen um {time}",
   "make_rule": "Regel aus angehakten Programmen …",
   "no_program_ticked": "Keine der angehakten Verbindungen hat ein bekanntes Programm.",
-  "open_picker": "Programme wählen …"
+  "open_picker": "Programme wählen …",
+  "subtitle_hosts": "Verbindungen wählen, um Zielhosts zum Entwurf hinzuzufügen (optional mit Programm oder Port).",
+  "tab_recent": "Zuletzt ({count})",
+  "include_apps": "Programmnamen einschließen",
+  "include_hosts": "Zielhosts einschließen",
+  "add_hosts_to_draft": "{count} Bedingung(en) hinzufügen"
 }

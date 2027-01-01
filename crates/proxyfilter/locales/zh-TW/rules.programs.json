@@ -4,7 +4,7 @@
   "subtitle_draft": "勾選要加入這條規則的程式，各分頁勾選的會合在一起。",
   "tab_running": "執行中 ({count})",
   "tab_window": "視窗定位",
-  "tab_connections": "線上連線 ({count})",
+  "tab_connections": "系統連線 ({count})",
   "tab_folder": "資料夾",
   "target_button": "按住拖到視窗上",
   "target_tooltip": "按住這裡，拖到目標程式的視窗上再放開，就會選中它和它的子程式。",
@@ -24,6 +24,9 @@
   "family_note": "「由它啟動」的程式裝在別處，也可能被別的軟體使用，所以預設不勾選；要一起分流就勾上。",
   "role_origin": "視窗程式",
   "role_same": "同一軟體",
+  "col_has_rule": "已有規則",
+  "rule_off": "{name}（已停用）",
+  "open_rule": "開啟這條規則",
   "role_launched": "由它啟動",
   "col_program": "程式",
   "col_path": "檔案位置",
@@ -66,5 +69,10 @@
   "snapshot_at": "讀取於 {time}",
   "make_rule": "用所選程式建立規則…",
   "no_program_ticked": "所選連線裡沒有能識別的程式。",
-  "open_picker": "選擇程式…"
+  "open_picker": "選擇程式…",
+  "subtitle_hosts": "勾選連線將目標主機加入目前草稿，也可同時帶入程式名稱或連接埠。",
+  "tab_recent": "本程式最近連線 ({count})",
+  "include_apps": "同時帶入程式名稱",
+  "include_hosts": "同時帶入目標主機",
+  "add_hosts_to_draft": "帶入 {count} 項條件"
 }

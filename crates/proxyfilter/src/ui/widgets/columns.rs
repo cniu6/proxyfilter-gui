@@ -592,16 +592,18 @@ fn column_menu(
         }
     };
     let table_key = table.key;
+    use crate::ui::widgets::control::menu_item_icon;
+    use gpui_kit::assets::IconName as AssetIcon;
     let mut menu = menu;
     if let Some(sort) = sort {
-        for (label, way) in [
-            (tr::sort_asc(), Some(false)),
-            (tr::sort_desc(), Some(true)),
-            (tr::sort_none(), None),
+        for (label, way, icon) in [
+            (tr::sort_asc(), Some(false), AssetIcon::ArrowUp),
+            (tr::sort_desc(), Some(true), AssetIcon::ArrowDown),
+            (tr::sort_none(), None, AssetIcon::ArrowLeftRight),
         ] {
             let sort = sort.clone();
             menu = menu.item(
-                menu_item(label)
+                menu_item_icon(icon, label)
                     .checked(way.is_some() && sorted == way)
                     .on_click(run(Box::new(move |app| sort(app, way)))),
             );
@@ -614,16 +616,16 @@ fn column_menu(
         .any(|(column, _)| column.key == key && column.drop > 0);
     menu = menu
         .item(
-            menu_item(tr::hide_col())
+            menu_item_icon(AssetIcon::Ban, tr::hide_col())
                 .disabled(!hideable)
                 .on_click(run(Box::new(move |app| {
                     app.desk.tables.set_hidden(table_key, key, true)
                 }))),
         )
         .item(
-            menu_item(tr::reset_width()).on_click(run(Box::new(move |app| {
-                app.desk.tables.set_width(table_key, key, None)
-            }))),
+            menu_item_icon(AssetIcon::SlidersHorizontal, tr::reset_width()).on_click(run(
+                Box::new(move |app| app.desk.tables.set_width(table_key, key, None)),
+            )),
         )
         .item(PopupMenuItem::separator())
         .item(PopupMenuItem::label(tr::show_cols()));
@@ -640,7 +642,7 @@ fn column_menu(
         );
     }
     menu.item(PopupMenuItem::separator()).item(
-        menu_item(tr::reset_cols())
+        menu_item_icon(AssetIcon::RefreshCcw, tr::reset_cols())
             .on_click(run(Box::new(move |app| app.desk.tables.reset(table_key)))),
     )
 }

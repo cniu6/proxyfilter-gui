@@ -64,7 +64,7 @@
 
 ### 1. 建置程式
 
-目前提供**測試預發布版** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3)（非正式版，資產版本號 `0.01`，未簽名），中國大陸可使用 `gh-proxy.com`、`gh-proxy.org`、`ghproxy.net`、`ghfast.top`、`gitclone.com` 等 GitHub 代理鏡像加速下載，並務必核對 `SHA256SUMS.txt`。檔案選擇與驗證方式見 [下載與安裝](../INSTALL.md)。也可以從原始碼建置：
+**0.01 正式版**已發布：[`v0.01` 發布頁](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01)。一般下載 [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe)（Windows）、[macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg)（Apple 晶片；[Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)）或 [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb)（Debian / Ubuntu x64）。安裝包未簽名。中國大陸可使用 `gh-proxy.com`、`gh-proxy.org`、`ghproxy.net`、`ghfast.top`、`gitclone.com` 等 GitHub 代理鏡像加速下載，並務必核對 `SHA256SUMS.txt`。全部檔案與驗證方式見 [下載與安裝](../INSTALL.md)。也可以從原始碼建置：
 
 先安裝最新的 stable Rust（`rustup update stable`）。Windows 需要 MSVC 建置工具，macOS 需要 Xcode。
 
@@ -155,7 +155,7 @@ macOS 圖來自 GitHub 的 macOS 機器，拍攝於 2026-12-24。更多 Linux �
 
 ## 引擎
 
-主引擎一次選一個，本機代理連接埠和 Windows 防火牆規則可以同時開。除「行程注入」外都不使用 DLL 注入，也都不使用 Winsock LSP。
+主引擎一次選一個，本機代理連接埠和 Windows 防火牆規則可以同時開。所有模式都不使用 DLL 注入，也都不使用 Winsock LSP。
 
 | 模式 | 系統 | 需要什麼 |
 | :--- | :--- | :--- |
@@ -166,9 +166,7 @@ macOS 圖來自 GitHub 的 macOS 機器，拍攝於 2026-12-24。更多 Linux �
 | eBPF 連線重新導向 | Linux | root，cgroup v2，核心 5.14+ |
 | pf 重新導向 | macOS | root，僅 TCP |
 | Network Extension | macOS | 需要自行簽章打包系統延伸功能 |
-| WFP 核心重新導向 | Windows | 需要微軟簽章的驅動，專案不附 |
 | Windows 防火牆規則 | Windows | 管理員。只能攔截或放行，不能轉送 |
-| 行程注入 | Windows · Linux | 無需提權，僅 TCP。Windows 處理規則裡點名的程式；Linux 處理用 `proxyfilter run` 啟動的程式 |
 | NDIS 過濾驅動程式 | Windows | 管理員，軟體內附 WinpkFilter 驅動程式（僅限非商業使用） |
 | 區域網路閘道 | Linux | root，`nft` 和 `iproute2`。只處理把本機當閘道的其他裝置，選取後才啟用 |
 

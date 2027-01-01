@@ -1,16 +1,23 @@
-//! Engine group of the quick bar: mode dropdown (reserved engines listed but
-//! disabled), live status tag, listen address and the start/stop control.
-//! Reuse the engine page’s asynchronous actions and confirmation dialog.
+//! Engine group of the quick bar, drawn as one control: the mode dropdown
+//! (reserved engines listed but disabled) carrying the live status, and beside
+//! it the start button or the red stop button. Reuses the engine page’s
+//! asynchronous actions and confirmation dialog.
 use crate::i18n::rules::bar as tr;
 use crate::ui::mode_icons::mode_icon;
+use crate::ui::palette;
 use crate::ui::shell::NavTab;
 use crate::ui::tokens;
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::label;
 use crate::ui::{components::engine_status_tag, views::engines, ProxyFilterApp};
 use crate::ui::{mode_label, stack_label};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
-    button::Button, h_flex, menu::PopupMenuItem, theme::ActiveTheme, Disableable, IconName, Sizable,
+    button::{Button, ButtonVariants},
+    h_flex,
+    menu::PopupMenuItem,
+    theme::ActiveTheme,
+    Disableable, Sizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -29,10 +36,23 @@ pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     };
     let submit = engines::quick_action(app, cx);
     let control = Button::new("bar-engine-control")
+        .icon(if running {
+            AssetIcon::Square
+        } else {
+            AssetIcon::Play
+        })
         .text_label(if running {
             tr::stop_listening()
         } else {
             tr::start_listening()
+        })
+        .dense()
+        .map(|button| {
+            if running {
+                button.danger()
+            } else {
+                button.primary()
+            }
         })
         .disabled(!stage_real)
         .tooltip(if stage_real {
@@ -45,11 +65,18 @@ pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
             tr::engine_not_implemented()
         })
         .on_click(move |_, window, cx| submit(None, window, cx));
+    let theme = cx.theme();
     h_flex()
+        .h(tokens::CONTROL_H)
+        .flex_shrink_0()
         .items_center()
-        .gap_1p5()
-        .child(picker(app, cx))
-        .child(engine_status_tag(status, cx))
+        .gap_0p5()
+        .px(px(3.))
+        .rounded(tokens::ROW_RADIUS)
+        .border_1()
+        .border_color(theme.border)
+        .bg(palette::track(cx))
+        .child(picker(app, status, cx))
         .child(control)
 }
 
@@ -71,7 +98,11 @@ fn mode_groups(descriptors: &[EngineDescriptor]) -> (Vec<EngineMode>, Vec<Engine
     (real, reserved)
 }
 
-fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElement {
+fn picker(
+    app: &ProxyFilterApp,
+    status: EngineStatus,
+    cx: &Context<ProxyFilterApp>,
+) -> impl IntoElement {
     let (active, label, stack, address, served) = {
         let cfg = app.core.config.read();
         (
@@ -97,13 +128,20 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
     let env = app.host_env.clone();
     let descriptors = app.descriptors.clone();
     control::picker("quick-engine-button")
+        .ghost()
+        .dense()
         .icon(mode_icon(active))
         .text_label(label)
+        .child(engine_status_tag(status, cx))
         .tooltip(tr::switch_engine())
         .picker_menu(move |menu, _window, _cx| {
             let mut menu = menu;
             if !modes.contains(&active) && !reserved.contains(&active) {
-                menu = menu.item(mode_item(active, None).checked(true).disabled(true));
+                menu = menu.item(
+                    mode_item(active, None, Some(status))
+                        .checked(true)
+                        .disabled(true),
+                );
             }
             for mode in &modes {
                 let mode = *mode;
@@ -114,8 +152,9 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
                     .find(|d| d.mode == mode)
                     .and_then(|d| engines::availability::blocker(d, &env));
                 let off = mode == active || blocked.is_some();
+                let shown = (mode == active).then_some(status);
                 menu = menu.item(
-                    mode_item(mode, blocked)
+                    mode_item(mode, blocked, shown)
                         .checked(mode == active)
                         .disabled(off)
                         .on_click(move |_, window, cx| select(Some(mode), window, cx)),
@@ -136,7 +175,7 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
                     };
                     let app = entity.clone();
                     menu = menu.item(
-                        icon_item(mode, name, None)
+                        icon_item(mode, name, None, None)
                             .checked(on)
                             .disabled(port && served)
                             .on_click(move |_, window, cx| {
@@ -152,32 +191,40 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
                     .item(PopupMenuItem::separator())
                     .item(control::menu_item(tr::engine_reserved()).disabled(true));
                 for mode in &reserved {
-                    menu = menu.item(mode_item(*mode, None).disabled(true));
+                    menu = menu.item(mode_item(*mode, None, None).disabled(true));
                 }
             }
             menu.item(PopupMenuItem::separator()).item(
-                control::menu_item(tr::manage_engines())
-                    .icon(IconName::Settings)
-                    .on_click({
-                        let app = entity.clone();
-                        move |_, _, cx| {
-                            let _ = app.update(cx, |this, cx| {
-                                this.navigate(NavTab::Engines);
-                                cx.notify();
-                            });
-                        }
-                    }),
+                control::menu_item_icon(AssetIcon::Settings, tr::manage_engines()).on_click({
+                    let app = entity.clone();
+                    move |_, _, cx| {
+                        let _ = app.update(cx, |this, cx| {
+                            this.navigate(NavTab::Engines);
+                            cx.notify();
+                        });
+                    }
+                }),
             )
         })
 }
 
-fn mode_item(mode: EngineMode, note: Option<String>) -> PopupMenuItem {
-    icon_item(mode, mode_label(mode).into(), note)
+fn mode_item(
+    mode: EngineMode,
+    note: Option<String>,
+    status: Option<EngineStatus>,
+) -> PopupMenuItem {
+    icon_item(mode, mode_label(mode).into(), note, status)
 }
 
-/// A menu row led by the mode's icon; `note` says why it cannot be picked.
+/// A menu row led by the mode's icon; `note` says why it cannot be picked and
+/// `status` tags the mode in use.
 /// The icon is part of the row, so the check mark keeps its own column.
-fn icon_item(mode: EngineMode, name: String, note: Option<String>) -> PopupMenuItem {
+fn icon_item(
+    mode: EngineMode,
+    name: String,
+    note: Option<String>,
+    status: Option<EngineStatus>,
+) -> PopupMenuItem {
     let name = SharedString::from(name);
     let note = note.map(SharedString::from);
     PopupMenuItem::element(move |_, cx| {
@@ -191,6 +238,9 @@ fn icon_item(mode: EngineMode, name: String, note: Option<String>) -> PopupMenuI
             .when(blocked, |row| row.opacity(0.6))
             .child(mode_icon(mode).with_size(px(15.)))
             .child(label::label(name.clone()).text_size(tokens::BODY))
+            .when_some(status, |row, status| {
+                row.child(engine_status_tag(status, cx))
+            })
             .when_some(note.clone(), |row, note| {
                 row.child(
                     div()

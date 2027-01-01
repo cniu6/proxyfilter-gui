@@ -6,7 +6,7 @@
 
 ### 决定每个程序的流量从哪里出去
 
-按程序、域名、IP 分流的桌面代理客户端 · Windows / Linux / macOS · Rust 原生 · 默认不注入进程
+按程序、域名、IP 分流的桌面代理客户端 · Windows / Linux / macOS · Rust 原生 · 不注入进程
 
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](#)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
@@ -62,28 +62,32 @@
 
 ## 快速开始
 
-### 1. 下载测试版（预发布，非正式版）
+### 1. 下载 0.01 正式版
 
-当前提供测试预发布版 [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3)（资产版本号 `0.01`，**未签名**，不是正式版，客户端内自动更新不会推送预发布版）。该下载哪个文件、各系统怎么放行，见 [下载与安装](docs/INSTALL.md)。
+[`v0.01` 发布页](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01)。安装包**没有签名**，第一次打开时系统会拦一下，各系统怎么放行见 [下载与安装](docs/INSTALL.md)。ARM64 电脑和真实的 Windows 7 上还没有测试过。
 
-| 平台 | 推荐文件 |
-| :--- | :--- |
-| Windows（Win7–11 自动识别） | [`ProxyFilterGUI-0.01-windows-setup.exe`](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe) |
-| Windows 免安装 | `-windows-x64-portable.zip` / `.exe`（单文件），ARM64 和 Windows 7 版见 [下载与安装](docs/INSTALL.md) |
-| macOS（Apple Silicon / Intel） | `ProxyFilterGUI-0.01-macos-arm64.dmg` / `ProxyFilterGUI-0.01-macos-x64.dmg` |
-| Linux（x64 / arm64） | `.deb` / `.rpm` / `.AppImage` / `-portable.tar.gz` |
-| 校验文件 | [`SHA256SUMS.txt`](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/SHA256SUMS.txt) |
+| 系统 | 一般下载这个 | 其他格式（免安装等） |
+| --- | --- | --- |
+| Windows 10 / 11（x64、ARM64），Win7–8.1 自动装网页版 | [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) | [x64 .zip](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-x64-portable.zip) · [x64 .exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-x64-portable.exe) · [ARM64 .zip](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-arm64-portable.zip) · [ARM64 .exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-arm64-portable.exe) |
+| Windows 7 64 位（安装版自带浏览器） | [windows7-x64-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows7-x64-setup.exe) | [.zip](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows7-x64-web-portable.zip) · [.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows7-x64-web-portable.exe) |
+| Windows 7 32 位（安装版自带浏览器） | [windows7-x86-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows7-x86-setup.exe) | [.zip](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows7-x86-web-portable.zip) · [.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows7-x86-web-portable.exe) |
+| macOS Apple 芯片 | [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) | [.pkg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.pkg) · [.zip](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64-portable.zip) · [单文件程序](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64-portable) |
+| macOS Intel | [macos-x64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg) | [.pkg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.pkg) · [.zip](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64-portable.zip) · [单文件程序](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64-portable) |
+| Linux x64 | [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) | [.rpm](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.rpm) · [.AppImage](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.AppImage) · [.tar.gz](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64-portable.tar.gz) · [单文件程序](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64-portable) |
+| Linux arm64 | [linux-arm64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-arm64.deb) | [.rpm](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-arm64.rpm) · [.AppImage](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-arm64.AppImage) · [.tar.gz](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-arm64-portable.tar.gz) · [单文件程序](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-arm64-portable) |
+
+校验文件：[SHA256SUMS.txt](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/SHA256SUMS.txt)。全部文件也在 [v0.01 发布页](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01)。Windows 7 便携版仍需要本机有 Chrome 或 Edge。
 
 <details>
 <summary><b>中国大陆 GitHub 代理加速下载</b></summary>
 
 如果直连 GitHub 较慢或无法访问，可通过软件内置的同一组 HTTPS 镜像下载（下载后请务必对照 GitHub 的 `SHA256SUMS.txt` 核对校验值）：
 
-- `https://gh-proxy.com/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe`
-- `https://gh-proxy.org/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe`
-- `https://ghproxy.net/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe`
-- `https://ghfast.top/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe`
-- `https://gitclone.com/github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test3/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://gh-proxy.com/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://gh-proxy.org/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://ghproxy.net/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://ghfast.top/https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe`
+- `https://gitclone.com/github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe`
 
 其他平台安装包把末尾文件名替换成对应文件即可；`gitclone.com` 前缀不带 `https://`。
 
@@ -181,7 +185,7 @@ macOS 图来自 GitHub 的 macOS 机器，拍摄于 2026-12-24。更多 Linux �
 
 ## 引擎
 
-主引擎一次选一个，本地代理端口可以同时开。除「进程注入」外都不使用 DLL 注入，也都不使用 Winsock LSP。
+主引擎一次选一个，本地代理端口可以同时开。全部模式均不使用 DLL 注入，也不使用 Winsock LSP。
 
 | 模式 | 系统 | 需要什么 |
 | :--- | :--- | :--- |
@@ -192,12 +196,10 @@ macOS 图来自 GitHub 的 macOS 机器，拍摄于 2026-12-24。更多 Linux �
 | eBPF 连接重定向 | Linux | root，cgroup v2，内核 5.14+ |
 | pf 重定向 | macOS | root，仅 TCP |
 | Network Extension | macOS | 需要自己签名打包系统扩展 |
-| WFP 内核重定向 | Windows | 需要微软签名的驱动，项目不附带 |
-| 进程注入 | Windows · Linux | 无需提权，仅 TCP。Windows 管规则里点名的程序；Linux 管用 `proxyfilter run` 启动的程序 |
 | NDIS 过滤驱动 | Windows | 管理员，软件自带 WinpkFilter 驱动（仅限非商业使用） |
 | 局域网网关 | Linux | root，`nft` 和 `iproute2`。只处理把本机当网关的其他设备，选中才启用 |
 
-各模式的边界见 [引擎与分流](docs/ENGINES_AND_ROUTING.md)。
+已移除 **WFP 内核重定向** 与 **进程注入**（原因与边界记录见 [引擎清理记录](docs/ENGINE_CLEANUP_2026-12.md)）。各模式的边界见 [引擎与分流](docs/ENGINES_AND_ROUTING.md)。
 
 ## 命令行
 

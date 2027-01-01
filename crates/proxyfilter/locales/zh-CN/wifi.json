@@ -30,7 +30,7 @@
   "open_privacy_settings": "打开隐私设置",
   "privacy_settings_failed": "无法打开系统隐私设置。",
   "priority": "优先级",
-  "priority_hint": "开启「自动」即可加入重连，点击 ↑/↓ 或拖动调整优先级。",
+  "priority_hint": "开启「自动」即可加入重连；拖动左侧 ⋮⋮ 或按 Ctrl+↑/↓ 调整优先级。",
   "signal": "信号",
   "connect": "连接",
   "disconnect": "断开",
@@ -76,7 +76,5 @@
   "col_auto": "自动",
   "col_name": "网络名称",
   "col_action": "操作",
-  "move_up": "上移优先级",
-  "move_down": "下移优先级",
   "disconnecting": "断开中…"
 }

@@ -1,11 +1,13 @@
-//! Tab 在线连接: find a program through what it is talking to.
+//! Tab 系统连接: find a program or target endpoint through open kernel sockets.
 use super::rows::{self, column, Cell, Layout, Sheet};
+use super::ruled;
 use super::select::Program;
-use super::ProcModalState;
+use super::{ConnPick, ProcModalState};
 use crate::i18n::rules::{pickers as ptr, programs as tr};
 use crate::ui::views::connections::table::endpoint_cell;
 use crate::ui::widgets::columns;
 use crate::ui::widgets::dense_table::{self as dt, Col};
+use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::*;
 use proxyfilter_engine::{ConnectionTable, ProcessNode, SocketState};
@@ -15,6 +17,7 @@ use std::collections::HashMap;
 /// One kernel socket together with the file of the program that owns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ConnRow {
+    pub pick: ConnPick,
     pub program: Program,
     pub pid: u32,
     pub target: String,
@@ -22,6 +25,7 @@ pub(super) struct ConnRow {
     pub state: Option<SocketState>,
     /// It has a peer, rather than only waiting for one.
     pub connected: bool,
+    pub loopback: bool,
 }
 
 /// Socket rows name only the executable; the process list adds its folder.
@@ -31,19 +35,36 @@ pub(super) fn rows_from(table: &ConnectionTable, nodes: &[ProcessNode]) -> Vec<C
     let mut rows: Vec<ConnRow> = table
         .items
         .iter()
-        .map(|item| ConnRow {
-            program: Program::new(
+        .map(|item| {
+            let program = Program::new(
                 item.process.clone(),
                 paths.get(&item.pid).copied().unwrap_or_default(),
-            ),
-            pid: item.pid,
-            target: item.remote.unwrap_or(item.local).to_string(),
-            protocol: item.protocol.label(),
-            state: item.state,
-            connected: item.remote.is_some()
-                && item.state.is_none_or(|state| {
-                    matches!(state, SocketState::Established | SocketState::Connecting)
-                }),
+            );
+            let addr = item.remote.unwrap_or(item.local);
+            let target = addr.to_string();
+            let host = item.remote.map(|r| r.ip().to_string());
+            let port = item.remote.map(|r| r.port());
+            let protocol = item.protocol.label();
+            let key = format!("sys:{protocol}:{}:{}:{target}", item.pid, item.local);
+            ConnRow {
+                pick: ConnPick {
+                    key,
+                    label: target.clone(),
+                    host,
+                    port,
+                    program: program.clone(),
+                },
+                program,
+                pid: item.pid,
+                target,
+                protocol,
+                state: item.state,
+                connected: item.remote.is_some()
+                    && item.state.is_none_or(|state| {
+                        matches!(state, SocketState::Established | SocketState::Connecting)
+                    }),
+                loopback: addr.ip().is_loopback(),
+            }
         })
         .collect();
     rows.sort_by_cached_key(|row| {
@@ -71,7 +92,11 @@ fn filtered<'a>(modal: &'a ProcModalState, query: &str) -> Vec<&'a ConnRow> {
     modal
         .connections
         .iter()
-        .filter(|row| (!modal.open_only || row.connected) && matches(row, &needle))
+        .filter(|row| {
+            (!modal.open_only || row.connected)
+                && (!modal.exclude_loopback || !row.loopback)
+                && matches(row, &needle)
+        })
         .collect()
 }
 
@@ -79,6 +104,13 @@ pub(super) fn visible(modal: &ProcModalState, query: &str) -> Vec<Program> {
     filtered(modal, query)
         .into_iter()
         .map(|row| row.program.clone())
+        .collect()
+}
+
+pub(super) fn visible_picks(modal: &ProcModalState, query: &str) -> Vec<ConnPick> {
+    filtered(modal, query)
+        .into_iter()
+        .map(|row| row.pick.clone())
         .collect()
 }
 
@@ -92,8 +124,9 @@ const LAYOUT: Layout = Layout {
         column("program", Col::grow_by(170., 1.), 0),
         column("target", Col::grow_by(170., 1.), 2),
         column("proto", Col::fixed(62.), 4),
-        column("state", Col::fixed(76.), 3),
+        column("state", Col::fixed(88.), 3),
         column("path", Col::grow_by(150., 1.4), 1),
+        column("has_rule", Col::grow_by(120., 0.8), 1),
         column("pid", Col::fixed(74.).end(), 5),
     ],
 };
@@ -124,6 +157,19 @@ fn natural(sheet: &mut Sheet, list: &[&ConnRow], cx: &App) {
     );
 }
 
+fn state_pill(state: Option<SocketState>, cx: &App) -> AnyElement {
+    let Some(state) = state else {
+        return dt::muted("—", cx).into_any_element();
+    };
+    let tone = match state {
+        SocketState::Established => TagTone::Success,
+        SocketState::Connecting => TagTone::Accent,
+        SocketState::Closing => TagTone::Warning,
+        SocketState::Listen | SocketState::Other => TagTone::Neutral,
+    };
+    tag_pill(state_label(Some(state)), tone, cx).into_any_element()
+}
+
 fn state_label(state: Option<SocketState>) -> &'static str {
     match state {
         Some(SocketState::Listen) => ptr::listening(),
@@ -152,6 +198,7 @@ pub(super) fn table(
         tr::col_protocol(),
         tr::col_state(),
         tr::col_path(),
+        tr::col_has_rule(),
         "PID",
     ];
     let mut sheet = Sheet::new(LAYOUT, room, &labels, cx);
@@ -171,14 +218,15 @@ pub(super) fn table(
                         rows::name_cell(&row.program, 1, None, cx),
                         endpoint_cell(&row.target).into_any_element(),
                         div().child(row.protocol).into_any_element(),
-                        dt::muted(state_label(row.state), cx).into_any_element(),
+                        state_pill(row.state, cx),
                         rows::path_cell(&row.program.path, cx),
+                        ruled::cell(modal, &row.program, cx),
                         dt::muted(rows::pid_text(&[row.pid]), cx).into_any_element(),
                     ];
-                    rows::row(
+                    rows::conn_row(
                         modal,
                         ix,
-                        &row.program,
+                        &row.pick,
                         Some(row.pid),
                         LAYOUT,
                         shown,

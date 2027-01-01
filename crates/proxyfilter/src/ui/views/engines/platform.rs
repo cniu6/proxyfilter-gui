@@ -27,10 +27,6 @@ impl HostOs {
         }
     }
 
-    pub(super) fn is_linux(self) -> bool {
-        self == Self::Linux
-    }
-
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Windows => "Windows",
@@ -51,25 +47,19 @@ pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
             os == HostOs::Linux
         }
         EngineMode::PfRedirect | EngineMode::NetworkExtension => os == HostOs::MacOs,
-        EngineMode::WinDivert | EngineMode::WfpCalloutRedirect | EngineMode::NdisFilter => {
-            os == HostOs::Windows
-        }
-        EngineMode::ProcessHook => matches!(os, HostOs::Windows | HostOs::Linux),
+        EngineMode::WinDivert | EngineMode::NdisFilter => os == HostOs::Windows,
     }
 }
 
-/// How deep a mode reaches into the system, shallowest first: inside the
-/// program, the built-in packet filter, a virtual adapter,
-/// then kernel hooks on connections, on packets and below the IP stack. Modes that share a rank never appear on the
+/// How deep a mode reaches into the system, shallowest first: the built-in
+/// packet filter, a virtual adapter, then kernel hooks on connections, on
+/// packets and below the IP stack. Modes that share a rank never appear on the
 /// same system.
 pub(super) fn display_rank(mode: EngineMode) -> u8 {
     match mode {
-        EngineMode::ProcessHook => 0,
         EngineMode::WfpFirewall => 2,
         EngineMode::Tun => 3,
-        EngineMode::WfpCalloutRedirect | EngineMode::NftRedirect | EngineMode::NetworkExtension => {
-            4
-        }
+        EngineMode::NftRedirect | EngineMode::NetworkExtension => 4,
         EngineMode::WinDivert | EngineMode::EbpfRedirect | EngineMode::PfRedirect => 5,
         // Not deeper than the others, but listed last: it serves other devices.
         EngineMode::NdisFilter | EngineMode::Gateway => 6,
@@ -91,27 +81,17 @@ fn tun_usage(os: HostOs) -> &'static str {
     }
 }
 
-/// Injection is automatic on Windows and started by hand on Linux.
-fn inject_usage(os: HostOs) -> &'static str {
-    match os {
-        HostOs::Linux => tr::inject_linux_use(),
-        _ => tr::inject_use(),
-    }
-}
-
 /// When to pick a mode and what it needs, under the guide's how-it-works text.
 pub(super) fn usage(mode: EngineMode) -> &'static str {
     match mode {
         EngineMode::Tun => tun_usage(HostOs::current()),
         EngineMode::WinDivert => tr::divert_use(),
         EngineMode::WfpFirewall => tr::firewall_use(),
-        EngineMode::WfpCalloutRedirect => tr::callout_use(),
         EngineMode::NftRedirect => tr::nft_use(),
         EngineMode::EbpfRedirect => tr::ebpf_use(),
         EngineMode::PfRedirect => tr::pf_use(),
         EngineMode::NetworkExtension => tr::ne_use(),
         EngineMode::MixedInbound => tr::mixed_use(),
-        EngineMode::ProcessHook => inject_usage(HostOs::current()),
         EngineMode::NdisFilter => tr::ndis_use(),
         EngineMode::Gateway => tr::gateway_use(),
     }
@@ -122,15 +102,13 @@ mod tests {
     use super::*;
     use crate::i18n::{with_locale, Locale};
 
-    const ALL: [EngineMode; 12] = [
+    const ALL: [EngineMode; 10] = [
         EngineMode::Gateway,
-        EngineMode::ProcessHook,
         EngineMode::NdisFilter,
         EngineMode::NetworkExtension,
         EngineMode::PfRedirect,
         EngineMode::EbpfRedirect,
         EngineMode::NftRedirect,
-        EngineMode::WfpCalloutRedirect,
         EngineMode::Tun,
         EngineMode::WinDivert,
         EngineMode::WfpFirewall,
@@ -153,25 +131,16 @@ mod tests {
     #[test]
     fn each_system_lists_only_its_modes_deepest_last() {
         use EngineMode::*;
-        assert_eq!(
-            listed(HostOs::Windows),
-            [ProcessHook, Tun, WfpCalloutRedirect, WinDivert, NdisFilter]
-        );
+        assert_eq!(listed(HostOs::Windows), [Tun, WinDivert, NdisFilter]);
         assert_eq!(
             listed(HostOs::Linux),
-            [ProcessHook, Tun, NftRedirect, EbpfRedirect, Gateway]
+            [Tun, NftRedirect, EbpfRedirect, Gateway]
         );
         assert_eq!(listed(HostOs::MacOs), [Tun, NetworkExtension, PfRedirect]);
         assert!(listed(HostOs::Other).is_empty());
         assert!(recommended(Tun) && !recommended(MixedInbound));
         assert!(!opens_port(Tun) && !opens_port(WinDivert) && !opens_port(WfpFirewall));
-        for mode in [
-            NftRedirect,
-            EbpfRedirect,
-            PfRedirect,
-            NetworkExtension,
-            WfpCalloutRedirect,
-        ] {
+        for mode in [NftRedirect, EbpfRedirect, PfRedirect, NetworkExtension] {
             assert!(!opens_port(mode));
         }
         assert!(opens_port(MixedInbound));

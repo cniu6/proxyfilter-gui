@@ -4,7 +4,7 @@
   "subtitle_draft": "Marca los programas que quieres añadir a esta regla. Se suman las marcas de todas las pestañas.",
   "tab_running": "En ejecución ({count})",
   "tab_window": "Por ventana",
-  "tab_connections": "Conexiones ({count})",
+  "tab_connections": "Sistema ({count})",
   "tab_folder": "Carpeta",
   "target_button": "Arrastrar a ventana",
   "target_tooltip": "Mantén pulsado, arrastra sobre la ventana de un programa y suelta para elegirlo con sus procesos auxiliares.",
@@ -24,6 +24,9 @@
   "family_note": "Los programas marcados como Iniciado por él están instalados en otro lugar y pueden servir a otras apps, por eso no se marcan. Márcalos para enrutarlos también.",
   "role_origin": "Esta ventana",
   "role_same": "Misma app",
+  "col_has_rule": "Regla existente",
+  "rule_off": "{name} (desactivada)",
+  "open_rule": "Abrir esta regla",
   "role_launched": "Iniciado por él",
   "col_program": "Programa",
   "col_path": "Ubicación",
@@ -66,5 +69,10 @@
   "snapshot_at": "Leído a las {time}",
   "make_rule": "Crear regla con los marcados…",
   "no_program_ticked": "Ninguna de las conexiones marcadas tiene un programa conocido.",
-  "open_picker": "Elegir programas…"
+  "open_picker": "Elegir programas…",
+  "subtitle_hosts": "Marca conexiones para añadir hosts destino al borrador, con apps o puertos opcionales.",
+  "tab_recent": "Recientes ({count})",
+  "include_apps": "Incluir nombres de programa",
+  "include_hosts": "Incluir hosts destino",
+  "add_hosts_to_draft": "Añadir {count} condición(es)"
 }

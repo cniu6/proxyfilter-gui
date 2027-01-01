@@ -28,6 +28,8 @@ const session = await (await fetch('api/session')).json();
 if (!session.signedIn) {
   location.replace('./');
 } else {
+  // Download and compile the WASM module in parallel with font fetches.
+  const wasmReady = init();
   const count = await (await fetch('api/fonts')).json();
   const fonts = await Promise.all(Array.from({ length: count }, async (_, index) => {
     const answer = await fetch('api/font/' + index);
@@ -38,7 +40,7 @@ if (!session.signedIn) {
     document.body.style.color = '#fff';
     document.body.textContent = session.text.noFont;
   } else {
-    await init();
+    await wasmReady;
     start(fonts);
   }
 }

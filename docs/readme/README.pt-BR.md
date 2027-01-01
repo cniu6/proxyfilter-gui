@@ -64,7 +64,7 @@ Navegador por Hong Kong, música por Tóquio, rede do escritório direta e domí
 
 ### 1. Compile
 
-Uma **pré-versão de teste** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) (não é uma versão oficial; arquivos `0.01`, sem assinatura) está disponível. [Download e instalação](../INSTALL.md) diz qual arquivo baixar e como verificar. Você também pode compilar do código:
+A **versão 0.01** está disponível: [página da versão `v0.01`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). Em geral, baixe [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) ou [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) (Debian / Ubuntu x64). Os instaladores não são assinados. [Download e instalação](../INSTALL.md) lista todos os arquivos e como verificar. Você também pode compilar do código:
 
 Instale o Rust stable mais recente (`rustup update stable`). No Windows são necessárias as ferramentas MSVC; no macOS, o Xcode.
 
@@ -155,7 +155,7 @@ As imagens do macOS vêm de uma máquina macOS do GitHub, de 2026-12-24. Mais ja
 
 ## Motores
 
-Escolha um motor principal; a porta proxy local e as regras de firewall do Windows podem rodar junto. Só a injeção de processo carrega uma DLL em outros programas; nenhum modo usa Winsock LSP.
+Escolha um motor principal; a porta proxy local e as regras de firewall do Windows podem rodar junto. Nenhum modo carrega DLL em outros programas nem usa Winsock LSP.
 
 | Modo | Sistema | Requisitos |
 | :--- | :--- | :--- |
@@ -166,9 +166,7 @@ Escolha um motor principal; a porta proxy local e as regras de firewall do Windo
 | Redirecionamento eBPF | Linux | root, cgroup v2, kernel 5.14+ |
 | Redirecionamento pf | macOS | root, só TCP |
 | Network Extension | macOS | Você precisa assinar e empacotar a extensão |
-| Redirecionamento WFP no kernel | Windows | Driver assinado pela Microsoft, não incluído |
 | Regras de firewall | Windows | Admin. Bloqueia ou libera, não encaminha |
-| Injeção em processos | Windows · Linux | Sem elevação, apenas TCP. Windows: programas citados nas regras. Linux: programas iniciados com `proxyfilter run` |
 | Driver de filtro NDIS | Windows | Admin; driver WinpkFilter incluído (apenas uso não comercial) |
 | Gateway de rede local | Linux | root, `nft` e `iproute2`. Só outros aparelhos que usam esta máquina como gateway; desligado até ser escolhido |
 

@@ -313,14 +313,6 @@ fn parse_engine_mode(raw: &str) -> Result<EngineMode> {
         "wfp" | "wfp-fw" | "wfpfirewall" | "wfp-firewall" | "wfp_firewall" => {
             EngineMode::WfpFirewall
         }
-        "wfp-callout"
-        | "wfpcallout"
-        | "wfpcalloutredirect"
-        | "wfp-callout-redirect"
-        | "wfp_callout_redirect" => EngineMode::WfpCalloutRedirect,
-        "inject" | "hook" | "processhook" | "process-hook" | "process_hook" => {
-            EngineMode::ProcessHook
-        }
         "ndis" | "winpkfilter" | "ndisfilter" | "ndis-filter" | "ndis_filter" => {
             EngineMode::NdisFilter
         }

@@ -263,7 +263,7 @@ fn targets(rule: &mut RoutingRule, items: &[String], at: &At<'_>, notes: &mut Ve
             net_count += count;
             rule.cidrs.push(t.clone());
         } else if let Some(suffix) = t.strip_prefix("*.") {
-            if numeric(suffix) || !terms::valid_domain_term(t) {
+            if numeric(suffix) || suffix.ends_with(".*") || !terms::valid_domain_term(t) {
                 notes.push(at.skip(t));
                 continue;
             }
@@ -280,7 +280,7 @@ fn targets(rule: &mut RoutingRule, items: &[String], at: &At<'_>, notes: &mut Ve
                 });
             }
             rule.domains.push(entry);
-        } else if !numeric(t) && terms::valid_domain_term(t) {
+        } else if !numeric(t) && !t.ends_with(".*") && terms::valid_domain_term(t) {
             // An apex also listed as `*.x` is covered by that suffix.
             if !all.contains(format!("*.{t}").as_str()) {
                 rule.domains.push(t.clone());

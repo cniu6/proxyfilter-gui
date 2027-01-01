@@ -2,8 +2,9 @@
 
 use super::rules::LiveRules;
 use super::shared::{
-    AppCommand, CommandState, ExitCheck, HostFacts, LookupState, Mirror, NodeIps, OwnIps, Place,
-    PortStats, Reached, Resolved, StrictStatus,
+    AppCommand, CommandState, DnsStatsWire, DraftView, ExitCheck, HostFacts, Layer, LookupState,
+    Mirror, MirrorOptions, NodeIps, OwnIps, Place, PortStats, Reached, Resolved, StrictStatus,
+    CONNECTIONS_SENT,
 };
 use super::task::Task;
 use super::update::{self, Asset, Checked, Download, Fault, UpdateRoute};
@@ -12,6 +13,7 @@ use crate::remote;
 use crate::web::{settings::WebSettings, WebError, WebStatus};
 use anyhow::{anyhow, Result};
 use parking_lot::{RwLock, RwLockReadGuard};
+use proxyfilter_core::telemetry::ConnectionHistoryRing;
 use proxyfilter_core::{
     AppConfig, ConfigBundle, EngineMode, MemLogCategory, MemoryLogRing, MemoryLogSnapshot,
     Preferences, ProfileInfo, RoutingProfile, TelemetrySnapshot,
@@ -24,6 +26,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Weak};
+use std::time::Duration;
+use web_time::Instant;
 
 pub(super) static HOST: LazyLock<RwLock<HostFacts>> = LazyLock::new(Default::default);
 
@@ -64,6 +68,7 @@ impl MemLogs {
 pub struct Telemetry {
     seen: RwLock<TelemetrySnapshot>,
     logs: MemLogs,
+    conn_history: Arc<ConnectionHistoryRing>,
 }
 
 impl Telemetry {
@@ -75,6 +80,20 @@ impl Telemetry {
 
     pub fn mem_logs(&self) -> &MemLogs {
         &self.logs
+    }
+
+    pub fn conn_history(&self) -> &Arc<ConnectionHistoryRing> {
+        &self.conn_history
+    }
+
+    /// Ask the server to disconnect these live flows; returns how many it did.
+    pub fn close_connections(&self, ids: &[u64]) -> usize {
+        remote::call("close_connections", json!([ids])).unwrap_or(0)
+    }
+
+    /// The server does not expose remote process flow termination yet.
+    pub fn close_process_connections(&self, _pid: u32) -> usize {
+        0
     }
 }
 
@@ -110,48 +129,100 @@ pub struct UnifiedCore {
     pub telemetry: Arc<Telemetry>,
     pub loop_guard: Arc<LoopGuard>,
     seen: Arc<RwLock<Mirror>>,
+    drafts: Arc<parking_lot::Mutex<Drafts>>,
     journal: Journal,
     /// The revision of the profile held in `config`.
     held: AtomicU64,
     /// Log buffer version `(total_recorded, auto_clear_count, used_bytes)` mirrored here.
     held_logs: parking_lot::Mutex<Option<(u64, u64, usize)>>,
+    /// Newest log sequence number currently mirrored locally for incremental deltas.
+    held_log_seq: AtomicU64,
     /// Counts looks taken, so that a slow one cannot undo a newer one.
     looks: AtomicU64,
+    /// Profiles preloaded with the initial startup mirror, consumed once by `ProfilesCache`.
+    initial_profiles: parking_lot::Mutex<Option<Vec<ProfileInfo>>>,
+    /// Wakes the unified poll loop immediately when switching to live views or regaining focus.
+    poll_signal: Arc<tokio::sync::Notify>,
     engines: Vec<EngineDescriptor>,
     me: Weak<UnifiedCore>,
+}
+
+fn mirror_dns_stats(stats: Option<&DnsStatsWire>) {
+    proxyfilter_engine::dns::mirror(stats.map(|s| proxyfilter_engine::dns::DnsStats {
+        queries: s.queries,
+        fake_answers: s.fake_answers,
+        forwarded: s.forwarded,
+        upstream_errors: s.upstream_errors,
+        fail_closed: s.fail_closed,
+        pool: proxyfilter_engine::dns::PoolStats {
+            mappings: s.pool_mappings,
+            capacity: s.pool_capacity,
+        },
+    }));
+}
+
+/// The hops the chain editor last asked about. They need not be saved, so no
+/// look at the server carries them.
+#[derive(Default)]
+struct Drafts {
+    hops: Vec<String>,
+    view: DraftView,
+    asked: Option<Instant>,
+    waiting: bool,
 }
 
 fn ask<T: DeserializeOwned>(method: &str, params: Value) -> Result<T> {
     remote::call(method, params)
 }
 
+/// Live counters for one port-forwarding entry come from the same `PortStats` mirror shape.
 impl UnifiedCore {
-    /// The first look; nothing can be drawn before it.
+    /// The first look; fetches the startup bundle in the same round-trip so
+    /// boot avoids a waterfall of synchronous XHRs.
     pub(crate) fn connect() -> Result<Arc<Self>> {
-        let mut first: Mirror = ask("mirror", json!([u64::MAX]))?;
+        let opts = MirrorOptions {
+            connections: Some(0),
+            logs_since: None,
+            want_host: Some(true),
+            want_startup: Some(true),
+        };
+        let mut first: Mirror = ask("mirror", json!([u64::MAX, Value::Null, opts]))?;
         let text = first.config.take().ok_or_else(|| anyhow!("profile"))?;
         let config: AppConfig = serde_json::from_str(&text)?;
         let logs = MemoryLogRing::default();
-        let initial_logs = first.logs.clone().unwrap_or_default();
+        let initial_logs = first.logs.take().unwrap_or_default();
         let held_logs = (
             initial_logs.total_recorded,
             initial_logs.auto_clear_count,
             initial_logs.used_bytes,
         );
         logs.mirror(initial_logs);
+        let held_log_seq = AtomicU64::new(logs.latest_seq());
         let loop_guard = Arc::new(LoopGuard::default());
         loop_guard.mirror(first.loop_diagnostics);
-        *HOST.write() = first.host.clone();
+        mirror_dns_stats(first.dns_stats.as_ref());
+        let host = first.host.take().unwrap_or_default();
+        let data_dir = host.data_dir.clone();
+        *HOST.write() = host;
+        let (engines, initial_profiles) = if let Some(startup) = first.startup.take() {
+            proxyfilter_engine::seed_host_compat(startup.host_compat);
+            super::seed_ui_file("ui_prefs.toml", startup.ui_prefs);
+            super::seed_ui_file("profile_order.json", startup.profile_order);
+            crate::system::seed_autostart(startup.autostart);
+            crate::service::seed_status(&startup.service_status);
+            (startup.engines, Some(startup.profiles))
+        } else {
+            (ask("engines", Value::Null)?, None)
+        };
         let rule_engine = LiveRules::new(&config);
         *rule_engine.hits.write() = (first.hits.clone(), first.default_hits);
         let telemetry = Arc::new(Telemetry {
             seen: RwLock::new(first.telemetry.clone()),
             logs: MemLogs(logs),
+            conn_history: Arc::new(ConnectionHistoryRing::default()),
         });
-        let data_dir = first.host.data_dir.clone();
         let held = AtomicU64::new(first.revision);
         let seen = Arc::new(RwLock::new(first));
-        let engines = ask("engines", Value::Null)?;
         Ok(Arc::new_cyclic(|me| Self {
             data_dir,
             config: ConfigView(Arc::new(RwLock::new(config))),
@@ -160,9 +231,13 @@ impl UnifiedCore {
             loop_guard,
             journal: Journal(seen.clone()),
             seen,
+            drafts: Arc::default(),
             held,
             held_logs: parking_lot::Mutex::new(Some(held_logs)),
+            held_log_seq,
             looks: AtomicU64::new(0),
+            initial_profiles: parking_lot::Mutex::new(initial_profiles),
+            poll_signal: Arc::new(tokio::sync::Notify::new()),
             engines,
             me: me.clone(),
         }))
@@ -186,42 +261,100 @@ impl UnifiedCore {
             *held = config;
             self.held.store(next.revision, Ordering::Release);
         }
-        *HOST.write() = next.host.clone();
+        if let Some(host) = next.host.take() {
+            *HOST.write() = host;
+        }
         *self.rule_engine.hits.write() = (std::mem::take(&mut next.hits), next.default_hits);
         *self.telemetry.seen.write() = next.telemetry.clone();
         if let Some(logs) = next.logs.take() {
             let version = (logs.total_recorded, logs.auto_clear_count, logs.used_bytes);
             self.telemetry.logs.0.mirror(logs);
+            self.held_log_seq
+                .store(self.telemetry.logs.0.latest_seq(), Ordering::Release);
+            *self.held_logs.lock() = Some(version);
+        } else if let Some(delta) = next.log_delta.take() {
+            let version = (
+                delta.total_recorded,
+                delta.auto_clear_count,
+                delta.used_bytes,
+            );
+            self.telemetry.logs.0.apply_delta(delta, 2000);
+            self.held_log_seq
+                .store(self.telemetry.logs.0.latest_seq(), Ordering::Release);
             *self.held_logs.lock() = Some(version);
         }
+        mirror_dns_stats(next.dns_stats.as_ref());
         self.loop_guard.mirror(next.loop_diagnostics);
         *self.seen.write() = next;
     }
 
-    fn mirror_params(&self) -> Value {
-        json!([self.held.load(Ordering::Acquire), *self.held_logs.lock()])
+    fn mirror_params(&self, want_connections: bool, want_host: bool) -> Value {
+        let held_logs = *self.held_logs.lock();
+        let logs_since = held_logs
+            .map(|(_, clears, used)| (self.held_log_seq.load(Ordering::Acquire), clears, used));
+        let opts = MirrorOptions {
+            connections: Some(if want_connections {
+                CONNECTIONS_SENT
+            } else {
+                0
+            }),
+            logs_since,
+            want_host: Some(want_host),
+            want_startup: None,
+        };
+        json!([self.held.load(Ordering::Acquire), held_logs, opts])
     }
 
-    /// Look again now, after a change.
+    /// Ask the unified poll loop to fetch immediately (e.g. tab switch or focus).
+    pub(crate) fn request_poll(&self) {
+        self.poll_signal.notify_one();
+    }
+
+    /// Shared notifier waited on by the unified poll loop in `lib.rs`.
+    pub(crate) fn poll_signal(&self) -> Arc<tokio::sync::Notify> {
+        self.poll_signal.clone()
+    }
+
+    /// Look again now, after a change that callers read synchronously right after.
     pub(crate) fn refresh(&self) {
         self.looks.fetch_add(1, Ordering::AcqRel);
-        if let Ok(next) = ask("mirror", self.mirror_params()) {
+        if let Ok(next) = ask("mirror", self.mirror_params(false, false)) {
             self.publish(next);
         }
     }
 
+    /// Async refresh used by non-blocking command completions.
+    pub(crate) async fn refresh_async(self: &Arc<Self>, want_connections: bool) {
+        let asked = self.looks.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        if let Ok(next) =
+            remote::later::<Mirror>("mirror", self.mirror_params(want_connections, false)).await
+        {
+            if asked == self.looks.load(Ordering::Acquire) {
+                self.publish(next);
+            }
+        }
+    }
+
     /// The timer's look, which does not hold the page up.
-    pub(crate) fn poll(self: &Arc<Self>, after: impl FnOnce() + 'static) {
+    pub(crate) fn poll_with(
+        self: &Arc<Self>,
+        want_connections: bool,
+        after: impl FnOnce() + 'static,
+    ) {
         let asked = self.looks.load(Ordering::Acquire);
         let core = self.clone();
-        remote::then::<Mirror>("mirror", self.mirror_params(), move |answer| {
-            if let Ok(next) = answer {
-                if asked == core.looks.load(Ordering::Acquire) {
-                    core.publish(next);
+        remote::then::<Mirror>(
+            "mirror",
+            self.mirror_params(want_connections, false),
+            move |answer| {
+                if let Ok(next) = answer {
+                    if asked == core.looks.load(Ordering::Acquire) {
+                        core.publish(next);
+                    }
                 }
-            }
-            after();
-        });
+                after();
+            },
+        );
     }
 
     /// Make a change, then look at what it did.
@@ -229,6 +362,23 @@ impl UnifiedCore {
         let result = remote::call(method, params);
         self.refresh();
         result
+    }
+
+    /// Make a change and trigger an asynchronous poll instead of a second blocking XHR.
+    fn change_then_poll<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
+        let result = remote::call(method, params);
+        self.request_poll();
+        result
+    }
+
+    pub(crate) fn take_initial_profiles(&self) -> Option<Vec<ProfileInfo>> {
+        self.initial_profiles.lock().take()
+    }
+
+    pub(crate) fn list_profiles_async(
+        &self,
+    ) -> impl Future<Output = Result<Vec<ProfileInfo>>> + Send + 'static {
+        remote::later("list_profiles", Value::Null)
     }
 
     pub(crate) fn journal(&self) -> &Journal {
@@ -288,6 +438,15 @@ impl UnifiedCore {
             .unwrap_or_default()
     }
 
+    pub(crate) fn forward_stats(&self, id: &str) -> PortStats {
+        self.seen
+            .read()
+            .forward_stats
+            .get(id)
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub(crate) fn strict_status(&self) -> StrictStatus {
         self.seen.read().strict.clone()
     }
@@ -342,13 +501,91 @@ impl UnifiedCore {
         self.seen.read().node_ip_problems.get(id).cloned()
     }
 
+    /// The place the server has already answered with, if any.
+    pub(crate) fn known_place(&self, ip: IpAddr) -> Option<Place> {
+        match self.ip_place(ip) {
+            Place::Pending => None,
+            place => Some(place),
+        }
+    }
+
     pub(crate) fn ip_place(&self, ip: IpAddr) -> Place {
-        let seen = self.seen.read();
-        seen.places.get(&ip).cloned().unwrap_or(Place::Pending)
+        if let Some(place) = self.seen.read().places.get(&ip) {
+            return place.clone();
+        }
+        let drafts = self.drafts.lock();
+        drafts
+            .view
+            .places
+            .iter()
+            .find(|(address, _)| *address == ip)
+            .map_or(Place::Pending, |(_, place)| place.clone())
+    }
+
+    /// The last answer about `hops`, asking again about once a second.
+    fn draft(&self, hops: &[String]) -> DraftView {
+        let mut drafts = self.drafts.lock();
+        if drafts.hops != hops {
+            drafts.hops = hops.to_vec();
+            drafts.view = DraftView::default();
+            drafts.asked = None;
+        }
+        let view = drafts.view.clone();
+        let due = drafts
+            .asked
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+        if !drafts.waiting && due && !hops.is_empty() {
+            drafts.waiting = true;
+            drafts.asked = Some(Instant::now());
+            drop(drafts);
+            let kept = self.drafts.clone();
+            let hops = hops.to_vec();
+            remote::then::<DraftView>("draft_view", json!([hops]), move |answer| {
+                let mut drafts = kept.lock();
+                drafts.waiting = false;
+                if drafts.hops == hops {
+                    if let Ok(view) = answer {
+                        drafts.view = view;
+                    }
+                }
+            });
+        }
+        view
+    }
+
+    /// A change to the drafted hops' tests, then a fresh answer about them.
+    fn change_draft(&self, hops: &[String], method: &str, params: Value) -> Result<()> {
+        let result = self.change(method, params);
+        let view = ask::<DraftView>("draft_view", json!([hops]));
+        let mut drafts = self.drafts.lock();
+        drafts.hops = hops.to_vec();
+        drafts.view = view.unwrap_or_default();
+        drafts.asked = Some(Instant::now());
+        result
+    }
+
+    pub(crate) fn trial_chain(&self, hops: &[String], only: Option<usize>) -> Result<()> {
+        self.change_draft(hops, "trial_chain", json!([hops, only]))
+    }
+
+    pub(crate) fn chain_trial(&self, hops: &[String]) -> Vec<Layer> {
+        let mut layers = self.draft(hops).layers;
+        // One entry per hop: the editor draws its cards from this list.
+        layers.resize(hops.len(), Layer::Untested);
+        layers
+    }
+
+    pub(crate) fn refresh_draft_exit(&self, hops: &[String]) -> Result<()> {
+        self.change_draft(hops, "refresh_draft_exit", json!([hops]))
+    }
+
+    pub(crate) fn draft_exit(&self, hops: &[String]) -> (NodeIps, Option<Problem>) {
+        let view = self.draft(hops);
+        (view.exit, view.problem)
     }
 
     pub(crate) fn relocate_servers(&self, ids: &[String]) -> Result<()> {
-        self.change("relocate_servers", json!([ids]))
+        self.change_then_poll("relocate_servers", json!([ids]))
     }
 
     pub(crate) fn own_ips(&self) -> OwnIps {
@@ -411,7 +648,7 @@ impl UnifiedCore {
         Ok(async move {
             let answer = answer.await;
             if let Some(core) = me.upgrade() {
-                core.refresh();
+                core.refresh_async(false).await;
             }
             answer
         })
@@ -443,11 +680,11 @@ impl UnifiedCore {
     }
 
     pub fn clear_logs(&self) -> Result<()> {
-        self.change("clear_logs", Value::Null)
+        self.change_then_poll("clear_logs", Value::Null)
     }
 
     pub fn dismiss_recovery_notice(&self) {
-        let _ = self.change::<()>("dismiss_recovery_notice", Value::Null);
+        let _ = self.change_then_poll::<()>("dismiss_recovery_notice", Value::Null);
     }
 
     pub fn read_profile_toml(&self, id: Option<&str>) -> Result<String> {
@@ -521,23 +758,23 @@ impl UnifiedCore {
     }
 
     pub fn probe_all_nodes(&self, ids: &[String]) -> Result<usize> {
-        self.change("probe_all_nodes", json!([ids]))
+        self.change_then_poll("probe_all_nodes", json!([ids]))
     }
 
     pub(crate) fn refresh_node_ips(&self, ids: &[String]) -> Result<usize> {
-        self.change("refresh_node_ips", json!([ids]))
+        self.change_then_poll("refresh_node_ips", json!([ids]))
     }
 
     pub(crate) fn refresh_own_ips(&self) -> Result<()> {
-        self.change("refresh_own_ips", Value::Null)
+        self.change_then_poll("refresh_own_ips", Value::Null)
     }
 
     pub(crate) fn lookup_ip(&self, raw: &str) -> Result<()> {
-        self.change("lookup_ip", json!([raw]))
+        self.change_then_poll("lookup_ip", json!([raw]))
     }
 
     pub(crate) fn check_exit_ip(&self) -> Result<()> {
-        self.change("check_exit_ip", Value::Null)
+        self.change_then_poll("check_exit_ip", Value::Null)
     }
 
     pub(crate) fn resolve_host(&self, host: String) -> Result<Task<Result<Resolved, Problem>>> {

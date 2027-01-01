@@ -4,7 +4,7 @@
   "subtitle_draft": "この規則に加えるプログラムにチェックを付けます。各タブのチェックは合算されます。",
   "tab_running": "実行中 ({count})",
   "tab_window": "ウィンドウから",
-  "tab_connections": "接続中 ({count})",
+  "tab_connections": "システム ({count})",
   "tab_folder": "フォルダー",
   "target_button": "ウィンドウへドラッグ",
   "target_tooltip": "ここを押したまま対象のウィンドウへドラッグして離すと、そのプログラムと子プロセスを選べます。",
@@ -24,6 +24,9 @@
   "family_note": "「起動先」のプログラムは別の場所にあり、他のアプリも使う可能性があるため、既定ではチェックされません。まとめて振り分けるにはチェックしてください。",
   "role_origin": "ウィンドウ本体",
   "role_same": "同じアプリ",
+  "col_has_rule": "既存のルール",
+  "rule_off": "{name}（無効）",
+  "open_rule": "このルールを開く",
   "role_launched": "起動先",
   "col_program": "プログラム",
   "col_path": "ファイルの場所",
@@ -66,5 +69,10 @@
   "snapshot_at": "{time} に読み取り",
   "make_rule": "選択したプログラムで規則を作成…",
   "no_program_ticked": "選択した接続に特定できるプログラムがありません。",
-  "open_picker": "プログラムを選択…"
+  "open_picker": "プログラムを選択…",
+  "subtitle_hosts": "接続を選ぶと対象ホストを下書きに追加します（アプリ名・ポートも任意で追加可）。",
+  "tab_recent": "最近の接続 ({count})",
+  "include_apps": "アプリ名も含める",
+  "include_hosts": "対象ホストも含める",
+  "add_hosts_to_draft": "{count} 件の条件を追加"
 }

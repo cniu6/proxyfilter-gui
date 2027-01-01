@@ -1,12 +1,13 @@
 //! Hands a diverted UDP flow to the data plane shared with the other engines.
 
 use super::nat::DivertedFlow;
-use crate::transparent::udp::carries_udp;
 use crate::transparent::Relay;
 use crate::tun::stack::build_record_for_target;
 use crate::tun::upstream::UpstreamTarget;
 use crate::EngineContext;
-use proxyfilter_core::{MatchOutcome, MemLogCategory, MemLogLevel, RuleAction, TransportProtocol};
+use proxyfilter_core::{
+    MatchOutcome, MemLogCategory, MemLogLevel, RuleAction, TransportProtocol, UpstreamRoute,
+};
 use std::sync::Arc;
 
 impl DivertedFlow {
@@ -19,7 +20,10 @@ impl DivertedFlow {
         relay: Relay,
     ) -> Option<UpstreamTarget> {
         let node = match &self.action {
-            RuleAction::Proxy(id) => ctx.rules.snapshot().lookup_route(id),
+            RuleAction::Proxy(id) => ctx
+                .rules
+                .snapshot()
+                .lookup_route_for(id, TransportProtocol::Udp),
             _ => None,
         };
         let nic = match &self.action {
@@ -30,7 +34,7 @@ impl DivertedFlow {
                 .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
         let outcome = MatchOutcome {
-            rule_id: String::new(),
+            rule_id: self.rule_id,
             rule_name: self.rule_name,
             rule_source: self.rule_source,
             action: self.action,
@@ -62,7 +66,7 @@ impl DivertedFlow {
         // A DNS question behind a node without UDP is asked over TCP by `run_udp`.
         if matches!(outcome.action, RuleAction::Proxy(_))
             && self.orig_dst.port() != 53
-            && !node.as_ref().is_some_and(carries_udp)
+            && !node.as_ref().is_some_and(UpstreamRoute::carries_udp)
         {
             flow.block();
             ctx.telemetry.mem_logs().push(
@@ -122,6 +126,7 @@ mod tests {
             pid: 7,
             process_name: "app.exe".into(),
             process_path: String::new(),
+            rule_id: "r".into(),
             rule_name: "r".into(),
             rule_source: RuleSource::User,
             action: RuleAction::Proxy("n".into()),
@@ -231,5 +236,27 @@ mod tests {
         let flow = flow("198.51.100.7:443".parse().unwrap(), None, false);
         assert!(flow.udp_target(&ctx, RELAY).is_none());
         assert_eq!(ctx.telemetry.snapshot(0).blocked_connections, 1);
+    }
+
+    #[tokio::test]
+    async fn the_engine_relay_takes_every_hop_of_a_chain() {
+        let (ctx, counts) = crate::udp_chain::tests::chain_ctx().await;
+        let echo = crate::udp_chain::tests::echo().await;
+        let mut flow = flow(echo, None, false);
+        flow.action = RuleAction::Proxy("ch".into());
+        let src = flow.orig_src;
+        let target = flow.udp_target(&ctx, RELAY).unwrap();
+        let (tx, rx) = mpsc::channel(4);
+        let (reply_tx, mut replies) = mpsc::channel(4);
+        tx.send(b"hello".to_vec()).await.unwrap();
+        let idle = Duration::from_secs(5);
+        let relay = tokio::spawn(run_udp(target, src, idle, rx, UdpReply::Payload(reply_tx)));
+        let back = tokio::time::timeout(Duration::from_secs(5), replies.recv()).await;
+        assert_eq!(back.unwrap().unwrap(), b"hello");
+        drop(tx);
+        relay.await.unwrap();
+        for count in counts {
+            assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
     }
 }

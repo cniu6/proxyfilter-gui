@@ -64,7 +64,7 @@ Send the browser through Hong Kong, the music app through Tokyo, keep the office
 
 ### 1. Build it
 
-A **test prerelease** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) (not a formal release; asset version `0.01`) is available on GitHub Releases. See [Download and install](../INSTALL.md) for which file to take and SHA-256 verification. You can also build from source:
+**Version 0.01** is out: [`v0.01` release page](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). Most people take [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) or [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) (Debian / Ubuntu x64). The installers are unsigned. See [Download and install](../INSTALL.md) for every file and SHA-256 verification. You can also build from source:
 
 Install the latest stable Rust (`rustup update stable`). Windows needs the MSVC build tools, macOS needs Xcode.
 
@@ -155,7 +155,7 @@ macOS images come from a GitHub macOS machine, taken 2026-12-24. More Linux wind
 
 ## Engines
 
-Pick one main engine; the local proxy port and Windows firewall rules can run alongside it. Only process injection puts a DLL into other programs; no mode uses a Winsock LSP.
+Pick one main engine; the local proxy port and Windows firewall rules can run alongside it. No mode puts a DLL into other programs or uses a Winsock LSP.
 
 | Mode | OS | Needs |
 | :--- | :--- | :--- |
@@ -166,9 +166,7 @@ Pick one main engine; the local proxy port and Windows firewall rules can run al
 | eBPF connect redirect | Linux | root, cgroup v2, kernel 5.14+ |
 | pf redirect | macOS | root, TCP only |
 | Network Extension | macOS | You sign and package the system extension |
-| WFP kernel redirect | Windows | A Microsoft-signed driver, not included |
 | Windows firewall rules | Windows | Admin. Blocks or allows, cannot forward |
-| Process injection | Windows · Linux | No elevation, TCP only. Windows: programs named in rules. Linux: programs started with `proxyfilter run` |
 | NDIS filter driver | Windows | Admin; the WinpkFilter driver is included (non-commercial use only) |
 | LAN gateway | Linux | root, `nft` and `iproute2`. Only other devices that use this machine as their gateway; off until selected |
 

@@ -67,21 +67,39 @@ fn list_cards(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
 
 /// Look up the network cards off the UI thread.
 fn read_cards(cx: &mut Context<ProxyFilterApp>) {
-    let task = cx
-        .background_executor()
-        .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
-    cx.spawn(async move |weak, cx| {
-        let result = task.await;
-        let _ = weak.update(cx, |app, cx| {
-            app.web_form.listing = false;
-            match result {
-                Ok(cards) => app.web_form.cards = Some(cards),
-                Err(error) => app.problem(&error),
-            }
-            cx.notify();
-        });
-    })
-    .detach();
+    #[cfg(target_arch = "wasm32")]
+    {
+        cx.spawn(async move |weak, cx| {
+            let result = proxyfilter_engine::try_list_system_interfaces_async().await;
+            let _ = weak.update(cx, |app, cx| {
+                app.web_form.listing = false;
+                match result {
+                    Ok(cards) => app.web_form.cards = Some(cards),
+                    Err(error) => app.problem(&error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let task = cx
+            .background_executor()
+            .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update(cx, |app, cx| {
+                app.web_form.listing = false;
+                match result {
+                    Ok(cards) => app.web_form.cards = Some(cards),
+                    Err(error) => app.problem(&error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 /// What [`apply`] replaces with a new random value.

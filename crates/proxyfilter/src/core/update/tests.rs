@@ -291,6 +291,22 @@ fn portable_replacement_preserves_old_copy_and_refuses_changed_download() {
         .find(|p| p.is_dir())
         .unwrap();
     assert_eq!(fs::read(backup.join("candidate")).unwrap(), b"old");
+
+    // The next update keeps only its own rollback copy, and leaves alone a
+    // backup folder that somebody put something else into.
+    let kept = dir.path().join(".proxyfilter-backup-mine");
+    fs::create_dir(&kept).unwrap();
+    fs::write(kept.join("candidate"), b"older").unwrap();
+    fs::write(kept.join("notes.txt"), b"mine").unwrap();
+    staged.replace(&exe).unwrap();
+    assert!(!backup.exists());
+    assert!(kept.join("notes.txt").exists() && kept.join("candidate").exists());
+    let backups = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_dir())
+        .count();
+    assert_eq!(backups, 2);
 }
 
 #[test]

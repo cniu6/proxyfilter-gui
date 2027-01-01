@@ -5,12 +5,14 @@ use crate::i18n::ports as tr;
 use crate::ui::widgets::egress_picker::nic_set_name;
 
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
+    tooltip::Tooltip,
     v_flex, Disableable, Icon, Selectable, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
@@ -80,7 +82,7 @@ pub(in crate::ui) fn render(
             );
         row = body(row, port, index, route_label(port, nics, cfg), &stats, cx);
         row = actions(row, port, index, total, port.enabled, cx);
-        row = attach_drag(row, port, index, app.core.config_revision(), cx);
+        row = attach_drag(row, port, index, app.core.config_revision(), selected, cx);
         rows = rows.child(row);
     }
     rows
@@ -179,6 +181,13 @@ fn body(
                 .child(err),
         );
     }
+    let up = tr::traffic_up(format_bps(stats.up_bps), format_bytes(stats.up_bytes));
+    let down = tr::traffic_down(format_bps(stats.down_bps), format_bytes(stats.down_bytes));
+    let live = tr::fwd_conn_live(stats.active, stats.active_tcp, stats.active_udp);
+    let total = tr::fwd_conn_total(stats.total_tcp, stats.total_udp);
+    let rejected = (stats.rejected > 0).then(|| tr::fwd_conn_rejected(stats.rejected));
+    let allowlist = (!port.allowed_clients.is_empty())
+        .then(|| (port.allowed_clients.len(), port.allowed_clients.join(", ")));
     row.child(
         v_flex()
             .flex_1()
@@ -189,16 +198,14 @@ fn body(
                     .id(("port-summary", index))
                     .role(Role::Label)
                     .aria_value(format!(
-                        "{} · {} · {} · {} · {} · {}",
+                        "{} · {} · {} · {up} · {down} · {live} · {total}{}",
                         port.name,
                         listens::addresses(port).join(", "),
                         status,
-                        tr::traffic_up(format_bps(stats.up_bps), format_bytes(stats.up_bytes)),
-                        tr::traffic_down(
-                            format_bps(stats.down_bps),
-                            format_bytes(stats.down_bytes)
-                        ),
-                        tr::active_connections(stats.active)
+                        rejected
+                            .as_deref()
+                            .map(|r| format!(" · {r}"))
+                            .unwrap_or_default()
                     ))
                     .items_center()
                     .gap_2()
@@ -211,6 +218,16 @@ fn body(
                             .text_color(theme.foreground)
                             .child(port.name.clone()),
                     )
+                    .when_some(allowlist, |line, (count, tip)| {
+                        line.child(
+                            div()
+                                .id(("port-allowlist", index))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(tip.clone()).build(window, cx)
+                                })
+                                .child(tag_pill(tr::fwd_allowlist(count), TagTone::Warning, cx)),
+                        )
+                    })
                     .child(
                         div()
                             .text_size(crate::ui::tokens::BADGE_TEXT)
@@ -227,29 +244,14 @@ fn body(
                 h_flex()
                     .gap_3()
                     .flex_wrap()
-                    .child(
-                        div()
-                            .text_size(crate::ui::tokens::CAPTION)
-                            .child(tr::traffic_up(
-                                format_bps(stats.up_bps),
-                                format_bytes(stats.up_bytes),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(crate::ui::tokens::CAPTION)
-                            .child(tr::traffic_down(
-                                format_bps(stats.down_bps),
-                                format_bytes(stats.down_bytes),
-                            )),
-                    )
-                    .when(stats.running, |r| {
-                        r.child(
-                            div()
-                                .text_size(crate::ui::tokens::CAPTION)
-                                .text_color(theme.muted_foreground)
-                                .child(tr::active_connections(stats.active)),
-                        )
+                    .text_size(crate::ui::tokens::CAPTION)
+                    .text_color(theme.muted_foreground)
+                    .child(up)
+                    .child(down)
+                    .child(live)
+                    .child(total)
+                    .when_some(rejected, |strip, text| {
+                        strip.child(div().text_color(theme.danger).child(text))
                     }),
             ),
     )

@@ -69,5 +69,18 @@
   "batch_select_all": "تحديد كل النتائج المصفّاة",
   "batch_clear_selected": "مسح التحديد",
   "batch_copy": "نسخ الملخص",
-  "batch_copied": "تم نسخ الملخص. الاتصالات: {count}"
+  "batch_copied": "تم نسخ الملخص. الاتصالات: {count}",
+  "auto_clean_hint": "تُحذف الاتصالات المغلقة بعد 3 ثوانٍ",
+  "history": "السجل",
+  "history_ram_only": "الذاكرة فقط",
+  "history_record": "تسجيل السجل",
+  "history_enable": "بدء التسجيل",
+  "history_ttl_minutes": "الاحتفاظ {n} د",
+  "history_ttl_hint": "تنظيف تلقائي للسجلات القديمة عند تجاوز المدة أو حد الذاكرة",
+  "history_summary": "الذاكرة {used} / {max} · {count} سجل",
+  "history_evicted": "تم تنظيف: {count}",
+  "history_clear": "مسح",
+  "history_search_hint": "صفِّ عبر مربع البحث بالأعلى (افصل الكلمات بـ |)",
+  "history_off_empty": "تسجيل السجل متوقف. عند تفعيله يُحفظ مؤقتاً في الذاكرة فقط.",
+  "history_waiting": "التسجيل نشط. بانتظار انتهاء الاتصالات…"
 }

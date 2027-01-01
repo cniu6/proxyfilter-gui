@@ -1,17 +1,17 @@
 //! What to do with the ticked connections: one line below the table that is
-//! only there while something is ticked. The page is read-only: ticks feed a
-//! redacted clipboard summary or name programs for a new rule, and nothing
-//! here ever ends a connection.
+//! only there while something is ticked. Ticks feed a redacted clipboard
+//! summary, rule creation, or disconnecting active flows.
 use super::{picks, tr, visible};
-use crate::i18n::desk;
+use crate::i18n::{common, desk};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{components::selection_strip, tokens, ProxyFilterApp};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    IconName, StyledExt,
+    Disableable, IconName, StyledExt,
 };
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use proxyfilter_core::ConnectionState;
 
 /// Record IDs currently shown, in table order.
 pub(in crate::ui::views::connections) fn visible_ids(app: &ProxyFilterApp, cx: &App) -> Vec<u64> {
@@ -23,7 +23,11 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     if count == 0 {
         return None;
     }
-    let every = visible(app, cx).len() == count;
+    let rows = visible(app, cx);
+    let every = !rows.is_empty() && rows.iter().all(|row| app.conn_batch.is_selected(row.id));
+    let has_active = rows
+        .iter()
+        .any(|row| app.conn_batch.is_selected(row.id) && row.state == ConnectionState::Active);
     Some(
         selection_strip(cx)
             .child(
@@ -35,19 +39,44 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                     .font_medium()
                     .child(desk::selected_n(count)),
             )
-            .when(!every, |row| {
-                row.child(
-                    Button::new("conn-batch-select-all")
-                        .ghost()
-                        .text_label(tr::batch_select_all())
-                        .on_click(cx.listener(|this, _, _, cx| {
+            .child(
+                Button::new("conn-batch-select-all")
+                    .ghost()
+                    .icon(if every {
+                        AssetIcon::Square
+                    } else {
+                        AssetIcon::Check
+                    })
+                    .text_label(if every {
+                        common::deselect_all()
+                    } else {
+                        tr::batch_select_all()
+                    })
+                    .disabled(rows.is_empty())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let ids = visible_ids(this, cx);
+                        if !ids.is_empty() && ids.iter().all(|id| this.conn_batch.is_selected(*id))
+                        {
+                            this.conn_batch.clear_visible(&ids);
+                            this.sync_conn_hold();
+                            cx.notify();
+                        } else {
                             picks::tick_all(this, cx);
-                        })),
-                )
-            })
+                        }
+                    })),
+            )
+            .child(
+                Button::new("conn-batch-disconnect")
+                    .icon(AssetIcon::PlugZap)
+                    .text_label(desk::disconnect_selected())
+                    .disabled(!has_active)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        picks::disconnect_picks(this, false, cx);
+                    })),
+            )
             .child(
                 Button::new("conn-batch-copy")
-                    .icon(IconName::Copy)
+                    .icon(AssetIcon::Copy)
                     .text_label(tr::batch_copy())
                     .on_click(cx.listener(|this, _, _, cx| {
                         picks::copy_picks(this, cx);
@@ -56,6 +85,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             .child(
                 Button::new("conn-batch-rule")
                     .primary()
+                    .icon(AssetIcon::Split)
                     .text_label(crate::i18n::rules::programs::make_rule())
                     .on_click(cx.listener(|this, _, window, cx| {
                         picks::make_rule(this, false, window, cx);

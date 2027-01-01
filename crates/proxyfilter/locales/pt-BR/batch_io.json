@@ -10,6 +10,7 @@
   "mode_replace": "Substituir tudo",
   "paste_hint": "Cole aqui texto TOML ou JSON. A prévia mostra só contagens, nunca endereços nem credenciais.",
   "clipboard_empty": "A área de transferência está vazia ou não tem texto.",
+  "not_rules": "A área de transferência não contém regras",
   "nothing_to_copy": "Não há nada para copiar.",
   "apply": "Importar",
   "copied_rules": "Regras copiadas como TOML: {count}.",

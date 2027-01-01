@@ -64,7 +64,7 @@ El navegador por Hong Kong, la música por Tokio, la red de la oficina en direct
 
 ### 1. Compilar
 
-Ya hay una **versión preliminar de prueba** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) (no es un lanzamiento formal; versión de archivo `0.01`, sin firmar). [Descarga e instalación](../INSTALL.md) indica qué archivo elegir y cómo verificarlo. También puedes compilar desde el código:
+Ya está disponible la **versión 0.01**: [página de `v0.01`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). Lo habitual es descargar [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) o [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) (Debian / Ubuntu x64). Los instaladores no están firmados. [Descarga e instalación](../INSTALL.md) lista todos los archivos y cómo verificarlos. También puedes compilar desde el código:
 
 Instala el último Rust stable (`rustup update stable`). Windows necesita las herramientas MSVC y macOS necesita Xcode.
 
@@ -155,7 +155,7 @@ Las imágenes de macOS son de una máquina macOS de GitHub, del 2026-12-24. Más
 
 ## Motores
 
-Se elige un motor principal; el puerto local y las reglas del cortafuegos de Windows pueden funcionar a la vez. Solo la inyección de procesos carga una DLL en otros programas; ningún modo usa un LSP de Winsock.
+Se elige un motor principal; el puerto local y las reglas del cortafuegos de Windows pueden funcionar a la vez. Ningún modo carga una DLL en otros programas ni usa un LSP de Winsock.
 
 | Modo | Sistema | Requisitos |
 | :--- | :--- | :--- |
@@ -166,9 +166,7 @@ Se elige un motor principal; el puerto local y las reglas del cortafuegos de Win
 | Redirección eBPF | Linux | root, cgroup v2, kernel 5.14+ |
 | Redirección pf | macOS | root, solo TCP |
 | Network Extension | macOS | Tienes que firmar y empaquetar la extensión |
-| Redirección WFP en el kernel | Windows | Controlador firmado por Microsoft, no incluido |
 | Reglas del cortafuegos | Windows | Admin. Bloquea o permite, no reenvía |
-| Inyección en procesos | Windows · Linux | Sin elevación, solo TCP. Windows: programas nombrados en reglas. Linux: programas iniciados con `proxyfilter run` |
 | Controlador de filtro NDIS | Windows | Admin; incluye el controlador WinpkFilter (solo uso no comercial) |
 | Puerta de enlace LAN | Linux | root, `nft` e `iproute2`. Solo otros equipos que usan este como puerta de enlace; inactiva hasta elegirla |
 

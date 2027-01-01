@@ -5,7 +5,7 @@ use crate::ui::views::profiles::{ops, FormKind};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{button::Button, h_flex, menu::PopupMenuItem, IconName};
+use gpui_kit::component::{button::Button, h_flex, menu::PopupMenuItem};
 use gpui_kit::*;
 use proxyfilter_core::profiles::ProfileInfo;
 
@@ -114,36 +114,37 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
                     });
                 }
             }
-            menu.item(control::menu_item(tr::save_as_profile()).on_click({
-                let app = entity.clone();
-                move |_, window, cx| {
-                    let _ = app.update(cx, |this, cx| {
-                        if this.rule.is_some()
-                            || this.node.is_some()
-                            || this.group.is_some()
-                            || this.chain.is_some()
-                        {
-                            this.message(tr::profile_save_hint());
-                        } else {
-                            ops::open_form(this, FormKind::SaveCurrent, "", window, cx);
-                        }
-                        cx.notify();
-                    });
-                }
-            }))
+            menu.item(
+                control::menu_item_icon(AssetIcon::Plus, tr::save_as_profile()).on_click({
+                    let app = entity.clone();
+                    move |_, window, cx| {
+                        let _ = app.update(cx, |this, cx| {
+                            this.drop_untouched_editors(cx);
+                            if this.rule.is_some()
+                                || this.node.is_some()
+                                || this.group.is_some()
+                                || this.chain.is_some()
+                            {
+                                this.message(tr::profile_save_hint());
+                            } else {
+                                ops::open_form(this, FormKind::SaveCurrent, "", window, cx);
+                            }
+                            cx.notify();
+                        });
+                    }
+                }),
+            )
             .item(PopupMenuItem::separator())
             .item(
-                control::menu_item(tr::manage_profiles())
-                    .icon(IconName::Settings)
-                    .on_click({
-                        let app = entity.clone();
-                        move |_, window, cx| {
-                            let _ = app.update(cx, |this, cx| {
-                                this.open_profile_modal(window, cx);
-                                cx.notify();
-                            });
-                        }
-                    }),
+                control::menu_item_icon(AssetIcon::Settings, tr::manage_profiles()).on_click({
+                    let app = entity.clone();
+                    move |_, window, cx| {
+                        let _ = app.update(cx, |this, cx| {
+                            this.open_profile_modal(window, cx);
+                            cx.notify();
+                        });
+                    }
+                }),
             )
         })
 }

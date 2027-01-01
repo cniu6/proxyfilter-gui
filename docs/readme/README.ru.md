@@ -64,7 +64,7 @@
 
 ### 1. Сборка
 
-Доступен **тестовый пре-релиз** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) (не официальный релиз; версия файлов `0.01`, без подписи). Нужный файл и проверку подскажет [Загрузка и установка](../INSTALL.md). Также можно собрать из исходников:
+Вышла **версия 0.01**: [страница релиза `v0.01`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). Обычно берут [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) или [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) (Debian / Ubuntu x64). Установщики не подписаны. Все файлы и проверка — в разделе [Загрузка и установка](../INSTALL.md). Также можно собрать из исходников:
 
 Установите свежий stable Rust (`rustup update stable`). Для Windows нужны инструменты MSVC, для macOS нужен Xcode.
 
@@ -155,7 +155,7 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 
 ## Движки
 
-Выбирается один основной движок; локальный прокси-порт и правила брандмауэра Windows могут работать вместе с ним. DLL в другие программы загружает только режим внедрения в процессы; Winsock LSP не использует ни один режим.
+Выбирается один основной движок; локальный прокси-порт и правила брандмауэра Windows могут работать вместе с ним. Ни один режим не загружает DLL в другие программы и не использует Winsock LSP.
 
 | Режим | Система | Что нужно |
 | :--- | :--- | :--- |
@@ -166,9 +166,7 @@ sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetyp
 | Перенаправление eBPF | Linux | root, cgroup v2, ядро 5.14+ |
 | Перенаправление pf | macOS | root, только TCP |
 | Network Extension | macOS | Расширение нужно подписать и собрать самому |
-| Перенаправление WFP в ядре | Windows | Драйвер с подписью Microsoft, не входит |
 | Правила брандмауэра | Windows | Админ. Только блокирует или разрешает |
-| Внедрение в процессы | Windows · Linux | Без повышения прав, только TCP. Windows: программы из правил. Linux: программы, запущенные через `proxyfilter run` |
 | Фильтрующий драйвер NDIS | Windows | Админ; драйвер WinpkFilter в комплекте (только некоммерческое использование) |
 | Шлюз локальной сети | Linux | root, `nft` и `iproute2`. Только другие устройства, для которых эта машина — шлюз; выключен, пока не выбран |
 

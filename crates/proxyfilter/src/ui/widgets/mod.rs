@@ -21,3 +21,5 @@ pub mod resizable;
 pub mod segmented;
 pub mod side_panel;
 pub mod sparkline;
+pub mod suggest;
+pub mod upstream_picker;

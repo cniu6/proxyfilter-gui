@@ -46,8 +46,7 @@
   "no_upstreams": "אין עדיין שרתי upstream. הוסיפו שרת בדף שרתי הפרוקסי וחזרו; הטיוטה תישמר.",
   "proxy_nodes": "צומתי פרוקסי",
   "udp_upstream_nodes": "צומתי upstream ל-UDP / QUIC",
-  "udp_node_hint": "רק SOCKS5 ו-Shadowsocks יכולים להעביר UDP בפרוקסי; HTTP, ‏SOCKS4a ושרשראות פרוקסי מעבירים TCP בלבד. אפשר לבחור צמתים המסומנים „UDP כבוי”.",
-  "unprobed": "לא נבדק",
+  "udp_node_hint": "רק SOCKS5 ו-Shadowsocks יכולים להעביר UDP בפרוקסי; HTTP ו-SOCKS4a מעבירים TCP בלבד. שרשרת פרוקסי דורשת UDP בכל דילוג. אפשר לבחור צמתים המסומנים „UDP כבוי”.",
   "egress_nic": "מתאם יציאה",
   "select_nic": "בחירת מתאם",
   "system_default": "ברירת המחדל של המערכת",
@@ -94,7 +93,7 @@
   "udp_will_enable": "UDP יופעל לאחר השמירה",
   "udp_enable_note": "שמירת הכלל מפעילה את „הצומת תומך ב-UDP” בצומת שנבחר. כללים אחרים שבהם UDP הולך אחרי TCP מעבירים כיום TCP בלבד וחוסמים UDP; לאחר מכן גם ה-UDP שלהם יעבור דרך הצומת. ודאו ששרת הפרוקסי תומך ב-UDP.",
   "udp_unsupported_protocol": "הפרוטוקול ללא UDP",
-  "udp_unsupported_chain": "שרשראות מעבירות TCP בלבד",
+  "udp_unsupported_chain": "יש דילוג ללא UDP",
   "udp_bad_credentials": "פרטי ההזדהות חסרים",
   "udp_empty_group": "אין צומת UDP בקבוצה"
 }

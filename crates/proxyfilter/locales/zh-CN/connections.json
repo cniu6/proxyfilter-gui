@@ -69,5 +69,18 @@
   "batch_select_all": "全选当前筛选",
   "batch_clear_selected": "清空已选",
   "batch_copy": "复制脱敏摘要",
-  "batch_copied": "已复制 {count} 条连接的脱敏摘要"
+  "batch_copied": "已复制 {count} 条连接的脱敏摘要",
+  "auto_clean_hint": "已结束连接 3 秒后自动清理",
+  "history": "历史记录",
+  "history_ram_only": "仅存内存",
+  "history_record": "记录历史",
+  "history_enable": "开启记录",
+  "history_ttl_minutes": "保留 {n} 分钟",
+  "history_ttl_hint": "超出时长或内存上限自动清理旧记录",
+  "history_summary": "内存 {used} / {max} · {count} 条",
+  "history_evicted": "已清理 {count} 条",
+  "history_clear": "清空",
+  "history_search_hint": "用顶部搜索框快速筛选（支持 | 分隔多个词）",
+  "history_off_empty": "未开启历史记录。开启后仅在内存中临时保存已结束连接，并自动清理旧记录。",
+  "history_waiting": "已开启记录，等待连接结束…"
 }

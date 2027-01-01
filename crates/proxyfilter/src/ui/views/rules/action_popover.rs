@@ -6,27 +6,21 @@
 //! modal close button; selecting an option and clicking Confirm commits one
 //! atomic config transaction.
 use super::{batch, rows::ActionKind, screen::RulePopover};
-use crate::i18n::{nodes as n_tr, rules as tr, rules::editor as e_tr};
-use crate::ui::fields::Field;
-use crate::ui::rule_draft::{udp_fit, udp_node_ok, UdpFit};
-use crate::ui::tokens::{BADGE_TEXT, BODY, CAPTION, CONTROL_DENSE_H, CONTROL_H};
-use crate::ui::widgets::control::{search_input, ControlExt};
-use crate::ui::widgets::pill::{tag_pill, TagTone};
+use crate::i18n::rules as tr;
+use crate::ui::tokens::{BADGE_TEXT, CAPTION, CONTROL_DENSE_H, CONTROL_H};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::upstream_picker::{self, collect_rows, Panel, PanelState};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::theme::ActiveTheme;
-use gpui_kit::component::{h_flex, v_flex, Disableable, Icon, Sizable, StyledExt};
-use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::component::{h_flex, Disableable, Icon, Sizable, StyledExt};
 use gpui_kit::*;
-use proxyfilter_core::{
-    preview_group_resolution_with_chains, AppConfig, ProxyGroupStrategy, RuleAction,
-    TransportProtocol,
-};
+use proxyfilter_core::{AppConfig, RuleAction};
 use std::collections::HashSet;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PopoverTarget {
@@ -71,18 +65,24 @@ pub(super) struct State {
     pub(super) slot: PopoverSlot,
     pub(super) target: PopoverTarget,
     pub(super) opened_revision: u64,
-    pub(super) search: Field,
+    pub(super) panel: PanelState,
     pub(super) choice: ActionChoice,
     pub(super) initial: ActionChoice,
     pub(super) clears_via_nic_on_non_proxy: bool,
     pub(super) has_udp_override: bool,
     pub(super) title: String,
-    _sub: Subscription,
 }
 
 impl State {
     pub(super) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
-        self.search.refresh(window, cx);
+        self.panel.refresh_language(window, cx);
+    }
+
+    /// Whether this popover can come back after a visit to the node page: a
+    /// batch one cannot, its ticked rows were let go.
+    pub(super) fn rebase(&mut self, revision: u64) -> bool {
+        self.opened_revision = revision;
+        !matches!(self.target, PopoverTarget::Selection)
     }
 
     fn is_udp(&self) -> bool {
@@ -131,16 +131,7 @@ pub(super) fn open(
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    let search = Field::new("", tr::popover_search_target, window, cx);
-    let entity = search.entity();
-    let sub = cx.subscribe(
-        &entity,
-        |_, _, event: &gpui_kit::component::input::InputEvent, cx| {
-            if matches!(event, gpui_kit::component::input::InputEvent::Change) {
-                cx.notify();
-            }
-        },
-    );
+    let panel = PanelState::new(window, cx);
     let (opened_revision, title, initial, clears_via_nic_on_non_proxy, has_udp_override) = {
         let (revision, cfg) = app.core.config_snapshot();
         let (title, initial, clears_via_nic_on_non_proxy, has_udp_override) = match &target {
@@ -262,13 +253,12 @@ pub(super) fn open(
         slot,
         target,
         opened_revision,
-        search,
+        panel,
         choice: initial.clone(),
         initial,
         clears_via_nic_on_non_proxy,
         has_udp_override,
         title,
-        _sub: sub,
     }));
     cx.notify();
 }
@@ -278,7 +268,7 @@ pub(super) fn confirm(
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    if app.rule.is_some() || app.active_tab != crate::ui::NavTab::Rules {
+    if app.active_tab != crate::ui::NavTab::Rules || !app.give_up_untouched_rule(cx) {
         app.rule_screen.popover = None;
         cx.notify();
         return;
@@ -440,7 +430,7 @@ pub(super) fn pill_trigger(
         slot,
         target,
         trigger,
-        panel_width(app),
+        upstream_picker::panel_width(app),
         cx,
     )
 }
@@ -463,14 +453,9 @@ pub(super) fn button_trigger(
         slot,
         target,
         trigger,
-        panel_width(app),
+        upstream_picker::panel_width(app),
         cx,
     )
-}
-
-/// The picker grows with the window, so long node names have room.
-fn panel_width(app: &ProxyFilterApp) -> Pixels {
-    px((app.desk.view.0 * 0.3).clamp(340., 560.).floor())
 }
 
 fn wrap_popover(
@@ -550,145 +535,6 @@ fn open_inner(
     open(app, slot, target, window, cx);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TargetKind {
-    Group,
-    Chain,
-    Node,
-}
-
-struct TargetRow {
-    id: String,
-    name: String,
-    meta: String,
-    kind: TargetKind,
-    udp_capable: bool,
-    udp_eligible: bool,
-    /// Why the row cannot be picked for UDP.
-    udp_reason: Option<&'static str>,
-    status: String,
-}
-
-fn collect_targets(app: &ProxyFilterApp, is_udp: bool, query: &str) -> Vec<TargetRow> {
-    let cfg = app.core.config.read();
-    let q = query.trim().to_lowercase();
-    let matches_q = |name: &str, meta: &str, tags: &[String]| {
-        if q.is_empty() {
-            return true;
-        }
-        let mut hay = format!("{name} {meta}");
-        for t in tags {
-            hay.push(' ');
-            hay.push_str(t);
-        }
-        hay.to_lowercase().contains(&q)
-    };
-    let mut rows = Vec::new();
-    for g in &cfg.proxy_groups {
-        let strat = match g.strategy {
-            ProxyGroupStrategy::Manual => n_tr::strat_manual(),
-            ProxyGroupStrategy::AutoFastest => n_tr::strat_auto(),
-            ProxyGroupStrategy::Failover => n_tr::strat_failover(),
-            ProxyGroupStrategy::LoadBalance => n_tr::strat_lb(),
-            ProxyGroupStrategy::Random => n_tr::strat_random(),
-        };
-        let meta = e_tr::group_kind_tag(strat);
-        if !matches_q(&g.name, &meta, &[]) {
-            continue;
-        }
-        let res = preview_group_resolution_with_chains(
-            &g.id,
-            if is_udp {
-                TransportProtocol::Udp
-            } else {
-                TransportProtocol::Tcp
-            },
-            &cfg.proxies,
-            &cfg.proxy_groups,
-            &cfg.proxy_chains,
-        );
-        let status = match res.resolved_node_id {
-            Some(ref nid) => cfg
-                .proxies
-                .iter()
-                .find(|n| n.id == *nid)
-                .map(|n| n.name.clone())
-                .or_else(|| {
-                    cfg.proxy_chains
-                        .iter()
-                        .find(|c| c.id == *nid)
-                        .map(|c| c.name.clone())
-                })
-                .unwrap_or_else(|| e_tr::unprobed().to_owned()),
-            None if res.fallback_direct => n_tr::resolved_direct().to_owned(),
-            None => n_tr::resolved_none().to_owned(),
-        };
-        let udp_ok = preview_group_resolution_with_chains(
-            &g.id,
-            TransportProtocol::Udp,
-            &cfg.proxies,
-            &cfg.proxy_groups,
-            &cfg.proxy_chains,
-        )
-        .resolved_node_id
-        .is_some();
-        rows.push(TargetRow {
-            id: g.id.clone(),
-            name: g.name.clone(),
-            meta,
-            kind: TargetKind::Group,
-            udp_capable: udp_ok,
-            udp_eligible: udp_ok,
-            udp_reason: (!udp_ok).then(e_tr::udp_empty_group),
-            status,
-        });
-    }
-    for c in &cfg.proxy_chains {
-        let meta = crate::i18n::chains::type_label(c.hops.len());
-        if !matches_q(&c.name, &meta, &[]) {
-            continue;
-        }
-        rows.push(TargetRow {
-            id: c.id.clone(),
-            name: c.name.clone(),
-            meta,
-            kind: TargetKind::Chain,
-            udp_capable: false,
-            udp_eligible: false,
-            udp_reason: Some(e_tr::udp_unsupported_chain()),
-            status: app
-                .core
-                .probe_status(&c.id)
-                .unwrap_or_else(|| e_tr::unprobed().to_owned()),
-        });
-    }
-    for n in &cfg.proxies {
-        let meta = n.protocol.label().to_owned();
-        if !matches_q(&n.name, &meta, &n.tags) {
-            continue;
-        }
-        rows.push(TargetRow {
-            id: n.id.clone(),
-            name: n.name.clone(),
-            meta,
-            kind: TargetKind::Node,
-            udp_capable: n.supports_udp,
-            udp_eligible: udp_node_ok(n),
-            udp_reason: match udp_fit(n) {
-                UdpFit::Ready => None,
-                UdpFit::Disabled => Some(e_tr::udp_disabled()),
-                UdpFit::Protocol => Some(e_tr::udp_unsupported_protocol()),
-                UdpFit::Credentials => Some(e_tr::udp_bad_credentials()),
-            },
-            status: app
-                .core
-                .probe_status(&n.id)
-                .unwrap_or_else(|| e_tr::unprobed().to_owned()),
-        });
-    }
-    rows
-}
-
 fn choice_label(cfg: &AppConfig, choice: &ActionChoice) -> String {
     match choice {
         ActionChoice::KeepCurrent => tr::popover_keep_current().to_owned(),
@@ -709,23 +555,19 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
     let RulePopover::Action(state) = app.rule_screen.popover.as_ref()? else {
         return None;
     };
-    let theme = cx.theme().clone();
+    let theme = cx.theme();
     let is_udp = state.is_udp();
-    let query = state.search.text(cx);
-    let targets = collect_targets(app, is_udp, &query);
     let current_choice = state.choice.clone();
     let can_confirm = state.can_confirm();
-    let preview = {
+    let (rows, preview) = {
         let cfg = app.core.config.read();
-        choice_label(&cfg, &current_choice)
+        (collect_rows(&cfg), choice_label(&cfg, &current_choice))
     };
     let choice_non_proxy = match &current_choice {
         ActionChoice::Action(a) => !is_proxied(a),
         ActionChoice::FollowTcp => is_udp,
         ActionChoice::KeepCurrent => false,
     };
-    let show_nic_warn = state.clears_via_nic_on_non_proxy && choice_non_proxy;
-    let show_udp_note = state.has_udp_override && !is_udp;
 
     let quick_btn = |id: &'static str, label: &'static str, choice: ActionChoice| {
         let active = current_choice == choice;
@@ -734,258 +576,93 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
         if active {
             btn = btn.primary().icon(AssetIcon::Check);
         }
-        btn.text_label(label).on_click(move |_, _, cx| {
-            let choice = choice.clone();
-            let _ = e.update(cx, |this, cx| {
-                if let Some(RulePopover::Action(s)) = &mut this.rule_screen.popover {
-                    s.choice = choice;
-                }
-                cx.notify();
-            });
-        })
+        btn.text_label(label)
+            .on_click(move |_, _, cx| {
+                let choice = choice.clone();
+                let _ = e.update(cx, |this, cx| {
+                    if let Some(RulePopover::Action(s)) = &mut this.rule_screen.popover {
+                        s.choice = choice;
+                    }
+                    cx.notify();
+                });
+            })
+            .into_any_element()
     };
 
-    let mut quick_row = h_flex().items_center().gap_1p5().flex_wrap();
+    let mut panel = Panel::new(
+        rows,
+        Rc::new(|this, row, double, window, cx| {
+            if let Some(RulePopover::Action(s)) = &mut this.rule_screen.popover {
+                s.choice = ActionChoice::Action(RuleAction::Proxy(row.id.clone()));
+            }
+            if double {
+                confirm(this, window, cx);
+            } else {
+                cx.notify();
+            }
+        }),
+    );
+    panel.title = Some(state.title.clone().into());
+    panel.hint = Some(tr::popover_hint().into());
+    panel.udp = is_udp;
+    if let ActionChoice::Action(RuleAction::Proxy(id)) = &current_choice {
+        panel.selected = vec![id.clone()];
+    }
     if is_udp {
-        quick_row = quick_row.child(quick_btn(
+        panel.quick.push(quick_btn(
             "act-pop-follow-tcp",
             tr::popover_follow_tcp(),
             ActionChoice::FollowTcp,
         ));
     }
-    quick_row = quick_row
-        .child(quick_btn(
-            "act-pop-direct",
-            tr::direct(),
-            ActionChoice::Action(RuleAction::Direct),
-        ))
-        .child(quick_btn(
-            "act-pop-block",
-            tr::block(),
-            ActionChoice::Action(RuleAction::Block),
-        ));
-
-    let mut list = v_flex().gap_0p5().w_full();
-    if targets.is_empty() {
-        list = list.child(
-            div()
-                .py_3()
-                .text_center()
-                .text_size(CAPTION)
-                .text_color(theme.muted_foreground)
-                .child(tr::popover_no_targets()),
-        );
-    } else {
-        for (kind, heading) in [
-            (TargetKind::Group, tr::popover_section_groups()),
-            (TargetKind::Chain, tr::popover_section_chains()),
-            (TargetKind::Node, tr::popover_section_nodes()),
-        ] {
-            let section: Vec<&TargetRow> = targets.iter().filter(|r| r.kind == kind).collect();
-            if section.is_empty() {
-                continue;
-            }
-            list = list.child(
-                div()
-                    .px_1p5()
-                    .pt_1p5()
-                    .pb_0p5()
-                    .text_size(BADGE_TEXT)
-                    .font_medium()
-                    .text_color(theme.muted_foreground)
-                    .child(heading),
-            );
-            for row in section {
-                let target_action = RuleAction::Proxy(row.id.clone());
-                let picked = current_choice == ActionChoice::Action(target_action.clone());
-                let disabled = is_udp && !row.udp_eligible;
-                let e = entity.clone();
-                let mut item = Button::new(format!("act-pop-item-{}", row.id))
-                    .w_full()
-                    .h(CONTROL_H)
-                    .px_2()
-                    .ghost()
-                    .disabled(disabled)
-                    .when(picked, |b| {
-                        b.bg(theme.primary.opacity(0.14))
-                            .border_1()
-                            .border_color(theme.primary.opacity(0.6))
-                    })
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .w(px(14.))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .when(picked, |d| {
-                                        d.child(
-                                            Icon::new(AssetIcon::Check)
-                                                .with_size(px(13.))
-                                                .text_color(theme.primary),
-                                        )
-                                    }),
-                            )
-                            // The name is what the user picks by: it keeps its
-                            // width and the protocol details shrink first.
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .max_w(panel_width(app) - px(140.))
-                                    .truncate()
-                                    .text_size(BODY)
-                                    .when(picked, |d| d.font_medium())
-                                    .child(row.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_right()
-                                    .text_size(CAPTION)
-                                    .text_color(theme.muted_foreground)
-                                    .child(row.meta.clone()),
-                            )
-                            .child(tag_pill(
-                                match row.udp_reason {
-                                    Some(reason) if is_udp => reason,
-                                    _ if row.udp_capable => "TCP+UDP",
-                                    _ => "TCP",
-                                },
-                                if row.kind != TargetKind::Node {
-                                    TagTone::Accent
-                                } else {
-                                    TagTone::Neutral
-                                },
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .max_w(px(74.))
-                                    .truncate()
-                                    .text_size(CAPTION)
-                                    .text_color(theme.muted_foreground)
-                                    .child(row.status.clone()),
-                            ),
-                    )
-                    .on_click(move |event: &ClickEvent, window, cx| {
-                        let action = target_action.clone();
-                        let submit_now = event.click_count() == 2;
-                        let _ = e.update(cx, |this, cx| {
-                            if let Some(RulePopover::Action(s)) = &mut this.rule_screen.popover {
-                                s.choice = ActionChoice::Action(action);
-                            }
-                            if submit_now {
-                                confirm(this, window, cx);
-                            } else {
-                                cx.notify();
-                            }
-                        });
-                    });
-                if picked {
-                    item = item.toggled(true);
-                }
-                list = list.child(item);
-            }
-        }
-    }
-
-    let confirm_entity = entity.clone();
-    let enter_entity = entity;
-    let mut panel = v_flex()
-        .w_full()
-        .gap_2()
-        .on_key_down(move |event: &KeyDownEvent, window, cx| {
-            if event.keystroke.key == "enter" && !event.keystroke.modifiers.shift {
-                let _ = enter_entity.update(cx, |this, cx| {
-                    confirm(this, window, cx);
-                });
-                cx.stop_propagation();
-            }
-        })
-        .child(
-            v_flex()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_size(BODY)
-                        .font_semibold()
-                        .truncate()
-                        .child(state.title.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(CAPTION)
-                        .text_color(theme.muted_foreground)
-                        .child(prose(tr::popover_hint())),
-                ),
-        )
-        .child(search_input(
-            &state.search.entity(),
-            tr::popover_search_target(),
-        ))
-        .child(quick_row)
-        .child(div().h(px(1.)).w_full().bg(theme.border))
-        .child(
-            div()
-                .max_h(px(236.))
-                .w_full()
-                .overflow_y_scrollbar()
-                .child(list),
-        );
-
-    if show_nic_warn {
-        panel = panel.child(
+    panel.quick.push(quick_btn(
+        "act-pop-direct",
+        tr::direct(),
+        ActionChoice::Action(RuleAction::Direct),
+    ));
+    panel.quick.push(quick_btn(
+        "act-pop-block",
+        tr::block(),
+        ActionChoice::Action(RuleAction::Block),
+    ));
+    if state.clears_via_nic_on_non_proxy && choice_non_proxy {
+        panel.notes.push(
             div()
                 .text_size(CAPTION)
                 .text_color(theme.warning)
-                .child(prose(tr::popover_via_nic_cleared())),
+                .child(prose(tr::popover_via_nic_cleared()))
+                .into_any_element(),
         );
     }
-    if show_udp_note {
-        panel = panel.child(
+    if state.has_udp_override && !is_udp {
+        panel.notes.push(
             div()
                 .text_size(CAPTION)
                 .text_color(theme.muted_foreground)
-                .child(tr::popover_keep_udp_override()),
+                .child(tr::popover_keep_udp_override())
+                .into_any_element(),
         );
     }
-    panel = panel.child(
-        h_flex()
-            .pt_1()
-            .border_t_1()
-            .border_color(theme.border)
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(CAPTION)
-                    .text_color(theme.muted_foreground)
-                    .child(tr::popover_selected_preview(&preview)),
-            )
-            .child(
-                Button::new("act-pop-confirm")
-                    .primary()
-                    .text_label(tr::popover_confirm())
-                    .disabled(!can_confirm)
-                    .on_click(move |_, window, cx| {
-                        let _ = confirm_entity.update(cx, |this, cx| {
-                            confirm(this, window, cx);
-                        });
-                    }),
-            ),
+    panel.summary = Some(tr::popover_selected_preview(&preview).into());
+    let confirm_entity = entity.clone();
+    panel.action = Some(
+        Button::new("act-pop-confirm")
+            .primary()
+            .text_label(tr::popover_confirm())
+            .disabled(!can_confirm)
+            .on_click(move |_, window, cx| {
+                let _ = confirm_entity.update(cx, |this, cx| {
+                    confirm(this, window, cx);
+                });
+            })
+            .into_any_element(),
     );
-    Some(panel)
+    panel.on_submit = Some(Rc::new(confirm));
+    Some(upstream_picker::render_panel(
+        app,
+        &entity,
+        &state.panel,
+        panel,
+        cx,
+    ))
 }

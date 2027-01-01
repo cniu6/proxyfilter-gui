@@ -64,7 +64,7 @@
 
 ### 1. 빌드
 
-현재 **테스트 사전 릴리스** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3)(정식 버전 아님, 파일명 버전 `0.01`)를 제공합니다. 받을 파일과 검증 방법은 [다운로드와 설치](../INSTALL.md)를 참고하세요. 소스에서 직접 빌드할 수도 있습니다:
+**버전 0.01**이 나왔습니다: [`v0.01` 릴리스 페이지](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). 보통 [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe)(Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg)(Apple Silicon, [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) 또는 [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb)(Debian / Ubuntu x64)을 받습니다. 설치 파일은 서명되지 않았습니다. 전체 파일과 검증 방법은 [다운로드와 설치](../INSTALL.md)를 참고하세요. 소스에서 직접 빌드할 수도 있습니다:
 
 최신 stable Rust가 필요합니다(`rustup update stable`). Windows는 MSVC 빌드 도구, macOS는 Xcode가 필요합니다.
 
@@ -155,7 +155,7 @@ macOS 이미지는 GitHub의 macOS 머신에서 2026-12-24에 촬영했습니다
 
 ## 엔진
 
-주 엔진은 하나를 선택합니다. 로컬 프록시 포트와 Windows 방화벽 규칙은 함께 켤 수 있습니다. 다른 프로그램에 DLL을 넣는 모드는 '프로세스 주입'뿐이며, Winsock LSP는 쓰지 않습니다.
+주 엔진은 하나를 선택합니다. 로컬 프록시 포트와 Windows 방화벽 규칙은 함께 켤 수 있습니다. 어떤 모드도 다른 프로그램에 DLL을 넣거나 Winsock LSP를 쓰지 않습니다.
 
 | 모드 | OS | 필요 조건 |
 | :--- | :--- | :--- |
@@ -166,9 +166,7 @@ macOS 이미지는 GitHub의 macOS 머신에서 2026-12-24에 촬영했습니다
 | eBPF 리디렉션 | Linux | root, cgroup v2, 커널 5.14+ |
 | pf 리디렉션 | macOS | root, TCP만 |
 | Network Extension | macOS | 시스템 확장을 직접 서명·패키징해야 함 |
-| WFP 커널 리디렉션 | Windows | Microsoft 서명 드라이버 필요(미포함) |
 | Windows 방화벽 규칙 | Windows | 관리자. 차단·허용만 하며 전달은 불가 |
-| 프로세스 주입 | Windows · Linux | 권한 상승 불필요, TCP만. Windows는 규칙에 지정한 프로그램, Linux는 `proxyfilter run`으로 시작한 프로그램 |
 | NDIS 필터 드라이버 | Windows | 관리자. WinpkFilter 드라이버 포함(비상업용만) |
 | LAN 게이트웨이 | Linux | root, `nft`와 `iproute2`. 이 컴퓨터를 게이트웨이로 쓰는 다른 기기만. 선택해야 켜짐 |
 

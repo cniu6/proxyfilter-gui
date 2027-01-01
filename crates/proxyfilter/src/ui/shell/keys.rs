@@ -4,7 +4,7 @@
 //! menu keeps all keys, and a text field keeps everything that types or edits.
 use super::{navbar::TABS, NavTab};
 use crate::ui::views::connections::{self, Step};
-use crate::ui::views::settings::logs;
+use crate::ui::views::{batch_io, settings::logs};
 use crate::ui::{zoom, ProxyFilterApp, SettingsTab};
 use gpui_kit::*;
 
@@ -81,6 +81,18 @@ impl ProxyFilterApp {
                 return true;
             }
         }
+        if main
+            && !typing
+            && !keys.shift
+            && !keys.alt
+            && key == "v"
+            && self.active_tab == NavTab::Rules
+            && self.rule.is_none()
+            && self.busy().is_none()
+        {
+            batch_io::paste_rules(self, window, cx);
+            return true;
+        }
         if keys.control && key == "tab" && !keys.alt {
             self.open_page(neighbour(self.active_tab, keys.shift));
             cx.notify();
@@ -106,6 +118,10 @@ impl ProxyFilterApp {
         }
         if !typing && plain && key == "/" {
             self.focus_search(window, cx);
+            return true;
+        }
+        if !typing && keys.alt && !main && !keys.shift && key == "left" {
+            self.go_back(window, cx);
             return true;
         }
         if key == "escape" && plain && self.escape(typing, window, cx) {

@@ -1,9 +1,12 @@
 //! The chain drawn as a route: this machine, each hop in order, then the site,
-//! joined by one line. Hop cards are reordered by dragging; the site's card
-//! shows how long the test address takes through a saved chain and the exit
-//! address it really has. Every hop can be tested here too.
+//! joined by one line. Hop cards are reordered by dragging. The hops are tested
+//! as drawn, saved or not: each card shows how long the test address takes from
+//! this machine through the hops up to it, and the site's card shows the whole
+//! path and the exit address it really has.
+use super::reach::{self, Reach};
 use super::{hop_warning, panel, Lists};
-use crate::i18n::{chains as tr, common, ip_info as ip_tr, nodes as node_tr};
+use crate::core::Layer;
+use crate::i18n::{chains as tr, common, ip_info as ip_tr, nodes as node_tr, runtime as run_tr};
 use crate::ui::tokens::{BODY, CAPTION, ROW_RADIUS};
 use crate::ui::views::ip_places;
 use crate::ui::widgets::pill::{tag_pill, TagTone};
@@ -19,9 +22,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::{
-    preview_group_resolution_with_chains, TransportProtocol, DEFAULT_LATENCY_TEST_URL,
-};
+use proxyfilter_core::DEFAULT_LATENCY_TEST_URL;
 use std::net::IpAddr;
 
 /// The column the line and its markers run down.
@@ -35,23 +36,13 @@ enum Signal {
     Unknown,
 }
 
-/// The last test of a node or chain, as the node table words it.
-fn state(app: &ProxyFilterApp, id: &str, healthy: bool, latency: Option<u32>) -> (Signal, String) {
-    let probe = app.core.probe_status(id);
-    match (healthy, latency) {
-        (true, Some(ms)) => (Signal::Up, node_tr::measured(ms)),
-        (true, None) => (
-            Signal::Up,
-            probe.unwrap_or_else(|| node_tr::online().to_owned()),
-        ),
-        (false, Some(_)) => (
-            Signal::Down,
-            probe.unwrap_or_else(|| node_tr::unavailable().to_owned()),
-        ),
-        (false, None) => (
-            Signal::Unknown,
-            probe.unwrap_or_else(|| node_tr::not_probed().to_owned()),
-        ),
+/// The words for one layer's result.
+fn layer_state(layer: Layer) -> (Signal, String) {
+    match layer {
+        Layer::Untested => (Signal::Unknown, node_tr::not_probed().to_owned()),
+        Layer::Testing => (Signal::Unknown, run_tr::probing().to_owned()),
+        Layer::Passed(ms) => (Signal::Up, node_tr::measured(ms)),
+        Layer::Failed(_) => (Signal::Down, node_tr::unavailable().to_owned()),
     }
 }
 
@@ -77,10 +68,9 @@ fn signal((signal, text): (Signal, String), cx: &App) -> Div {
 struct Hop {
     name: String,
     detail: String,
-    state: (Signal, String),
 }
 
-fn describe(app: &ProxyFilterApp, id: &str, cfg: &Lists<'_>) -> Hop {
+fn describe(id: &str, cfg: &Lists<'_>) -> Hop {
     if let Some(node) = cfg.nodes.iter().find(|n| n.id == id) {
         let host = proxyfilter_core::bare_ip_host(&node.host);
         let address = if host.contains(':') {
@@ -91,40 +81,72 @@ fn describe(app: &ProxyFilterApp, id: &str, cfg: &Lists<'_>) -> Hop {
         return Hop {
             name: node.name.clone(),
             detail: format!("{} · {address}", node.protocol.label()),
-            state: state(app, id, node.healthy, node.latency_ms),
         };
     }
     let Some(group) = cfg.groups.iter().find(|g| g.id == id) else {
         return Hop {
             name: id.to_owned(),
             detail: String::new(),
-            state: (Signal::Down, node_tr::unavailable().to_owned()),
         };
     };
-    // The member a connection would use right now.
-    let picked = preview_group_resolution_with_chains(
-        id,
-        TransportProtocol::Tcp,
-        cfg.nodes,
-        cfg.groups,
-        cfg.chains,
-    );
-    let member = picked
-        .resolved_node_id
-        .as_ref()
-        .and_then(|id| cfg.nodes.iter().find(|n| &n.id == id));
     let strategy = super::super::group_editor::strategy_label(group.strategy);
     Hop {
         name: group.name.clone(),
-        detail: match member {
+        // The member a connection would use right now.
+        detail: match reach::member(id, cfg) {
             Some(node) => format!("{strategy} → {}", node.name),
             None => format!("{strategy} · {}", node_tr::resolved_none()),
         },
-        state: match &picked.resolved_node_id {
-            Some(node) => state(app, node, picked.healthy, picked.latency_ms),
-            None => (Signal::Down, node_tr::unavailable().to_owned()),
-        },
     }
+}
+
+/// One line under a card, in line with it.
+fn note(text: impl Into<SharedString>, color: Hsla) -> Div {
+    div()
+        .pl(RAIL)
+        .text_size(CAPTION)
+        .text_color(color)
+        .child(prose(text.into()))
+}
+
+/// Where the address can be dialed from, in words.
+pub(super) fn reach_label(reach: Reach) -> &'static str {
+    match reach {
+        Reach::Local => ip_tr::place_loopback(),
+        Reach::Lan => ip_tr::place_lan(),
+        Reach::Public => tr::reach_public(),
+    }
+}
+
+fn reach_tag(reach: Reach, cx: &App) -> Div {
+    tag_pill(reach_label(reach), TagTone::Neutral, cx)
+}
+
+/// The saved chain these hops still are, if any: its results are the table's.
+fn saved_id(draft: &ChainDraft) -> Option<String> {
+    draft
+        .original
+        .as_ref()
+        .filter(|chain| chain.hops == draft.hops)
+        .map(|chain| chain.id.clone())
+}
+
+/// Test the drawn hops: every layer, or the one that is `only` hops deep. A
+/// saved, unchanged chain is timed again too when its whole path is asked for.
+fn test(
+    app: &mut ProxyFilterApp,
+    hops: &[String],
+    only: Option<usize>,
+    saved: Option<&str>,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    if let Err(err) = app.core.trial_chain(hops, only) {
+        app.problem(&err);
+    } else if let Some(id) = saved.filter(|_| only.is_none_or(|n| n == hops.len())) {
+        // Already running is fine: the table gets that answer.
+        let _ = app.core.probe_all_nodes(&[id.to_owned()]);
+    }
+    cx.notify();
 }
 
 /// A round marker on the line: an icon for the two ends, a number for a hop.
@@ -210,33 +232,40 @@ fn titled(name: impl Into<SharedString>, detail: impl Into<SharedString>, cx: &A
 
 fn hop_card(
     app: &ProxyFilterApp,
-    (idx, total): (usize, usize),
-    id: &str,
+    draft: &ChainDraft,
+    (idx, layer): (usize, Layer),
     cfg: &Lists<'_>,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
-    let hop = describe(app, id, cfg);
+    let id = draft.hops[idx].as_str();
+    let hop = describe(id, cfg);
+    let reach = reach::of_hop(app, id, cfg);
     let warning = hop_warning(id, cfg.nodes, cfg.groups, cfg.chains);
+    // Only the first hop is dialed from here.
+    let unreachable = idx > 0 && reach.is_some_and(|reach| reach != Reach::Public);
     let role = if idx == 0 {
         Some(tr::entry())
-    } else if idx + 1 == total {
+    } else if idx + 1 == draft.hops.len() {
         Some(tr::exit())
     } else {
         None
     };
     let theme = cx.theme();
     let remove_id = id.to_owned();
-    let test_id = id.to_owned();
+    let hops = draft.hops.clone();
     let row = frame(cx)
         .id(("chain-hop", idx))
         .cursor_grab()
-        .when(warning.is_some(), |row| row.border_color(theme.warning))
+        .when(warning.is_some() || unreachable, |row| {
+            row.border_color(theme.warning)
+        })
         .child(reorder::grip(cx))
         .child(titled(hop.name.clone(), hop.detail, cx))
+        .when_some(reach, |row, reach| row.child(reach_tag(reach, cx)))
         .when_some(role, |row, role| {
             row.child(tag_pill(role, TagTone::Accent, cx))
         })
-        .child(signal(hop.state, cx))
+        .child(signal(layer_state(layer), cx))
         .child(reorder::shield(
             Button::new(("chain-test", idx))
                 .dense()
@@ -245,7 +274,7 @@ fn hop_card(
                 .accessibility_label(format!("{} · {}", node_tr::probe(), hop.name))
                 .tooltip(node_tr::probe())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.refresh_servers_for(std::slice::from_ref(&test_id), cx);
+                    test(this, &hops[..], Some(idx + 1), None, cx);
                 })),
         ))
         .child(reorder::shield(
@@ -278,18 +307,21 @@ fn hop_card(
             cx.notify();
         },
     );
+    let theme = cx.theme();
     v_flex()
         .gap_1()
         .child(station(marker(cx).child((idx + 1).to_string()), row))
-        .when_some(warning, |c, text| {
-            c.child(
-                div()
-                    .pl(RAIL)
-                    .text_size(CAPTION)
-                    .text_color(cx.theme().warning)
-                    .child(prose(text)),
-            )
+        .when_some(warning, |c, text| c.child(note(text, theme.warning)))
+        .when(unreachable, |c| {
+            c.child(note(tr::front_only(), theme.warning))
         })
+        .when_some(
+            match layer {
+                Layer::Failed(problem) => Some(problem.to_string()),
+                _ => None,
+            },
+            |c, text| c.child(note(text, theme.danger)),
+        )
 }
 
 /// The address the tests ask for, as the user set it. Empty means only ports
@@ -301,31 +333,39 @@ fn test_address(app: &ProxyFilterApp) -> String {
         .unwrap_or_else(|| DEFAULT_LATENCY_TEST_URL.to_owned())
 }
 
-/// The site's card: how long the test address takes and which address it sees,
-/// both through the whole saved chain. Unsaved hops are another route, so
-/// nothing is shown for them.
-fn target(app: &ProxyFilterApp, draft: &ChainDraft, cx: &Context<ProxyFilterApp>) -> Div {
-    let saved = draft
-        .original
-        .as_ref()
-        .filter(|chain| chain.hops == draft.hops)
-        .map(|chain| chain.id.clone());
-    let url = test_address(app);
+/// The site's card: how long the test address takes through every hop and
+/// which address it sees there.
+fn target(
+    app: &ProxyFilterApp,
+    draft: &ChainDraft,
+    whole: Layer,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
+    let total = draft.hops.len();
     let base = frame(cx);
-    let Some(id) = saved else {
-        return base.child(titled(tr::target_site(), tr::exit_after_save(), cx));
+    let url = test_address(app);
+    let label = |text: &'static str| {
+        div()
+            .flex_shrink_0()
+            .text_size(CAPTION)
+            .text_color(cx.theme().muted_foreground)
+            .child(text)
     };
-    // The test outcome lives with the running profile, not with the draft.
-    let (healthy, latency) = app
-        .core
-        .config
-        .read()
-        .proxy_chains
-        .iter()
-        .find(|chain| chain.id == id)
-        .map_or((false, None), |chain| (chain.healthy, chain.latency_ms));
-    let tested = state(app, &id, healthy, latency);
-    let ips = app.core.node_ips(&id);
+    let address = h_flex()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .child(label(node_tr::latency_url()))
+        .child(div().min_w_0().truncate().text_size(CAPTION).child(url));
+    // One hop is not yet a chain: there is no whole path to show.
+    if total < 2 {
+        return base.child(titled(tr::target_site(), "", cx).gap_0p5().child(address));
+    }
+    let saved = saved_id(draft);
+    let (ips, problem) = match &saved {
+        Some(id) => (app.core.node_ips(id), app.core.node_ip_problem(id)),
+        None => app.core.draft_exit(&draft.hops),
+    };
     let shown: Vec<IpAddr> = if ips.running || ips.failed {
         Vec::new()
     } else {
@@ -337,7 +377,7 @@ fn target(app: &ProxyFilterApp, draft: &ChainDraft, cx: &Context<ProxyFilterApp>
     let exit_state = if ips.running {
         Some(node_tr::exit_running().to_owned())
     } else if ips.failed {
-        Some(app.core.node_ip_problem(&id).map_or_else(
+        Some(problem.map_or_else(
             || node_tr::exit_failed().to_owned(),
             |p| ip_tr::status_failed(p.text(), p.code()),
         ))
@@ -345,13 +385,6 @@ fn target(app: &ProxyFilterApp, draft: &ChainDraft, cx: &Context<ProxyFilterApp>
         Some(node_tr::exit_unknown().to_owned())
     } else {
         None
-    };
-    let label = |text: &'static str| {
-        div()
-            .flex_shrink_0()
-            .text_size(CAPTION)
-            .text_color(cx.theme().muted_foreground)
-            .child(text)
     };
     let addresses = shown.into_iter().map(|ip| {
         h_flex()
@@ -361,20 +394,13 @@ fn target(app: &ProxyFilterApp, draft: &ChainDraft, cx: &Context<ProxyFilterApp>
             .child(div().flex_shrink_0().text_size(BODY).child(ip.to_string()))
             .child(ip_places::line(&app.core.ip_place(ip), cx))
     });
-    let test_id = id.clone();
+    let (hops, timed) = (draft.hops.clone(), saved.clone());
+    let exit_hops = draft.hops.clone();
     base.flex_wrap()
         .child(
             titled(tr::target_site(), "", cx)
                 .gap_0p5()
-                .child(
-                    h_flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap_2()
-                        .child(label(node_tr::latency_url()))
-                        .child(div().min_w_0().truncate().text_size(CAPTION).child(url))
-                        .child(signal(tested, cx)),
-                )
+                .child(address.child(signal(layer_state(whole), cx)))
                 .child(label(node_tr::col_exit()))
                 .children(addresses)
                 .when_some(exit_state, |c, state| c.child(hint(state, cx))),
@@ -388,7 +414,7 @@ fn target(app: &ProxyFilterApp, draft: &ChainDraft, cx: &Context<ProxyFilterApp>
                         .icon(AssetIcon::Activity)
                         .text_label(tr::probe())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.refresh_servers_for(std::slice::from_ref(&test_id), cx);
+                            test(this, &hops, Some(hops.len()), timed.as_deref(), cx);
                         })),
                 )
                 .child(
@@ -396,29 +422,28 @@ fn target(app: &ProxyFilterApp, draft: &ChainDraft, cx: &Context<ProxyFilterApp>
                         .icon(AssetIcon::RefreshCw)
                         .text_label(node_tr::refresh_ips())
                         .disabled(ips.running)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.refresh_exits_for(std::slice::from_ref(&id), cx);
+                        .on_click(cx.listener(move |this, _, _, cx| match &saved {
+                            Some(id) => this.refresh_exits_for(std::slice::from_ref(id), cx),
+                            None => {
+                                if let Err(err) = this.core.refresh_draft_exit(&exit_hops) {
+                                    this.problem(&err);
+                                }
+                                cx.notify();
+                            }
                         })),
                 ),
         )
 }
 
-/// Every hop, and the chain itself once saved, tested in one go.
+/// Every layer in one go.
 fn test_all(draft: &ChainDraft, cx: &Context<ProxyFilterApp>) -> Button {
-    let mut ids = draft.hops.clone();
-    ids.extend(
-        draft
-            .original
-            .as_ref()
-            .filter(|chain| chain.hops == draft.hops)
-            .map(|chain| chain.id.clone()),
-    );
+    let (hops, saved) = (draft.hops.clone(), saved_id(draft));
     Button::new("chain-test-all")
         .icon(AssetIcon::Activity)
-        .text_label(node_tr::probe_all())
+        .text_label(tr::probe_layers())
         .disabled(draft.hops.is_empty())
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.refresh_servers_for(&ids, cx);
+            test(this, &hops, None, saved.as_deref(), cx);
         }))
 }
 
@@ -429,27 +454,32 @@ pub(super) fn render(
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let total = draft.hops.len();
+    let layers = app.core.chain_trial(&draft.hops);
+    let listen = app.core.config.read().mixed_listen_addr.clone();
     let icon = |icon: AssetIcon| marker(cx).child(Icon::new(icon).with_size(px(14.)));
     let mut route = v_flex().child(station(
         icon(AssetIcon::Monitor),
-        frame(cx).child(titled(ip_tr::place_loopback(), "", cx)),
+        frame(cx).child(titled(ip_tr::place_loopback(), tr::listening(&listen), cx)),
     ));
-    for (idx, id) in draft.hops.iter().enumerate() {
+    for (idx, layer) in layers.iter().enumerate() {
         route = route
             .child(link(cx))
-            .child(hop_card(app, (idx, total), id, cfg, cx));
+            .child(hop_card(app, draft, (idx, *layer), cfg, cx));
     }
     if total == 0 {
         route = route
             .child(link(cx))
             .child(div().pl(RAIL).child(hint(tr::hops_empty(), cx)));
     }
-    route = route
-        .child(link(cx))
-        .child(station(icon(AssetIcon::Globe), target(app, draft, cx)));
+    let whole = layers.last().copied().unwrap_or(Layer::Untested);
+    route = route.child(link(cx)).child(station(
+        icon(AssetIcon::Globe),
+        target(app, draft, whole, cx),
+    ));
     panel(tr::hops(), cx)
         .flex_grow(3.)
         .flex_basis(px(420.))
+        .child(hint(tr::layers_hint(), cx))
         .child(
             h_flex()
                 .flex_wrap()

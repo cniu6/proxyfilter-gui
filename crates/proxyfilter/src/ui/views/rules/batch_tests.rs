@@ -5,9 +5,9 @@
 //! indexes) and must not mutate config when acting on unknown or absent IDs.
 
 use super::batch::{
-    apply_action, apply_assign_group, apply_dissolve_group, apply_drag_move_to, apply_enabled,
-    apply_move, apply_move_to, apply_protocol, apply_remove, apply_rename_group, apply_tags_edit,
-    apply_udp_action, row_key, BatchState, RowKey,
+    apply_action, apply_assign_group, apply_dissolve_group, apply_drag_move_to, apply_drop_below,
+    apply_enabled, apply_gather_after, apply_move, apply_move_to, apply_protocol, apply_remove,
+    apply_rename_group, apply_tags_edit, apply_udp_action, row_key, BatchState, RowKey,
 };
 use proxyfilter_core::{
     evaluation_order_with_default, AppConfig, Move, OrderEntry, RoutingRule, RuleAction,
@@ -329,7 +329,7 @@ fn apply_move_to_targets_a_row_outside_the_group() {
 }
 
 #[test]
-fn apply_drag_move_to_inserts_after_target_when_dragging_down_and_before_when_up() {
+fn a_dragged_selection_lands_below_the_row_it_was_dropped_on() {
     let mut cfg = config();
     // Initial: [rule-browser, rule-editor, rule-media, rule-dns, rule-sync, __default__]
     let top_two = ids_as_strings(&["rule-browser", "rule-editor"]);
@@ -369,7 +369,7 @@ fn apply_drag_move_to_inserts_after_target_when_dragging_down_and_before_when_up
         ]
     );
 
-    // Dragging upward onto `rule-dns` places them BEFORE `rule-dns`.
+    // Dragging upward onto `rule-dns` also places them BELOW it.
     assert_eq!(
         apply_drag_move_to(&mut cfg, "rule-browser", "rule-dns", &top_two),
         2
@@ -378,9 +378,9 @@ fn apply_drag_move_to_inserts_after_target_when_dragging_down_and_before_when_up
         evaluation_ids(&cfg),
         [
             "rule-media",
+            "rule-dns",
             "rule-browser",
             "rule-editor",
-            "rule-dns",
             "rule-sync",
             DEFAULT_RULE_ID,
         ]
@@ -567,4 +567,61 @@ fn batch_action_udp_protocol_tags_and_group_ops_preserve_invariants() {
         &state,
         &["rule-editor", "rule-media", "rule-dns", "rule-sync"],
     );
+}
+
+#[test]
+fn dropping_onto_a_group_header_puts_the_rows_behind_its_last_member() {
+    let mut cfg = config();
+    // Initial: [rule-browser, rule-editor, rule-media, rule-dns, rule-sync, __default__]
+    let picked = ids_as_strings(&["rule-dns", "rule-sync"]);
+    assert_eq!(apply_gather_after(&mut cfg, "rule-editor", &picked), 2);
+    assert_eq!(
+        evaluation_ids(&cfg),
+        [
+            "rule-browser",
+            "rule-editor",
+            "rule-dns",
+            "rule-sync",
+            "rule-media",
+            DEFAULT_RULE_ID,
+        ]
+    );
+}
+
+#[test]
+fn a_header_drop_gathers_rows_even_when_the_last_member_is_one_of_them() {
+    let mut cfg = config();
+    // `rule-editor` is the group's last member and is selected together with
+    // `rule-sync` further down.
+    let picked = ids_as_strings(&["rule-editor", "rule-sync"]);
+    apply_gather_after(&mut cfg, "rule-editor", &picked);
+    assert_eq!(
+        evaluation_ids(&cfg),
+        [
+            "rule-browser",
+            "rule-editor",
+            "rule-sync",
+            "rule-media",
+            "rule-dns",
+            DEFAULT_RULE_ID,
+        ]
+    );
+}
+
+#[test]
+fn one_dragged_rule_lands_below_its_target_in_both_directions() {
+    let mut cfg = config();
+    // Initial: [rule-browser, rule-editor, rule-media, rule-dns, rule-sync, __default__]
+    assert!(apply_drop_below(&mut cfg, "rule-dns", "rule-browser").unwrap());
+    assert_eq!(
+        evaluation_ids(&cfg)[..3],
+        ["rule-browser", "rule-dns", "rule-editor"]
+    );
+    assert!(apply_drop_below(&mut cfg, "rule-browser", "rule-editor").unwrap());
+    assert_eq!(
+        evaluation_ids(&cfg)[..3],
+        ["rule-dns", "rule-editor", "rule-browser"]
+    );
+    // Onto the row right above it: it is there already.
+    assert!(!apply_drop_below(&mut cfg, "rule-editor", "rule-dns").unwrap());
 }

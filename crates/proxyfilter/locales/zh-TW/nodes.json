@@ -142,5 +142,15 @@
   "node_dns": "本節點的 DNS（以逗號分隔，留空跟隨全域）",
   "node_dns_placeholder": "例如 https://1.1.1.1/dns-query, 8.8.8.8",
   "node_dns_hint": "網站網域經由本節點用這裡的 DNS 查詢，失敗不退回。節點伺服器位址也先用它們，本機無法直接連上時改用全域 DNS。HTTP 節點請用 https:// 位址。",
-  "node_dns_error": "每項須為 IP、IP:連接埠或 https:// 位址，最多 4 項。"
+  "node_dns_error": "每項須為 IP、IP:連接埠或 https:// 位址，最多 4 項。",
+  "picker_open_node": "在節點頁查看",
+  "picker_manage": "管理節點",
+  "picker_back": "返回{page}",
+  "picker_choose": "選擇節點、代理群組或代理鏈",
+  "picker_done": "完成",
+  "picker_add_hop": "新增一跳",
+  "picker_choose_members": "選擇成員",
+  "picker_stale": "原本編輯的內容已在別處改過，現在顯示已儲存的版本",
+  "picker_now": "目前 {name}",
+  "picker_chain_editor": "代理鏈編輯"
 }

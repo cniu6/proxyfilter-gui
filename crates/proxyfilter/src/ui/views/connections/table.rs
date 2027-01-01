@@ -2,7 +2,7 @@
 //! a header with totals above the titles, virtual rows, and programs with
 //! their connections folded below them.
 use super::batch_bar::visible_ids;
-use super::lines::{lines, Line, Program};
+use super::lines::{Line, Program};
 use super::view::Focus;
 use super::{common, display, picks, row_menu, tr, ConnSort, ConnStateFilter};
 use crate::format::{format_bps, format_bytes};
@@ -84,13 +84,35 @@ fn sized(room: f32, natural: &Natural) -> [Column; 11] {
     sized
 }
 
-/// What the columns need to show the listed lines whole.
+/// What the columns need to show the listed lines whole, cached across
+/// hover/scroll redraws of the same snapshot and filter state.
 pub(super) fn natural(
     app: &ProxyFilterApp,
+    snap: &proxyfilter_core::TelemetrySnapshot,
     lines: &[Line],
     names: &display::ProxyNames,
     cx: &App,
 ) -> Natural {
+    let key = super::view::NaturalKey {
+        len: snap.recent_connections.len(),
+        first_id: snap.recent_connections.first().map_or(0, |r| r.id),
+        last_id: snap.recent_connections.last().map_or(0, |r| r.id),
+        total_bytes: snap.total_down_bytes.saturating_add(snap.total_up_bytes),
+        revision: app.core.config_revision(),
+        grouped: app.conn_view.grouped,
+        sort: app.conn_sort,
+        sort_desc: app.conn_sort_desc,
+        proto: app.proto_filter,
+        state: app.conn_state_filter,
+        search: app.conn_search.text(cx),
+        content_w_bits: f32::from(app.content_w).to_bits(),
+        open_count: app.conn_view.open.len(),
+    };
+    if let Some((cached_key, cached)) = app.conn_view.natural_cache.borrow().as_ref() {
+        if *cached_key == key {
+            return cached.clone();
+        }
+    }
     let rows = || {
         lines.iter().flat_map(|line| match line {
             Line::Program(program) => program.rows.iter().copied().take(1).collect(),
@@ -134,7 +156,9 @@ pub(super) fn natural(
         }),
         4.,
     );
-    app.desk.steady(KEY, f32::from(app.content_w), natural)
+    let settled = app.desk.steady(KEY, f32::from(app.content_w), natural);
+    *app.conn_view.natural_cache.borrow_mut() = Some((key, settled.clone()));
+    settled
 }
 
 pub(super) fn header(
@@ -229,20 +253,113 @@ fn protocol_choices(app: &ProxyFilterApp) -> Vec<Choice> {
     .collect()
 }
 
+/// Lightweight index-based snapshot of filtered/sorted lines so `uniform_list`
+/// renders visible rows in O(visible) without re-running `lines()`.
+pub(super) enum LineRef {
+    Program {
+        key: String,
+        row_indices: Vec<usize>,
+        open: bool,
+        speed: super::speeds::Speed,
+        down: u64,
+        up: u64,
+        active: usize,
+        routed: bool,
+    },
+    Conn {
+        row_index: usize,
+        child: bool,
+    },
+}
+
+pub(super) fn snapshot_lines(
+    snap: &proxyfilter_core::TelemetrySnapshot,
+    lines: &[Line],
+) -> Rc<Vec<LineRef>> {
+    let by_id: std::collections::HashMap<u64, usize> = snap
+        .recent_connections
+        .iter()
+        .enumerate()
+        .map(|(ix, row)| (row.id, ix))
+        .collect();
+    let out = lines
+        .iter()
+        .filter_map(|line| match line {
+            Line::Program(program) => {
+                let row_indices: Vec<usize> = program
+                    .rows
+                    .iter()
+                    .filter_map(|row| by_id.get(&row.id).copied())
+                    .collect();
+                if row_indices.is_empty() {
+                    return None;
+                }
+                Some(LineRef::Program {
+                    key: program.key.clone(),
+                    row_indices,
+                    open: program.open,
+                    speed: program.speed,
+                    down: program.down,
+                    up: program.up,
+                    active: program.active,
+                    routed: program.routed,
+                })
+            }
+            Line::Conn { row, child } => Some(LineRef::Conn {
+                row_index: *by_id.get(&row.id)?,
+                child: *child,
+            }),
+        })
+        .collect();
+    Rc::new(out)
+}
+
 pub(super) fn body(
-    count: usize,
+    line_refs: Rc<Vec<LineRef>>,
+    names: display::ProxyNames,
     shown: Vec<Shown>,
     scroll: &UniformListScrollHandle,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
+    let count = line_refs.len();
     dt::rows("conn-rows", count, scroll, cx, move |this, range, _, cx| {
-        let names = super::proxy_names(this);
-        let lines = lines(this, cx);
+        let snap = super::shown_snapshot(this);
         range
-            .filter_map(|ix| lines.get(ix))
-            .map(|line| match line {
-                Line::Program(program) => program_row(this, program, &shown, &names, cx),
-                Line::Conn { row, child } => record(this, row, *child, &shown, &names, cx),
+            .filter_map(|ix| line_refs.get(ix))
+            .filter_map(|line| match line {
+                LineRef::Program {
+                    key,
+                    row_indices,
+                    open,
+                    speed,
+                    down,
+                    up,
+                    active,
+                    routed,
+                } => {
+                    let rows: Vec<&ConnectionRecord> = row_indices
+                        .iter()
+                        .filter_map(|&idx| snap.recent_connections.get(idx))
+                        .collect();
+                    if rows.is_empty() {
+                        return None;
+                    }
+                    let program = Program {
+                        key: key.clone(),
+                        rows,
+                        open: *open,
+                        speed: *speed,
+                        down: *down,
+                        up: *up,
+                        active: *active,
+                        routed: *routed,
+                    };
+                    Some(program_row(this, &program, &shown, &names, cx))
+                }
+                LineRef::Conn { row_index, child } => {
+                    let row = snap.recent_connections.get(*row_index)?;
+                    Some(record(this, row, *child, &shown, &names, cx))
+                }
             })
             .collect()
     })

@@ -64,7 +64,7 @@ Browser über Hongkong, Musik über Tokio, Firmennetz direkt, Werbedomains gespe
 
 ### 1. Bauen
 
-Eine **Test-Vorabversion** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3) (kein offizielles Release; Dateiversion `0.01`, unsigniert) ist verfügbar. [Download und Installation](../INSTALL.md) nennt die passende Datei und die Prüfung. Du kannst auch aus dem Quellcode bauen:
+**Version 0.01** ist da: [Release-Seite `v0.01`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). Meist nimmt man [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) oder [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) (Debian / Ubuntu x64). Die Installationsprogramme sind unsigniert. [Download und Installation](../INSTALL.md) nennt alle Dateien und die Prüfung. Du kannst auch aus dem Quellcode bauen:
 
 Neuestes stabiles Rust installieren (`rustup update stable`). Windows braucht die MSVC-Buildtools, macOS Xcode.
 
@@ -155,7 +155,7 @@ Die macOS-Bilder stammen von einem macOS-Rechner bei GitHub, 2026-12-24. Weitere
 
 ## Engines
 
-Eine Haupt-Engine wählen; lokaler Proxyport und Windows-Firewallregeln können parallel laufen. Nur die Prozessinjektion lädt eine DLL in andere Programme; kein Modus nutzt einen Winsock LSP.
+Eine Haupt-Engine wählen; lokaler Proxyport und Windows-Firewallregeln können parallel laufen. Kein Modus lädt eine DLL in andere Programme oder nutzt einen Winsock LSP.
 
 | Modus | System | Voraussetzung |
 | :--- | :--- | :--- |
@@ -166,9 +166,7 @@ Eine Haupt-Engine wählen; lokaler Proxyport und Windows-Firewallregeln können 
 | eBPF-Umleitung | Linux | root, cgroup v2, Kernel 5.14+ |
 | pf-Umleitung | macOS | root, nur TCP |
 | Network Extension | macOS | Systemerweiterung selbst signieren und packen |
-| WFP-Kernelumleitung | Windows | Von Microsoft signierter Treiber, nicht enthalten |
 | Windows-Firewallregeln | Windows | Admin. Sperrt oder erlaubt, leitet nicht weiter |
-| Prozessinjektion | Windows · Linux | Keine erhöhten Rechte, nur TCP. Windows: in Regeln genannte Programme. Linux: mit `proxyfilter run` gestartete Programme |
 | NDIS-Filtertreiber | Windows | Admin; WinpkFilter-Treiber liegt bei (nur nichtkommerzielle Nutzung) |
 | LAN-Gateway | Linux | root, `nft` und `iproute2`. Nur andere Geräte, die diesen Rechner als Gateway nutzen; erst nach Auswahl aktiv |
 

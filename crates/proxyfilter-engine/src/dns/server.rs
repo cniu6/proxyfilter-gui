@@ -72,13 +72,18 @@ async fn send_udp_reply(socket: &UdpSocket, reply: &[u8], peer: SocketAddr) {
 }
 
 pub(super) async fn serve_udp(socket: Arc<UdpSocket>, service: Arc<DnsService>) {
+    crate::udp_socket::configure_udp_socket(&socket);
     let slots = Arc::new(Semaphore::new(MAX_UDP_IN_FLIGHT));
     let mut buf = vec![0u8; 4096];
     loop {
-        let Ok((n, peer)) = socket.recv_from(&mut buf).await else {
-            // A reset from an unreachable peer must not end the listener.
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            continue;
+        let (n, peer) = match socket.recv_from(&mut buf).await {
+            Ok(pair) => pair,
+            Err(err) if crate::udp_socket::is_transient_udp_error(&err) => continue,
+            Err(_) => {
+                // Non-transient listener errors back off briefly instead of spinning.
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                continue;
+            }
         };
         match service.handle_local(&buf[..n]) {
             LocalDecision::Answered(Some(reply)) => {
@@ -235,6 +240,7 @@ pub(super) fn bind_pair(
         let bound = tcp.local_addr()?;
         match std::net::UdpSocket::bind(bound) {
             Ok(udp) => {
+                crate::udp_socket::configure_std_udp_socket(&udp);
                 udp.set_nonblocking(true)?;
                 tcp.set_nonblocking(true)?;
                 return Ok((udp, tcp));
@@ -291,5 +297,18 @@ mod tests {
 
         let mut capped = TcpFramer::default();
         assert_eq!(capped.push(&vec![1; MAX_TCP_FRAMER_BYTES + 1]), Err(()));
+    }
+
+    #[test]
+    fn bind_pair_configures_udp_socket() {
+        let (udp, _tcp) = bind_pair("127.0.0.1:0".parse().unwrap()).unwrap();
+        #[cfg(windows)]
+        {
+            let sock_ref = socket2::SockRef::from(&udp);
+            assert!(sock_ref.recv_buffer_size().unwrap() >= 512 * 1024);
+            assert!(sock_ref.send_buffer_size().unwrap() >= 512 * 1024);
+        }
+        #[cfg(not(windows))]
+        let _ = udp;
     }
 }

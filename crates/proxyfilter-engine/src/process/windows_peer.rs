@@ -2,10 +2,12 @@
 use super::{process_info, RunningProcessInfo};
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::mem::{offset_of, size_of, size_of_val};
 use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use windows::core::{Owned, PWSTR};
+use windows::core::{s, w, Owned, PWSTR};
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, FILETIME};
 use windows::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID,
@@ -13,17 +15,190 @@ use windows::Win32::NetworkManagement::IpHelper::{
     TCP_TABLE_OWNER_PID_CONNECTIONS,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::ProcessStatus::EnumProcesses;
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
 
 const MAX_PID_CACHE: usize = 1024;
 /// Skip `OpenProcess` + `GetProcessTimes` when the same PID was verified moments ago.
 const PID_CACHE_FRESH_TTL: Duration = Duration::from_millis(250);
+const SYSTEM_PROCESS_ID_INFORMATION: u32 = 0x58;
+const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
+const DOS_DEVICE_CACHE_TTL: Duration = Duration::from_secs(10);
+const DOS_DEVICE_MISS_REFRESH: Duration = Duration::from_secs(1);
+
 type PidCacheMap = HashMap<u32, (u64, Instant, RunningProcessInfo)>;
 static PID_CACHE: Mutex<Option<PidCacheMap>> = Mutex::new(None);
+type DosDeviceCache = Option<(Instant, Vec<(String, String)>)>;
+static DOS_DEVICE_CACHE: Mutex<DosDeviceCache> = Mutex::new(None);
+
+#[repr(C)]
+struct UnicodeString {
+    length: u16,
+    maximum_length: u16,
+    buffer: *mut u16,
+}
+
+#[repr(C)]
+struct SystemProcessIdInformation {
+    process_id: usize,
+    image_name: UnicodeString,
+}
+
+type NtQuerySystemInformationFn = unsafe extern "system" fn(
+    system_information_class: u32,
+    system_information: *mut c_void,
+    system_information_length: u32,
+    return_length: *mut u32,
+) -> i32;
+
+fn nt_query_system_information() -> Option<NtQuerySystemInformationFn> {
+    static FN: OnceLock<Option<NtQuerySystemInformationFn>> = OnceLock::new();
+    *FN.get_or_init(|| unsafe {
+        let ntdll = GetModuleHandleW(w!("ntdll.dll")).ok()?;
+        let sym = GetProcAddress(ntdll, s!("NtQuerySystemInformation"))?;
+        Some(std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            NtQuerySystemInformationFn,
+        >(sym))
+    })
+}
+
+fn call_nt_image_path(
+    func: NtQuerySystemInformationFn,
+    pid: u32,
+    buf: &mut [u16],
+) -> (i32, u16, u16) {
+    // `UNICODE_STRING.MaximumLength` is a `u16` byte count, so clamp to 32767 code units.
+    let max_units = buf.len().min((u16::MAX as usize) / 2);
+    let max_bytes = (max_units * size_of::<u16>()) as u16;
+    let mut info = SystemProcessIdInformation {
+        process_id: pid as usize,
+        image_name: UnicodeString {
+            length: 0,
+            maximum_length: max_bytes,
+            buffer: buf.as_mut_ptr(),
+        },
+    };
+    let mut ret_len = 0u32;
+    let status = unsafe {
+        func(
+            SYSTEM_PROCESS_ID_INFORMATION,
+            (&raw mut info).cast(),
+            size_of::<SystemProcessIdInformation>() as u32,
+            &mut ret_len,
+        )
+    };
+    (
+        status,
+        info.image_name.length,
+        info.image_name.maximum_length,
+    )
+}
+
+/// Read-only fallback for protected processes (PPL, GamingServices, anti-cheat)
+/// where `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` returns access denied.
+fn query_nt_image_path(pid: u32, scratch: &mut [u16]) -> Option<String> {
+    let func = nt_query_system_information()?;
+    let (status, len, max_len) = call_nt_image_path(func, pid, scratch);
+    let decode = |buf: &[u16], length: u16, maximum_length: u16| -> Option<String> {
+        if length == 0 || !length.is_multiple_of(2) || length > maximum_length {
+            return None;
+        }
+        let units = usize::from(length) / 2;
+        String::from_utf16(buf.get(..units)?).ok()
+    };
+    if status >= 0 {
+        return decode(scratch, len, max_len);
+    }
+    if status == STATUS_INFO_LENGTH_MISMATCH && max_len > 0 {
+        let needed_units = usize::from(max_len)
+            .div_ceil(2)
+            .min((u16::MAX as usize) / 2);
+        let mut retry = vec![0u16; needed_units];
+        let (retry_status, retry_len, retry_max) = call_nt_image_path(func, pid, &mut retry);
+        if retry_status >= 0 {
+            return decode(&retry, retry_len, retry_max);
+        }
+    }
+    None
+}
+
+fn collect_dos_device_mappings() -> Vec<(String, String)> {
+    let mut mappings = Vec::new();
+    let mut buf = vec![0u16; 1024];
+    for drive in b'A'..=b'Z' {
+        let name = [u16::from(drive), u16::from(b':'), 0];
+        let len = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        if len == 0 {
+            continue;
+        }
+        let slice = &buf[..(len as usize).min(buf.len())];
+        let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+        if end == 0 {
+            continue;
+        }
+        if let Ok(device) = String::from_utf16(&slice[..end]) {
+            if !device.is_empty() {
+                mappings.push((device, format!("{}:", drive as char)));
+            }
+        }
+    }
+    mappings
+}
+
+/// Replace the longest case-insensitive NT device prefix on a path boundary
+/// (so `\Device\HarddiskVolume1` never collides with `\Device\HarddiskVolume10`).
+/// Unmapped paths are preserved verbatim so basename extraction still works.
+fn map_nt_device_path(nt_path: &str, mappings: &[(String, String)]) -> String {
+    let mut best: Option<(&str, &str)> = None;
+    for (device, drive) in mappings {
+        if device.is_empty() || nt_path.len() < device.len() {
+            continue;
+        }
+        let Some(prefix) = nt_path.get(..device.len()) else {
+            continue;
+        };
+        let rest = &nt_path[device.len()..];
+        if prefix.eq_ignore_ascii_case(device)
+            && (rest.is_empty() || rest.starts_with('\\'))
+            && best.is_none_or(|(prev, _)| device.len() > prev.len())
+        {
+            best = Some((device.as_str(), drive.as_str()));
+        }
+    }
+    match best {
+        Some((device, drive)) => format!("{drive}{}", &nt_path[device.len()..]),
+        None => nt_path.to_owned(),
+    }
+}
+
+fn nt_to_win32_path(nt_path: &str) -> String {
+    let now = Instant::now();
+    let (cached, age) = {
+        let guard = DOS_DEVICE_CACHE.lock();
+        match guard.as_ref() {
+            Some((at, list)) => (Some(list.clone()), now.saturating_duration_since(*at)),
+            None => (None, DOS_DEVICE_CACHE_TTL),
+        }
+    };
+    if let Some(mappings) = cached {
+        if age < DOS_DEVICE_CACHE_TTL {
+            let mapped = map_nt_device_path(nt_path, &mappings);
+            if mapped != nt_path || age < DOS_DEVICE_MISS_REFRESH {
+                return mapped;
+            }
+        }
+    }
+    let fresh = collect_dos_device_mappings();
+    let mapped = map_nt_device_path(nt_path, &fresh);
+    *DOS_DEVICE_CACHE.lock() = Some((now, fresh));
+    mapped
+}
 
 fn query(pid: u32, path: &mut [u16]) -> Option<RunningProcessInfo> {
     if pid == 0 {
@@ -41,8 +216,22 @@ fn query(pid: u32, path: &mut [u16]) -> Option<RunningProcessInfo> {
         }
     }
     // Only image metadata is needed. The handle is owned even on query failure.
-    let handle =
-        unsafe { Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?) };
+    let raw_handle = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+        Ok(handle) => handle,
+        Err(_) => {
+            let nt_path = query_nt_image_path(pid, path)?;
+            let info = process_info(pid, nt_to_win32_path(&nt_path))?;
+            let mut guard = PID_CACHE.lock();
+            let map = guard.get_or_insert_with(|| HashMap::with_capacity(64));
+            if map.len() >= MAX_PID_CACHE {
+                map.clear();
+            }
+            // Stamp `0` disables post-TTL creation-time reuse while keeping the 250ms fresh cache.
+            map.insert(pid, (0, now, info.clone()));
+            return Some(info);
+        }
+    };
+    let handle = unsafe { Owned::new(raw_handle) };
     // Verify the exact 64-bit process creation timestamp so PID reuse can never
     // return stale metadata from a previous short-lived process.
     let mut created = FILETIME::default();
@@ -542,5 +731,43 @@ mod tests {
         assert_eq!(owner.pid, std::process::id());
         let batch = lookup_tcp_batch(&[(peer, server, false)]);
         assert_eq!(batch[0].as_ref().map(|p| p.pid), Some(std::process::id()));
+    }
+
+    #[test]
+    fn nt_device_path_maps_drives_safely_and_preserves_unmapped_basename() {
+        let mappings = vec![
+            (r"\Device\HarddiskVolume1".to_owned(), "C:".to_owned()),
+            (r"\Device\HarddiskVolume10".to_owned(), "D:".to_owned()),
+        ];
+        assert_eq!(
+            map_nt_device_path(
+                r"\device\harddiskvolume1\Windows\System32\svchost.exe",
+                &mappings
+            ),
+            r"C:\Windows\System32\svchost.exe"
+        );
+        assert_eq!(
+            map_nt_device_path(r"\Device\HarddiskVolume10\Games\App.exe", &mappings),
+            r"D:\Games\App.exe"
+        );
+        let unmapped = r"\Device\HarddiskVolume99\Program Files\WindowsApps\GamingServices.exe";
+        let kept = map_nt_device_path(unmapped, &mappings);
+        assert_eq!(kept, unmapped);
+        let info = process_info(4242, kept).unwrap();
+        assert_eq!(info.name, "GamingServices.exe");
+        assert_eq!(info.path, unmapped);
+    }
+
+    #[test]
+    fn nt_query_system_process_id_information_resolves_current_exe() {
+        let mut scratch = vec![0u16; 32768];
+        let nt_path = query_nt_image_path(std::process::id(), &mut scratch)
+            .expect("NtQuerySystemInformation(0x58) should resolve current process");
+        let win32 = nt_to_win32_path(&nt_path);
+        let current = std::env::current_exe().unwrap();
+        assert_eq!(
+            std::fs::canonicalize(win32).unwrap(),
+            current.canonicalize().unwrap()
+        );
     }
 }

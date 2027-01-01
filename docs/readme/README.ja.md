@@ -64,7 +64,7 @@
 
 ### 1. ビルドする
 
-現在、**テスト用プレリリース** [`v0.0.1-test3`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.0.1-test3)（正式版ではありません。アセット名は `0.01`）を公開しています。ファイルの選び方は [ダウンロードとインストール](../INSTALL.md) を参照してください。ソースからもビルドできます：
+**バージョン 0.01** を公開しました：[`v0.01` リリースページ](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01)。通常は [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe)（Windows）、[macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg)（Apple Silicon、[Intel 版](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)）、[linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb)（Debian / Ubuntu x64）を選びます。インストーラーは未署名です。全ファイルと SHA-256 の確認方法は [ダウンロードとインストール](../INSTALL.md) を参照してください。ソースからもビルドできます：
 
 最新の stable Rust を用意します（`rustup update stable`）。Windows は MSVC ビルドツール、macOS は Xcode が必要です。
 
@@ -155,7 +155,7 @@ macOS の画像は GitHub の macOS マシンで 2026-12-24 に撮影。その�
 
 ## エンジン
 
-主エンジンは 1 つ選択します。ローカルプロキシポートと Windows ファイアウォール規則は併用できます。他のプログラムに DLL を読み込むのは「プロセス注入」だけです。Winsock LSP はどのモードも使いません。
+主エンジンは 1 つ選択します。ローカルプロキシポートと Windows ファイアウォール規則は併用できます。どのモードも DLL 注入や Winsock LSP は使いません。
 
 | モード | OS | 必要なもの |
 | :--- | :--- | :--- |
@@ -166,9 +166,7 @@ macOS の画像は GitHub の macOS マシンで 2026-12-24 に撮影。その�
 | eBPF リダイレクト | Linux | root、cgroup v2、カーネル 5.14+ |
 | pf リダイレクト | macOS | root、TCP のみ |
 | Network Extension | macOS | システム拡張の署名とパッケージ化が必要 |
-| WFP カーネルリダイレクト | Windows | Microsoft 署名ドライバーが必要（同梱なし） |
 | Windows ファイアウォール規則 | Windows | 管理者。遮断と許可のみで転送は不可 |
-| プロセス注入 | Windows · Linux | 昇格不要、TCP のみ。Windows はルールで指定したプログラム、Linux は `proxyfilter run` で起動したプログラム |
 | NDIS フィルタードライバー | Windows | 管理者。WinpkFilter ドライバーは同梱（非商用利用のみ） |
 | LAN ゲートウェイ | Linux | root、`nft` と `iproute2`。このマシンをゲートウェイにする他の機器のみ。選ぶまで無効 |
 

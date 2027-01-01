@@ -1,9 +1,9 @@
 //! ③ 目标主机: one merged field for domains and addresses. The save path
 //! splits tokens into `domains`/`cidrs`; a legacy AND rule keeps its
 //! semantics until the user explicitly accepts 「任一匹配」.
-use super::super::pickers::conn_view;
+use super::super::proc_modal::{ProcModalTarget, Source};
 use super::{chips, plan};
-use crate::i18n::rules::editor as tr;
+use crate::i18n::rules::{editor as tr, pickers as ptr};
 use crate::ui::tokens::CAPTION;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::prose::prose;
@@ -14,6 +14,7 @@ use crate::ui::{
     widgets::chips::host_prefix,
     ProxyFilterApp,
 };
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, v_flex, IconName};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -91,13 +92,58 @@ fn legacy_and_bar(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Option<Div
     Some(bar)
 }
 
-pub(super) fn render(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
+pub(super) fn render(
+    _app: &ProxyFilterApp,
+    draft: &RuleDraft,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
     let (title, subtitle) = plan::heading(plan::Section::Hosts, draft.is_default);
+    v_flex()
+        .gap_2()
+        .child(section_header(title, subtitle, None, cx))
+        .child(fields(draft, cx))
+}
+
+/// The field, its chips and its checks, without the section heading: the
+/// whole editor adds one, the list's details already say which line this is.
+pub(in crate::ui::views::rules) fn fields(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
     let raw = draft.hosts.text(cx);
+    let picker_buttons = h_flex()
+        .gap_1p5()
+        .items_center()
+        .flex_wrap()
+        .child(
+            Button::new("hosts-pick-recent")
+                .icon(AssetIcon::Activity)
+                .text_label(ptr::recent())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_program_picker(
+                        ProcModalTarget::DraftHosts,
+                        Source::Recent,
+                        Vec::new(),
+                        window,
+                        cx,
+                    );
+                })),
+        )
+        .child(
+            Button::new("hosts-pick-system")
+                .icon(AssetIcon::Network)
+                .text_label(ptr::system_connections())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_program_picker(
+                        ProcModalTarget::DraftHosts,
+                        Source::Connections,
+                        Vec::new(),
+                        window,
+                        cx,
+                    );
+                })),
+        );
     let mut body = v_flex()
         .gap_1()
         .child(chips::field_shell(tr::target_host(), &draft.hosts, cx))
-        .child(conn_view::picker_buttons(app, cx));
+        .child(picker_buttons);
     match host_chips(&raw) {
         Ok(list) if list.is_empty() => {
             body = body.child(hint(tr::any_host_hint(), cx));
@@ -113,17 +159,6 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<Proxy
     }
     v_flex()
         .gap_2()
-        .child(section_header(title, subtitle, None, cx))
         .child(chips::annotate(body, draft, Slot::Hosts, cx))
         .when_some(legacy_and_bar(draft, cx), |panel, bar| panel.child(bar))
-        .when_some(conn_view::panel(app, true, cx), |panel, picker| {
-            panel.child(
-                div()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .rounded(px(6.))
-                    .p_2()
-                    .child(picker),
-            )
-        })
 }

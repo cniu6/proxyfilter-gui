@@ -41,6 +41,16 @@ impl ChainDraft {
         self.notes.refresh(window, cx);
     }
 
+    /// The saved chain changed or went away since the editor opened.
+    pub(in crate::ui) fn outdated(&self, cfg: &proxyfilter_core::AppConfig) -> bool {
+        crate::ui::shell::returns::changed(
+            self.original.as_ref(),
+            self.original
+                .as_ref()
+                .and_then(|old| cfg.proxy_chains.iter().find(|c| c.id == old.id)),
+        )
+    }
+
     pub(in crate::ui) fn is_dirty(&self, cx: &App) -> bool {
         match &self.original {
             Some(chain) => {
@@ -62,6 +72,13 @@ impl ChainDraft {
             self.hops.remove(at);
         } else if self.hops.len() < MAX_CHAIN_HOPS {
             self.hops.push(id.to_owned());
+        }
+    }
+
+    /// Add a hop at the entry end.
+    pub(in crate::ui) fn add_front(&mut self, id: &str) {
+        if self.hops.len() < MAX_CHAIN_HOPS && !self.hops.iter().any(|h| h == id) {
+            self.hops.insert(0, id.to_owned());
         }
     }
 

@@ -73,6 +73,11 @@ fn access(settings: &WebSettings) -> auth::Access {
 pub(crate) trait Api: Send + Sync + 'static {
     /// `local` says the browser is on this computer.
     fn call(&self, method: &str, params: Value, local: bool) -> Option<Value>;
+
+    /// Pre-serialized JSON reply so hot paths can skip building a `Value` DOM.
+    fn call_json(&self, method: &str, params: Value, local: bool) -> Option<String> {
+        self.call(method, params, local).map(|v| v.to_string())
+    }
 }
 
 /// The open sockets and the signed-in browsers, owned by the core.
@@ -332,6 +337,28 @@ impl Api for CoreApi {
             _ => None,
         }
     }
+
+    fn call_json(&self, method: &str, params: Value, local: bool) -> Option<String> {
+        let core = self.core.upgrade()?;
+        #[cfg(not(feature = "console"))]
+        let _ = local;
+        match method {
+            "ipc" => {
+                let request: Request = serde_json::from_value(params).ok()?;
+                if request == Request::Shutdown {
+                    return None;
+                }
+                let ignore: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+                let response =
+                    crate::ipc::handle(&core, self.since, RunMode::Headless, &ignore, request);
+                serde_json::to_string(&response).ok()
+            }
+            #[cfg(feature = "console")]
+            _ => api::answer_json(&core, &self.page, method, &params, local),
+            #[cfg(not(feature = "console"))]
+            _ => None,
+        }
+    }
 }
 
 fn api(core: &Arc<UnifiedCore>) -> Arc<dyn Api> {
@@ -405,6 +432,15 @@ impl UnifiedCore {
         self.web
             .set_password(&self.data_dir, current.as_deref(), &new)
     }
+}
+
+/// A value made up at run time, so that the tests keep no password in the source.
+#[cfg(test)]
+pub(crate) fn made_up() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    let part = || RandomState::new().build_hasher().finish().to_string();
+    [part(), part()].concat()
 }
 
 #[cfg(test)]
@@ -490,6 +526,7 @@ mod tests {
 
     #[test]
     fn a_password_is_kept_when_other_settings_are_saved() {
+        let (chosen, other, wrong) = (made_up(), made_up(), made_up());
         let dir = tempfile::tempdir().unwrap();
         let control = WebControl::default();
         let wanted = WebSettings {
@@ -501,16 +538,14 @@ mod tests {
             .apply(dir.path(), wanted, Arc::new(Nothing))
             .unwrap();
         assert!(matches!(
-            control.set_password(dir.path(), None, "short"),
+            control.set_password(dir.path(), None, &chosen[..5]),
             Err(WebError::Invalid(Invalid::Password))
         ));
-        control
-            .set_password(dir.path(), None, "open sesame")
-            .unwrap();
+        control.set_password(dir.path(), None, &chosen).unwrap();
         let hash = control.settings().password;
-        assert!(hash.starts_with("argon2id$"), "{hash}");
+        assert!(hash.starts_with("argon2id$"));
         let file = std::fs::read_to_string(dir.path().join("web.json")).unwrap();
-        assert!(!file.contains("open sesame"));
+        assert!(!file.contains(&chosen));
 
         // The page sends back what it was given, which is not the hash.
         let token = control.settings().token;
@@ -535,14 +570,15 @@ mod tests {
 
         // A browser elsewhere has to know the current password.
         assert!(matches!(
-            control.set_password(dir.path(), Some("wrong"), "another one"),
+            control.set_password(dir.path(), Some(&wrong), &other),
             Err(WebError::Invalid(Invalid::CurrentPassword))
         ));
         control
-            .set_password(dir.path(), Some("open sesame"), "another one")
+            .set_password(dir.path(), Some(&chosen), &other)
             .unwrap();
         assert_ne!(control.settings().password, hash);
-        control.set_password(dir.path(), None, "").unwrap();
+        let none = String::new();
+        control.set_password(dir.path(), None, &none).unwrap();
         assert_eq!(control.settings().password, "");
         control.stop();
     }

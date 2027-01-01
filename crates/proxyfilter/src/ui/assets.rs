@@ -28,6 +28,7 @@ gpui_kit::assets::icon_assets!(
         ArrowLeft,
         ArrowRight,
         ArrowUp,
+        ArrowUpRight,
         Ban,
         Blend,
         Check,
@@ -40,6 +41,8 @@ gpui_kit::assets::icon_assets!(
         Columns3,
         CircleAlert,
         CircleCheck,
+        ClipboardPaste,
+        Clock,
         Copy,
         Cpu,
         Crosshair,
@@ -49,6 +52,7 @@ gpui_kit::assets::icon_assets!(
         EthernetPort,
         FileDown,
         FileText,
+        FoldVertical,
         FolderOpen,
         Funnel,
         Gauge,
@@ -101,6 +105,7 @@ gpui_kit::assets::icon_assets!(
         SquareTerminal,
         Sun,
         Trash,
+        UnfoldVertical,
         Upload,
         Wifi,
         WindowClose,
@@ -239,6 +244,9 @@ mod tests {
             IconName::RefreshCw,
             IconName::RefreshCcw,
             IconName::Download,
+            IconName::ClipboardPaste,
+            IconName::FoldVertical,
+            IconName::UnfoldVertical,
         ] {
             let bytes = ProductAssets
                 .load(&icon.path())

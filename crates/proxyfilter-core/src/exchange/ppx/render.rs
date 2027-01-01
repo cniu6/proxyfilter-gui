@@ -76,6 +76,8 @@ fn write_rule(out: &mut String, ids: &HashMap<&str, usize>, r: &RoutingRule) -> 
         {
             // PPX wildcard alone excludes the apex, so include both alternatives.
             super::check_domain(suffix)?;
+            // Proxifier's `*` also takes extra labels, so `name.*` has no equal.
+            ensure!(!suffix.contains('*'), Issue::PpxKeyword);
             targets.push(suffix.to_string());
             targets.push(format!("*.{suffix}"));
         } else {

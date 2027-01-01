@@ -4,6 +4,8 @@
 //! checked: no handshake, credentials or payload (see `chain` for chains).
 
 mod chain;
+#[cfg(feature = "console")]
+mod trial;
 
 use super::{lifecycle::listener, notices, policy::LiveRules, CommandState, Session, UnifiedCore};
 use crate::{i18n::runtime as tr, problem::Problem};
@@ -118,6 +120,9 @@ pub(super) struct Probes {
     /// Batch tasks wait on `acquire_owned`; `launch_probe` uses `try_acquire_owned`
     /// so a single request still fails immediately when all slots are busy.
     permits: Arc<Semaphore>,
+    /// Unsaved hops under test in the chain editor.
+    #[cfg(feature = "console")]
+    trial: Mutex<trial::Trial>,
 }
 
 enum Status {
@@ -133,6 +138,8 @@ impl Default for Probes {
         Self {
             states: RwLock::new(HashMap::new()),
             permits: Arc::new(Semaphore::new(MAX_PROBES)),
+            #[cfg(feature = "console")]
+            trial: Mutex::default(),
         }
     }
 }
@@ -194,6 +201,23 @@ impl UnifiedCore {
         ensure!(self.command_state() == CommandState::Idle, notices::BUSY);
         Ok(gate)
     }
+}
+
+/// The path a list of hops would be dialed with right now, saved or not.
+#[cfg(feature = "console")]
+pub(super) fn draft_route(hops: &[String], cfg: &AppConfig) -> Option<UpstreamRoute> {
+    const DRAFT: &str = "chain-draft";
+    let chain = proxyfilter_core::ProxyChain {
+        id: DRAFT.into(),
+        hops: hops.to_vec(),
+        ..Default::default()
+    };
+    proxyfilter_core::preview_chain_route(
+        DRAFT,
+        &cfg.proxies,
+        &cfg.proxy_groups,
+        std::slice::from_ref(&chain),
+    )
 }
 
 /// Resolve a node id to the snapshot stored with a scheduled probe.
@@ -374,6 +398,14 @@ async fn probe_task(
         if let Observation::Failed(problem) = message {
             notices::check_failed(&ctx.log, problem);
         }
+        let is_chain = matches!(target, Target::Chain { .. });
+        let routing_changed = ctx
+            .policy
+            .0
+            .load()
+            .rules
+            .snapshot()
+            .observation_changes_routing(&id, is_chain, healthy, elapsed);
         match target {
             Target::Node { .. } => {
                 if let Some(current) = cfg.proxies.iter_mut().find(|p| p.id == id) {
@@ -382,14 +414,32 @@ async fn probe_task(
                     }
                     current.healthy = healthy;
                     current.latency_ms = elapsed;
-                    republish(&ctx.policy, cfg);
+                    if routing_changed {
+                        republish(&ctx.policy, cfg);
+                    } else {
+                        drop(cfg);
+                        ctx.policy
+                            .0
+                            .load()
+                            .rules
+                            .update_node_observation(&id, healthy, elapsed);
+                    }
                 }
             }
             Target::Chain { .. } => {
                 if let Some(current) = cfg.proxy_chains.iter_mut().find(|c| c.id == id) {
                     current.healthy = healthy;
                     current.latency_ms = elapsed;
-                    republish(&ctx.policy, cfg);
+                    if routing_changed {
+                        republish(&ctx.policy, cfg);
+                    } else {
+                        drop(cfg);
+                        ctx.policy
+                            .0
+                            .load()
+                            .rules
+                            .update_chain_observation(&id, healthy, elapsed);
+                    }
                 }
             }
         }
@@ -451,6 +501,8 @@ impl Probes {
 
     pub(super) fn cancel_all(&self) {
         self.retain(&HashSet::new());
+        #[cfg(feature = "console")]
+        self.trial.lock().clear();
     }
 
     /// Counts of queued and in-flight tasks. An in-flight task owns a permit,

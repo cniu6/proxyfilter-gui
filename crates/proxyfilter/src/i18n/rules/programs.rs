@@ -4,8 +4,10 @@ crate::i18n::catalog! {
     title;
     subtitle_create;
     subtitle_draft;
+    subtitle_hosts;
     tab_running(count);
     tab_window;
+    tab_recent(count);
     tab_connections(count);
     tab_folder;
     target_button;
@@ -26,6 +28,9 @@ crate::i18n::catalog! {
     family_note;
     role_origin;
     role_same;
+    col_has_rule;
+    rule_off(name);
+    open_rule;
     role_launched;
     col_program;
     col_path;
@@ -69,4 +74,7 @@ crate::i18n::catalog! {
     make_rule;
     no_program_ticked;
     open_picker;
+    include_apps;
+    include_hosts;
+    add_hosts_to_draft(count);
 }

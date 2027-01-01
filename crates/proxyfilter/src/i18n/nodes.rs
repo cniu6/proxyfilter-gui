@@ -146,6 +146,16 @@ crate::i18n::catalog! {
     node_dns_placeholder;
     node_dns_hint;
     node_dns_error;
+    picker_open_node;
+    picker_manage;
+    picker_back(page);
+    picker_choose;
+    picker_done;
+    picker_add_hop;
+    picker_choose_members;
+    picker_stale;
+    picker_now(name);
+    picker_chain_editor;
 }
 
 /// A probe's round trip. Loopback and LAN nodes answer within a millisecond;

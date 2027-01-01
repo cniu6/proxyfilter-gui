@@ -32,13 +32,14 @@ impl ActionState {
     /// Build the state for the currently selected rule on the visible list.
     pub(super) fn for_selection(
         app: &crate::ui::ProxyFilterApp,
+        cx: &gpui_kit::App,
         position: Option<usize>,
         total: usize,
         search: &str,
     ) -> Self {
         Self {
             selected: position.is_some(),
-            draft: app.rule.is_some(),
+            draft: app.rules_locked(cx),
             reorder_ok: filter::reorder_enabled_with(
                 app.rule_filter,
                 app.rule_group_filter.as_deref(),

@@ -1,10 +1,10 @@
 //! Batch selection for the connection table, plus a clipboard-safe summary.
 //!
 //! Connection records are a live snapshot: selection is keyed by record ID and
-//! only acts on currently visible rows. The page is read-only; batch actions
-//! never terminate a connection. The clipboard summary reuses the same
-//! presentation helpers as the table and deliberately omits process paths,
-//! source addresses, interface IDs and raw error text.
+//! only acts on currently visible rows. Ticks feed a redacted clipboard
+//! summary, rule creation, or disconnecting active flows. The clipboard
+//! summary reuses the same presentation helpers as the table and deliberately
+//! omits process paths, source addresses, interface IDs and raw error text.
 
 use super::display;
 use proxyfilter_core::ConnectionRecord;

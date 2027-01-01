@@ -30,7 +30,7 @@ impl ProxyFilterApp {
         cx: &mut Context<Self>,
     ) -> bool {
         self.navigate(NavTab::Rules);
-        let opened = if self.rule.is_some() {
+        let opened = if !self.give_up_untouched_rule(cx) {
             self.error(tr::draft_exists());
             false
         } else {
@@ -51,11 +51,56 @@ impl ProxyFilterApp {
         cx: &mut Context<Self>,
     ) {
         self.navigate(NavTab::Rules);
-        if self.rule.is_some() {
+        if !self.give_up_untouched_rule(cx) {
             self.error(tr::draft_exists());
         } else {
             self.rule = Some(RuleDraft::build_seeded(seed, window, cx));
             self.open_rule_editor();
+        }
+        cx.notify();
+    }
+
+    /// Edit one condition of a saved rule where its details show. The draft,
+    /// its checks and its save are the editor's own.
+    pub(super) fn edit_rule_inline(
+        &mut self,
+        id: &str,
+        open: fn(&mut crate::ui::views::rules::InlineFields),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let same = self.rule_screen.inline.is_some()
+            && self
+                .rule
+                .as_ref()
+                .is_some_and(|draft| draft.original_id() == Some(id));
+        if !same {
+            if !self.give_up_untouched_rule(cx) {
+                return;
+            }
+            let rule = self
+                .core
+                .config
+                .read()
+                .rules
+                .iter()
+                .find(|rule| rule.id == id)
+                .cloned();
+            let Some(rule) = rule else {
+                return;
+            };
+            let action = rule.action.clone();
+            self.rule = Some(RuleDraft::build(
+                Some(rule),
+                String::new(),
+                action,
+                window,
+                cx,
+            ));
+            self.begin_inline_edit();
+        }
+        if let Some(fields) = &mut self.rule_screen.inline {
+            open(fields);
         }
         cx.notify();
     }

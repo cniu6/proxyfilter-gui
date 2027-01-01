@@ -5,7 +5,6 @@ use crate::i18n::rules::programs as tr;
 use crate::ui::tokens::TABLE_HEADER_H;
 use crate::ui::views::connections::table::{count_pill, tick_box};
 use crate::ui::widgets::columns::{self, Column, Head, Natural, Shown};
-use crate::ui::widgets::control::menu_item;
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::{app_icons, app_names, ProxyFilterApp};
@@ -208,7 +207,7 @@ pub(super) fn pid_text(pids: &[u32]) -> String {
     }
 }
 
-/// One tickable row. `pid` lets the menu look up its related processes.
+/// One tickable program row. `pid` lets the menu look up its related processes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn row(
     modal: &ProcModalState,
@@ -222,6 +221,77 @@ pub(super) fn row(
 ) -> AnyElement {
     let usable = program.usable();
     let ticked = usable && modal.ticks.has(program);
+    let click_program = program.clone();
+    row_shell(
+        index,
+        program,
+        pid,
+        usable,
+        ticked,
+        layout,
+        shown,
+        cells,
+        cx.listener(move |this, event: &ClickEvent, _, cx| {
+            if let Some(modal) = &mut this.proc_modal {
+                let visible = modal.visible(cx);
+                modal
+                    .ticks
+                    .click(&click_program, event.modifiers().shift, &visible);
+            }
+            cx.notify();
+        }),
+        cx,
+    )
+}
+
+/// One tickable connection row (selectable even when the owning process name
+/// is unknown, so host/port rules can still be picked).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn conn_row(
+    modal: &ProcModalState,
+    index: usize,
+    pick: &super::ConnPick,
+    pid: Option<u32>,
+    layout: Layout,
+    shown: &[Shown],
+    cells: Vec<Cell>,
+    cx: &Context<ProxyFilterApp>,
+) -> AnyElement {
+    let ticked = modal.has_conn(&pick.key);
+    let click_pick = pick.clone();
+    row_shell(
+        index,
+        &pick.program,
+        pid,
+        true,
+        ticked,
+        layout,
+        shown,
+        cells,
+        cx.listener(move |this, event: &ClickEvent, _, cx| {
+            if let Some(modal) = &mut this.proc_modal {
+                let visible = modal.visible_conns(cx);
+                modal.click_conn(&click_pick, event.modifiers().shift, &visible);
+            }
+            cx.notify();
+        }),
+        cx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn row_shell(
+    index: usize,
+    program: &Program,
+    pid: Option<u32>,
+    usable: bool,
+    ticked: bool,
+    layout: Layout,
+    shown: &[Shown],
+    cells: Vec<Cell>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &Context<ProxyFilterApp>,
+) -> AnyElement {
     let theme = cx.theme();
     let mut line = dt::row(("program-row", index), ticked, !usable, cx)
         .tab_index(0)
@@ -233,19 +303,7 @@ pub(super) fn row(
             Toggled::False
         })
         .focus_visible(|style| style.border_1().border_color(theme.primary))
-        .when(usable, |line| {
-            let program = program.clone();
-            line.cursor_pointer()
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    if let Some(modal) = &mut this.proc_modal {
-                        let visible = modal.visible(cx);
-                        modal
-                            .ticks
-                            .click(&program, event.modifiers().shift, &visible);
-                    }
-                    cx.notify();
-                }))
-        });
+        .when(usable, |line| line.cursor_pointer().on_click(on_click));
     let mut cells: Vec<Option<Cell>> = cells.into_iter().map(Some).collect();
     for column in shown {
         let Some(ix) = layout.columns.iter().position(|c| c.key == column.key) else {
@@ -281,13 +339,15 @@ pub(super) fn row(
                 });
             }
         };
+        use crate::ui::widgets::control::menu_item_icon;
+        use gpui_kit::assets::IconName as AssetIcon;
         menu.item(
-            menu_item(tr::menu_reveal())
+            menu_item_icon(AssetIcon::FolderOpen, tr::menu_reveal())
                 .disabled(!has_path)
                 .on_click(on(|_, program, _, _, cx| reveal(&program.path, cx))),
         )
         .item(
-            menu_item(tr::menu_copy_path())
+            menu_item_icon(AssetIcon::Copy, tr::menu_copy_path())
                 .disabled(!has_path)
                 .on_click(on(|app, program, _, _, cx| {
                     copy_path(app, &program.path, cx)
@@ -295,14 +355,14 @@ pub(super) fn row(
         )
         .separator()
         .item(
-            menu_item(tr::menu_family())
+            menu_item_icon(AssetIcon::GitBranch, tr::menu_family())
                 .disabled(pid.is_none())
                 .on_click(on(|app, _, pid, window, cx| {
                     window::show_family(app, pid, None, window, cx);
                 })),
         )
         .item(
-            menu_item(tr::menu_same_folder())
+            menu_item_icon(AssetIcon::Layers, tr::menu_same_folder())
                 .disabled(!has_path)
                 .on_click(on(|app, program, _, _, cx| tick_folder(app, program, cx))),
         )

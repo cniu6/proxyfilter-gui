@@ -46,8 +46,7 @@
   "no_upstreams": "Noch keine Upstreams. Auf der Seite „Proxys“ einen hinzufügen und zurückkehren; der Entwurf bleibt erhalten.",
   "proxy_nodes": "Proxy-Knoten",
   "udp_upstream_nodes": "UDP-/QUIC-Upstream-Knoten",
-  "udp_node_hint": "Nur SOCKS5 und Shadowsocks können UDP weiterleiten; HTTP, SOCKS4a und Proxy-Ketten übertragen nur TCP. Knoten mit „UDP aus“ sind wählbar.",
-  "unprobed": "Nicht getestet",
+  "udp_node_hint": "Nur SOCKS5 und Shadowsocks können UDP weiterleiten; HTTP und SOCKS4a übertragen nur TCP. Eine Proxy-Kette braucht UDP auf jedem Hop. Knoten mit „UDP aus“ sind wählbar.",
   "egress_nic": "Ausgangsadapter",
   "select_nic": "Adapter wählen",
   "system_default": "Systemstandard",
@@ -94,7 +93,7 @@
   "udp_will_enable": "UDP nach dem Speichern an",
   "udp_enable_note": "Beim Speichern der Regel wird „Knoten unterstützt UDP“ für den gewählten Knoten eingeschaltet. Andere Regeln, deren UDP TCP folgt, leiten derzeit nur TCP weiter und blockieren UDP; danach läuft auch ihr UDP über diesen Knoten. Prüfe, ob der Proxy-Server UDP unterstützt.",
   "udp_unsupported_protocol": "Protokoll ohne UDP",
-  "udp_unsupported_chain": "Ketten übertragen nur TCP",
+  "udp_unsupported_chain": "Ein Hop überträgt kein UDP",
   "udp_bad_credentials": "Anmeldedaten unvollständig",
   "udp_empty_group": "Kein UDP-Knoten in der Gruppe"
 }

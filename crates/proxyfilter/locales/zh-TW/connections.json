@@ -69,5 +69,18 @@
   "batch_select_all": "全選目前篩選",
   "batch_clear_selected": "清空已選",
   "batch_copy": "複製去識別化摘要",
-  "batch_copied": "已複製 {count} 條連線的去識別化摘要"
+  "batch_copied": "已複製 {count} 條連線的去識別化摘要",
+  "auto_clean_hint": "已結束連線 3 秒後自動清理",
+  "history": "歷史記錄",
+  "history_ram_only": "僅存記憶體",
+  "history_record": "記錄歷史",
+  "history_enable": "開啟記錄",
+  "history_ttl_minutes": "保留 {n} 分鐘",
+  "history_ttl_hint": "超過時間或記憶體上限自動清理舊記錄",
+  "history_summary": "記憶體 {used} / {max} · {count} 筆",
+  "history_evicted": "已清理 {count} 筆",
+  "history_clear": "清空",
+  "history_search_hint": "使用頂部搜尋框快速篩選（支援 | 分隔多個詞）",
+  "history_off_empty": "未開啟歷史記錄。開啟後僅在記憶體中暫存已結束連線，並自動清理舊記錄。",
+  "history_waiting": "已開啟記錄，等待連線結束…"
 }

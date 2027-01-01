@@ -30,7 +30,7 @@
   "open_privacy_settings": "Gizlilik ayarlarını aç",
   "privacy_settings_failed": "Sistem gizlilik ayarları açılamadı.",
   "priority": "Öncelik",
-  "priority_hint": "Eklemek için Oto açın; ↑/↓ veya sürükleyerek sıralayın.",
+  "priority_hint": "Eklemek için Oto açın; sıralamak için ⋮⋮ sürükleyin veya Ctrl+↑/↓ tuşlayın.",
   "signal": "Sinyal",
   "connect": "Bağlan",
   "disconnect": "Bağlantıyı kes",
@@ -76,7 +76,5 @@
   "col_auto": "Oto",
   "col_name": "Ağ",
   "col_action": "İşlem",
-  "move_up": "Yukarı taşı",
-  "move_down": "Aşağı taşı",
   "disconnecting": "Kesiliyor…"
 }

@@ -56,6 +56,8 @@ pub(super) struct Node {
     pub other: bool,
     /// The names inside the folded applications bucket.
     pub members: Vec<String>,
+    /// Path and file name behind each of `members`, for their icons.
+    pub member_icons: Vec<(String, String)>,
     /// An application a rule routes.
     pub ruled: bool,
 }
@@ -167,6 +169,7 @@ pub(super) fn build(
         if app.other {
             if !app.members.contains(&flow.app_label) {
                 app.members.push(flow.app_label.clone());
+                app.member_icons.push(flow.app_icon.clone());
             }
         } else {
             app.ruled |= flow.ruled;
@@ -209,6 +212,7 @@ fn node(label: &str, kind: Kind, icon: Option<(String, String)>) -> Node {
         active: 0,
         other: false,
         members: Vec::new(),
+        member_icons: Vec::new(),
         ruled: false,
     }
 }

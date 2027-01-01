@@ -1,7 +1,7 @@
 //! Rule-list screen state: selection, expansion, pickers and the table's
 //! scroll position. Fields are `pub(super)` so every `rules::*` sibling keeps
 //! the access it had when the struct lived in `rules.rs`.
-use super::{action_popover, batch_popovers, model, pickers};
+use super::{action_popover, batch_popovers, model};
 use crate::ui::{fields::Field, ProxyFilterApp};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
@@ -28,11 +28,21 @@ impl RulePopover {
     }
 }
 
+/// A rule list popover set aside while the node page is visited.
+pub(in crate::ui) struct StashedPopover(Option<RulePopover>);
+
+/// The conditions of the selected rule being edited in its details.
+#[derive(Debug, Clone, Copy, Default)]
+pub(in crate::ui) struct InlineFields {
+    pub(super) apps: bool,
+    pub(super) hosts: bool,
+    pub(super) ports: bool,
+}
+
 /// The visible surface can change without dropping any draft or field entities.
 pub(in crate::ui) struct Screen {
     pub(super) editor: Option<model::Page>,
     pub(super) alternate: ScrollHandle,
-    pub(super) connections: pickers::connections::ConnPicker,
     pub(super) preview: bool,
     /// Scroll position of the virtual rules table; a saved or moved rule is
     /// scrolled into view instead of turning to its page.
@@ -40,6 +50,12 @@ pub(in crate::ui) struct Screen {
     /// Measured outer width of the rules table so drag previews match the full row.
     pub(super) table_width: Rc<Cell<Pixels>>,
     pub(super) selected: Option<String>,
+    /// Times the waiting draft was pointed out, and that count when its
+    /// editor last opened.
+    pub(super) reminders: u32,
+    pub(super) reminders_seen: u32,
+    /// Set while the open draft is edited in the details, not in the editor.
+    pub(in crate::ui) inline: Option<InlineFields>,
     pub(super) proto: TransportProtocol,
     pub(super) target_filter: Option<String>,
     pub(super) tag_filter: Option<String>,
@@ -60,11 +76,13 @@ impl Screen {
         Self {
             editor: None,
             alternate: ScrollHandle::new(),
-            connections: pickers::connections::ConnPicker::new(window, cx),
             preview: false,
             scroll: UniformListScrollHandle::new(),
             table_width: Rc::new(Cell::new(px(0.))),
             selected: None,
+            reminders: 0,
+            reminders_seen: 0,
+            inline: None,
             proto: TransportProtocol::Any,
             target_filter: None,
             tag_filter: None,
@@ -81,8 +99,22 @@ impl Screen {
 
     /// Every picker drops its metadata and invalidates late reads: leaving
     /// the page, opening or closing the editor all land here.
+    pub(in crate::ui) fn stash_popover(&mut self) -> StashedPopover {
+        StashedPopover(self.popover.take())
+    }
+
+    /// Put back what a visit set aside. A batch popover is not: leaving the
+    /// page dropped the ticked rows it would have changed.
+    pub(in crate::ui) fn restore_popover(&mut self, stashed: StashedPopover, revision: u64) {
+        self.popover = stashed.0.and_then(|popover| match popover {
+            RulePopover::Action(mut state) => {
+                state.rebase(revision).then_some(RulePopover::Action(state))
+            }
+            _ => None,
+        });
+    }
+
     pub(in crate::ui) fn clear_pickers(&mut self) {
-        self.connections.dismiss();
         self.popover = None;
     }
 
@@ -112,6 +144,5 @@ impl Screen {
         self.target_filter = None;
         self.tag_filter = None;
         self.popover = None;
-        self.connections.dismiss();
     }
 }

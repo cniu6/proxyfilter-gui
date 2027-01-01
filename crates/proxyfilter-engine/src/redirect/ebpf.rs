@@ -630,7 +630,7 @@ mod tests {
                     tcp_port: 40_000,
                     udp_port: 40_001,
                     tcp6_port: 40_002,
-                    udp6_ports: [40_003, 40_004, 40_005, 40_006],
+                    udp6_ports: std::array::from_fn(|i| 40_003 + i as u16),
                     v6_slots,
                 };
                 for (insns, attach) in [

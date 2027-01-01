@@ -1,18 +1,21 @@
 //! Details of the focused line: one connection, or a program's totals. Beside
 //! the table where there is room, with an edge to drag; below it otherwise.
-use super::lines::Program;
+use super::lines::{program_key, Program};
 use super::table::{clipped, state_text};
-use super::{display, tr};
+use super::{display, picks, tr};
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::desk;
 use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, TABLE_TEXT};
 use crate::ui::widgets::{dense_table as dt, side_panel};
 use crate::ui::ProxyFilterApp;
 use crate::ui::{app_icons, app_names};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, IconName, StyledExt};
+use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Disableable, IconName, StyledExt};
 use gpui_kit::*;
 use proxyfilter_core::{ConnectionRecord, ConnectionState};
+#[cfg(not(target_arch = "wasm32"))]
+use proxyfilter_engine::process_control;
 
 pub(super) fn connection(
     app: &ProxyFilterApp,
@@ -43,6 +46,8 @@ pub(super) fn connection(
         row,
         display::endpoint(&row.dst_host, row.dst_port),
         state_text(row.state, None, cx),
+        None,
+        row.state == ConnectionState::Active,
         fields,
         beside,
         cx,
@@ -75,7 +80,18 @@ pub(super) fn program(
             .map(|state| (display::state_label(state), of(state).to_string())),
     );
     let count = program.rows.len();
-    panel(app, first, desk::count(count), div(), fields, beside, cx)
+    let any_active = of(ConnectionState::Active) > 0;
+    panel(
+        app,
+        first,
+        desk::count(count),
+        div(),
+        Some(program_key(first)),
+        any_active,
+        fields,
+        beside,
+        cx,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -84,6 +100,8 @@ fn panel(
     row: &ConnectionRecord,
     subtitle: String,
     state: Div,
+    program_key: Option<String>,
+    can_disconnect: bool,
     fields: Vec<(&'static str, String)>,
     beside: bool,
     cx: &Context<ProxyFilterApp>,
@@ -98,6 +116,69 @@ fn panel(
             this.conn_view.focus = None;
             cx.notify();
         }));
+    let row_id = row.id;
+    #[cfg(not(target_arch = "wasm32"))]
+    let (pid, proc_name, proc_path) = (row.pid, row.process_name.clone(), row.process_path.clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    let stop_block = process_control::stop_blocker(pid, &proc_name);
+    #[cfg(not(target_arch = "wasm32"))]
+    let restart_block = process_control::restart_blocker(pid, &proc_name, &proc_path);
+    let actions = h_flex().flex_shrink_0().items_center().gap_1().child(
+        dt::icon_action(
+            "conn-detail-disconnect",
+            AssetIcon::PlugZap,
+            if can_disconnect {
+                desk::disconnect_conn()
+            } else {
+                desk::no_active_conn()
+            },
+        )
+        .disabled(!can_disconnect)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(key) = &program_key {
+                picks::disconnect_program(this, key, cx);
+            } else {
+                picks::disconnect_one(this, row_id, cx);
+            }
+        })),
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    let actions = actions
+        .child({
+            let name = proc_name.clone();
+            let path = proc_path.clone();
+            dt::icon_action(
+                "conn-detail-restart",
+                AssetIcon::RefreshCw,
+                restart_block
+                    .map(picks::control_blocker_text)
+                    .unwrap_or_else(desk::restart_process),
+            )
+            .disabled(restart_block.is_some())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                picks::request_process_action(this, pid, name.clone(), path.clone(), true, cx);
+            }))
+        })
+        .child(
+            dt::icon_action(
+                "conn-detail-stop",
+                AssetIcon::Power,
+                stop_block
+                    .map(picks::control_blocker_text)
+                    .unwrap_or_else(desk::stop_process),
+            )
+            .disabled(stop_block.is_some())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                picks::request_process_action(
+                    this,
+                    pid,
+                    proc_name.clone(),
+                    proc_path.clone(),
+                    false,
+                    cx,
+                );
+            })),
+        );
     let title = h_flex()
         .flex_shrink_0()
         .w_full()
@@ -128,6 +209,7 @@ fn panel(
                 .child(dt::muted(subtitle, cx).text_size(CAPTION)),
         )
         .child(state.flex_shrink_0().text_size(CAPTION))
+        .child(actions)
         .child(close);
     let fields = fields.into_iter().map(|(label, value)| {
         h_flex()

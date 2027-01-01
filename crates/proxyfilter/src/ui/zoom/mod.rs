@@ -25,7 +25,7 @@ pub(crate) use platform::platform;
 pub(crate) const MIN: u16 = 10;
 pub(crate) const MAX: u16 = 200;
 pub(crate) const STEP: u16 = 10;
-pub(crate) const DEFAULT: u16 = 100;
+pub(crate) const DEFAULT: u16 = 90;
 
 /// The percentage every window of this process is drawn at.
 static PERCENT: AtomicU16 = AtomicU16::new(DEFAULT);
@@ -36,7 +36,7 @@ pub(crate) fn snap(percent: u16) -> u16 {
 }
 
 /// A saved percentage. Earlier builds offered 85, 115 and 125, which move to
-/// the nearest step; anything unreadable or out of range is 100%.
+/// the nearest step; anything unreadable or out of range falls back to 90%.
 pub(crate) fn parse(value: &str) -> u16 {
     value
         .parse::<u16>()

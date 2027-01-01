@@ -4,7 +4,7 @@
   "subtitle_draft": "勾选要加入这条规则的程序，几个标签页里勾选的会合在一起。",
   "tab_running": "正在运行 ({count})",
   "tab_window": "窗口定位",
-  "tab_connections": "在线连接 ({count})",
+  "tab_connections": "系统连接 ({count})",
   "tab_folder": "文件夹",
   "target_button": "按住拖到窗口上",
   "target_tooltip": "按住这里，拖到目标程序的窗口上再松开，就会选中它和它的子程序。",
@@ -24,6 +24,9 @@
   "family_note": "“由它启动”的程序装在别处，也可能被别的软件使用，所以默认不勾选；要一起分流就勾上。",
   "role_origin": "窗口程序",
   "role_same": "同一软件",
+  "col_has_rule": "已有规则",
+  "rule_off": "{name}（已停用）",
+  "open_rule": "打开这条规则",
   "role_launched": "由它启动",
   "col_program": "程序",
   "col_path": "文件位置",
@@ -66,5 +69,10 @@
   "snapshot_at": "读取于 {time}",
   "make_rule": "用所选程序建规则…",
   "no_program_ticked": "所选连接里没有能识别的程序。",
-  "open_picker": "选择程序…"
+  "open_picker": "选择程序…",
+  "subtitle_hosts": "勾选连接将目标主机加入当前草稿，也可同时带入程序名或端口。",
+  "tab_recent": "本程序最近连接 ({count})",
+  "include_apps": "同时带入程序名",
+  "include_hosts": "同时带入目标主机",
+  "add_hosts_to_draft": "带入 {count} 项条件"
 }

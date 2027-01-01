@@ -53,22 +53,46 @@ impl ProfilesCache {
         if !stale {
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        if self.at.is_none() {
+            if let Some(list) = core.take_initial_profiles() {
+                self.at = Some(Instant::now());
+                self.active = core.active_profile();
+                self.profiles = Some(list);
+                return;
+            }
+        }
         self.at = Some(Instant::now());
         self.gen = self.gen.wrapping_add(1);
         self.loading = true;
         let generation = self.gen;
         let core = core.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { (core.active_profile(), core.list_profiles()) });
-        cx.spawn(async move |this, cx| {
-            let (active, result) = task.await;
-            let _ = this.update(cx, |app, cx| {
-                app.profiles_cache.finish(generation, active, result.ok());
-                cx.notify();
-            });
-        })
-        .detach();
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |this, cx| {
+                let result = core.list_profiles_async().await;
+                let active = core.active_profile();
+                let _ = this.update(cx, |app, cx| {
+                    app.profiles_cache.finish(generation, active, result.ok());
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let task = cx
+                .background_executor()
+                .spawn(async move { (core.active_profile(), core.list_profiles()) });
+            cx.spawn(async move |this, cx| {
+                let (active, result) = task.await;
+                let _ = this.update(cx, |app, cx| {
+                    app.profiles_cache.finish(generation, active, result.ok());
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     /// Apply one background read; stale generations are dropped so a slow

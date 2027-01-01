@@ -6,6 +6,7 @@ use super::{model, Draft, Pending, RouteChoice};
 use crate::i18n::ports as tr;
 use crate::ui::components::hint;
 use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::suggest::{self, listen_suggestions, LocalNicAddr};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -17,8 +18,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use proxyfilter_core::{AppConfig, NetworkInterfaceInfo, ProxyPort};
+use std::rc::Rc;
 
-mod pickers;
+pub(super) mod pickers;
 use pickers::{listen_grid, outbound_grid, route_picker};
 pub(in crate::ui) fn render(
     app: &ProxyFilterApp,
@@ -27,7 +29,6 @@ pub(in crate::ui) fn render(
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let theme = cx.theme();
-    let entity = cx.entity().downgrade();
     let nics = app.ports.nics.clone().unwrap_or_default();
     let mut form = v_flex()
         .gap_2()
@@ -99,17 +100,76 @@ pub(in crate::ui) fn render(
                 ),
         );
 
-    for (label, field) in [
-        (tr::field_name(), draft.name_field()),
-        (tr::field_listen(), draft.listen_field()),
-    ] {
-        form = form.child(
+    let nic_addrs = Rc::new(LocalNicAddr::from_nics(&nics));
+    let used_addrs = Rc::new({
+        let mut used: Vec<String> = cfg
+            .proxy_ports
+            .iter()
+            .filter(|p| draft.editing_id.as_deref() != Some(p.id.as_str()))
+            .flat_map(|p| p.addresses().into_iter().map(|a| a.to_string()))
+            .collect();
+        used.extend(cfg.port_forwards.iter().map(|f| f.listen_addr.clone()));
+        if let Some(primary) = validate::primary_mixed_addr(cfg) {
+            used.push(primary.to_string());
+        }
+        used
+    });
+    let suggested_next = draft
+        .editing_id
+        .is_none()
+        .then(|| model::suggest_address(cfg, "127.0.0.1:8765"));
+    let entity = cx.entity().downgrade();
+    form = form
+        .child(
             v_flex()
                 .gap_1()
-                .child(hint(label, cx))
-                .child(control::input(&field.entity(), label)),
+                .child(hint(tr::field_name(), cx))
+                .child(control::input(
+                    &draft.name_field().entity(),
+                    tr::field_name(),
+                )),
+        )
+        .child(
+            v_flex().gap_1().child(hint(tr::field_listen(), cx)).child(
+                suggest::SuggestInput::input(
+                    &draft.listen_field().entity(),
+                    tr::field_listen(),
+                    move |query, typed| {
+                        listen_suggestions(
+                            query,
+                            typed,
+                            true,
+                            suggested_next.as_deref(),
+                            &used_addrs,
+                            &nic_addrs,
+                        )
+                    },
+                )
+                .common_heading(crate::i18n::common::suggest_common_listens())
+                .min_popup_width(px(280.))
+                .on_pick(move |item, window, cx| {
+                    let nic_id = item.paired_nic_id.clone();
+                    let picked = item.value.clone();
+                    let _ = entity.update(cx, |this, cx| {
+                        let Some(d) = &mut this.ports.draft else {
+                            return;
+                        };
+                        if let Some(id) = nic_id {
+                            d.listen_nic_id = Some(id);
+                        } else if validate::parse_listen(&picked)
+                            .is_some_and(|(ip, _)| ip.is_loopback())
+                            && d.more_listen.is_empty()
+                        {
+                            d.listen_nic_id = None;
+                            if !d.clients_field().text(cx).is_empty() {
+                                d.clients_field().set_text("", window, cx);
+                            }
+                        }
+                        cx.notify();
+                    });
+                }),
+            ),
         );
-    }
 
     // Listen adapter: pick a concrete address, auto-filling the listen field.
     let loaded = app.ports.nics.is_some();
@@ -130,7 +190,7 @@ pub(in crate::ui) fn render(
         v_flex()
             .gap_1()
             .child(hint(tr::field_route(), cx))
-            .child(route_picker(draft, cfg, &entity)),
+            .child(route_picker(app, draft, cx)),
     );
 
     // Outbound adapter: independent from routing rules.

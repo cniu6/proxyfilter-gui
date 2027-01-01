@@ -35,14 +35,6 @@ note = "Windows x64 and x86. Used unmodified under the LGPL version 3; its sourc
 text = "third-party/texts/windivert.txt"
 
 [[component]]
-name = "MinHook and Hacker Disassembler Engine"
-version = ""
-license = "BSD-2-Clause"
-url = "https://github.com/TsudaKageyu/minhook"
-note = "Windows x64. Compiled into the process injection library."
-text = "third-party/texts/minhook.txt"
-
-[[component]]
 name = "Lucide icons (some derived from Feather)"
 version = ""
 license = "ISC AND MIT"
@@ -81,6 +73,14 @@ license = "ZPL-2.1 and others"
 url = "https://www.mingw-w64.org/"
 note = "The Windows 7/8 programs."
 text = "third-party/texts/mingw-w64.txt"
+
+[[component]]
+name = "Supermium (Chromium)"
+version = "150.0.7871.323"
+license = "BSD-3-Clause"
+url = "https://github.com/win32ss/supermium"
+note = "Only in the Windows 7 installers that carry a browser."
+text = "third-party/texts/supermium.txt"
 
 [[component]]
 name = "NSIS"

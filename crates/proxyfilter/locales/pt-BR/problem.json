@@ -65,7 +65,7 @@
   "reversed_ports": "O início do intervalo de portas é maior que o fim.",
   "domain_suffix": "Insira um sufixo de domínio válido.",
   "domain_keyword": "Insira uma palavra-chave de domínio válida.",
-  "domain": "Use um domínio exato, .suffix, *.suffix ou *keyword*.",
+  "domain": "Use um domínio exato, .suffix, *.suffix ou *keyword*, ou termine com .* para qualquer terminação regional.",
   "process_pattern": "Insira um nome ou caminho de processo válido.",
   "network_range": "Verifique o intervalo de endereços e reduza o número de redes.",
   "via_nic_id": "Selecione uma interface de rede de saída válida.",

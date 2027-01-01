@@ -301,6 +301,7 @@ impl Session {
         // directly from the kernel socket into the adaptive pump buffer.
         let early_tunnel_bytes = client.buffer().to_vec();
         let client = client.into_inner();
+        crate::udp_socket::configure_tcp_keepalive(&client);
         let mut name = sniff::NameProbe::new(&flow);
         name.stream(&flow, &initial_payload);
         name.stream(&flow, &early_tunnel_bytes);
@@ -332,43 +333,51 @@ impl Session {
         let (client_in, client_out) = split(client);
         let (upstream_in, upstream_out) = split(upstream);
         let dns_arg = check_dns.then_some((&*self.loop_guard, &*self.protection, node.is_some()));
-        let transfer =
-            if check_dns && (!initial_payload.is_empty() || !early_tunnel_bytes.is_empty()) {
-                let mut pre = initial_payload;
-                pre.extend_from_slice(&early_tunnel_bytes);
-                let chained = std::io::Cursor::new(pre).chain(client_in);
-                // Port 53 carries DNS messages, not a host name.
-                tokio::try_join!(
-                    pump(
-                        chained,
-                        upstream_out,
-                        &flow,
-                        true,
-                        dns_arg,
-                        sniff::NameProbe::off()
-                    ),
-                    pump(
-                        upstream_in,
-                        client_out,
-                        &flow,
-                        false,
-                        None,
-                        sniff::NameProbe::off()
-                    ),
-                )
-            } else {
-                tokio::try_join!(
-                    pump(client_in, upstream_out, &flow, true, dns_arg, name),
-                    pump(
-                        upstream_in,
-                        client_out,
-                        &flow,
-                        false,
-                        None,
-                        sniff::NameProbe::off()
-                    ),
-                )
-            };
+        let transfer = tokio::select! {
+            biased;
+            _ = flow.aborted() => {
+                flow.close();
+                return Ok(());
+            }
+            res = async {
+                if check_dns && (!initial_payload.is_empty() || !early_tunnel_bytes.is_empty()) {
+                    let mut pre = initial_payload;
+                    pre.extend_from_slice(&early_tunnel_bytes);
+                    let chained = std::io::Cursor::new(pre).chain(client_in);
+                    // Port 53 carries DNS messages, not a host name.
+                    tokio::try_join!(
+                        pump(
+                            chained,
+                            upstream_out,
+                            &flow,
+                            true,
+                            dns_arg,
+                            sniff::NameProbe::off()
+                        ),
+                        pump(
+                            upstream_in,
+                            client_out,
+                            &flow,
+                            false,
+                            None,
+                            sniff::NameProbe::off()
+                        ),
+                    )
+                } else {
+                    tokio::try_join!(
+                        pump(client_in, upstream_out, &flow, true, dns_arg, name),
+                        pump(
+                            upstream_in,
+                            client_out,
+                            &flow,
+                            false,
+                            None,
+                            sniff::NameProbe::off()
+                        ),
+                    )
+                }
+            } => res,
+        };
         match transfer {
             Ok(_) => {
                 flow.close();
@@ -489,7 +498,109 @@ async fn pump(
             buf.resize((buf.len() * 2).min(MAX_PUMP_BUF), 0);
         }
     }
-    // Preserve TCP half-close semantics so the other direction can drain.
-    output.shutdown().await?;
+    // Preserve TCP half-close semantics so the other direction can drain;
+    // ignore peer-already-closed errors so `try_join!` never cuts off tail bytes.
+    if let Err(err) = output.shutdown().await {
+        if !crate::transparent::is_peer_closed_error(err.kind()) {
+            return Err(err.into());
+        }
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    struct ShutdownErrWriter {
+        written: Vec<u8>,
+        err_kind: io::ErrorKind,
+    }
+
+    impl AsyncWrite for ShutdownErrWriter {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            self.written.extend_from_slice(buf);
+            Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Err(io::Error::from(self.err_kind)))
+        }
+    }
+
+    #[tokio::test]
+    async fn pump_ignores_peer_closed_shutdown_so_opposite_direction_drains() {
+        let store = std::sync::Arc::new(proxyfilter_core::TelemetryStore::new());
+        let record = ConnectionRecord {
+            id: 1,
+            timestamp_ms: 0,
+            pid: 0,
+            process_name: "test".into(),
+            process_path: String::new(),
+            protocol: TransportProtocol::Tcp,
+            is_ipv6: false,
+            src_addr: "127.0.0.1:1".into(),
+            dst_host: "127.0.0.1".into(),
+            dst_ip: None,
+            dst_port: 80,
+            rule_name: "test".into(),
+            rule_source: RuleSource::User,
+            action_label: "Direct".into(),
+            engine_used: proxyfilter_core::EngineMode::MixedInbound,
+            nic_name: String::new(),
+            up_bytes: 0,
+            down_bytes: 0,
+            rtt_ms: 0,
+            lifetime_ms: 0,
+            state: ConnectionState::Active,
+            failure: None,
+        };
+        let flow = store.begin_flow(record, 0, &RuleAction::Direct, true);
+
+        for kind in [
+            io::ErrorKind::NotConnected,
+            io::ErrorKind::BrokenPipe,
+            io::ErrorKind::ConnectionReset,
+        ] {
+            let writer = ShutdownErrWriter {
+                written: Vec::new(),
+                err_kind: kind,
+            };
+            let up = pump(
+                std::io::Cursor::new(b"req".as_slice()),
+                writer,
+                &flow,
+                true,
+                None,
+                sniff::NameProbe::off(),
+            );
+            let down = async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let mut out = Vec::new();
+                pump(
+                    std::io::Cursor::new(b"tail-payload".as_slice()),
+                    &mut out,
+                    &flow,
+                    false,
+                    None,
+                    sniff::NameProbe::off(),
+                )
+                .await?;
+                Ok::<_, anyhow::Error>(out)
+            };
+            let ((), drained) = tokio::try_join!(up, down).unwrap();
+            assert_eq!(drained, b"tail-payload", "kind={kind:?}");
+        }
+    }
 }

@@ -322,7 +322,8 @@ fn malformed_specs_and_missing_references_are_rejected_even_in_mixed_lists() {
     for bad in [
         "*",
         "**",
-        "*.bad.*",
+        "*.bad.*.*",
+        "bad.*.org",
         "*raw",
         ".",
         "foo..org",
@@ -773,6 +774,32 @@ fn reachable_rules_follow_priority_and_stop_at_the_default_rule() {
 }
 
 #[test]
+fn ready_made_patterns_name_the_same_programs() {
+    let sets = [
+        vec!["Devin.exe".to_owned()],
+        vec![r" C:\Apps\*\tool.exe ".to_owned(), "helper*".to_owned()],
+        vec![],
+    ];
+    let ready = super::ProgramPatterns::new(sets.iter().map(Vec::as_slice));
+    for (name, path) in [
+        ("devin.exe", ""),
+        ("tool.exe", "c:/apps/x/TOOL.exe"),
+        ("Helper64.exe", r"D:\Helper64.exe"),
+        ("", r"D:\DEVIN.EXE"),
+        ("other.exe", ""),
+    ] {
+        let expected: Vec<usize> = (0..sets.len())
+            .filter(|&at| super::program_matches(&sets[at], name, path))
+            .collect();
+        assert_eq!(
+            ready.naming(name, path).collect::<Vec<_>>(),
+            expected,
+            "{name} {path}"
+        );
+    }
+}
+
+#[test]
 fn program_matches_agrees_with_the_rule_matcher() {
     let fits = |pattern: &str| {
         program_matches(
@@ -873,4 +900,376 @@ fn dns_to_a_node_without_udp_falls_back_to_tcp_only_when_the_rules_proxy_it() {
     r.udp_action = Some(RuleAction::Block);
     let engine = RuleEngine::new(vec![r], vec![tcp_only], RuleAction::Direct);
     assert!(engine.snapshot().dns_over_tcp(&ask).is_none());
+}
+
+#[test]
+fn a_trailing_dot_star_matches_regional_endings_and_nothing_longer() {
+    let hits = |pattern: &str, host: &str| {
+        let mut r = rule("site");
+        r.domains = vec![pattern.into()];
+        let engine = RuleEngine::new(vec![r], vec![], RuleAction::Direct);
+        let mut q = query();
+        q.dst_domain = Some(host);
+        engine.snapshot().preview(&q).rule_id == "site"
+    };
+    for (pattern, host) in [
+        ("google.com.*", "google.com.hk"),
+        ("accounts.google.com.*", "Accounts.Google.com.AU."),
+        ("*.google.co.*", "google.co.jp"),
+        ("*.google.co.*", "www.google.co.uk"),
+        (".google.co.*", "mail.google.co.in"),
+        ("google.*", "google.hk"),
+        ("google.*", "google.co.jp"),
+        ("google.*", "google.com.tw"),
+        ("*.google.*", "www.google.com.br"),
+    ] {
+        assert!(hits(pattern, host), "{pattern} should match {host}");
+    }
+    for (pattern, host) in [
+        // Extra labels are not a regional ending.
+        ("google.com.*", "google.com.evil.example"),
+        ("*.google.com.*", "google.com.hk.evil.io"),
+        ("*.google.co.*", "google.co.jp.example"),
+        ("google.*", "google.example"),
+        ("google.*", "google.evil.io"),
+        // The ending is required.
+        ("google.com.*", "google.com"),
+        // One ending after com or co, never two.
+        ("google.com.*", "google.com.com.hk"),
+        ("google.co.*", "google.co.co.uk"),
+        // Neither a longer name nor a subdomain without `*.`.
+        ("google.com.*", "notgoogle.com.hk"),
+        ("google.com.*", "www.google.com.hk"),
+        ("*.google.com.*", "notgoogle.com.hk"),
+    ] {
+        assert!(!hits(pattern, host), "{pattern} must not match {host}");
+    }
+}
+
+#[test]
+fn a_dot_star_after_numbers_is_still_an_address() {
+    assert!(!terms::valid_domain_term("142.250.140.*"));
+    assert!(!terms::valid_domain_term("google.com.*.*"));
+    assert!(terms::valid_domain_term("google.com.*"));
+    assert!(terms::valid_domain_term("*.google.co.*"));
+}
+
+#[test]
+fn lineage_id_and_endpoints_epoch_track_only_endpoint_changes() {
+    let a = node("a", Some(10));
+    let b = node("b", Some(20));
+    let other_engine = RuleEngine::new(vec![], vec![a.clone()], RuleAction::Direct);
+    let engine = RuleEngine::new(vec![], vec![a.clone(), b.clone()], RuleAction::Direct);
+    let s1 = engine.snapshot();
+    assert_eq!(s1.endpoints_epoch, 1);
+    assert_ne!(s1.lineage_id, other_engine.snapshot().lineage_id);
+
+    // Reloading rules, latency, health, or node order keeps lineage_id and endpoints_epoch.
+    let mut a_obs = a.clone();
+    a_obs.latency_ms = Some(99);
+    a_obs.healthy = false;
+    let mut r = rule("unrelated");
+    r.action = RuleAction::Direct;
+    engine.hot_reload(
+        vec![r.clone()],
+        vec![b.clone(), a_obs.clone()],
+        RuleAction::Direct,
+    );
+    let s2 = engine.snapshot();
+    assert_eq!(s2.lineage_id, s1.lineage_id);
+    assert_eq!(s2.endpoints_epoch, 1);
+
+    // Changing host increments endpoints_epoch.
+    let mut a_host = a_obs.clone();
+    a_host.host = "127.0.0.2".into();
+    engine.hot_reload(
+        vec![r.clone()],
+        vec![a_host.clone(), b.clone()],
+        RuleAction::Direct,
+    );
+    let s3 = engine.snapshot();
+    assert_eq!(s3.lineage_id, s1.lineage_id);
+    assert_eq!(s3.endpoints_epoch, 2);
+
+    // Changing port increments endpoints_epoch.
+    let mut a_port = a_host.clone();
+    a_port.port = 1081;
+    engine.hot_reload(
+        vec![r.clone()],
+        vec![a_port.clone(), b.clone()],
+        RuleAction::Direct,
+    );
+    let s4 = engine.snapshot();
+    assert_eq!(s4.endpoints_epoch, 3);
+
+    // Adding a proxy increments endpoints_epoch.
+    let c = node("c", None);
+    engine.hot_reload(
+        vec![r.clone()],
+        vec![a_port.clone(), b.clone(), c],
+        RuleAction::Direct,
+    );
+    let s5 = engine.snapshot();
+    assert_eq!(s5.endpoints_epoch, 4);
+
+    // Removing a proxy increments endpoints_epoch.
+    engine.hot_reload(vec![r], vec![a_port], RuleAction::Direct);
+    let s6 = engine.snapshot();
+    assert_eq!(s6.endpoints_epoch, 5);
+}
+
+#[test]
+fn in_place_observations_update_reads_without_advancing_version() {
+    let mut a = node("a", None);
+    a.healthy = false;
+    let mut b = node("b", Some(50));
+    b.healthy = true;
+    let chain = ProxyChain {
+        id: "ch".into(),
+        name: "ch".into(),
+        hops: vec!["a".into(), "b".into()],
+        notes: String::new(),
+        latency_ms: None,
+        healthy: false,
+    };
+    let group = ProxyGroup {
+        id: "g".into(),
+        name: "g".into(),
+        strategy: crate::model::ProxyGroupStrategy::AutoFastest,
+        members: vec!["a".into(), "b".into()],
+        ..Default::default()
+    };
+    let engine = RuleEngine::new_with_chains(
+        Tables {
+            rules: vec![],
+            proxies: vec![a.clone(), b.clone()],
+            groups: vec![group.clone()],
+            chains: vec![chain.clone()],
+        },
+        RuleAction::Proxy("g".into()),
+        DefaultRulePolicy::default(),
+    );
+    let snap = engine.snapshot();
+    assert_eq!(engine.version(), 1);
+    assert!(!engine.update_node_observation("missing", true, Some(1)));
+    assert!(!engine.update_chain_observation("missing", true, Some(1)));
+
+    assert!(engine.update_node_observation("a", true, Some(5)));
+    assert!(engine.update_chain_observation("ch", true, Some(18)));
+    assert_eq!(engine.version(), 1);
+
+    let looked = snap.lookup_proxy("a").unwrap();
+    assert!(looked.healthy);
+    assert_eq!(looked.latency_ms, Some(5));
+    let listed = snap.proxies();
+    let from_list = listed.iter().find(|p| p.id == "a").unwrap();
+    assert!(from_list.healthy);
+    assert_eq!(from_list.latency_ms, Some(5));
+    let route = snap.lookup_route("ch").unwrap();
+    assert!(route.entry().healthy);
+    assert_eq!(route.entry().latency_ms, Some(5));
+    assert_eq!(
+        engine.preview(&query()).action,
+        RuleAction::Proxy("a".into())
+    );
+
+    // A forked candidate that explicitly reloads a different observation must not
+    // overwrite the original engine's live slot.
+    let candidate = engine.fork();
+    let mut a_reset = a;
+    a_reset.healthy = false;
+    a_reset.latency_ms = None;
+    candidate.hot_reload_with_chains(
+        Tables {
+            rules: vec![],
+            proxies: vec![a_reset, b],
+            groups: vec![group],
+            chains: vec![chain],
+        },
+        RuleAction::Proxy("g".into()),
+        DefaultRulePolicy::default(),
+    );
+    assert!(!candidate.lookup_proxy("a").unwrap().healthy);
+    assert_eq!(candidate.lookup_proxy("a").unwrap().latency_ms, None);
+    assert!(engine.lookup_proxy("a").unwrap().healthy);
+    assert_eq!(engine.lookup_proxy("a").unwrap().latency_ms, Some(5));
+}
+
+#[test]
+fn observation_changes_routing_distinguishes_static_and_dynamic_routes() {
+    use crate::model::ProxyGroupStrategy;
+
+    let make_group = |id: &str, strategy: ProxyGroupStrategy, members: &[&str]| ProxyGroup {
+        id: id.into(),
+        name: id.into(),
+        strategy,
+        members: members.iter().map(|m| (*m).into()).collect(),
+        ..Default::default()
+    };
+
+    // 1. Direct single-node rule, Manual group, and direct chain never trigger republish.
+    let mut n_direct = node("direct-n", Some(10));
+    n_direct.healthy = true;
+    let mut n_manual = node("manual-n", Some(20));
+    n_manual.healthy = true;
+    let ch_direct = ProxyChain {
+        id: "ch-direct".into(),
+        name: "ch-direct".into(),
+        hops: vec!["direct-n".into(), "manual-n".into()],
+        notes: String::new(),
+        latency_ms: Some(15),
+        healthy: true,
+    };
+    let mut r_direct = rule("r-direct");
+    r_direct.action = RuleAction::Proxy("direct-n".into());
+    let mut r_manual = rule("r-manual");
+    r_manual.action = RuleAction::Proxy("g-manual".into());
+    let mut r_chain = rule("r-chain");
+    r_chain.action = RuleAction::Proxy("ch-direct".into());
+    let mut r_disabled_adaptive = rule("r-disabled");
+    r_disabled_adaptive.enabled = false;
+    r_disabled_adaptive.action = RuleAction::AdaptiveGroup {
+        candidates: vec!["direct-n".into()],
+        fallback_direct: true,
+        max_latency_ms: 50,
+    };
+    let static_snap = CompiledRuleSnapshot::compile_with_chains(
+        1,
+        Tables {
+            rules: vec![r_direct, r_manual, r_chain, r_disabled_adaptive],
+            proxies: vec![n_direct, n_manual],
+            groups: vec![make_group(
+                "g-manual",
+                ProxyGroupStrategy::Manual,
+                &["manual-n"],
+            )],
+            chains: vec![ch_direct],
+        },
+        RuleAction::Block,
+        DefaultRulePolicy::default(),
+    );
+    assert!(!static_snap.observation_changes_routing("direct-n", false, false, None));
+    assert!(!static_snap.observation_changes_routing("manual-n", false, false, Some(999)));
+    assert!(!static_snap.observation_changes_routing("ch-direct", true, false, None));
+    // Unchanged observation returns false.
+    assert!(!static_snap.observation_changes_routing("direct-n", false, true, Some(10)));
+    // Must not mutate stored atomic slots.
+    assert!(static_snap.lookup_proxy("direct-n").unwrap().healthy);
+    assert_eq!(
+        static_snap.lookup_proxy("direct-n").unwrap().latency_ms,
+        Some(10)
+    );
+
+    // 2. Failover / LoadBalance / Random ignore latency jitter but react to health & measured flips.
+    for strategy in [
+        ProxyGroupStrategy::Failover,
+        ProxyGroupStrategy::LoadBalance,
+        ProxyGroupStrategy::Random,
+    ] {
+        let mut g = make_group("g", strategy, &["a", "b"]);
+        g.fallback_direct = true;
+        let snap = CompiledRuleSnapshot::compile_with_chains(
+            1,
+            Tables {
+                rules: vec![],
+                proxies: vec![node("a", Some(20)), node("b", Some(30))],
+                groups: vec![g],
+                chains: vec![],
+            },
+            RuleAction::Proxy("g".into()),
+            DefaultRulePolicy::default(),
+        );
+        assert!(!snap.observation_changes_routing("a", false, true, Some(80)));
+        assert!(snap.observation_changes_routing("a", false, false, Some(20)));
+        assert!(snap.observation_changes_routing("a", false, true, None));
+        assert!(snap.lookup_proxy("a").unwrap().healthy);
+        assert_eq!(snap.lookup_proxy("a").unwrap().latency_ms, Some(20));
+    }
+
+    // 3. AdaptiveGroup reacts to Block -> Proxy and exceeding max_latency_ms.
+    let mut unprobed = node("a", None);
+    unprobed.healthy = false;
+    let adaptive_snap = CompiledRuleSnapshot::compile_with_chains(
+        1,
+        Tables {
+            rules: vec![],
+            proxies: vec![unprobed],
+            groups: vec![],
+            chains: vec![],
+        },
+        RuleAction::AdaptiveGroup {
+            candidates: vec!["a".into()],
+            fallback_direct: true,
+            max_latency_ms: 100,
+        },
+        DefaultRulePolicy::default(),
+    );
+    assert!(adaptive_snap.observation_changes_routing("a", false, true, Some(50)));
+    assert!(adaptive_snap.observation_changes_routing("a", false, false, Some(10)));
+    assert!(!adaptive_snap.lookup_proxy("a").unwrap().healthy);
+    assert_eq!(adaptive_snap.lookup_proxy("a").unwrap().latency_ms, None);
+
+    // 4. AutoFastest respects tolerance_ms and checks UDP separately from TCP.
+    let mut tcp_only = node("tcp", Some(10));
+    tcp_only.supports_udp = false;
+    let udp_a = node("ua", Some(40));
+    let udp_b = node("ub", Some(55));
+    let mut g_auto = make_group(
+        "g-auto",
+        ProxyGroupStrategy::AutoFastest,
+        &["tcp", "ua", "ub"],
+    );
+    g_auto.selected_member = Some("ua".into());
+    g_auto.tolerance_ms = 20;
+    g_auto.max_latency_ms = 200;
+    let auto_snap = CompiledRuleSnapshot::compile_with_chains(
+        1,
+        Tables {
+            rules: vec![],
+            proxies: vec![tcp_only, udp_a, udp_b],
+            groups: vec![g_auto],
+            chains: vec![],
+        },
+        RuleAction::Proxy("g-auto".into()),
+        DefaultRulePolicy::default(),
+    );
+    // For UDP, ua (40) is within tolerance 20 of ub (30) -> no switch.
+    assert!(!auto_snap.observation_changes_routing("ub", false, true, Some(30)));
+    // For UDP, ub drops to 10 (40 > 10 + 20) -> switches member even though TCP still picks tcp.
+    assert!(auto_snap.observation_changes_routing("ub", false, true, Some(10)));
+    // Must not mutate atomic slots.
+    assert_eq!(auto_snap.lookup_proxy("ub").unwrap().latency_ms, Some(55));
+
+    // 5. Chain inside Failover and node inside AutoFastest hop-group of a chain.
+    let ch_in_fail = ProxyChain {
+        id: "ch1".into(),
+        name: "ch1".into(),
+        hops: vec!["h-group".into(), "exit".into()],
+        notes: String::new(),
+        latency_ms: Some(30),
+        healthy: true,
+    };
+    let mut h_group = make_group("h-group", ProxyGroupStrategy::AutoFastest, &["h1", "h2"]);
+    h_group.tolerance_ms = 0;
+    h_group.max_latency_ms = 200;
+    let ch_fail = make_group("ch-fail", ProxyGroupStrategy::Failover, &["ch1", "exit"]);
+    let chain_snap = CompiledRuleSnapshot::compile_with_chains(
+        1,
+        Tables {
+            rules: vec![],
+            proxies: vec![
+                node("h1", Some(20)),
+                node("h2", Some(30)),
+                node("exit", Some(40)),
+            ],
+            groups: vec![h_group, ch_fail],
+            chains: vec![ch_in_fail],
+        },
+        RuleAction::Proxy("ch-fail".into()),
+        DefaultRulePolicy::default(),
+    );
+    assert!(!chain_snap.observation_changes_routing("ch1", true, true, Some(90)));
+    assert!(chain_snap.observation_changes_routing("ch1", true, false, Some(30)));
+    assert!(!chain_snap.observation_changes_routing("h2", false, true, Some(25)));
+    assert!(chain_snap.observation_changes_routing("h2", false, true, Some(5)));
 }

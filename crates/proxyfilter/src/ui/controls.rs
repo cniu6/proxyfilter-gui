@@ -10,16 +10,6 @@ use gpui_kit::component::{button::Button, h_flex};
 use gpui_kit::*;
 use proxyfilter_core::nic_members;
 
-/// Row stride of a dialog picker list (30 px row plus 2 px breathing room each side).
-pub(super) const PICK_ROW_H: Pixels = px(34.);
-/// Rows visible before a picker list starts scrolling.
-pub(super) const PICK_VISIBLE_ROWS: usize = 8;
-
-/// Bounded viewport height for a virtual picker list: it shrinks for short
-/// lists and never grows past `PICK_VISIBLE_ROWS` rows however long the data.
-pub(super) fn pick_list_height(count: usize) -> Pixels {
-    PICK_ROW_H * count.clamp(1, PICK_VISIBLE_ROWS) as f32
-}
 /// Dense table delete trigger: opens the centered confirmation modal rather
 /// than cramming inline red confirm buttons into a 30 px row.
 pub(super) fn deletion_icon(
@@ -131,6 +121,7 @@ pub(super) fn interface_toggle(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp
         tr::hide_adapters()
     };
     Button::new("interface-picker")
+        .icon(AssetIcon::EthernetPort)
         .text_label(label)
         .on_click(cx.listener(|this, _, window, cx| {
             if this.interfaces.is_none() {
@@ -155,34 +146,65 @@ impl ProxyFilterApp {
         self.interfaces_pending = true;
         self.interfaces_epoch = self.interfaces_epoch.wrapping_add(1);
         let epoch = self.interfaces_epoch;
-        let task = cx
-            .background_executor()
-            .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await;
-            let _ = weak.update(cx, |app, cx| {
-                if app.interfaces_epoch != epoch {
-                    return;
-                }
-                app.interfaces_pending = false;
-                match result {
-                    Ok(list) => {
-                        let found = list.iter().any(|nic| nic.is_up);
-                        app.interfaces = Some(list);
-                        app.message(if found {
-                            tr::refreshed()
-                        } else {
-                            tr::none_available()
-                        });
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |weak, cx| {
+                let result = proxyfilter_engine::try_list_system_interfaces_async().await;
+                let _ = weak.update(cx, |app, cx| {
+                    if app.interfaces_epoch != epoch {
+                        return;
                     }
-                    Err(err) => {
-                        app.problem(&err.context(Problem::new(tr::adapter_error, "PF5006")))
+                    app.interfaces_pending = false;
+                    match result {
+                        Ok(list) => {
+                            let found = list.iter().any(|nic| nic.is_up);
+                            app.interfaces = Some(list);
+                            app.message(if found {
+                                tr::refreshed()
+                            } else {
+                                tr::none_available()
+                            });
+                        }
+                        Err(err) => {
+                            app.problem(&err.context(Problem::new(tr::adapter_error, "PF5006")))
+                        }
                     }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let task = cx
+                .background_executor()
+                .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
+            cx.spawn(async move |weak, cx| {
+                let result = task.await;
+                let _ = weak.update(cx, |app, cx| {
+                    if app.interfaces_epoch != epoch {
+                        return;
+                    }
+                    app.interfaces_pending = false;
+                    match result {
+                        Ok(list) => {
+                            let found = list.iter().any(|nic| nic.is_up);
+                            app.interfaces = Some(list);
+                            app.message(if found {
+                                tr::refreshed()
+                            } else {
+                                tr::none_available()
+                            });
+                        }
+                        Err(err) => {
+                            app.problem(&err.context(Problem::new(tr::adapter_error, "PF5006")))
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 }
 
@@ -204,17 +226,5 @@ impl ProxyFilterApp {
         }
         let name = nic_set_name(id, |id| up(id).map(|nic| nic.friendly_name.clone()));
         tr::bound_visible(name.unwrap_or_default(), clear_label)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{pick_list_height, PICK_ROW_H, PICK_VISIBLE_ROWS};
-
-    #[test]
-    fn pick_list_height_is_bounded() {
-        assert_eq!(pick_list_height(0), PICK_ROW_H);
-        assert_eq!(pick_list_height(3), PICK_ROW_H * 3.0);
-        assert_eq!(pick_list_height(5000), pick_list_height(PICK_VISIBLE_ROWS));
     }
 }
