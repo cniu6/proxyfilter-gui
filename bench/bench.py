@@ -154,12 +154,13 @@ def ours(label, exe, mode, cleanup=None, env=None, **kw):
             proc.kill()
         time.sleep(3)
 
-def mihomo(label, tun, chain=False, stack="mixed"):
+def mihomo(label, tun, chain=False, stack="mixed", find="strict"):
     data = pathlib.Path(tempfile.mkdtemp())
     exit_node = "exit" if chain else "node"
     (data / "config.yaml").write_text(f'''mixed-port: 7890
 mode: rule
 log-level: warning
+find-process-mode: {find}
 ipv6: false
 tun:
   enable: {str(tun).lower()}
@@ -187,22 +188,25 @@ if __name__ == "__main__":
     server = subprocess.Popen([str(BIN / "split_server.exe")])
     time.sleep(1)
     MB4 = str(4 * 1024 * 1024)
+    def table():
+        rows = run(["netstat", "-an", "-p", "tcp"])[1].splitlines()
+        checks.append(f"tcp table rows before step: {len(rows)}")
+
     variants = [
         ("ours", lambda: ours("ours", "fix.exe", "Tun")),
         ("mihomo", lambda: mihomo("mihomo", True)),
-        ("ours upbuf4m", lambda: ours("ours upbuf4m", "fix.exe", "Tun", env={"PF_UPSND": MB4, "PF_UPRCV": MB4})),
-        ("ours sndbuf1m", lambda: ours("ours sndbuf1m", "fix.exe", "Tun", env={"PF_SNDBUF": str(1 << 20)})),
-        ("ours rcvbuf4m", lambda: ours("ours rcvbuf4m", "fix.exe", "Tun", env={"PF_RCVBUF": MB4})),
-        ("ours pump256k", lambda: ours("ours pump256k", "fix.exe", "Tun", env={"PF_PUMP": str(256 * 1024)})),
+        ("mihomo findproc", lambda: mihomo("mihomo findproc", True, find="always")),
         ("ours noowner", lambda: ours("ours noowner", "fix.exe", "Tun", env={"PF_NOOWNER": "1"})),
-        ("mihomo system", lambda: mihomo("mihomo system", True, stack="system")),
     ]
-    steps = [lambda: load("ceiling", "socks=127.0.0.1:18080", 0),
-             lambda: ours("ours stages", "fix.exe", "Tun", env={"PF_STAGES": "1"})]
+    # Long enough for the previous step's TIME_WAIT rows to leave the table.
+    def drain():
+        time.sleep(135)
+        table()
+
+    steps = [drain, lambda: ours("ours stages", "fix.exe", "Tun", env={"PF_STAGES": "1"})]
     for rep in range(3):
-        # Reversed every other round, so the order cannot pass for an effect.
         for name, step in (variants if rep % 2 == 0 else list(reversed(variants))):
-            steps += [lambda: time.sleep(45), step]
+            steps += [drain, step]
     started = time.monotonic()
 
     def medians():
@@ -228,7 +232,7 @@ if __name__ == "__main__":
 
     try:
         for step in steps:
-            if time.monotonic() - started > 70 * 60:
+            if time.monotonic() - started > 72 * 60:
                 results.append("out of time, remaining steps skipped")
                 break
             try:
