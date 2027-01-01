@@ -9,7 +9,9 @@ pub(crate) mod wire;
 use super::{socks, ClientProcess, Published};
 use crate::mixed::Blocked;
 use crate::sniff::{self, Found};
-use crate::udp_socket::{configure_udp_socket, is_transient_udp_error};
+use crate::udp_socket::{
+    configure_udp_socket, is_transient_udp_error, transient_udp_error_needs_backoff,
+};
 use anyhow::{ensure, Result};
 use arc_swap::ArcSwap;
 use outbound::{next_event, Flow, ProxyTransport, ReplyEvent};
@@ -30,6 +32,7 @@ const MAX_FLOWS: usize = 64;
 const QUEUED_PER_TARGET: usize = 32;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+const ERROR_PAUSE: Duration = Duration::from_millis(50);
 const BUF_SIZE: usize = 65_536;
 /// UDP associations across all Mixed ports; each relays up to `MAX_FLOWS`.
 static ASSOCIATIONS: Semaphore = Semaphore::const_new(1024);
@@ -900,6 +903,13 @@ impl Session {
                                 }
                                 Err(err) if is_transient_udp_error(&err) => {
                                     tracing::debug!(%err, "ignoring transient proxied UDP recv error");
+                                    if let Some(pos) = transports.iter().position(|t| t.id == id) {
+                                        let transport = transports.remove(pos);
+                                        transports.push(transport);
+                                    }
+                                    if transient_udp_error_needs_backoff(&err) {
+                                        tokio::time::sleep(ERROR_PAUSE).await;
+                                    }
                                 }
                                 Err(_) => {
                                     if let Some(pos) = transports.iter().position(|t| t.id == id) {
@@ -916,6 +926,9 @@ impl Session {
                         Ok(pair) => pair,
                         Err(err) if is_transient_udp_error(&err) => {
                             tracing::debug!(%err, "ignoring transient inbound UDP error");
+                            if transient_udp_error_needs_backoff(&err) {
+                                tokio::time::sleep(ERROR_PAUSE).await;
+                            }
                             continue;
                         }
                         Err(err) => return Err(err.into()),

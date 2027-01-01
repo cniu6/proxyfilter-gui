@@ -309,25 +309,43 @@ impl Session {
             && (self.protection.loop_detection.infinite_dns_loop_detection
                 || (node.is_some() && self.protection.block_non_a_aaaa_dns_over_proxy));
         if !check_dns && !initial_payload.is_empty() {
-            let mut pending = initial_payload.as_slice();
-            while !pending.is_empty() {
-                let n = upstream.write(pending).await?;
-                if n == 0 {
-                    return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
-                }
-                flow.add_bytes(n as u64, 0);
-                pending = &pending[n..];
+            if let Err(err) = write_early_payload(&mut upstream, &initial_payload, &flow).await {
+                let proc_name = if process.name.is_empty() {
+                    "mixed-client"
+                } else {
+                    &process.name
+                };
+                flow.fail_with(crate::failure::classify(&err, proxied_route));
+                self.telemetry.mem_logs().push(
+                    MemLogLevel::Error,
+                    MemLogCategory::Error,
+                    proc_name,
+                    format!(
+                        "TCP early write failed -> {}:{}: {err}",
+                        target.host, target.port
+                    ),
+                );
+                return Err(err);
             }
         }
         if !check_dns && !early_tunnel_bytes.is_empty() {
-            let mut pending = early_tunnel_bytes.as_slice();
-            while !pending.is_empty() {
-                let n = upstream.write(pending).await?;
-                if n == 0 {
-                    return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
-                }
-                flow.add_bytes(n as u64, 0);
-                pending = &pending[n..];
+            if let Err(err) = write_early_payload(&mut upstream, &early_tunnel_bytes, &flow).await {
+                let proc_name = if process.name.is_empty() {
+                    "mixed-client"
+                } else {
+                    &process.name
+                };
+                flow.fail_with(crate::failure::classify(&err, proxied_route));
+                self.telemetry.mem_logs().push(
+                    MemLogLevel::Error,
+                    MemLogCategory::Error,
+                    proc_name,
+                    format!(
+                        "TCP early write failed -> {}:{}: {err}",
+                        target.host, target.port
+                    ),
+                );
+                return Err(err);
             }
         }
         let (client_in, client_out) = split(client);
@@ -401,7 +419,7 @@ impl Session {
                         ),
                     );
                 } else {
-                    flow.end_relay(crate::failure::classify(&err, false));
+                    flow.end_relay(crate::failure::classify(&err, proxied_route));
                     self.telemetry.mem_logs().push(
                         MemLogLevel::Error,
                         MemLogCategory::Error,
@@ -416,6 +434,23 @@ impl Session {
             }
         }
     }
+}
+
+async fn write_early_payload(
+    upstream: &mut (impl AsyncWrite + Unpin),
+    payload: &[u8],
+    flow: &FlowGuard,
+) -> Result<()> {
+    let mut pending = payload;
+    while !pending.is_empty() {
+        let n = upstream.write(pending).await?;
+        if n == 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
+        }
+        flow.add_bytes(n as u64, 0);
+        pending = &pending[n..];
+    }
+    Ok(())
 }
 
 const MIN_PUMP_BUF: usize = 16 * 1024;

@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 use proxyfilter_core::{DnsUpstream, DohUrl};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream, UdpSocket};
@@ -31,9 +32,13 @@ type Sender = hyper::client::conn::http2::SendRequest<Full<Bytes>>;
 /// HTTP/2 connections to DoH servers kept between queries, so that a lookup
 /// after the first costs one round trip, not a TCP and TLS handshake as well.
 #[derive(Default)]
-pub(crate) struct DohPool(Mutex<HashMap<String, Kept>>);
+pub(crate) struct DohPool {
+    kept: Mutex<HashMap<String, Kept>>,
+    next_id: AtomicU64,
+}
 
 struct Kept {
+    id: u64,
     sender: Sender,
     /// The connection left through this; another guard needs another one.
     guard: OutboundGuard,
@@ -41,31 +46,37 @@ struct Kept {
 }
 
 impl DohPool {
-    fn get(&self, key: &str, guard: OutboundGuard) -> Option<Sender> {
-        let mut kept = self.0.lock();
+    fn get(&self, key: &str, guard: OutboundGuard) -> Option<(u64, Sender)> {
+        let mut kept = self.kept.lock();
         let entry = kept.get_mut(key)?;
         if entry.guard != guard || entry.sender.is_closed() || entry.used.elapsed() >= KEEP_IDLE {
             kept.remove(key);
             return None;
         }
         entry.used = Instant::now();
-        Some(entry.sender.clone())
+        Some((entry.id, entry.sender.clone()))
     }
 
-    fn put(&self, key: String, guard: OutboundGuard, sender: Sender) {
+    fn put(&self, key: String, guard: OutboundGuard, sender: Sender) -> u64 {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let used = Instant::now();
-        self.0.lock().insert(
+        self.kept.lock().insert(
             key,
             Kept {
+                id,
                 sender,
                 guard,
                 used,
             },
         );
+        id
     }
 
-    fn forget(&self, key: &str) {
-        self.0.lock().remove(key);
+    fn forget(&self, key: &str, id: u64) {
+        let mut kept = self.kept.lock();
+        if kept.get(key).is_some_and(|entry| entry.id == id) {
+            kept.remove(key);
+        }
     }
 }
 
@@ -102,11 +113,14 @@ pub(crate) async fn direct_kept(
         DnsUpstream::Https(url) => {
             let key = format!("{}{}", url.authority(), url.path);
             if let Some(pool) = pool {
-                if let Some(mut sender) = pool.get(&key, guard) {
+                if let Some((id, mut sender)) = pool.get(&key, guard) {
                     let asked = send_h2(&mut sender, url, packet);
                     match tokio::time::timeout(KEEP_WAIT, asked).await {
-                        Ok(Ok(response)) => return checked(response, packet),
-                        _ => pool.forget(&key),
+                        Ok(Ok(response)) => match checked(response, packet) {
+                            Ok(valid) => return Ok(valid),
+                            Err(_) => pool.forget(&key, id),
+                        },
+                        _ => pool.forget(&key, id),
                     }
                 }
             }

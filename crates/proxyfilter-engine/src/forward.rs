@@ -34,7 +34,7 @@ const ERROR_PAUSE: Duration = Duration::from_millis(50);
 
 struct Shared {
     listen: SocketAddr,
-    clients: Arc<Vec<IpNet>>,
+    clients: Arc<ArcSwap<Vec<IpNet>>>,
     config: Arc<ArcSwap<PortForward>>,
     context: Arc<ArcSwap<EngineContext>>,
     meter: Arc<PortMeter>,
@@ -42,6 +42,7 @@ struct Shared {
 
 /// Runtime handle for one active `PortForward` entry.
 pub struct PortForwardWorker {
+    clients: Arc<ArcSwap<Vec<IpNet>>>,
     config: Arc<ArcSwap<PortForward>>,
     context: Arc<ArcSwap<EngineContext>>,
     meter: Arc<PortMeter>,
@@ -83,7 +84,7 @@ impl PortForwardWorker {
         if let Some(nic_id) = &forward.listen_nic_id {
             verify_listen_interface(nic_id, listen.ip())?;
         }
-        let clients = Arc::new(clients);
+        let clients = Arc::new(ArcSwap::from_pointee(clients));
         let held = previous
             .filter(|old| old.listen == listen)
             .map(|old| old.sockets.lock());
@@ -121,7 +122,7 @@ impl PortForwardWorker {
         let (shutdown, rx) = watch::channel(false);
         let shared = Arc::new(Shared {
             listen,
-            clients,
+            clients: Arc::clone(&clients),
             config: Arc::clone(&config),
             context: Arc::clone(&context),
             meter: Arc::clone(&meter),
@@ -141,6 +142,7 @@ impl PortForwardWorker {
                 running_t.store(false, Ordering::Release);
             })?;
         Ok(Self {
+            clients,
             config,
             context,
             meter,
@@ -162,6 +164,9 @@ impl PortForwardWorker {
 
     /// Hot-replaces rule/proxy/NIC configuration without rebinding the socket.
     pub fn replace(&self, forward: PortForward, ctx: Arc<EngineContext>) {
+        if let Ok((_, clients)) = forward.binding() {
+            self.clients.store(Arc::new(clients));
+        }
         self.config.store(Arc::new(forward));
         self.context.store(ctx);
     }
@@ -246,7 +251,7 @@ async fn serve(
                                 tokio::time::sleep(ERROR_PAUSE).await;
                                 continue;
                             };
-                            if !client_allowed(shared.listen, &shared.clients, peer.ip()) {
+                            if !client_allowed(shared.listen, &shared.clients.load(), peer.ip()) {
                                 shared.meter.record_rejected();
                                 transparent::reset(&client);
                                 continue;
@@ -488,6 +493,9 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
                         "port-forward",
                         format!("UDP recv transient error on {}: {err}", shared.listen),
                     );
+                    if crate::udp_socket::transient_udp_error_needs_backoff(&err) {
+                        tokio::time::sleep(ERROR_PAUSE).await;
+                    }
                     continue;
                 }
                 Err(err) => {
@@ -503,7 +511,7 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
                 }
             }
         };
-        if !client_allowed(shared.listen, &shared.clients, peer.ip()) {
+        if !client_allowed(shared.listen, &shared.clients.load(), peer.ip()) {
             shared.meter.record_rejected();
             continue;
         }
@@ -548,13 +556,22 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
                 sessions.insert(peer, tx);
             }
             None => {
-                if refused.len() >= MAX_UDP_CLIENTS {
-                    refused.clear();
-                }
-                refused.insert(peer, Instant::now());
+                record_refused(&mut refused, peer, Instant::now());
             }
         }
     }
+}
+
+fn record_refused(refused: &mut HashMap<SocketAddr, Instant>, peer: SocketAddr, now: Instant) {
+    if refused.len() >= MAX_UDP_CLIENTS && !refused.contains_key(&peer) {
+        refused.retain(|_, at| now.saturating_duration_since(*at) < REFUSED_FOR);
+        if refused.len() >= MAX_UDP_CLIENTS {
+            if let Some(oldest) = refused.iter().min_by_key(|(_, at)| **at).map(|(k, _)| *k) {
+                refused.remove(&oldest);
+            }
+        }
+    }
+    refused.insert(peer, now);
 }
 
 fn spawn_udp(
@@ -939,5 +956,62 @@ mod tests {
         }
         worker.stop();
         assert_eq!(seen, COUNT);
+    }
+
+    #[test]
+    fn record_refused_retains_unexpired_and_evicts_oldest_when_full() {
+        let now = Instant::now();
+        let fresh = now - Duration::from_secs(1);
+        let oldest_time = now - Duration::from_secs(2);
+        let mut refused = HashMap::new();
+        for i in 0..MAX_UDP_CLIENTS {
+            let ip = Ipv4Addr::from(0x0a00_0000 + i as u32);
+            let at = if i == 0 { oldest_time } else { fresh };
+            refused.insert(SocketAddr::new(IpAddr::V4(ip), 5000), at);
+        }
+        let oldest_peer: SocketAddr = "10.0.0.0:5000".parse().unwrap();
+        let newcomer: SocketAddr = "10.9.9.9:5000".parse().unwrap();
+        record_refused(&mut refused, newcomer, now);
+        assert_eq!(refused.len(), MAX_UDP_CLIENTS);
+        assert!(!refused.contains_key(&oldest_peer));
+        assert!(refused.contains_key(&newcomer));
+
+        // When an expired entry exists, retain clears it instead of evicting fresh entries.
+        let expired_peer: SocketAddr = "10.0.0.1:5000".parse().unwrap();
+        refused.insert(expired_peer, now - REFUSED_FOR - Duration::from_secs(1));
+        let another: SocketAddr = "10.9.9.10:5000".parse().unwrap();
+        record_refused(&mut refused, another, now);
+        assert!(!refused.contains_key(&expired_peer));
+        assert!(refused.contains_key(&another));
+        assert!(refused.contains_key(&newcomer));
+    }
+
+    #[tokio::test]
+    async fn worker_replace_updates_clients_allowlist() {
+        let server = udp_answering(b"ok").await;
+        let port = free_port();
+        let ctx = test_ctx();
+        let fwd = udp_forward(port, server);
+        let worker =
+            PortForwardWorker::start(fwd.clone(), Arc::clone(&ctx), Arc::default()).unwrap();
+        assert!(worker.clients.load().is_empty());
+
+        let lan: SocketAddr = format!("192.0.2.1:{port}").parse().unwrap();
+        let mut updated = fwd;
+        updated.listen_addr = lan.to_string();
+        updated.listen_nic_id = Some("nic-test".into());
+        updated.allowed_clients = vec!["198.51.100.0/24".into()];
+        worker.replace(updated, ctx);
+        assert!(client_allowed(
+            lan,
+            &worker.clients.load(),
+            "198.51.100.5".parse().unwrap()
+        ));
+        assert!(!client_allowed(
+            lan,
+            &worker.clients.load(),
+            "203.0.113.5".parse().unwrap()
+        ));
+        worker.stop();
     }
 }

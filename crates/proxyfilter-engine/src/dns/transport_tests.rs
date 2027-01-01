@@ -257,3 +257,105 @@ async fn doh_bootstrap_randomizes_txid_and_falls_back_to_aaaa_when_no_a_record_e
         "DoH bootstrap used hardcoded transaction ID 0"
     );
 }
+
+#[tokio::test]
+async fn doh_pool_forget_only_removes_matching_generation_id() {
+    let (url, _, _) = counting_server().await;
+    let DnsUpstream::Https(doh) = parse_dns_upstream(&url).unwrap() else {
+        unreachable!()
+    };
+    let key = format!("{}{}", doh.authority(), doh.path);
+    let pool = DohPool::default();
+    let stream = tokio::net::TcpStream::connect((doh.host.as_str(), doh.port))
+        .await
+        .unwrap();
+    let (io, _) = tls::connect_https(Box::new(stream), &doh.host)
+        .await
+        .unwrap();
+    let (sender1, conn1) =
+        hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(io))
+            .await
+            .unwrap();
+    tokio::spawn(conn1);
+    let id1 = pool.put(key.clone(), OutboundGuard::None, sender1);
+
+    let stream2 = tokio::net::TcpStream::connect((doh.host.as_str(), doh.port))
+        .await
+        .unwrap();
+    let (io2, _) = tls::connect_https(Box::new(stream2), &doh.host)
+        .await
+        .unwrap();
+    let (sender2, conn2) =
+        hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(io2))
+            .await
+            .unwrap();
+    tokio::spawn(conn2);
+    let id2 = pool.put(key.clone(), OutboundGuard::None, sender2);
+    assert_ne!(id1, id2);
+
+    // Forgetting the superseded entry must leave the newer one intact.
+    pool.forget(&key, id1);
+    assert_eq!(
+        pool.get(&key, OutboundGuard::None).map(|(id, _)| id),
+        Some(id2)
+    );
+    // Forgetting the current entry removes it.
+    pool.forget(&key, id2);
+    assert!(pool.get(&key, OutboundGuard::None).is_none());
+}
+
+#[tokio::test]
+async fn reused_doh_connection_with_mismatched_response_reconnects() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}/dns-query", listener.local_addr().unwrap());
+    let connections = Arc::new(AtomicUsize::new(0));
+    let requests = Arc::new(AtomicUsize::new(0));
+    let (conn_count, req_count) = (Arc::clone(&connections), Arc::clone(&requests));
+    let acceptor = acceptor("h2");
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let tls = acceptor.accept(stream).await.unwrap();
+            conn_count.fetch_add(1, Ordering::SeqCst);
+            let req_count = Arc::clone(&req_count);
+            let service = service_fn(move |request: Request<hyper::body::Incoming>| {
+                let req_count = Arc::clone(&req_count);
+                async move {
+                    let body = request.into_body().collect().await?.to_bytes();
+                    let mut query = wire::parse_query(&body).unwrap();
+                    let n = req_count.fetch_add(1, Ordering::SeqCst);
+                    if n == 1 {
+                        // Second request (reused conn) returns mismatched txid.
+                        query.id = query.id.wrapping_add(1);
+                    }
+                    let answer = wire::build_response(
+                        &query,
+                        wire::RCODE_OK,
+                        &[IpAddr::V4([192, 0, 2, 9].into())],
+                        60,
+                    );
+                    Ok::<_, hyper::Error>(Response::new(Full::new(Bytes::from(answer))))
+                }
+            });
+            tokio::spawn(async move {
+                let _ = http2::Builder::new(TokioExecutor::new())
+                    .serve_connection(TokioIo::new(tls), service)
+                    .await;
+            });
+        }
+    });
+    let server = parse_dns_upstream(&url).unwrap();
+    let pool = DohPool::default();
+    let q1 = wire::build_query(10, "ok.example", wire::TYPE_A).unwrap();
+    direct_kept(Some(&pool), &server, &q1, OutboundGuard::None, &[])
+        .await
+        .unwrap();
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
+
+    let q2 = wire::build_query(11, "ok.example", wire::TYPE_A).unwrap();
+    let resp = direct_kept(Some(&pool), &server, &q2, OutboundGuard::None, &[])
+        .await
+        .unwrap();
+    assert_eq!(wire::response_id(&resp), Some(11));
+    assert_eq!(connections.load(Ordering::SeqCst), 2);
+}

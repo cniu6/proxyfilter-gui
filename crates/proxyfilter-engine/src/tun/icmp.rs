@@ -339,6 +339,20 @@ mod send {
 
     const IP_SUCCESS: u32 = 0;
 
+    fn matching_v4_source(source: Option<IpAddr>) -> Option<Ipv4Addr> {
+        match source {
+            Some(IpAddr::V4(from)) => Some(from),
+            _ => None,
+        }
+    }
+
+    fn matching_v6_source(source: Option<IpAddr>) -> Option<Ipv6Addr> {
+        match source {
+            Some(IpAddr::V6(from)) => Some(from),
+            _ => None,
+        }
+    }
+
     pub(super) fn ping(to: IpAddr, data: &[u8], guard: OutboundGuard, timeout: Duration) -> bool {
         let source = guard.preferred_bind_ip(SocketAddr::new(to, 0));
         let millis = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
@@ -350,9 +364,8 @@ mod send {
         let room = (reply.len() * 8) as u32;
         match to {
             IpAddr::V4(to) => {
-                let from = match source {
-                    Some(IpAddr::V4(from)) => from,
-                    _ => Ipv4Addr::UNSPECIFIED,
+                let Some(from) = matching_v4_source(source) else {
+                    return false;
                 };
                 // SAFETY: the buffers outlive this synchronous call, and the
                 // handle is closed after it.
@@ -379,9 +392,8 @@ mod send {
                 }
             }
             IpAddr::V6(to) => {
-                let from = match source {
-                    Some(IpAddr::V6(from)) => from,
-                    _ => Ipv6Addr::UNSPECIFIED,
+                let Some(from) = matching_v6_source(source) else {
+                    return false;
                 };
                 let from = super::super::windows_wintun::sockaddr_v6(from);
                 let to = super::super::windows_wintun::sockaddr_v6(to);
@@ -409,6 +421,32 @@ mod send {
                         && (*reply.as_ptr().cast::<ICMPV6_ECHO_REPLY_LH>()).Status == IP_SUCCESS
                 }
             }
+        }
+    }
+    #[cfg(test)]
+    mod source_tests {
+        use super::*;
+
+        #[test]
+        fn windows_ping_refuses_missing_or_mismatched_source_ip() {
+            assert_eq!(matching_v4_source(None), None);
+            assert_eq!(
+                matching_v4_source(Some(IpAddr::V6(Ipv6Addr::LOCALHOST))),
+                None
+            );
+            assert_eq!(
+                matching_v4_source(Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)))),
+                Some(Ipv4Addr::new(192, 0, 2, 1))
+            );
+            assert_eq!(matching_v6_source(None), None);
+            assert_eq!(
+                matching_v6_source(Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)))),
+                None
+            );
+            assert_eq!(
+                matching_v6_source(Some(IpAddr::V6(Ipv6Addr::LOCALHOST))),
+                Some(Ipv6Addr::LOCALHOST)
+            );
         }
     }
 }

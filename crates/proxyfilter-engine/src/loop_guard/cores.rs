@@ -183,10 +183,12 @@ impl LocalCores {
             if let Ok(owners) = owners {
                 let mut state = self.state.lock();
                 Self::store(&mut state, generation, owners);
-                if state.vetted.len() >= MAX_VETTED {
-                    state.vetted.clear();
+                if state.generation == generation && pid != 0 {
+                    if state.vetted.len() >= MAX_VETTED {
+                        state.vetted.clear();
+                    }
+                    state.vetted.insert(pid);
                 }
-                state.vetted.insert(pid);
             }
         }
         pid != 0 && self.state.lock().serves(pid, path)
