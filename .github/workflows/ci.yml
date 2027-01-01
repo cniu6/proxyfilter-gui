@@ -522,7 +522,7 @@ jobs:
           $old = "ProxyFilterGUI-$($env:PREVIOUS.Substring(1))-windows-setup.exe"
           Invoke-WebRequest "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:PREVIOUS/$old" -OutFile old-setup.exe
           $new = (Get-ChildItem new -Filter '*-windows-setup.exe').FullName
-          ./installer/check-upgrade.ps1 -Old "$PWD\old-setup.exe" -New $new
+          ./installer/check-upgrade.ps1 -Old "$PWD\old-setup.exe" -New $new -ShipsDrivers
       - name: Upgrade on Linux and macOS
         if: runner.os != 'Windows' && env.PREVIOUS != ''
         run: |
