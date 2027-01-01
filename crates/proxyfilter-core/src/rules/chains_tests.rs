@@ -349,3 +349,70 @@ fn chain_hop_resolves_maximum_validated_group_nesting_depth() {
     assert_eq!(route.entry().id, "a");
     assert_eq!(route.exit.id, "b");
 }
+
+/// The node ids chain `ch` dials, entry first.
+fn path(groups: Vec<ProxyGroup>, hops: &[&str], nodes: Vec<ProxyNode>) -> Vec<String> {
+    let route = engine(groups, vec![chain("ch", hops)], nodes)
+        .snapshot()
+        .lookup_route("ch")
+        .unwrap();
+    route
+        .via
+        .iter()
+        .chain(std::iter::once(&route.exit))
+        .map(|node| node.id.clone())
+        .collect()
+}
+
+fn choosing(id: &str, strategy: ProxyGroupStrategy, members: &[&str]) -> ProxyGroup {
+    ProxyGroup {
+        strategy,
+        ..group(id, members)
+    }
+}
+
+#[test]
+fn a_group_that_chooses_keeps_off_nodes_already_in_the_chain() {
+    use ProxyGroupStrategy::{AutoFastest, Failover, LoadBalance, Random};
+    for strategy in [Failover, AutoFastest, LoadBalance, Random] {
+        let pair = |id| choosing(id, strategy, &["a", "b"]);
+        // The same group twice over, beside a fixed hop before or after it.
+        let got = path(vec![pair("g1"), pair("g2")], &["g1", "g2"], nodes());
+        assert_eq!(got, ["a", "b"], "{strategy:?}");
+        let got = path(vec![pair("g")], &["a", "g"], nodes());
+        assert_eq!(got, ["a", "b"], "{strategy:?}");
+        let got = path(vec![pair("g")], &["g", "a"], nodes());
+        assert_eq!(got, ["b", "a"], "{strategy:?}");
+        // The group with one member chooses first.
+        let only = choosing("only", strategy, &["a"]);
+        let got = path(vec![pair("g"), only], &["g", "only"], nodes());
+        assert_eq!(got, ["b", "a"], "{strategy:?}");
+        // Also when the choosing group sits inside a manual one.
+        let outer = group("outer", &["g"]);
+        let got = path(vec![pair("g"), outer], &["a", "outer"], nodes());
+        assert_eq!(got, ["a", "b"], "{strategy:?}");
+    }
+}
+
+#[test]
+fn a_manual_selection_and_the_only_choice_stay_as_they_are() {
+    let got = path(vec![group("g", &["a", "b"])], &["a", "g"], nodes());
+    assert_eq!(got, ["a", "a"]);
+    let only = choosing("g", ProxyGroupStrategy::Failover, &["a"]);
+    assert_eq!(path(vec![only], &["a", "g"], nodes()), ["a", "a"]);
+}
+
+#[test]
+fn a_repeated_node_is_kept_over_a_broken_one() {
+    for strategy in [
+        ProxyGroupStrategy::Failover,
+        ProxyGroupStrategy::AutoFastest,
+        ProxyGroupStrategy::LoadBalance,
+    ] {
+        let mut all = nodes();
+        all[1].healthy = false;
+        all[1].latency_ms = Some(900);
+        let g = choosing("g", strategy, &["a", "b"]);
+        assert_eq!(path(vec![g], &["a", "g"], all), ["a", "a"], "{strategy:?}");
+    }
+}

@@ -6,6 +6,7 @@ use super::policy::{resolve_target, Observations, ResolvedRoute};
 use super::{ProxyGroup, ProxyNode, RuleAction, TransportProtocol};
 use crate::chain::{ProxyChain, UpstreamRoute, MAX_CHAIN_HOPS, MIN_CHAIN_HOPS};
 use crate::issue::{Issue, Position};
+use crate::model::ProxyGroupStrategy;
 use anyhow::{ensure, Result};
 use std::collections::{HashMap, HashSet};
 
@@ -79,7 +80,9 @@ pub(super) fn validate_chains(
 
 /// Resolve every hop of `chain` to a concrete node that can carry `proto`,
 /// entry first. Group hops pick deterministically (no round-robin advance) so
-/// the decision and the later dial of the same flow agree.
+/// the decision and the later dial of the same flow agree. A group that picks
+/// its member itself keeps off a node the chain already goes through, where it
+/// has another that is as good; a manual selection stays as the user made it.
 pub(super) fn hop_nodes<'a>(
     chain: &ProxyChain,
     proto: TransportProtocol,
@@ -88,19 +91,31 @@ pub(super) fn hop_nodes<'a>(
     obs: &Observations<'_>,
 ) -> Option<(Vec<&'a ProxyNode>, Option<String>)> {
     let none = HashMap::new();
-    let mut nodes = Vec::with_capacity(chain.hops.len());
+    // What is fixed is taken first: named nodes, then manual selections, then
+    // the groups free to choose, those with the fewest members before others.
+    let mut order: Vec<usize> = (0..chain.hops.len()).collect();
+    order.sort_by_key(|&i| match groups.get(&chain.hops[i]) {
+        None => (0, 0),
+        Some(group) if group.strategy == ProxyGroupStrategy::Manual => (1, 0),
+        Some(group) => (2, group.members.len()),
+    });
+    let mut picked: Vec<Option<&'a ProxyNode>> = vec![None; chain.hops.len()];
+    let mut used: Vec<&str> = Vec::with_capacity(chain.hops.len());
     let mut entry_nic = None;
-    for (i, hop) in chain.hops.iter().enumerate() {
-        let route = resolve_target(hop, proto, proxies, groups, &none, obs, None, 0)?;
+    for i in order {
+        let hop = &chain.hops[i];
+        let route = resolve_target(hop, proto, proxies, groups, &none, obs, None, &used, 0)?;
         let RuleAction::Proxy(node_id) = route.action else {
             return None;
         };
         if i == 0 {
             entry_nic = route.via_nic;
         }
-        nodes.push(proxies.get(&node_id)?);
+        let node = proxies.get(&node_id)?;
+        used.push(&node.id);
+        picked[i] = Some(node);
     }
-    Some((nodes, entry_nic))
+    Some((picked.into_iter().collect::<Option<_>>()?, entry_nic))
 }
 
 /// The path a configured chain would be dialed with right now, group hops

@@ -368,3 +368,36 @@ fn direct_rule_probe_updates_observation_without_republishing_snapshot() {
     assert!(probe(&core).contains("TCP 可达"));
     assert_eq!(core.rule_engine.version(), version_before);
 }
+
+#[test]
+#[cfg(feature = "console")]
+fn a_layer_of_a_chain_uses_the_member_the_whole_chain_would() {
+    use proxyfilter_core::{ProxyGroup, ProxyGroupStrategy};
+    let node = |id: &str, port| ProxyNode {
+        id: id.to_owned(),
+        ..proxy(SocketAddr::from(([127, 0, 0, 1], port)))
+    };
+    let cfg = AppConfig {
+        proxies: vec![node("a", 1001), node("b", 1002)],
+        proxy_groups: vec![ProxyGroup {
+            id: "g".to_owned(),
+            name: "g".to_owned(),
+            strategy: ProxyGroupStrategy::Failover,
+            members: vec!["a".to_owned(), "b".to_owned()],
+            ..Default::default()
+        }],
+        ..AppConfig::default()
+    };
+    let ids = |hops: &[&str], n| {
+        let hops: Vec<String> = hops.iter().map(|h| (*h).to_owned()).collect();
+        let route = crate::core::probes::draft_layer(&hops, n, &cfg).unwrap();
+        let mut ids: Vec<String> = route.via.into_iter().map(|node| node.id).collect();
+        ids.push(route.exit.id);
+        ids
+    };
+    // Alone the group would take `a`; with `a` behind it, it takes `b`.
+    assert_eq!(ids(&["g", "a"], 1), ["b"]);
+    assert_eq!(ids(&["g", "a"], 2), ["b", "a"]);
+    // A later hop that can't be used leaves the front layers testable.
+    assert_eq!(ids(&["g", "missing"], 1), ["a"]);
+}
