@@ -416,3 +416,49 @@ fn a_repeated_node_is_kept_over_a_broken_one() {
         assert_eq!(path(vec![g], &["a", "g"], all), ["a", "a"], "{strategy:?}");
     }
 }
+
+fn vpn(id: &str) -> ProxyNode {
+    let mut node = node(id, ProxyProtocol::L2tp, 1701);
+    node.username = Some("user".into());
+    node.password = Some("pw".into());
+    node
+}
+
+#[test]
+fn a_vpn_node_can_only_be_the_first_hop() {
+    let mut all = nodes();
+    all.push(vpn("v"));
+    let check = |groups: &[ProxyGroup], chains: &[ProxyChain]| {
+        validate_routing_with_chains(&[], &all, groups, chains, &RuleAction::Direct)
+    };
+    assert!(check(&[], &[chain("ch", &["v", "b"])]).is_ok());
+    assert!(check(&[group("g", &["v"])], &[chain("ch", &["g", "b"])]).is_ok());
+    let at = Some(Position::Chain(1));
+    let err = check(&[], &[chain("ch", &["b", "v"])]).unwrap_err();
+    assert_eq!(issue(err), (Issue::ChainVpnHop, at));
+    // Nor through a group that could pick it.
+    let err = check(&[group("g", &["a", "v"])], &[chain("ch", &["b", "g"])]).unwrap_err();
+    assert_eq!(issue(err), (Issue::ChainVpnHop, at));
+}
+
+#[test]
+fn a_vpn_node_carries_udp_alone_but_not_for_further_hops() {
+    let alone = UpstreamRoute::direct(vpn("v"));
+    assert!(alone.carries_udp());
+    let front = UpstreamRoute {
+        via: vec![vpn("v")],
+        exit: node("b", ProxyProtocol::Socks5, 1002),
+    };
+    assert!(!front.carries_udp());
+}
+
+#[test]
+fn a_vpn_node_needs_both_halves_of_its_sign_in() {
+    assert_eq!(vpn("v").auth_issue(), None);
+    for (user, password) in [(None, Some("pw")), (Some("user"), None), (None, None)] {
+        let mut bad = vpn("v");
+        bad.username = user.map(str::to_owned);
+        bad.password = password.map(str::to_owned);
+        assert_eq!(bad.auth_issue(), Some(Issue::Credentials), "{user:?}");
+    }
+}

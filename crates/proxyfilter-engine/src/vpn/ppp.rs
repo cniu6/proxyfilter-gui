@@ -154,8 +154,11 @@ fn option(out: &mut Vec<u8>, kind: u8, value: &[u8]) {
     out.extend_from_slice(value);
 }
 
-/// Each option as `(type, value, whole)`; `None` when one overruns.
-fn options(mut data: &[u8]) -> Option<Vec<(u8, &[u8], &[u8])>> {
+/// One option as `(type, value, whole)`.
+type Opt<'a> = (u8, &'a [u8], &'a [u8]);
+
+/// The options of a control packet; `None` when one overruns.
+fn options(mut data: &[u8]) -> Option<Vec<Opt<'_>>> {
     let mut out = Vec::new();
     while !data.is_empty() {
         let len = usize::from(*data.get(1)?);

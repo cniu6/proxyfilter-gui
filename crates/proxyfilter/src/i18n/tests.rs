@@ -27,6 +27,7 @@ fn known(word: &str) -> bool {
             | "Clash"
             | "Mihomo"
             | "Xray"
+            | "IPsec"
             | "FlClash"
             | "rayN"
             | "sing"
