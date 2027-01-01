@@ -39,7 +39,7 @@ impl Runner {
         let thread_name = name.to_owned();
         let thread = thread::Builder::new().name(name.into()).spawn(move || {
             let runtime = match tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
+                .worker_threads(crate::limits::relay_workers())
                 .thread_name(thread_name)
                 .enable_all()
                 .build()
