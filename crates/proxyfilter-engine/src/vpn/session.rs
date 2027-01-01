@@ -30,6 +30,8 @@ const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const TCP_BUFFER: usize = 256 * 1024;
 const UDP_BUFFER: usize = 128 * 1024;
 const UDP_PACKETS: usize = 64;
+/// How long hanging up waits for each answer.
+const HANG_UP_STEP: Duration = Duration::from_secs(1);
 /// Largest IPv4 packet on the link, small enough to travel inside UDP without
 /// fragments on an ordinary 1500-byte path.
 pub(crate) const LINK_MTU: u16 = 1400;
@@ -219,19 +221,30 @@ async fn drive(
 ) {
     let mut buf = vec![0; 65_535];
     let mut up = false;
+    // Hanging up, in order: PPP first, then the call and the tunnel.
+    let mut leaving_ppp: Option<Instant> = None;
+    let mut leaving_link: Option<Instant> = None;
     loop {
         let (mut datagrams, delay, dead) = {
             let mut inner = shared.inner.lock();
-            if inner.abandoned {
+            if inner.abandoned && leaving_ppp.is_none() {
+                leaving_ppp = Some(Instant::now());
                 if let Some(ppp) = &mut inner.ppp {
                     ppp.close();
                 }
             }
             let mut datagrams = inner.turn(&user, &password);
-            if inner.abandoned {
-                inner.link.close(Instant::now());
-                datagrams.extend(inner.link.take_output());
-                inner.dead.get_or_insert_with(|| "VPN 连接已关闭".into());
+            if let Some(since) = leaving_ppp {
+                let ppp_done = inner.ppp.as_ref().is_none_or(|p| p.failure().is_some());
+                if leaving_link.is_none() && (ppp_done || since.elapsed() >= HANG_UP_STEP) {
+                    leaving_link = Some(Instant::now());
+                    inner.link.close(Instant::now());
+                    datagrams.extend(inner.link.take_output());
+                }
+                let gone = leaving_link
+                    .is_some_and(|since| inner.link.settled() || since.elapsed() >= HANG_UP_STEP);
+                // A link ending is what was asked for, not a fault.
+                inner.dead = gone.then(|| "VPN 连接已关闭".into());
             }
             if !up {
                 if let Some(lease) = inner.ppp.as_ref().and_then(Ppp::lease) {
@@ -250,6 +263,10 @@ async fn drive(
             let dead = inner.dead.clone();
             if dead.is_some() {
                 inner.abort_all();
+                // A refused sign-in or a lost link leaves the tunnel up on the
+                // server unless it is told. Nothing if it already ended.
+                inner.link.close(Instant::now());
+                datagrams.extend(inner.link.take_output());
             }
             (datagrams, delay, dead)
         };

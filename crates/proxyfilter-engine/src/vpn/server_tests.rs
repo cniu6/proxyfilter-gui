@@ -94,6 +94,10 @@ async fn carries_tcp_and_udp() {
             .expect("connection");
     }
     assert!(session.is_alive());
+
+    // Hang up properly before the runtime goes: every socket holds the link.
+    drop((udp, read, write, session));
+    tokio::time::sleep(Duration::from_millis(2500)).await;
 }
 
 #[tokio::test]

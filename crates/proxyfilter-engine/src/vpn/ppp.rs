@@ -236,11 +236,12 @@ impl Ppp {
     }
 
     /// Ask the server to end the link.
+    /// Ask the server to end the link. It is over once [`Self::failure`]
+    /// says so; a server that never answers is the caller's to give up on.
     pub(crate) fn close(&mut self) {
         if self.failure().is_none() {
             let id = self.id();
             self.out.push(frame(LCP, &packet(TERM_REQ, id, &[])));
-            self.phase = Phase::Dead(Failure::Closed);
         }
     }
 

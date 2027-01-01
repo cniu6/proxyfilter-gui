@@ -175,7 +175,12 @@ impl L2tp {
         out
     }
 
-    /// Hang up the call and the tunnel. Sent once; there is no waiting.
+    /// Whether every control message sent has been acknowledged.
+    pub(crate) fn settled(&self) -> bool {
+        self.unacked.is_empty()
+    }
+
+    /// Hang up the call and the tunnel. Sent once and not repeated.
     pub(crate) fn close(&mut self, now: Instant) {
         if self.failure().is_some() {
             return;
@@ -289,7 +294,16 @@ impl L2tp {
             self.sent = now;
         }
         // An empty message only acknowledges.
-        if payload.is_empty() || self.failure().is_some() {
+        if payload.is_empty() {
+            return None;
+        }
+        if self.failure().is_some() {
+            // The server's own goodbye: acknowledge it, nothing more.
+            if ns == self.nr {
+                self.nr = self.nr.wrapping_add(1);
+                let ack = self.message(0, &[]);
+                self.out.push(ack);
+            }
             return None;
         }
         if ns != self.nr {
