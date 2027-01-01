@@ -18,6 +18,7 @@ use std::future::poll_fn;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -217,6 +218,13 @@ impl Drop for Session {
     }
 }
 
+/// Drivers still running, so that exit knows when every server was told.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) fn live() -> usize {
+    LIVE.load(Ordering::Acquire)
+}
+
 /// Marks the session over even when the runtime drops the driver part-way.
 struct Ended(Arc<Shared>);
 
@@ -225,6 +233,8 @@ impl Drop for Ended {
         let mut inner = self.0.inner.lock();
         inner.dead.get_or_insert_with(|| "VPN 连接已关闭".into());
         inner.abort_all();
+        drop(inner);
+        LIVE.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -235,6 +245,7 @@ async fn drive(
     password: String,
     state: watch::Sender<Option<Result<Lease, String>>>,
 ) {
+    LIVE.fetch_add(1, Ordering::Release);
     let _ended = Ended(Arc::clone(&shared));
     let mut buf = vec![0; 65_535];
     let mut up = false;
@@ -401,6 +412,12 @@ impl Session {
             Some(Err(why)) => bail!(why),
             None => bail!("VPN 连接中断"),
         }
+    }
+
+    /// Sign out now, whatever still uses the link.
+    pub(super) fn hang_up(&self) {
+        self.shared.inner.lock().abandoned = true;
+        self.shared.wake.notify_one();
     }
 
     pub(super) fn remembered(&self, host: &str) -> Option<Ipv4Addr> {

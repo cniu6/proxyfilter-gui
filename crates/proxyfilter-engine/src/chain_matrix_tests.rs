@@ -749,6 +749,10 @@ async fn a_vpn_node_works_alone_and_as_the_first_hop() {
             );
         }
     }
+    // Hang up as the app's exit does, before the runtime goes.
+    tokio::task::spawn_blocking(|| crate::vpn::hang_up_all(LIMIT))
+        .await
+        .unwrap();
 }
 
 /// SOCKS5 UDP ASSOCIATE on `listen`, then datagrams to `echo` and back.

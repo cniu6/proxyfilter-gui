@@ -11,5 +11,5 @@ mod resolve;
 mod server_tests;
 mod session;
 
-pub use node::disconnect_all;
+pub use node::{disconnect_all, hang_up_all};
 pub(crate) use node::{Egress, Link, VpnRelay};

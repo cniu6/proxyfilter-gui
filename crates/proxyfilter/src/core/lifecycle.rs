@@ -153,6 +153,8 @@ impl UnifiedCore {
         {
             first_error.get_or_insert(error);
         }
+        // VPN servers are told, not left to notice.
+        proxyfilter_engine::hang_up_vpns(std::time::Duration::from_secs(2));
         current.closing = true;
         current.want_running = false;
         state.probes.cancel_all();

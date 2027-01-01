@@ -184,6 +184,24 @@ pub fn disconnect_all() {
     SESSIONS.lock().clear();
 }
 
+/// For the app's exit: sign every session out and give the servers up to
+/// `limit` to answer. A server left to find out by itself keeps the session,
+/// and some keep sending to it.
+pub fn hang_up_all(limit: Duration) {
+    let slots: Vec<Slot> = SESSIONS.lock().drain().map(|(_, slot)| slot).collect();
+    for slot in &slots {
+        if let Ok(state) = slot.try_lock() {
+            if let Some((link, _)) = &state.open {
+                link.session.hang_up();
+            }
+        }
+    }
+    let until = Instant::now() + limit;
+    while super::session::live() > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Datagrams from one VPN address to any destination.
 pub(crate) struct VpnRelay {
     session: Arc<Session>,
