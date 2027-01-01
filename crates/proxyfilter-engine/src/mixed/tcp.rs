@@ -330,6 +330,14 @@ impl Session {
                 pending = &pending[n..];
             }
         }
+        if std::env::var_os("PF_BLOCKING").is_some() && !check_dns {
+            if let Some(up) = upstream.tcp_mut() {
+                if crate::transparent::blocking_copy(&client, up).await.is_ok() {
+                    flow.close();
+                    return Ok(());
+                }
+            }
+        }
         let (client_in, client_out) = split(client);
         let (upstream_in, upstream_out) = split(upstream);
         let dns_arg = check_dns.then_some((&*self.loop_guard, &*self.protection, node.is_some()));

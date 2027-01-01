@@ -193,18 +193,22 @@ if __name__ == "__main__":
 
     os.environ["SPLIT_UPLOADS"] = "1"
     variants = [
-        ("ours", lambda: ours("ours", "fix.exe", "Tun")),
-        ("mihomo", lambda: mihomo("mihomo", True)),
-        ("ours retry", lambda: ours("ours retry", "fix.exe", "Tun", env={"PF_RETRY": "1"})),
-        ("ours ring32", lambda: ours("ours ring32", "fix.exe", "Tun", env={"PF_RING": str(32 * 1024 * 1024)})),
-        ("ours noowner", lambda: ours("ours noowner", "fix.exe", "Tun", env={"PF_NOOWNER": "1"})),
+        ("ours tun", lambda: ours("ours tun", "fix.exe", "Tun")),
+        ("ours tun w16", lambda: ours("ours tun w16", "fix.exe", "Tun", env={"PF_WORKERS": "16"})),
+        ("ours tun block", lambda: ours("ours tun block", "fix.exe", "Tun", env={"PF_BLOCKING": "1"})),
+        ("ours tun spin", lambda: ours("ours tun spin", "fix.exe", "Tun", env={"PF_SPIN": "500"})),
+        ("mihomo tun", lambda: mihomo("mihomo tun", True)),
+        ("ours mixed 2w", lambda: ours("ours mixed 2w", "fix.exe", "MixedInbound", env={"PF_MIXED_WORKERS": "2"})),
+        ("ours mixed", lambda: ours("ours mixed", "fix.exe", "MixedInbound")),
+        ("ours mixed block", lambda: ours("ours mixed block", "fix.exe", "MixedInbound", env={"PF_BLOCKING": "1"})),
+        ("mihomo mixed", lambda: mihomo("mihomo mixed", False)),
     ]
     def drain():
         time.sleep(15)
         table()
 
     steps = []
-    for rep in range(5):
+    for rep in range(3):
         for name, step in (variants if rep % 2 == 0 else list(reversed(variants))):
             steps += [drain, step]
     started = time.monotonic()

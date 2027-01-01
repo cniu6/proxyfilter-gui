@@ -95,6 +95,13 @@ async fn hop(
     host: &str,
     port: u16,
 ) -> Result<UpstreamStream> {
+    let mut stream = stream;
+    if std::env::var_os("PF_BLOCKING").is_some() && matches!(via.protocol, ProxyProtocol::Socks5) {
+        if let Some(tcp) = stream.tcp_mut() {
+            socks5::request(tcp, Credentials::of(via), socks5::CONNECT, host, port).await?;
+            return Ok(stream);
+        }
+    }
     let (mut io, local, peer) = stream.into_parts();
     if via.protocol.uses_tls() {
         io = tls::connect(io, bare_host(&via.host), via.tls_skip_verify).await?;

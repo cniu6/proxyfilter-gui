@@ -289,6 +289,15 @@ pub(crate) async fn splice(
     dns: DnsCheck<'_>,
 ) {
     crate::udp_socket::configure_tcp_keepalive(client);
+    let mut upstream = upstream;
+    if std::env::var_os("PF_BLOCKING").is_some() && dns.is_none() {
+        if let Some(up) = upstream.tcp_mut() {
+            if blocking_copy(client, up).await.is_ok() {
+                flow.close();
+                return;
+            }
+        }
+    }
     let result = {
         let (client_in, client_out) = client.split();
         let (up_in, up_out) = upstream.into_split();
@@ -317,6 +326,37 @@ pub(crate) async fn splice(
             flow.end_relay(crate::failure::io_reason(err.kind()));
         }
     }
+}
+
+/// Temporary: relay with blocking sockets on two threads per connection.
+pub(crate) async fn blocking_copy(a: &TcpStream, b: &TcpStream) -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    let dup = |s: &TcpStream| -> std::io::Result<std::net::TcpStream> {
+        let socket = socket2::SockRef::from(s).try_clone()?;
+        socket.set_nonblocking(false)?;
+        Ok(socket.into())
+    };
+    let (a1, b1) = (dup(a)?, dup(b)?);
+    let (a2, b2) = (a1.try_clone()?, b1.try_clone()?);
+    let mut waits = Vec::new();
+    for (mut from, mut to) in [(a1, b1), (b2, a2)] {
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 256 * 1024];
+            while let Ok(n) = from.read(&mut buf) {
+                if n == 0 || to.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+            let _ = to.shutdown(std::net::Shutdown::Write);
+            let _ = tx.send(());
+        });
+        waits.push(rx);
+    }
+    for rx in waits {
+        let _ = rx.await;
+    }
+    Ok(())
 }
 
 /// Make the coming close a reset, so the app fails fast as on a firewall reject.
