@@ -12,7 +12,7 @@ use crate::windivert_engine::nat::{csum_update_bytes, csum_update_u16, inspect_p
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -48,13 +48,22 @@ pub(crate) struct NatSlot {
     /// Set once the listener hands the connection over. Until then no task
     /// will ever close the slot, so an abandoned handshake has to expire.
     accepted: AtomicBool,
+    /// The table's count of connections not yet closed.
+    open: Arc<AtomicUsize>,
 }
 
 impl NatSlot {
     /// Mark this slot closed so the packet thread reaps it after the grace period.
     pub(crate) fn mark_closed(&self, epoch: Instant) {
         let ms = epoch.elapsed().as_millis().min(u64::MAX as u128).max(1) as u64;
-        self.closed_at_ms.store(ms, Ordering::Release);
+        // Only the first close leaves the count.
+        if self
+            .closed_at_ms
+            .compare_exchange(0, ms, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            self.open.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 
     pub(crate) fn mark_accepted(&self) {
@@ -78,7 +87,10 @@ pub(crate) struct SystemNatTable {
     rev_v6: Box<[Option<Arc<NatSlot>>]>,
     shared: SharedNatMap,
     next_port: u16,
-    active_count: usize,
+    /// Connections not yet closed. A closed one keeps its port for the grace
+    /// period but no longer counts against the limit: at a few hundred new
+    /// connections a second, counting it refused every further one.
+    open: Arc<AtomicUsize>,
 }
 
 impl SystemNatTable {
@@ -90,7 +102,7 @@ impl SystemNatTable {
             rev_v6: vec![None; 65_536].into_boxed_slice(),
             shared: Arc::new(RwLock::new(HashMap::with_capacity(256))),
             next_port: NAT_PORT_MIN,
-            active_count: 0,
+            open: Arc::default(),
         }
     }
 
@@ -139,7 +151,7 @@ impl SystemNatTable {
             // NAT port so the OS never confuses the new SYN with TIME_WAIT state.
             self.fwd.remove(&fwd_key);
         }
-        if self.active_count >= limit {
+        if self.open.load(Ordering::Acquire) >= limit {
             return None;
         }
         let span = usize::from(NAT_PORT_MAX - NAT_PORT_MIN + 1);
@@ -168,11 +180,12 @@ impl SystemNatTable {
             closed_at_ms: AtomicU64::new(0),
             created_at_ms: self.epoch.elapsed().as_millis().min(u64::MAX as u128) as u64,
             accepted: AtomicBool::new(false),
+            open: Arc::clone(&self.open),
         });
         rev[usize::from(nat_port)] = Some(Arc::clone(&slot));
         self.fwd.insert(fwd_key, nat_port);
         self.shared.write().insert((is_ipv6, nat_port), slot);
-        self.active_count += 1;
+        self.open.fetch_add(1, Ordering::AcqRel);
         Some(nat_port)
     }
 
@@ -205,7 +218,8 @@ impl SystemNatTable {
                         if self.fwd.get(&key) == Some(&port) {
                             self.fwd.remove(&key);
                         }
-                        self.active_count = self.active_count.saturating_sub(1);
+                        // An unaccepted one was never closed.
+                        slot.mark_closed(self.epoch);
                         expired.push((is_ipv6, port));
                     }
                 }
@@ -393,6 +407,27 @@ mod tests {
         assert!(nat.lookup_rev(false, p1).is_none());
         assert!(nat.lookup_rev(false, p2).is_some());
         assert_eq!(nat.lookup_fwd(false, src.port(), dst), Some(p2));
+    }
+
+    #[test]
+    fn closed_connections_in_their_grace_period_do_not_use_up_the_limit() {
+        let mut nat = SystemNatTable::new();
+        let src: SocketAddr = "172.31.255.253:50000".parse().unwrap();
+        // Far more short connections than the limit, none pruned yet.
+        for host in 1..=50u8 {
+            let dst = SocketAddr::from(([198, 51, 100, host], 443));
+            let port = nat.lookup_or_allocate_syn(false, src, dst, 2).unwrap();
+            let slot = nat.lookup_rev(false, port).unwrap();
+            slot.mark_closed(nat.epoch());
+            slot.mark_closed(nat.epoch());
+        }
+        // Open ones still count.
+        let open = |host: u8| SocketAddr::from(([198, 51, 101, host], 443));
+        assert!(nat.lookup_or_allocate_syn(false, src, open(1), 2).is_some());
+        assert!(nat.lookup_or_allocate_syn(false, src, open(2), 2).is_some());
+        assert!(nat.lookup_or_allocate_syn(false, src, open(3), 2).is_none());
+        nat.prune_closed(Duration::ZERO, Duration::from_secs(60));
+        assert!(nat.lookup_or_allocate_syn(false, src, open(3), 2).is_none());
     }
 
     #[test]

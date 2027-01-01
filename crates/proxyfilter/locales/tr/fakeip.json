@@ -3,6 +3,8 @@
   "summary": "Yalnızca kendisine yönlendirilen uygulamalara yanıt veren küçük bir çözümleyici. Sistem DNS'inizi hiçbir zaman değiştirmez.",
   "enabled": "Yerleşik DNS'i etkinleştir",
   "enabled_detail": "TUN veya Mixed motoruyla başlar ve motor yeniden başlayınca uygulanır.",
+  "takeover_dns": "Sistem DNS'ini devral",
+  "takeover_dns_detail": "Yalnızca TUN. Sistemin kendi sorguları da yerleşik çözümleyiciye gider. Windows ayrıca tünel dışındaki 53 numaralı bağlantı noktasını engeller; Linux systemd-resolved gerektirir. Yerel aygıt adları çözümlenemeyebilir. Motor yeniden başlatıldıktan sonra geçerli olur.",
   "mode": "Mod",
   "mode_fake": "FakeIP",
   "mode_normal": "Üst sunucuya ilet",

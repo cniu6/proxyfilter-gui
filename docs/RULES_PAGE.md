@@ -134,6 +134,9 @@
 | 阻断 QUIC | 端口 `443`，协议 UDP，动作阻断，名称「阻断 QUIC · UDP 443」 |
 | DNS 直连 | 端口 `53`，动作直连，名称「DNS 直连 · 端口 53」 |
 
+> [!NOTE]
+> 按端口封锁 UDP:443（包括「阻断 QUIC」模板、`BlockQuic443OnRuleMatch` 与 `DropUdp443ToForceTcp`）不解析 L7 QUIC 载荷，会同时拦截 MCBE NetherNet/Realms 与 WebRTC TURN/STUN 等非 QUIC 流量。游戏与实时音视频场景建议保持 `FollowRules`。为游戏（如 MCBE/Xbox）编写进程规则时，建议同时覆盖主进程与认证/联机辅助进程（`GamingServices.exe`、`GamingServicesNet.exe`、`XGameHelper.exe`、`XboxPcAppFT.exe`）或对应域名。
+
 ### 试算与命中
 
 - 「试算匹配」按表单填写的进程/域名/IP/端口/协议对**已保存规则**做一次判定，展示命中规则或默认动作；预览不累计命中数（`rules.rs` 区分 `evaluate` 与 `preview`）。

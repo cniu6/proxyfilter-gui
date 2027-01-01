@@ -169,23 +169,25 @@ impl OutboundGuard {
                 }
                 const IP_BOUND_IF: libc::c_int = 25;
                 const IPV6_BOUND_IF: libc::c_int = 125;
+                let (live_v4, live_v6) = super::unix_tun::resolve_mac_egress(index, Some(index));
                 if ip.is_ipv6() {
-                    (libc::IPPROTO_IPV6, IPV6_BOUND_IF, index)
+                    (libc::IPPROTO_IPV6, IPV6_BOUND_IF, live_v6.unwrap_or(index))
                 } else {
-                    (libc::IPPROTO_IP, IP_BOUND_IF, index)
+                    (libc::IPPROTO_IP, IP_BOUND_IF, live_v4)
                 }
             }
             #[cfg(target_os = "macos")]
             Self::MacBoundInterfaces { v4, v6 } => {
                 const IP_BOUND_IF: libc::c_int = 25;
                 const IPV6_BOUND_IF: libc::c_int = 125;
+                let (live_v4, live_v6) = super::unix_tun::resolve_mac_egress(v4, v6);
                 let index = if ip.is_ipv6() {
-                    match v6 {
+                    match live_v6 {
                         Some(index) if index != 0 => index,
                         _ => return Ok(()), // no physical v6 gateway; do not pin
                     }
-                } else if v4 != 0 {
-                    v4
+                } else if live_v4 != 0 {
+                    live_v4
                 } else {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidInput,
@@ -276,6 +278,60 @@ impl OutboundGuard {
         }
         #[cfg(not(windows))]
         let _ = target;
+        None
+    }
+
+    /// Whether `ip` bypasses the tunnel on its own (loopback, LAN, static
+    /// route, or secondary NIC) and must not be pinned to the WAN egress.
+    pub fn routed_around_tunnel(&self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
+        match *self {
+            Self::None | Self::FwMark(_) => false,
+            Self::BoundInterface(_) | Self::MacBoundInterfaces { .. } => {
+                #[cfg(target_os = "macos")]
+                {
+                    ip.is_loopback() || leaves_outside_tunnel(ip, active_tun_ipv4())
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    ip.is_loopback()
+                }
+            }
+            Self::WindowsUnicastIf { .. } => {
+                #[cfg(windows)]
+                {
+                    ip.is_loopback() || super::windows_wintun::routed_around_tunnel(ip)
+                }
+                #[cfg(not(windows))]
+                {
+                    ip.is_loopback()
+                }
+            }
+        }
+    }
+
+    /// Monotonic egress generation counter for detecting physical interface,
+    /// source IP, or gateway switches on long-lived direct UDP sockets.
+    pub fn egress_generation(&self) -> u64 {
+        match *self {
+            #[cfg(windows)]
+            Self::WindowsUnicastIf { .. } => super::windows_egress::egress_generation(),
+            #[cfg(target_os = "macos")]
+            Self::BoundInterface(_) | Self::MacBoundInterfaces { .. } => {
+                super::unix_tun::mac_egress_generation()
+            }
+            _ => 0,
+        }
+    }
+
+    /// Active physical egress interface MTU (`NlMtu`) for IPv4 or IPv6, if known.
+    pub fn physical_mtu(&self, is_ipv6: bool) -> Option<u16> {
+        #[cfg(windows)]
+        if matches!(self, Self::WindowsUnicastIf { .. }) {
+            return super::windows_egress::physical_mtu(is_ipv6);
+        }
+        #[cfg(not(windows))]
+        let _ = is_ipv6;
         None
     }
 
@@ -408,6 +464,10 @@ pub trait TunDevice: Send + Sync {
     fn outbound_guard(&self) -> OutboundGuard {
         OutboundGuard::None
     }
+    /// Synchronize upstream proxy host bypass routes (`/32` / `/128`) after a
+    /// live policy/node reload. Platforms without per-host bypass routes keep
+    /// the default no-op.
+    fn sync_bypass_ips(&self, _ips: &[IpAddr]) {}
 }
 
 /// Thread-safe in-memory TUN device used for deterministic headless packet tests.

@@ -9,11 +9,14 @@ use anyhow::{ensure, Context, Result};
 use proxyfilter_core::{DnsServerConfig, DnsServerMode, DnsUpstream};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// TTL placed on FakeIP answers. Short so clients re-ask and refresh the mapping.
 const FAKE_TTL: u32 = 30;
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(4);
+/// Delay before hedging a real lookup against the next configured upstream.
+const UPSTREAM_HEDGE_DELAY: Duration = Duration::from_millis(750);
 
 #[derive(Default)]
 struct Counters {
@@ -61,6 +64,8 @@ pub struct DnsService {
     guard: Option<OutboundGuard>,
     timeout: Duration,
     counters: Counters,
+    /// DoH connections kept between lookups.
+    doh: Arc<transport::DohPool>,
 }
 
 /// Names that must keep resolving for real even in FakeIP mode, and that a
@@ -79,6 +84,47 @@ pub(super) fn public_name(name: &str) -> bool {
         || last.eq_ignore_ascii_case("arpa")
         || last.eq_ignore_ascii_case("internal")
         || last.eq_ignore_ascii_case("lan"))
+}
+
+/// Public domains that rely on real IP addresses (STUN/TURN, NTP, connectivity
+/// probes) and must bypass FakeIP synthesis.
+fn skip_fake_ip(name: &str) -> bool {
+    let lower = name.trim_end_matches('.').to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if matches!(
+        lower.as_str(),
+        "time.windows.com"
+            | "time.apple.com"
+            | "pool.ntp.org"
+            | "msftconnecttest.com"
+            | "dns.msftncsi.com"
+            | "captive.apple.com"
+    ) {
+        return true;
+    }
+    if lower.ends_with(".pool.ntp.org") || lower.ends_with(".msftconnecttest.com") {
+        return true;
+    }
+    let mut labels = lower.split('.');
+    let Some(first) = labels.next() else {
+        return false;
+    };
+    if matches!(first, "stun" | "turn" | "ntp") {
+        return labels.next().is_some();
+    }
+    // Interior labels (excluding the first label and the TLD) match `*.stun.*` / `*.turn.*`.
+    let Some(mut prev) = labels.next() else {
+        return false;
+    };
+    for next in labels {
+        if matches!(prev, "stun" | "turn") {
+            return true;
+        }
+        prev = next;
+    }
+    false
 }
 
 pub(super) enum LocalDecision {
@@ -135,6 +181,7 @@ impl DnsService {
             guard: Some(guard),
             timeout: UPSTREAM_TIMEOUT,
             counters: Counters::default(),
+            doh: Arc::default(),
         })
     }
 
@@ -228,7 +275,9 @@ impl DnsService {
             255 if fake_mode => {
                 LocalDecision::Answered(Some(self.answer(&query, wire::RCODE_REFUSED, &[])))
             }
-            wire::TYPE_A | wire::TYPE_AAAA if fake_mode && public_name(&query.name) => {
+            wire::TYPE_A | wire::TYPE_AAAA
+                if fake_mode && public_name(&query.name) && !skip_fake_ip(&query.name) =>
+            {
                 let v6 = query.qtype == wire::TYPE_AAAA;
                 if v6 && !self.pool.has_v6() {
                     return LocalDecision::Answered(Some(self.nodata(&query)));
@@ -308,19 +357,76 @@ impl DnsService {
 
     async fn lookup_family(&self, name: &str, qtype: u16) -> Result<Vec<IpAddr>> {
         let packet = wire::build_query(next_id(), name, qtype).context("域名无法编码")?;
+        if self.resolvers.is_empty() {
+            return Err(anyhow::anyhow!("没有可用的上游 DNS"));
+        }
+        let guard = self.guard.unwrap_or_else(super::outbound_guard);
+        if self.resolvers.len() == 1 {
+            return query_upstream(
+                &self.doh,
+                &self.resolvers[0],
+                &packet,
+                guard,
+                &self.bootstrap,
+                self.timeout,
+            )
+            .await;
+        }
+        let packet = std::sync::Arc::new(packet);
+        let bootstrap = std::sync::Arc::new(self.bootstrap.clone());
+        let timeout = self.timeout;
+        let mut in_flight = tokio::task::JoinSet::new();
+        let mut next_idx = 0usize;
         let mut last = None;
-        for resolver in &self.resolvers {
-            match self.exchange(resolver, &packet).await {
-                Ok(resp) => match wire::parse_response_addrs(&resp) {
-                    Ok(parsed) if parsed.rcode == wire::RCODE_OK => return Ok(parsed.addrs),
-                    Ok(parsed) => {
-                        last = Some(anyhow::anyhow!("上游返回错误码 {}", parsed.rcode));
+        let spawn_next = |set: &mut tokio::task::JoinSet<Result<Vec<IpAddr>>>, idx: &mut usize| {
+            let resolver = self.resolvers[*idx].clone();
+            let packet = std::sync::Arc::clone(&packet);
+            let bootstrap = std::sync::Arc::clone(&bootstrap);
+            *idx += 1;
+            let doh = Arc::clone(&self.doh);
+            set.spawn(async move {
+                query_upstream(&doh, &resolver, &packet, guard, &bootstrap, timeout).await
+            });
+        };
+
+        spawn_next(&mut in_flight, &mut next_idx);
+        let hedge_sleep = tokio::time::sleep(UPSTREAM_HEDGE_DELAY);
+        tokio::pin!(hedge_sleep);
+
+        loop {
+            tokio::select! {
+                joined = in_flight.join_next(), if !in_flight.is_empty() => {
+                    match joined {
+                        // Dropping `JoinSet` aborts any remaining hedged upstream queries.
+                        Some(Ok(Ok(addrs))) => return Ok(addrs),
+                        Some(Ok(Err(err))) => {
+                            last = Some(err);
+                            if next_idx < self.resolvers.len() {
+                                spawn_next(&mut in_flight, &mut next_idx);
+                                hedge_sleep
+                                    .as_mut()
+                                    .reset(tokio::time::Instant::now() + UPSTREAM_HEDGE_DELAY);
+                            }
+                        }
+                        Some(Err(_)) => {
+                            last = Some(anyhow::anyhow!("上游 DNS 任务异常"));
+                            if next_idx < self.resolvers.len() {
+                                spawn_next(&mut in_flight, &mut next_idx);
+                                hedge_sleep
+                                    .as_mut()
+                                    .reset(tokio::time::Instant::now() + UPSTREAM_HEDGE_DELAY);
+                            }
+                        }
+                        None => {}
                     }
-                    Err(e) => {
-                        last = Some(anyhow::anyhow!("上游响应无效: {e:?}"));
-                    }
-                },
-                Err(err) => last = Some(err),
+                }
+                () = &mut hedge_sleep, if next_idx < self.resolvers.len() => {
+                    spawn_next(&mut in_flight, &mut next_idx);
+                    hedge_sleep
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + UPSTREAM_HEDGE_DELAY);
+                }
+                else => break,
             }
         }
         Err(last.unwrap_or_else(|| anyhow::anyhow!("没有可用的上游 DNS")))
@@ -328,10 +434,30 @@ impl DnsService {
 
     async fn exchange(&self, resolver: &DnsUpstream, packet: &[u8]) -> Result<Vec<u8>> {
         let guard = self.guard.unwrap_or_else(super::outbound_guard);
-        let work = transport::direct(resolver, packet, guard, &self.bootstrap);
+        let work =
+            transport::direct_kept(Some(&self.doh), resolver, packet, guard, &self.bootstrap);
         tokio::time::timeout(self.timeout, work)
             .await
             .context("上游 DNS 超时")?
+    }
+}
+
+async fn query_upstream(
+    doh: &transport::DohPool,
+    resolver: &DnsUpstream,
+    packet: &[u8],
+    guard: OutboundGuard,
+    bootstrap: &[SocketAddr],
+    timeout: Duration,
+) -> Result<Vec<IpAddr>> {
+    let work = transport::direct_kept(Some(doh), resolver, packet, guard, bootstrap);
+    let resp = tokio::time::timeout(timeout, work)
+        .await
+        .context("上游 DNS 超时")??;
+    match wire::parse_response_addrs(&resp) {
+        Ok(parsed) if parsed.rcode == wire::RCODE_OK => Ok(parsed.addrs),
+        Ok(parsed) => Err(anyhow::anyhow!("上游返回错误码 {}", parsed.rcode)),
+        Err(e) => Err(anyhow::anyhow!("上游响应无效: {e:?}")),
     }
 }
 
@@ -512,5 +638,53 @@ mod tests {
             normal.handle_local(&a_q),
             LocalDecision::Forward(_)
         ));
+    }
+
+    #[test]
+    fn skip_fake_ip_matches_stun_turn_ntp_and_captive_domains() {
+        for name in [
+            "stun.l.google.com",
+            "STUN.L.GOOGLE.COM.",
+            "turn.example.com",
+            "global.stun.twilio.com",
+            "a.b.turn.example.org.",
+            "time.windows.com",
+            "TIME.APPLE.COM.",
+            "pool.ntp.org",
+            "0.pool.ntp.org",
+            "ntp.ubuntu.com",
+            "ntp.example.org.",
+            "msftconnecttest.com",
+            "www.msftconnecttest.com",
+            "ipv6.msftconnecttest.com.",
+            "captive.apple.com",
+        ] {
+            assert!(public_name(name), "{name} should stay a public name");
+            assert!(skip_fake_ip(name), "{name} should bypass FakeIP");
+        }
+        for name in [
+            "example.com",
+            "example.org.",
+            "mystun.example.com",
+            "return.example.com",
+            "stunt.example.com",
+            "notntp.example.com",
+            "fakepool.ntp.org",
+            "notmsftconnecttest.com",
+            "example.stun",
+            "stun",
+            "",
+        ] {
+            assert!(!skip_fake_ip(name), "{name} should not bypass FakeIP");
+        }
+
+        let fake = service(DnsServerMode::FakeIp, false);
+        for name in ["stun.l.google.com", "0.pool.ntp.org", "captive.apple.com"] {
+            let q = wire::build_query(20, name, wire::TYPE_A).unwrap();
+            assert!(
+                matches!(fake.handle_local(&q), LocalDecision::Forward(_)),
+                "{name} must forward in FakeIP mode"
+            );
+        }
     }
 }

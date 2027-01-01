@@ -66,6 +66,14 @@ pub(super) fn render(
             |cfg, on| cfg.dns_and_leak.server.enabled = on,
             cx,
         ))
+        .child(toggle(
+            "sw-takeover-system-dns",
+            tr::takeover_dns(),
+            tr::takeover_dns_detail(),
+            server.takeover_system_dns,
+            |cfg, on| cfg.dns_and_leak.server.takeover_system_dns = on,
+            cx,
+        ))
         .child(dropdown(
             "builtin-dns-mode",
             tr::mode(),

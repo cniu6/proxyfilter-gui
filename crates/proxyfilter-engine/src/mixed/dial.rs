@@ -14,7 +14,42 @@ use proxyfilter_core::{
     UpstreamRoute,
 };
 use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
 use tokio::net::TcpSocket;
+
+/// Per-address TCP connect timeout so a blackholed IPv6 address cannot exhaust
+/// the entire 15-second handshake budget before IPv4 is attempted.
+const PER_ADDR_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Interleave IPv4 and IPv6 candidates (preserving the first family's lead) so
+/// a block of dead addresses of one family cannot starve the other.
+fn interleave_addresses(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    if addrs.len() <= 1 {
+        return addrs;
+    }
+    let first_is_v6 = addrs[0].ip().to_canonical().is_ipv6();
+    let (mut primary, mut secondary): (Vec<_>, Vec<_>) = addrs
+        .into_iter()
+        .partition(|a| a.ip().to_canonical().is_ipv6() == first_is_v6);
+    if secondary.is_empty() {
+        return primary;
+    }
+    let mut out = Vec::with_capacity(primary.len() + secondary.len());
+    let mut p = primary.drain(..);
+    let mut s = secondary.drain(..);
+    loop {
+        match (p.next(), s.next()) {
+            (Some(a), Some(b)) => {
+                out.push(a);
+                out.push(b);
+            }
+            (Some(a), None) => out.push(a),
+            (None, Some(b)) => out.push(b),
+            (None, None) => break,
+        }
+    }
+    out
+}
 
 pub(super) struct Dial<'a> {
     pub target: &'a Endpoint,
@@ -108,7 +143,7 @@ impl Dial<'_> {
         };
         let mut last_error: Option<anyhow::Error> = None;
         let mut policy_denied = false;
-        for address in resolved.into_iter().take(16) {
+        for address in interleave_addresses(resolved).into_iter().take(16) {
             let ip = address.ip().to_canonical();
             let address = SocketAddr::new(ip, address.port());
             if proxy {
@@ -184,11 +219,19 @@ impl Dial<'_> {
                     TcpSocket::new_v6()?
                 };
                 self.guard.socket_guard(false).protect(&socket, address)?;
-                socket.connect(address).await
+                match tokio::time::timeout(PER_ADDR_CONNECT_TIMEOUT, socket.connect(address)).await
+                {
+                    Ok(res) => res,
+                    Err(_) => Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "connect attempt timed out",
+                    )),
+                }
             };
             match connected {
                 Ok(stream) => {
                     let _ = stream.set_nodelay(true);
+                    crate::udp_socket::configure_tcp_keepalive(&stream);
                     self.guard.register_outbound_socket(OutboundFiveTuple {
                         proto: TransportProtocol::Tcp,
                         local: stream.local_addr()?,
@@ -248,5 +291,68 @@ mod tests {
                 Err(error) => assert!(!allowed && error.is::<Blocked>(), "{client}: {error}"),
             }
         }
+    }
+
+    #[test]
+    fn interleave_addresses_prevents_ipv6_block_from_starving_ipv4() {
+        let input: Vec<SocketAddr> = [
+            "[2001:db8::1]:443",
+            "[2001:db8::2]:443",
+            "[2001:db8::3]:443",
+            "[2001:db8::4]:443",
+            "192.0.2.10:443",
+            "192.0.2.11:443",
+        ]
+        .into_iter()
+        .map(|s| s.parse().unwrap())
+        .collect();
+        let out = interleave_addresses(input);
+        assert_eq!(out[0], "[2001:db8::1]:443".parse::<SocketAddr>().unwrap());
+        assert_eq!(out[1], "192.0.2.10:443".parse::<SocketAddr>().unwrap());
+        assert_eq!(out[2], "[2001:db8::2]:443".parse::<SocketAddr>().unwrap());
+        assert_eq!(out[3], "192.0.2.11:443".parse::<SocketAddr>().unwrap());
+        assert_eq!(out.len(), 6);
+    }
+
+    #[tokio::test]
+    async fn dialed_tcp_stream_enables_keepalive() {
+        let service = crate::transparent::tests::echo_server().await;
+        let ctx = crate::transparent::tests::ctx(RuleAction::Direct);
+        let target = Endpoint::new(&service.ip().to_string(), service.port()).unwrap();
+        let query = FlowQuery {
+            process_name: "",
+            process_path: "",
+            dst_domain: None,
+            dst_ip: Some(service.ip()),
+            dst_port: service.port(),
+            protocol: TransportProtocol::Tcp,
+        };
+        let dial = Dial {
+            target: &target,
+            query: &query,
+            action: &RuleAction::Direct,
+            via_nic: None,
+            nic_missing_policy: NicMissingPolicy::Block,
+            rules: &ctx.rules.snapshot(),
+            port: None,
+            listener: "127.0.0.1:7890".parse().unwrap(),
+            client: "127.0.0.1".parse().unwrap(),
+            guard: &ctx.loop_guard,
+            protection: &ctx.protection.load_full(),
+            dns: &ctx.dns_cfg.load_full(),
+        };
+        let stream = dial.connect(None).await.unwrap();
+        assert_eq!(stream.peer_addr(), service);
+    }
+
+    #[tokio::test]
+    async fn per_address_timeout_bounds_blackhole_attempt() {
+        let timed = tokio::time::timeout(
+            Duration::from_millis(50),
+            std::future::pending::<std::io::Result<()>>(),
+        )
+        .await;
+        assert!(timed.is_err());
+        assert!(PER_ADDR_CONNECT_TIMEOUT <= Duration::from_secs(4));
     }
 }

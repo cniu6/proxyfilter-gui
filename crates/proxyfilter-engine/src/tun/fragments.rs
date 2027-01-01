@@ -108,9 +108,15 @@ impl Reassembler {
             return Some(pkt);
         };
         let end = piece.at + piece.body.len();
+        let is_v4 = piece.header.first().is_some_and(|b| b >> 4 == 4);
+        let max_end = if is_v4 {
+            usize::from(u16::MAX).saturating_sub(piece.header.len())
+        } else {
+            usize::from(u16::MAX)
+        };
         // Every piece must carry payload, and every piece but the last fills whole 8-byte units.
         if piece.body.is_empty()
-            || end > usize::from(u16::MAX)
+            || end > max_end
             || (!piece.last && !piece.body.len().is_multiple_of(8))
         {
             return None;
@@ -175,6 +181,14 @@ impl Reassembler {
         let (total, true) = (open.total?, open.header.is_some()) else {
             return None;
         };
+        if open
+            .header
+            .as_ref()
+            .is_some_and(|h| h[0] >> 4 == 4 && h.len() + total > usize::from(u16::MAX))
+        {
+            slot.remove();
+            return None;
+        }
         let mut reached = 0;
         for (at, body) in &open.pieces {
             if *at != reached {
@@ -217,10 +231,11 @@ fn finish(pkt: &mut [u8], proto: u8) -> bool {
 /// Its transport checksum already covers the whole datagram.
 pub(crate) fn split(pkt: Vec<u8>, mtu: usize, id: u32) -> Vec<Vec<u8>> {
     let v6 = pkt.first().is_some_and(|b| b >> 4 == 6);
-    let (header, extra) = if v6 { (40, 8) } else { (20, 0) };
-    // The IPv6 floor, and enough for any IPv4 header.
-    let room = mtu.max(576).saturating_sub(header + extra) & !7;
-    if pkt.len() <= mtu || pkt.len() <= header {
+    let (header, extra, min_mtu) = if v6 { (40, 8, 1280) } else { (20, 0, 576) };
+    // Enforce RFC 8200's 1280-byte IPv6 minimum MTU and IPv4's 576-byte floor.
+    let effective_mtu = mtu.max(min_mtu);
+    let room = effective_mtu.saturating_sub(header + extra) & !7;
+    if pkt.len() <= effective_mtu || pkt.len() <= header {
         return vec![pkt];
     }
     let (head, body) = pkt.split_at(header);
@@ -361,5 +376,74 @@ mod tests {
             r.0.is_empty(),
             "conflicting last-fragment total lengths must drop the entry"
         );
+    }
+
+    #[test]
+    fn ipv4_reassembly_rejects_header_plus_payload_overflowing_u16_max() {
+        let mut r = Reassembler::default();
+        // IPv4 IHL=20, offset=8190*8=65520, body=16 -> header(20) + end(65536) > 65535.
+        let body_len = 16usize;
+        let total = 20 + body_len;
+        let mut pkt = vec![0xBBu8; total];
+        pkt[0] = 0x45;
+        pkt[2..4].copy_from_slice(&(total as u16).to_be_bytes());
+        pkt[4..6].copy_from_slice(&99u16.to_be_bytes());
+        let field: u16 = 8190; // last fragment (MF = 0), offset = 65520
+        pkt[6..8].copy_from_slice(&field.to_be_bytes());
+        pkt[9] = 17;
+        pkt[12..16].copy_from_slice(&[198, 18, 0, 2]);
+        pkt[16..20].copy_from_slice(&[203, 0, 113, 5]);
+        assert!(
+            r.accept(pkt).is_none(),
+            "fragment whose IPv4 header + end exceeds u16::MAX must be rejected"
+        );
+        assert!(r.0.is_empty());
+
+        // Even when end == 65520 (<= 65535), header(20) + 65520 = 65540 > 65535.
+        let mut pkt2 = vec![0xCCu8; 20 + 8];
+        pkt2[0] = 0x45;
+        pkt2[2..4].copy_from_slice(&28u16.to_be_bytes());
+        pkt2[4..6].copy_from_slice(&100u16.to_be_bytes());
+        pkt2[6..8].copy_from_slice(&8189u16.to_be_bytes()); // offset 65512 + 8 = 65520
+        pkt2[9] = 17;
+        pkt2[12..16].copy_from_slice(&[198, 18, 0, 2]);
+        pkt2[16..20].copy_from_slice(&[203, 0, 113, 5]);
+        assert!(r.accept(pkt2).is_none());
+        assert!(r.0.is_empty());
+    }
+
+    #[test]
+    fn split_enforces_ipv6_1280_minimum_mtu_and_ipv4_576_floor() {
+        // An IPv6 packet of 1000 bytes must never be fragmented below RFC 8200's 1280B floor.
+        let (v6_small, _) = datagram(true, 952); // 40 + 8 + 952 = 1000B
+        assert_eq!(v6_small.len(), 1000);
+        let parts = split(v6_small.clone(), 900, 1);
+        assert_eq!(parts.len(), 1, "IPv6 must enforce 1280B minimum MTU");
+        assert_eq!(parts[0], v6_small);
+
+        // An IPv6 packet larger than 1280 bytes split with mtu < 1280 uses 1280B chunks.
+        let (v6_large, payload) = datagram(true, 2500);
+        let parts = split(v6_large, 900, 42);
+        assert_eq!(parts.len(), 3);
+        assert!(parts.iter().all(|p| p.len() <= 1280));
+        assert!(
+            parts[0].len() > 900,
+            "IPv6 fragment size must use 1280B floor"
+        );
+        let mut r = Reassembler::default();
+        let mut reassembled = None;
+        for part in parts {
+            reassembled = r.accept(part);
+        }
+        assert_eq!(
+            parse_ip_packet(&reassembled.unwrap()).unwrap().payload,
+            payload
+        );
+
+        // IPv4 keeps the 576B floor.
+        let (v4_large, _) = datagram(false, 1000); // 1028B
+        let v4_parts = split(v4_large, 400, 7);
+        assert!(v4_parts.len() >= 2);
+        assert!(v4_parts.iter().all(|p| p.len() <= 576));
     }
 }

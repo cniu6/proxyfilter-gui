@@ -3,6 +3,8 @@
   "summary": "지정된 앱에만 응답하는 소형 확인자입니다. 시스템 DNS는 변경하지 않습니다.",
   "enabled": "내장 DNS 사용",
   "enabled_detail": "TUN 또는 Mixed 엔진과 함께 시작되며 엔진을 다시 시작하면 적용됩니다.",
+  "takeover_dns": "시스템 DNS 가져오기",
+  "takeover_dns_detail": "TUN 전용. 시스템의 도메인 조회도 내장 리졸버가 처리합니다. Windows에서는 터널 밖의 53번 포트도 차단하며, Linux에는 systemd-resolved가 필요합니다. 내부망 기기 이름이 조회되지 않을 수 있습니다. 엔진을 다시 시작하면 적용됩니다.",
   "mode": "모드",
   "mode_fake": "FakeIP",
   "mode_normal": "업스트림으로 전달",

@@ -3,6 +3,8 @@
   "summary": "Ein kleiner Resolver, der nur Apps antwortet, die auf ihn eingestellt sind. Ihr System-DNS bleibt unverändert.",
   "enabled": "Integriertes DNS aktivieren",
   "enabled_detail": "Startet mit der TUN- oder Mixed-Engine; Änderungen wirken nach einem Neustart der Engine.",
+  "takeover_dns": "System-DNS übernehmen",
+  "takeover_dns_detail": "Nur TUN. Auch die Abfragen des Systems gehen an den eingebauten Resolver. Windows blockiert zudem Port 53 außerhalb des Tunnels; Linux braucht systemd-resolved. Lokale Gerätenamen werden möglicherweise nicht mehr aufgelöst. Gilt nach einem Neustart der Engine.",
   "mode": "Modus",
   "mode_fake": "FakeIP",
   "mode_normal": "An Upstream weiterleiten",

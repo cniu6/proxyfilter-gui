@@ -2,6 +2,30 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## MCBE / UDP Full-Cone、SOCKS5、TUN 直连与全引擎深度修复（2027-01-01）
+
+分支 `fix/udp-mcbe-socks5-fullcone`（基于 `22e70277`），Windows 11，rustc 1.100.1。根治 MCBE（RakNet / NetherNet）与一般 UDP/WebRTC/游戏应用在 SOCKS5 代理与 TUN 直连下的全链路故障，并同步修复跨引擎共性缺陷：
+
+- **核心与策略去抖**：`CompiledRuleSnapshot` 增加 `lineage_id`、`endpoints_epoch` 与共享原子观测槽（`node_obs` / `chain_obs`），`probes.rs` 仅在观测真实改变路由决策时才 `republish()`；`LoopGuard::LocalCores` 改为监听 `endpoints_epoch`，消除每 30 秒清空全机 UDP 会话及同步重扫进程/套接字表。
+- **公共 UDP/TCP 套接字加固与协议规范化**：新增 `udp_socket.rs`（Windows 关闭 `SIO_UDP_CONNRESET` / `SIO_UDP_NETRESET`、全平台 `2 MiB → 1 MiB → 512 KiB` UDP 缓冲阶梯扩容、TCP Keepalive 30s/10s、瞬态错误分类、云 1:1 NAT 私网/未指定 `BND.ADDR` 防 SSRF 安全回退并拒绝跨公网第三方及域名中继、IPv4/IPv6 `UDP ASSOCIATE` 发送 `0.0.0.0:0`/`[::]:0`）；`socks5.rs` 与 `shadowsocks.rs` 统一规范化 `to_canonical()` 与域名大小写/尾点并校验 UDP 最大包长；修复 DNS UDP 与 Windows UDP/PPL（`NtQuerySystemInformation`）进程归属查询。
+- **TUN Full-Cone EIM+EIF、直连双槽与 PMTUD**：新增 `tun/eim.rs` 共享 Full-Cone NAT 传输池与无副作用路由指纹热重载保活（含 FakeIP 反向映射随子流淘汰清理与 EIF `Block`/FakeIP 过滤）；直连 `EimPeer::Direct` 拆分 `wan`/`bypass` 双套接字并随出口代次或 `10049`/连续 `10051`/`10065` 自动重建；`windows_egress` 硬件物理口优先并按 `(if_index, luid, next_hop)` 跟踪换网关，`replace_context` 热同步 `/32`/`/128` 旁路路由与 `OWN_BYPASS_IPS`；基于物理出口 `NlMtu` 钳制的 UDP PMTUD（ICMPv4 Type 3 Code 4 / ICMPv6 Type 2 Code 0）；`system_stack` 补齐 IPv6 分片重组与有界 IPv6 扩展头跳过；全协议无物理 IPv6 时降级 IPv6 hop；macOS TUN 动态切网刷新与 `try_recv_with`，Linux 策略路由表冲突探测。
+- **WinDivert / NDIS、Mixed UDP、Transparent、WFP、PortForward 与 DNS/FakeIP**：WinDivert/NDIS 补齐出站 IPv4/IPv6 分片重组、NDIS 超 MTU 回包切分（含单层 802.1Q VLAN `1496` MTU）、`UdpFastPath`、`ctx_ptr`/PID/动作隔离与 Full-Cone EIM+EIF；Mixed UDP 扩容 `MAX_FLOWS = 64`、单流 ID 匹配与热重载保活、Proxied EIM+EIF（含 `permits_named_reply` 防域名回退绕过显式 `Block` 及隐私/泄漏检查）；Transparent UDP 补齐三指针策略追踪、单流保活、15s 清理与 `RuleAction::Block` 正确归因；WFP 动态子层自放行本进程非特权端口 `1024..=65535` 入站 UDP（`smoltcp` 回退同样持有），伴随模式剔除重复 `LEAK_WEIGHT` 硬封锁，跳过域名 `Permit` 规则时抑制低优先级重叠 `Block`；PortForward 接入 `loop_guard`、UDP 瞬态容错与 `256` 通道扩容；TCP 半关闭保留尾包与 `mixed/dial.rs` 双栈交错及 4s 单地址超时；`redirect/ne/bridge.rs` 改用 `resolve_direct` 与优雅排空，`ebpf/progs.rs` 扩容 `UDP6_PORTS = 16`；FakeIP 自动绕过 STUN/TURN/NTP/连通性检测域名、真 LRU 保护、`750ms` 多上游对冲及 `dns/node` 满容量 25% 分批淘汰；策略阻断统一归因 `RuleSource::UdpPolicy` 并对非 QUIC UDP:443 附加诊断提示。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings` | 通过（0 告警） |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | 通过（0 告警，含桌面 GPUI 与 `proxyfilter-web`） |
+| `cargo check --locked --target wasm32-unknown-unknown -p proxyfilter-web` | 通过 |
+| `python -I scripts/gen-third-party-notices.py --check` | 通过 |
+| `cargo test --locked -p proxyfilter-core` | 254 通过，0 失败 |
+| `cargo test --locked -p proxyfilter-engine` | 470 单元（2 忽略）+ 61 集成（8 忽略）通过，0 失败 |
+| `cargo test --locked -p proxyfilter --no-default-features` | 210 单元 + 17 `distribution` 通过，0 失败 |
+
+注：终验首跑时 `mixed::udp::tests::a_quic_site_goes_to_the_proxy_by_name_and_answers_from_the_address` 因默认 `Block` 下域名流回退误调 `permits_eif_reply` 失败，已拆出 `Policy::permits_named_reply` 并复跑 `fmt`、`clippy -p proxyfilter-engine --all-targets --no-default-features -- -D warnings`、`mixed::udp`（16/16）及 `udp_associate`（16/16）全部通过。
+
+- **未覆盖**：管理员权限下用新版构建替换旧版 `proxyfilter.exe` 后的真实 Wintun/WinDivert/NDIS 驱动抓包与 MCBE（RakNet/NetherNet）端到端联机实测（本机旧配置需将 `quic_policy` 设为 `FollowRules` 并启用含 Xbox/GamingServices 进程的 `MC-BE` 规则）；Linux/macOS 原生交叉编译与单元测试（本机无对应 C 交叉编译器，已通过静态逐行审计与 `cfg` 隔离检查）；桌面端实窗截图验收。
+
 ## Windows TUN 出站防冲突、动态出口跟踪与策略日志增强（2027-01-01）
 
 基于 `main` `1753d1d2`，Windows 11，rustc 1.100.1。排查本机 `ProxyFiter-TUN` 与 `ProxifierDrv` 并存时 `00:27:24` 连上 `WLAN`（`ifIndex=22`，metric `1`）后出现的全量 `os error 10049`（`WSAEADDRNOTAVAIL`）、运行中切网不跟随、旧配置遗留 `quic_policy = DropUdp443ToForceTcp` 导致的 UDP:443 拦截与策略/DNS 日志缺少明细问题。改动：新增 [windows_egress.rs](../crates/proxyfilter-engine/src/tun/windows_egress.rs)（`NotifyRouteChange2` / `NotifyUnicastIpAddressChange` + 2s TTL 兜底追踪活跃物理出口，未绑定出站套接字绑定首选单播源 IP，遇 `10049` 自动失效并重试一次）、`RouteGuard::retarget_bypass` 跟随切换 `/32`/`/128` 绕过路由、`udp_policy_block_reason` 明确日志策略名、`dns-guard` 日志附加进程名，并在 `DnsAndLeakConfig::default().exempt_process_names` 补齐 `verge-mihomo.exe`。
@@ -1281,3 +1305,65 @@ Mixed 建连复测（运行 52681292770）：每项之间停 130 秒等连接表
 | 两跳代理链：分块上传 | 761 | 883 | 588 |
 
 - **仍落后**：单连接上传比 mihomo 慢约 7%；代理链单连接下载慢约 13%（627 对 719）；同样流量下本程序 CPU 时间多约两成。
+
+## Windows TUN 建连与上传复测（2027-01-01）
+
+- **环境与范围**：同「Windows 分流测速」（GitHub Actions `windows-latest`，本机 SOCKS5 测试节点，mihomo v1.19.36）。只量到本机转发开销。不同运行分到的机器快慢可差一倍，只比较同一次运行里的数字。测试开关只在临时分支 `perf/split-speed` 上。
+- **修复**：Windows 系统协议栈的 TCP 连接上限曾沿用用户态协议栈的 4096，且把已关闭、还在 10 秒宽限期里的连接也算在内。修复前每秒约 487 个新连接就到顶，之后的新连接被拒绝（运行 53088641772，同一次里 mihomo 为 2974 个）。
+
+建连复测（运行 53096729603，head `e103d796`，3 轮交替取中位数，每步之间停 135 秒；分块上传和长连接在连续建连之后测，系统连接表里留有大量 `TIME_WAIT`）：
+
+| 项目 | 本程序 | mihomo（默认） | mihomo（总是查进程） | 本程序（测试开关：不查进程） |
+|---|---:|---:|---:|---:|
+| 每秒新建连接 | 2573 | 4226 | 526 | 3890 |
+| 建连中位（连接表空闲时，ms） | 0.62 | 0.58 | 0.85 | 0.49 |
+| 64 KiB 分块上传（MB/s） | 9 | 104 | 7 | 62 |
+| 1 MiB 分块上传 | 124 | 489 | 86 | 292 |
+| 16 MiB 分块上传 | 710 | 1129 | 627 | 1110 |
+| 单条长连接上传 | 1497 | 1544 | 1538 | 1511 |
+| 8 连接上传 | 996 | 1454 | 1388 | 919 |
+| 单连接下载 | 1488 | 1491 | 1508 | 1418 |
+| CPU 时间（秒） | 31 | 52 | 73 | 23 |
+
+多连接上传复测（运行 53103263908，只测上传，5 轮取中位数，单位 MB/s）：
+
+| 同时上传的连接数 | 1 | 2 | 4 | 8 |
+|---|---:|---:|---:|---:|
+| 本程序 | 671 | 599 | 495 | 485 |
+| mihomo | 702 | 783 | 512 | 762 |
+
+mihomo 在这次运行里波动很大（8 连接有两轮只有 42 和 82 MB/s）。
+
+- **结论**：
+  - 建连上限问题已修好。
+  - 短连接上传的差距来自查发起程序：连接记录要显示程序名，所以每条新连接都查一次系统连接表；mihomo 默认只在规则用到进程时才查。让它总是查时，比本程序慢。连接表空闲时每条连接只多约 0.1 ms，系统里刚建过几万条连接时多约 6 ms。
+  - **仍落后**：多连接同时上传比 mihomo 慢约三成（两次运行分别为 996 对 1454、485 对 762）。已试过并排除：查进程、Wintun 发送环写满（只有首轮丢过几百个包，满了重试、环扩到 32 MiB 都没有变化）、收发包线程占满（大部分时间在等包）；套接字和转发缓冲大小在第一轮试过也没有变化。原因还没查到。
+
+## Windows TUN 与端口代理上传：根因和修复（2027-01-01）
+
+上一节里“多连接上传慢约三成”的原因已查实并修好。环境同上，单位 MB/s，3 轮交替取中位数，列为同时上传的连接数。
+
+- **TUN**：收包线程在 Wintun 队列一空就睡，唤醒的延迟限制了吞吐（线程、阻塞转发只有小幅影响；加大转发线程数没有变化）。改为 5 毫秒内收到 32 个包以上时，收完后继续轮询 200 微秒再睡（运行 53131066571）：
+
+| TUN | 1 | 2 | 4 | 8 | CPU 时间（秒） |
+|---|---:|---:|---:|---:|---:|
+| 改前（立即睡眠） | 1379 | 1170 | 920 | 889 | 20 |
+| 轮询 50 微秒 | 1936 | 1673 | 1416 | 1380 | 33 |
+| **轮询 200 微秒（采用）** | 2176 | 1930 | 1511 | 1486 | 33 |
+| 轮询 500 微秒 | 2042 | 1752 | 1480 | 1477 | 33 |
+| mihomo TUN | 1363 | 1310 | 1418 | 1357 | 39 |
+
+  低速时不轮询：每毫秒发 1 KiB、持续 10 秒，本程序改前改后都用 0.3 秒 CPU，mihomo 0.3 秒；去掉“32 个包”的门槛则要 1.7 秒。
+
+- **端口代理**：转发线程固定为 2 个，4 个以上连接上不去。改为按核数（2～8）开线程（运行 53125049165）：
+
+| 端口代理 | 1 | 2 | 4 | 8 |
+|---|---:|---:|---:|---:|
+| 改前（2 线程） | 3682 | 5258 | 5221 | 5199 |
+| 改后 | 3739 | 5248 | 6607 | 6574 |
+| mihomo mixed | 1604 | 2120 | 2719 | 2710 |
+
+- **Linux 本机对照**（4 核虚拟机，端口代理经 SOCKS5，不开 TUN）：8 连接 4350 → 5500，mihomo 约 6250。mihomo 在 Linux 用 `splice` 零拷贝转发（`strace` 确认），同样数据量本程序 CPU 时间约为两倍；本程序还没有用 `splice`。
+- **仍未改**：
+  - 每条新连接都查发起程序（连接记录要显示程序名）。系统连接表很大时建连明显变慢：Linux TUN 本机测得每秒约 3000 个新连接，mihomo 默认 7400 个；mihomo 设为总是查进程时只有 742 个。
+  - 阻塞线程转发在 Windows 端口代理上还能快约四成（9272），但每条连接要两个系统线程，连接多时不可用，没有采用。

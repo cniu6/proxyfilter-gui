@@ -34,7 +34,7 @@ impl DivertedFlow {
                 .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
         let outcome = MatchOutcome {
-            rule_id: String::new(),
+            rule_id: self.rule_id,
             rule_name: self.rule_name,
             rule_source: self.rule_source,
             action: self.action,
@@ -126,6 +126,7 @@ mod tests {
             pid: 7,
             process_name: "app.exe".into(),
             process_path: String::new(),
+            rule_id: "r".into(),
             rule_name: "r".into(),
             rule_source: RuleSource::User,
             action: RuleAction::Proxy("n".into()),

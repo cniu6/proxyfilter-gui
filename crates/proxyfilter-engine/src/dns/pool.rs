@@ -347,6 +347,44 @@ mod tests {
     }
 
     #[test]
+    fn lookup_refreshes_lru_and_protects_active_mappings() {
+        let p = pool(24, 3, 3600);
+        let hot = p.map("hot.example", false).unwrap();
+        let cold1 = p.map("cold1.example", false).unwrap();
+        let cold2 = p.map("cold2.example", false).unwrap();
+        // Repeatedly touching the oldest mapping via reverse lookup must keep it
+        // alive across continuous pool churn.
+        for i in 0..10 {
+            assert_eq!(p.lookup(hot).as_deref(), Some("hot.example"));
+            let _ = p.map(&format!("temp{i}.example"), false).unwrap();
+            assert_eq!(p.len(), 3);
+        }
+        assert_eq!(p.lookup(hot).as_deref(), Some("hot.example"));
+        assert!(p.lookup(cold1).is_none());
+        assert!(p.lookup(cold2).is_none());
+        assert_eq!(p.stats().evictions, 10);
+
+        // IPv4-mapped IPv6 and dual-stack v6 lookups also refresh LRU recency.
+        let dual_p = pool(24, 2, 3600);
+        let d1_v4 = dual_p.map("dual1.example", false).unwrap();
+        let d1_v6 = dual_p.map("dual1.example", true).unwrap();
+        let d2_v4 = dual_p.map("dual2.example", false).unwrap();
+        assert_eq!(dual_p.lookup(d1_v6).as_deref(), Some("dual1.example"));
+        let _d3 = dual_p.map("dual3.example", false).unwrap();
+        assert_eq!(dual_p.lookup(d1_v4).as_deref(), Some("dual1.example"));
+        assert!(dual_p.lookup(d2_v4).is_none());
+
+        let mapped_v4 = match d1_v4 {
+            IpAddr::V4(v4) => IpAddr::V6(v4.to_ipv6_mapped()),
+            IpAddr::V6(_) => unreachable!(),
+        };
+        assert_eq!(dual_p.lookup(mapped_v4).as_deref(), Some("dual1.example"));
+        let _d4 = dual_p.map("dual4.example", false).unwrap();
+        assert_eq!(dual_p.lookup(d1_v4).as_deref(), Some("dual1.example"));
+        assert_eq!(dual_p.stats().evictions, 2);
+    }
+
+    #[test]
     fn exhaustion_clamps_capacity_and_never_hands_out_duplicates() {
         // /24 has 253 usable hosts (no .0, .1 or .255) even if 10_000 are requested.
         let p = pool(24, 10_000, 3600);

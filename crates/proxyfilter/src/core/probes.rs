@@ -398,6 +398,14 @@ async fn probe_task(
         if let Observation::Failed(problem) = message {
             notices::check_failed(&ctx.log, problem);
         }
+        let is_chain = matches!(target, Target::Chain { .. });
+        let routing_changed = ctx
+            .policy
+            .0
+            .load()
+            .rules
+            .snapshot()
+            .observation_changes_routing(&id, is_chain, healthy, elapsed);
         match target {
             Target::Node { .. } => {
                 if let Some(current) = cfg.proxies.iter_mut().find(|p| p.id == id) {
@@ -406,14 +414,32 @@ async fn probe_task(
                     }
                     current.healthy = healthy;
                     current.latency_ms = elapsed;
-                    republish(&ctx.policy, cfg);
+                    if routing_changed {
+                        republish(&ctx.policy, cfg);
+                    } else {
+                        drop(cfg);
+                        ctx.policy
+                            .0
+                            .load()
+                            .rules
+                            .update_node_observation(&id, healthy, elapsed);
+                    }
                 }
             }
             Target::Chain { .. } => {
                 if let Some(current) = cfg.proxy_chains.iter_mut().find(|c| c.id == id) {
                     current.healthy = healthy;
                     current.latency_ms = elapsed;
-                    republish(&ctx.policy, cfg);
+                    if routing_changed {
+                        republish(&ctx.policy, cfg);
+                    } else {
+                        drop(cfg);
+                        ctx.policy
+                            .0
+                            .load()
+                            .rules
+                            .update_chain_observation(&id, healthy, elapsed);
+                    }
                 }
             }
         }
