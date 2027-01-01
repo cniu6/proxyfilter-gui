@@ -473,13 +473,21 @@ fn an_install_over_an_older_one_replaces_the_program_and_keeps_the_data() {
     let nsis = include_str!("../../../installer/ProxyFilterGUI.nsi");
     assert!(nsis.contains("Call RemovePreviousVersion"));
     assert!(nsis.contains("Call RefreshBootService"));
-    // The data folder is removed in one place only: the uninstaller, after a
-    // question whose default is to keep it, and never silently.
+    // The data folder is removed in one place only: a box of the uninstaller
+    // that starts unticked, so a silent uninstall never removes it.
     let data = r#"RMDir /r "$LOCALAPPDATA\ProxyFilterGUI""#;
     assert_eq!(nsis.matches(data).count(), 1);
-    let (_, uninstall) = nsis.split_once("Section \"Uninstall\"").unwrap();
-    assert!(uninstall.contains(data));
-    assert!(uninstall.contains("MB_DEFBUTTON2 \"$(KEEP_DATA)\" IDNO keep"));
+    let (_, rest) = nsis
+        .split_once("Section /o \"un.$(UN_DATA)\"")
+        .expect("an unticked section");
+    let (section, _) = rest.split_once("SectionEnd").unwrap();
+    assert!(section.contains(data));
+    assert!(nsis.contains("!insertmacro MUI_UNPAGE_COMPONENTS"));
+    // Over an installed copy there is one question, and updates ask none.
+    assert!(nsis.contains("Page custom MaintenancePage MaintenanceLeave"));
+    assert!(nsis.contains("\"/UPDATE\""));
+    // Both shortcuts start ticked on a first install.
+    assert!(!nsis.contains("Section /o \"$(SEC_"));
 
     // The Unix packages close the program and update its service the same way.
     let service = include_str!("../src/service.rs");

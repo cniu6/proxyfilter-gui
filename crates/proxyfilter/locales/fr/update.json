@@ -36,5 +36,11 @@
   "integrity": "Le fichier est incomplet, sa source est inattendue ou son SHA-256 est absent ou invalide. Mise à jour arrêtée. Consultez la page des versions.",
   "storage": "Impossible d’écrire le fichier en sécurité. Vérifiez l’espace libre et l’accès en écriture au dossier de l’application.",
   "elevated": "Quittez l’app et rouvrez-la en utilisateur standard avant d’installer des mises à jour.",
-  "launch": "Impossible d’ouvrir l’installateur. Téléchargez le bon paquet depuis la page des versions."
+  "launch": "Impossible d’ouvrir l’installateur. Téléchargez le bon paquet depuis la page des versions.",
+  "restart_install": "Installer et redémarrer",
+  "restart_warning": "L’application se ferme, installe la mise à jour puis se rouvre toute seule.",
+  "retry": "Télécharger à nouveau",
+  "kept": "Déjà téléchargé et conforme à la SHA-256 publiée : inutile de le télécharger à nouveau.",
+  "switched": "Une route trop lente a été abandonnée. Téléchargement via {route}.",
+  "full_notes": "Notes de version complètes"
 }

@@ -138,6 +138,10 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
         return ipc::print_status(&options.data_dir);
     }
     options.settle_data_dir();
+    #[cfg(feature = "desktop")]
+    if let Some(previous) = options.after_update {
+        crate::core::update::wait_for_exit(previous);
+    }
     if options.service {
         // Defer encrypted-profile passphrase resolution until after SCM connects
         // via StartServiceCtrlDispatcherW so Windows receives a specific PF1048 stop

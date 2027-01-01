@@ -36,5 +36,11 @@
   "integrity": "El archivo está incompleto, su origen es inesperado o su SHA-256 falta o no es válido. Se detuvo la actualización. Visita la página de versiones.",
   "storage": "No se pudo escribir el archivo de forma segura. Revisa el espacio libre y el permiso de escritura en la carpeta de la aplicación.",
   "elevated": "Cierra la app y vuelve a abrirla como usuario estándar antes de instalar actualizaciones.",
-  "launch": "No se pudo abrir el instalador. Descarga el paquete correcto desde la página de versiones."
+  "launch": "No se pudo abrir el instalador. Descarga el paquete correcto desde la página de versiones.",
+  "restart_install": "Instalar y reiniciar",
+  "restart_warning": "La aplicación se cierra, instala la actualización y vuelve a abrirse sola.",
+  "retry": "Descargar de nuevo",
+  "kept": "Ya estaba descargado y coincide con el SHA-256 publicado; no hace falta descargarlo otra vez.",
+  "switched": "Se dejó una ruta lenta. Ahora se descarga por {route}.",
+  "full_notes": "Notas completas de la versión"
 }
