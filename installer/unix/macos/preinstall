@@ -16,7 +16,7 @@ pids=$(ps -axo pid=,command= | while read -r pid command; do
         ("$exe" | "$exe "*) ;;
         (*) continue ;;
     esac
-    case " ${command#"$exe"} " in
+    case "${command#"$exe"} " in
         (" run "* | *" --service "* | *" --cleanup-guard "* | *" --cleanup-guard-launch "*) continue ;;
     esac
     echo "$pid"

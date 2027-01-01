@@ -33,10 +33,23 @@ fn ttl_label(secs: u64) -> String {
     tr::history_ttl_minutes((secs / 60).max(1))
 }
 
-fn state_arg(filter: ConnStateFilter) -> Option<ConnectionState> {
+fn history_state_filter(filter: ConnStateFilter) -> ConnStateFilter {
     match filter {
-        ConnStateFilter::All => None,
-        ConnStateFilter::Active => Some(ConnectionState::Active),
+        ConnStateFilter::Active => ConnStateFilter::All,
+        other => other,
+    }
+}
+
+fn history_proto_filter(filter: ProtoFilter) -> ProtoFilter {
+    match filter {
+        ProtoFilter::Quic => ProtoFilter::All,
+        other => other,
+    }
+}
+
+fn state_arg(filter: ConnStateFilter) -> Option<ConnectionState> {
+    match history_state_filter(filter) {
+        ConnStateFilter::All | ConnStateFilter::Active => None,
         ConnStateFilter::Closed => Some(ConnectionState::Closed),
         ConnStateFilter::Blocked => Some(ConnectionState::Blocked),
         ConnStateFilter::Error => Some(ConnectionState::Error),
@@ -44,21 +57,22 @@ fn state_arg(filter: ConnStateFilter) -> Option<ConnectionState> {
 }
 
 fn proto_arg(filter: ProtoFilter) -> Option<TransportProtocol> {
-    match filter {
-        ProtoFilter::All => None,
+    match history_proto_filter(filter) {
+        ProtoFilter::All | ProtoFilter::Quic => None,
         ProtoFilter::Tcp => Some(TransportProtocol::Tcp),
         ProtoFilter::Udp => Some(TransportProtocol::Udp),
-        ProtoFilter::Quic => Some(TransportProtocol::Quic),
     }
 }
 
 pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> AnyElement {
     let query = app.conn_search.text(cx);
     let ring = app.core.telemetry.conn_history();
+    let state_filter = history_state_filter(app.conn_state_filter);
+    let proto_filter = history_proto_filter(app.proto_filter);
     let snap = ring.snapshot(
         &query,
-        state_arg(app.conn_state_filter),
-        proto_arg(app.proto_filter),
+        state_arg(state_filter),
+        proto_arg(proto_filter),
         RENDER_LIMIT,
     );
     let names = super::proxy_names(app);
@@ -175,7 +189,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 (ConnStateFilter::Blocked, tr::blocked()),
                 (ConnStateFilter::Error, tr::failed()),
             ],
-            app.conn_state_filter,
+            state_filter,
             |this, state, _, cx| {
                 this.conn_state_filter = state;
                 this.relist_connections(cx);
@@ -189,7 +203,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 (ProtoFilter::Tcp, common::transport(TransportProtocol::Tcp)),
                 (ProtoFilter::Udp, common::transport(TransportProtocol::Udp)),
             ],
-            app.proto_filter,
+            proto_filter,
             |this, proto, _, cx| {
                 this.proto_filter = proto;
                 this.relist_connections(cx);
@@ -286,4 +300,28 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .child(filters)
         .child(body)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{history_proto_filter, history_state_filter, proto_arg, state_arg};
+    use crate::ui::views::connections::ConnStateFilter;
+    use crate::ui::ProtoFilter;
+    use proxyfilter_core::{ConnectionState, TransportProtocol};
+
+    #[test]
+    fn unsupported_filters_map_to_all_on_history_page() {
+        assert_eq!(
+            history_state_filter(ConnStateFilter::Active),
+            ConnStateFilter::All
+        );
+        assert_eq!(state_arg(ConnStateFilter::Active), None);
+        assert_eq!(
+            state_arg(ConnStateFilter::Closed),
+            Some(ConnectionState::Closed)
+        );
+        assert_eq!(history_proto_filter(ProtoFilter::Quic), ProtoFilter::All);
+        assert_eq!(proto_arg(ProtoFilter::Quic), None);
+        assert_eq!(proto_arg(ProtoFilter::Tcp), Some(TransportProtocol::Tcp));
+    }
 }
