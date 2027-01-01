@@ -491,7 +491,11 @@
 "Download version 0.02:": "バージョン 0.02 をダウンロード：",
 "Version 0.02 is available (installers are unsigned). Verify files with SHA256SUMS.txt, or build from source with stable Rust.": "バージョン 0.02 を公開しました（インストーラーは未署名です）。SHA256SUMS.txt でファイルを確認するか、stable Rust でソースからビルドしてください。",
 "Yes, version 0.02 is on GitHub Releases (unsigned). You can also build from source.": "はい。バージョン 0.02 を GitHub Releases で公開しています（未署名）。ソースからもビルドできます。",
-"Most people only need the first installer.": "通常は最初のインストーラーで十分です。",
-"Apple Silicon: take the first file. Intel: the second.": "Apple Silicon は 1 つ目、Intel は 2 つ目のファイルです。",
-"Debian and Ubuntu: take the first file. Other distributions: the .rpm or .AppImage.": "Debian と Ubuntu は 1 つ目のファイル、その他のディストリビューションは .rpm か .AppImage です。"
+"Most people take this": "通常はこれ",
+"Other formats (portable and more)": "その他の形式（ポータブルなど）",
+"Windows 10 / 11 (x64, ARM64); Win7–8.1 get the web version": "Windows 10 / 11（x64、ARM64）。Win7–8.1 には Web 版が入ります",
+"Windows 7 64-bit (installer includes a browser)": "Windows 7 64 ビット（インストーラーにブラウザー同梱）",
+"Windows 7 32-bit (installer includes a browser)": "Windows 7 32 ビット（インストーラーにブラウザー同梱）",
+"macOS Apple Silicon": "macOS Apple Silicon",
+"single binary": "単体バイナリ"
 };

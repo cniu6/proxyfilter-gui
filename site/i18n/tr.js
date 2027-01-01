@@ -491,7 +491,11 @@
 "Download version 0.02:": "0.02 sürümünü indirin:",
 "Version 0.02 is available (installers are unsigned). Verify files with SHA256SUMS.txt, or build from source with stable Rust.": "0.02 sürümü yayında (kurulum dosyaları imzasız). Dosyaları SHA256SUMS.txt ile doğrulayın ya da kararlı Rust ile kaynaktan derleyin.",
 "Yes, version 0.02 is on GitHub Releases (unsigned). You can also build from source.": "Evet, 0.02 sürümü GitHub Releases üzerinde (imzasız). Kaynaktan da derleyebilirsiniz.",
-"Most people only need the first installer.": "Çoğu kullanıcı için ilk kurulum dosyası yeterlidir.",
-"Apple Silicon: take the first file. Intel: the second.": "Apple Silicon: ilk dosya. Intel: ikinci dosya.",
-"Debian and Ubuntu: take the first file. Other distributions: the .rpm or .AppImage.": "Debian ve Ubuntu: ilk dosya. Diğer dağıtımlar: .rpm veya .AppImage."
+"Most people take this": "Genellikle bu indirilir",
+"Other formats (portable and more)": "Diğer biçimler (taşınabilir vb.)",
+"Windows 10 / 11 (x64, ARM64); Win7–8.1 get the web version": "Windows 10 / 11 (x64, ARM64); Win7–8.1 web sürümünü alır",
+"Windows 7 64-bit (installer includes a browser)": "Windows 7 64 bit (kurulum tarayıcı içerir)",
+"Windows 7 32-bit (installer includes a browser)": "Windows 7 32 bit (kurulum tarayıcı içerir)",
+"macOS Apple Silicon": "macOS Apple Silicon",
+"single binary": "tek çalıştırılabilir dosya"
 };

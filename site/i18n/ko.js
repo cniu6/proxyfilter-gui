@@ -491,7 +491,11 @@
 "Download version 0.02:": "버전 0.02 다운로드:",
 "Version 0.02 is available (installers are unsigned). Verify files with SHA256SUMS.txt, or build from source with stable Rust.": "버전 0.02을 제공합니다(설치 파일은 서명되지 않았습니다). SHA256SUMS.txt로 파일을 확인하거나 stable Rust로 소스에서 빌드하세요.",
 "Yes, version 0.02 is on GitHub Releases (unsigned). You can also build from source.": "예, 버전 0.02이 GitHub Releases에 있습니다(미서명). 소스에서 빌드할 수도 있습니다.",
-"Most people only need the first installer.": "대부분은 첫 번째 설치 파일이면 됩니다.",
-"Apple Silicon: take the first file. Intel: the second.": "Apple Silicon은 첫 번째, Intel은 두 번째 파일입니다.",
-"Debian and Ubuntu: take the first file. Other distributions: the .rpm or .AppImage.": "Debian과 Ubuntu는 첫 번째 파일, 다른 배포판은 .rpm 또는 .AppImage를 받으세요."
+"Most people take this": "보통은 이 파일",
+"Other formats (portable and more)": "다른 형식(포터블 등)",
+"Windows 10 / 11 (x64, ARM64); Win7–8.1 get the web version": "Windows 10 / 11(x64, ARM64), Win7–8.1에는 웹 버전 설치",
+"Windows 7 64-bit (installer includes a browser)": "Windows 7 64비트(설치 파일에 브라우저 포함)",
+"Windows 7 32-bit (installer includes a browser)": "Windows 7 32비트(설치 파일에 브라우저 포함)",
+"macOS Apple Silicon": "macOS Apple Silicon",
+"single binary": "단일 실행 파일"
 };

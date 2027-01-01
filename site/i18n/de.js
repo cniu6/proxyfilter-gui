@@ -491,7 +491,11 @@
 "Download version 0.02:": "Version 0.02 herunterladen:",
 "Version 0.02 is available (installers are unsigned). Verify files with SHA256SUMS.txt, or build from source with stable Rust.": "Version 0.02 ist verfügbar (Installationsprogramme sind unsigniert). Dateien mit SHA256SUMS.txt prüfen oder mit stable Rust aus dem Quellcode bauen.",
 "Yes, version 0.02 is on GitHub Releases (unsigned). You can also build from source.": "Ja, Version 0.02 liegt auf GitHub Releases (unsigniert). Du kannst auch aus dem Quellcode bauen.",
-"Most people only need the first installer.": "Meist reicht das erste Installationsprogramm.",
-"Apple Silicon: take the first file. Intel: the second.": "Apple Silicon: die erste Datei. Intel: die zweite.",
-"Debian and Ubuntu: take the first file. Other distributions: the .rpm or .AppImage.": "Debian und Ubuntu: die erste Datei. Andere Distributionen: .rpm oder .AppImage."
+"Most people take this": "Meist nimmt man",
+"Other formats (portable and more)": "Andere Formate (portabel usw.)",
+"Windows 10 / 11 (x64, ARM64); Win7–8.1 get the web version": "Windows 10 / 11 (x64, ARM64); Win7–8.1 erhalten die Web-Version",
+"Windows 7 64-bit (installer includes a browser)": "Windows 7 64 Bit (Installer enthält einen Browser)",
+"Windows 7 32-bit (installer includes a browser)": "Windows 7 32 Bit (Installer enthält einen Browser)",
+"macOS Apple Silicon": "macOS Apple Silicon",
+"single binary": "einzelne Programmdatei"
 };

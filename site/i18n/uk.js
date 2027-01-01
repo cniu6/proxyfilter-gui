@@ -491,7 +491,11 @@
 "Download version 0.02:": "Завантажити версію 0.02:",
 "Version 0.02 is available (installers are unsigned). Verify files with SHA256SUMS.txt, or build from source with stable Rust.": "Доступна версія 0.02 (інсталятори не підписані). Перевірте файли за SHA256SUMS.txt або зберіть із джерел на stable Rust.",
 "Yes, version 0.02 is on GitHub Releases (unsigned). You can also build from source.": "Так, версія 0.02 є на GitHub Releases (без підпису). Можна також зібрати з джерел.",
-"Most people only need the first installer.": "Більшості достатньо першого інсталятора.",
-"Apple Silicon: take the first file. Intel: the second.": "Apple Silicon: перший файл. Intel: другий.",
-"Debian and Ubuntu: take the first file. Other distributions: the .rpm or .AppImage.": "Debian і Ubuntu: перший файл. Інші дистрибутиви: .rpm або .AppImage."
+"Most people take this": "Зазвичай беруть",
+"Other formats (portable and more)": "Інші формати (портативні тощо)",
+"Windows 10 / 11 (x64, ARM64); Win7–8.1 get the web version": "Windows 10 / 11 (x64, ARM64); на Win7–8.1 ставиться вебверсія",
+"Windows 7 64-bit (installer includes a browser)": "Windows 7, 64 біт (інсталятор із браузером)",
+"Windows 7 32-bit (installer includes a browser)": "Windows 7, 32 біт (інсталятор із браузером)",
+"macOS Apple Silicon": "macOS Apple Silicon",
+"single binary": "один виконуваний файл"
 };

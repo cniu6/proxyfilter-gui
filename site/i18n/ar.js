@@ -491,7 +491,11 @@
 "Download version 0.02:": "تنزيل الإصدار 0.02:",
 "Version 0.02 is available (installers are unsigned). Verify files with SHA256SUMS.txt, or build from source with stable Rust.": "الإصدار 0.02 متاح (المثبّتات غير موقّعة). تحقّق من الملفات عبر SHA256SUMS.txt، أو ابنِ من المصدر باستخدام Rust المستقر.",
 "Yes, version 0.02 is on GitHub Releases (unsigned). You can also build from source.": "نعم، الإصدار 0.02 متاح على GitHub Releases (غير موقّع). ويمكنك أيضًا البناء من المصدر.",
-"Most people only need the first installer.": "يكفي معظم المستخدمين المثبّت الأول.",
-"Apple Silicon: take the first file. Intel: the second.": "Apple Silicon: خذ الملف الأول. Intel: الثاني.",
-"Debian and Ubuntu: take the first file. Other distributions: the .rpm or .AppImage.": "Debian وUbuntu: خذ الملف الأول. التوزيعات الأخرى: ‎.rpm أو ‎.AppImage."
+"Most people take this": "يختار معظم المستخدمين",
+"Other formats (portable and more)": "صيغ أخرى (محمولة وغيرها)",
+"Windows 10 / 11 (x64, ARM64); Win7–8.1 get the web version": "Windows 10 / 11 (x64 وARM64)؛ يحصل Win7–8.1 على نسخة الويب",
+"Windows 7 64-bit (installer includes a browser)": "Windows 7 بنظام 64 بت (المثبّت يتضمن متصفحًا)",
+"Windows 7 32-bit (installer includes a browser)": "Windows 7 بنظام 32 بت (المثبّت يتضمن متصفحًا)",
+"macOS Apple Silicon": "macOS Apple Silicon",
+"single binary": "ملف تنفيذي منفرد"
 };
