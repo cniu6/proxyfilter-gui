@@ -64,7 +64,7 @@ Browser über Hongkong, Musik über Tokio, Firmennetz direkt, Werbedomains gespe
 
 ### 1. Bauen
 
-**Version 0.01** ist da: [Release-Seite `v0.01`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). Meist nimmt man [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) oder [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb) (Debian / Ubuntu x64). Die Installationsprogramme sind unsigniert. [Download und Installation](../INSTALL.md) nennt alle Dateien und die Prüfung. Du kannst auch aus dem Quellcode bauen:
+**Version 0.02** ist da: [Release-Seite `v0.02`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.02). Meist nimmt man [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-x64.dmg)) oder [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-linux-x64.deb) (Debian / Ubuntu x64). Die Installationsprogramme sind unsigniert. [Download und Installation](../INSTALL.md) nennt alle Dateien und die Prüfung. Du kannst auch aus dem Quellcode bauen:
 
 Neuestes stabiles Rust installieren (`rustup update stable`). Windows braucht die MSVC-Buildtools, macOS Xcode.
 
@@ -199,7 +199,7 @@ Vollständige Referenz: [Agentenleitfaden](../../agent-readme.md).
 
 ## Stand
 
-Version 0.01, in Entwicklung. WinDivert, die macOS-Systemerweiterung und mehrere Netzwerkkarten sind nicht auf echter Hardware geprüft. Übersetzungen außer Chinesisch, Englisch und Japanisch sind maschinell und ungeprüft.
+Version 0.02, in Entwicklung. WinDivert, die macOS-Systemerweiterung und mehrere Netzwerkkarten sind nicht auf echter Hardware geprüft. Übersetzungen außer Chinesisch, Englisch und Japanisch sind maschinell und ungeprüft.
 
 ## Dokumentation
 
