@@ -22,6 +22,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # These packages test installing, not speed: skip the slow optimisation.
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
   # The published release every upgrade starts from.
   OLD_RELEASE: https://github.com/cniu6/proxyfilter-gui/releases/download/v0.0.1-test2
 
