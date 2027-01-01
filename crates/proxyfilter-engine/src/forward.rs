@@ -830,6 +830,9 @@ mod tests {
     #[tokio::test]
     async fn a_successor_takes_over_an_address_that_is_still_open() {
         let server = udp_answering(b"udp").await;
+        // The target needs a TCP side too: without one the relay resets the
+        // client, and on a busy machine that reset beats connect() back.
+        let _tcp_target = std::net::TcpListener::bind(server).unwrap();
         let port = free_port();
         let ctx = test_ctx();
         let mut tcp_only = udp_forward(port, server);
