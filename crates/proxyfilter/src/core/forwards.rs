@@ -7,8 +7,21 @@ use proxyfilter_core::{issue::Issue, telemetry::PortMeter, AppConfig, PortForwar
 use proxyfilter_engine::forward::PortForwardWorker;
 use proxyfilter_engine::EngineContext;
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
+
+fn canonical_listen_addr(raw: &str) -> Option<SocketAddr> {
+    let addr = raw.trim().parse::<SocketAddr>().ok()?;
+    Some(SocketAddr::new(addr.ip().to_canonical(), addr.port()))
+}
+
+fn same_listen_addr(a: &str, b: &str) -> bool {
+    match (canonical_listen_addr(a), canonical_listen_addr(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
+}
 
 struct Entry {
     config: PortForward,
@@ -97,7 +110,7 @@ impl Lifecycle {
         let reusable = old
             .filter(|e| {
                 e.running()
-                    && e.config.listen_addr == config.listen_addr
+                    && same_listen_addr(&e.config.listen_addr, &config.listen_addr)
                     && e.config.protocol == config.protocol
             })
             .and_then(|e| {
@@ -233,5 +246,24 @@ impl Plan {
             }
         }
         lifecycle.forwards.0.store(Arc::new(self.next));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_listen_addr;
+
+    #[test]
+    fn listen_addr_comparison_canonicalizes_socket_addrs() {
+        assert!(same_listen_addr("[0:0:0:0:0:0:0:1]:9000", "[::1]:9000"));
+        assert!(same_listen_addr(" 127.0.0.1:9000 ", "127.0.0.1:9000"));
+        assert!(same_listen_addr(
+            "[::ffff:127.0.0.1]:9000",
+            "127.0.0.1:9000"
+        ));
+        assert!(!same_listen_addr("127.0.0.1:9000", "127.0.0.1:9001"));
+        assert!(!same_listen_addr("127.0.0.1:9000", "[::1]:9000"));
+        assert!(same_listen_addr("invalid", "invalid"));
+        assert!(!same_listen_addr("invalid", " invalid "));
     }
 }

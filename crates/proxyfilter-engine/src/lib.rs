@@ -28,6 +28,8 @@ pub mod loop_guard;
 pub mod mixed;
 pub(crate) mod ndis_engine;
 pub use ndis_engine::{install_ndis_driver, ndis_driver_missing, remove_bundled_driver, NdisStage};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod chain_matrix_tests;
 pub mod nic;
 pub mod os_compat;
 pub mod platform;

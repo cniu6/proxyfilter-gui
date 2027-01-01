@@ -92,6 +92,12 @@ impl AppConfig {
             .iter()
             .flat_map(|p| p.addresses())
             .map(|addr| addr.port())
+            .chain(
+                self.port_forwards
+                    .iter()
+                    .filter_map(|f| f.listen_addr.parse::<std::net::SocketAddr>().ok())
+                    .map(|addr| addr.port()),
+            )
             .chain(self.proxies.iter().map(|node| node.port))
             .chain(
                 (self.dns_and_leak.server.listen_port != 0)
@@ -141,6 +147,11 @@ impl AppConfig {
             .iter()
             .flat_map(|p| p.addresses())
             .any(|addr| addr.port() == DEFAULT_PORT)
+            || self
+                .port_forwards
+                .iter()
+                .filter_map(|f| f.listen_addr.parse::<std::net::SocketAddr>().ok())
+                .any(|addr| addr.port() == DEFAULT_PORT)
             || self.proxies.iter().any(|node| node.port == DEFAULT_PORT)
             || self.dns_and_leak.server.listen_port == DEFAULT_PORT;
         if !taken {
@@ -264,5 +275,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(occupied_by_dns.mixed_listen_addr, "127.0.0.1:17890");
+    }
+
+    #[test]
+    fn fallback_and_legacy_migration_skip_port_forward_listen_port() {
+        let mut cfg = AppConfig::default();
+        cfg.port_forwards.push(crate::PortForward {
+            listen_addr: "127.0.0.1:8766".into(),
+            ..Default::default()
+        });
+        assert!(!cfg.main_port_fallbacks().contains(&8766));
+        assert_eq!(cfg.main_port_fallbacks()[0], 8767);
+
+        let occupied_by_fwd = super::super::native::decode_toml(
+            "schema_version = 5\nmixed_listen_addr = '127.0.0.1:17890'\n[[port_forwards]]\nid = 'f1'\nname = 'f1'\nlisten_addr = '127.0.0.1:8765'\ntarget_host = 'example.com'\ntarget_port = 443\n",
+        )
+        .unwrap();
+        assert_eq!(occupied_by_fwd.mixed_listen_addr, "127.0.0.1:17890");
     }
 }

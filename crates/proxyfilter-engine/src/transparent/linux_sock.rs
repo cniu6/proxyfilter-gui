@@ -528,6 +528,95 @@ fn drain_dump(fd: RawFd, buf: &mut [u8]) -> Option<bool> {
     }
 }
 
+static TCP_DIAG: std::sync::Mutex<Option<SockDiagState>> = std::sync::Mutex::new(None);
+
+/// Inode and owner of the TCP socket connected from `local` to `remote`,
+/// asked of the kernel for that one socket. Reading `/proc/net/tcp` instead
+/// costs milliseconds once many closed connections are still listed. `None`
+/// when the kernel cannot answer or finds no such connection.
+pub(crate) fn tcp_socket(local: SocketAddr, remote: SocketAddr) -> Option<(u64, u32)> {
+    let (family, src, dst) = match (local.ip(), remote.ip()) {
+        (std::net::IpAddr::V4(l), std::net::IpAddr::V4(r)) => {
+            let mut src = [0u8; 16];
+            let mut dst = [0u8; 16];
+            src[..4].copy_from_slice(&l.octets());
+            dst[..4].copy_from_slice(&r.octets());
+            (libc::AF_INET, src, dst)
+        }
+        (std::net::IpAddr::V6(l), std::net::IpAddr::V6(r)) => {
+            (libc::AF_INET6, l.octets(), r.octets())
+        }
+        _ => return None,
+    };
+    let mut guard = TCP_DIAG.lock().ok()?;
+    let state = guard.get_or_insert_with(SockDiagState::new);
+    if state.fd.is_none() {
+        state.fd = Some(open_sock_diag_fd()?);
+    }
+    let fd = state.fd.as_ref()?.as_raw_fd();
+    state.seq = state.seq.wrapping_add(1);
+    let pkt = ReqPacket {
+        hdr: NlMsgHdr {
+            nlmsg_len: size_of::<ReqPacket>() as u32,
+            nlmsg_type: SOCK_DIAG_BY_FAMILY,
+            nlmsg_flags: NLM_F_REQUEST,
+            nlmsg_seq: state.seq,
+            nlmsg_pid: 0,
+        },
+        req: InetDiagReqV2 {
+            sdiag_family: family as u8,
+            sdiag_protocol: libc::IPPROTO_TCP as u8,
+            idiag_ext: 0,
+            pad: 0,
+            idiag_states: !0,
+            id: InetDiagSockId {
+                idiag_sport: local.port().to_be(),
+                idiag_dport: remote.port().to_be(),
+                idiag_src: src,
+                idiag_dst: dst,
+                idiag_if: 0,
+                // No cookie: match on the addresses alone.
+                idiag_cookie: [!0, !0],
+            },
+        },
+    };
+    // SAFETY: `pkt` is a stack value valid for `size_of::<ReqPacket>()` bytes.
+    let sent = unsafe {
+        libc::send(
+            fd,
+            (&pkt as *const ReqPacket).cast(),
+            size_of::<ReqPacket>(),
+            0,
+        )
+    };
+    let mut buf = [0u8; 512];
+    // SAFETY: `buf` is writable for its length.
+    let read = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
+    let size = size_of::<NlMsgHdr>() + size_of::<InetDiagMsg>();
+    if sent != size_of::<ReqPacket>() as isize || read < size_of::<NlMsgHdr>() as isize {
+        // A lost reply would be read as the next query's: start over.
+        state.fd = None;
+        return None;
+    }
+    // SAFETY: at least a header was received.
+    let hdr: NlMsgHdr = unsafe { std::ptr::read_unaligned(buf.as_ptr().cast()) };
+    if hdr.nlmsg_seq != state.seq {
+        state.fd = None;
+        return None;
+    }
+    if hdr.nlmsg_type != SOCK_DIAG_BY_FAMILY || (read as usize) < size {
+        return None;
+    }
+    // SAFETY: the header and a whole message were received.
+    let msg: InetDiagMsg =
+        unsafe { std::ptr::read_unaligned(buf.as_ptr().add(size_of::<NlMsgHdr>()).cast()) };
+    // A listener on the same port answers when the connection is gone.
+    if msg.idiag_state == TCP_LISTEN || msg.idiag_inode == 0 {
+        return None;
+    }
+    Some((u64::from(msg.idiag_inode), msg.idiag_uid))
+}
+
 /// Probe whether the kernel exposes `NETLINK_SOCK_DIAG` for IPv6 UDP sockets.
 pub(crate) fn udp6_diag_available() -> bool {
     let Some(nl) = open_sock_diag_fd() else {
@@ -723,6 +812,27 @@ pub(crate) fn spoofed_sender(from: SocketAddr, mark: u32) -> io::Result<std::net
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_kernel_names_the_socket_of_one_connection() {
+        use std::os::fd::AsRawFd;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (local, remote) = (client.local_addr().unwrap(), client.peer_addr().unwrap());
+        // A sandbox may refuse netlink; the caller then reads /proc instead.
+        let Some((inode, _)) = tcp_socket(local, remote) else {
+            assert!(
+                open_sock_diag_fd().is_none(),
+                "netlink works but found nothing"
+            );
+            return;
+        };
+        let link = std::fs::read_link(format!("/proc/self/fd/{}", client.as_raw_fd())).unwrap();
+        assert_eq!(link.to_str(), Some(format!("socket:[{inode}]").as_str()));
+        // The listener on the server's port is not that connection.
+        let gone = std::net::SocketAddr::new(local.ip(), 1);
+        assert_eq!(tcp_socket(remote, gone), None);
+    }
 
     #[test]
     fn sockaddr_round_trips_both_families() {

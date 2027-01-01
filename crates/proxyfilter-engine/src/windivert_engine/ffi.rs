@@ -1,4 +1,4 @@
-//! Dynamic `WinDivert.dll` 2.2 FFI loader with exact 64-byte `WINDIVERT_ADDRESS`
+//! Dynamic `WinDivert.dll` 2.2 FFI loader with exact 80-byte `WINDIVERT_ADDRESS`
 //! ABI layout, sibling `.sys` verification, and Win32 error code translation.
 
 use super::io::{Outbox, PacketAddr, PacketIo, PacketStop};

@@ -472,6 +472,36 @@ LangString SERVICE_OLD ${LANG_HEBREW} "שירות הרקע עדיין מריץ �
 LangString SERVICE_OLD ${LANG_UKRAINIAN} "Фонова служба досі виконує попередню версію. Запустіть інсталятор ще раз і дозвольте запит прав адміністратора або вимкніть і знову ввімкніть автозапуск у налаштуваннях."
 LangString SERVICE_OLD ${LANG_ARABIC} "ما زالت خدمة الخلفية تشغّل الإصدار السابق. شغّل برنامج التثبيت مرة أخرى واسمح بطلب صلاحيات المسؤول، أو أوقف التشغيل التلقائي من الإعدادات ثم أعد تفعيله."
 
+LangString SERVICE_STOP_TIMEOUT ${LANG_ENGLISH} "The background service did not stop in time. Some files could not be replaced until it stops."
+LangString SERVICE_STOP_TIMEOUT ${LANG_SIMPCHINESE} "后台服务未能在限定时间内停止，相关文件可能暂时无法替换。"
+LangString SERVICE_STOP_TIMEOUT ${LANG_TRADCHINESE} "背景服務未能在限定時間內停止，相關檔案可能暫時無法替換。"
+LangString SERVICE_STOP_TIMEOUT ${LANG_JAPANESE} "バックグラウンドサービスが時間内に停止しませんでした。停止するまで一部のファイルを置き換えられない場合があります。"
+LangString SERVICE_STOP_TIMEOUT ${LANG_SPANISH} "El servicio en segundo plano no se detuvo a tiempo. Algunos archivos podrían no reemplazarse hasta que se detenga."
+LangString SERVICE_STOP_TIMEOUT ${LANG_GERMAN} "Der Hintergrunddienst wurde nicht rechtzeitig beendet. Einige Dateien können erst danach ersetzt werden."
+LangString SERVICE_STOP_TIMEOUT ${LANG_KOREAN} "백그라운드 서비스가 시간 내에 중지되지 않았습니다. 중지되기 전까지 일부 파일을 교체하지 못할 수 있습니다."
+LangString SERVICE_STOP_TIMEOUT ${LANG_FRENCH} "Le service d’arrière-plan ne s’est pas arrêté à temps. Certains fichiers risquent de ne pas pouvoir être remplacés."
+LangString SERVICE_STOP_TIMEOUT ${LANG_RUSSIAN} "Фоновая служба не остановилась вовремя. Некоторые файлы могут не обновиться, пока она работает."
+LangString SERVICE_STOP_TIMEOUT ${LANG_TURKISH} "Arka plan hizmeti zamanında durmadı. Durdurulana kadar bazı dosyalar değiştirilemeyebilir."
+LangString SERVICE_STOP_TIMEOUT ${LANG_PORTUGUESEBR} "O serviço em segundo plano não parou a tempo. Alguns arquivos podem não ser substituídos até que ele pare."
+LangString SERVICE_STOP_TIMEOUT ${LANG_HEBREW} "שירות הרקע לא נעצר בזמן. ייתכן שחלק מהקבצים לא יוחלפו עד שייעצר."
+LangString SERVICE_STOP_TIMEOUT ${LANG_UKRAINIAN} "Фонова служба не зупинилася вчасно. Деякі файли можуть не оновитися, доки вона працює."
+LangString SERVICE_STOP_TIMEOUT ${LANG_ARABIC} "لم تتوقف خدمة الخلفية في الوقت المحدد. قد يتعذّر استبدال بعض الملفات حتى تتوقف."
+
+LangString SERVICE_START_FAILED ${LANG_ENGLISH} "The background service could not be restarted after installation. You can restart it in Services or turn “Start with the computer” off and on again in Settings."
+LangString SERVICE_START_FAILED ${LANG_SIMPCHINESE} "安装完成后未能重新启动后台服务。请在“服务”中手动启动，或在设置里把“开机自动启动”关掉再打开。"
+LangString SERVICE_START_FAILED ${LANG_TRADCHINESE} "安裝完成後未能重新啟動背景服務。請在「服務」中手動啟動，或在設定中將「開機自動啟動」關閉後再開啟。"
+LangString SERVICE_START_FAILED ${LANG_JAPANESE} "インストール後にバックグラウンドサービスを再起動できませんでした。「サービス」から手動で起動するか、設定で自動起動を一度オフにしてからオンにしてください。"
+LangString SERVICE_START_FAILED ${LANG_SPANISH} "No se pudo reiniciar el servicio en segundo plano tras la instalación. Puedes iniciarlo en Servicios o desactivar y activar el inicio con el equipo en Ajustes."
+LangString SERVICE_START_FAILED ${LANG_GERMAN} "Der Hintergrunddienst konnte nach der Installation nicht neu gestartet werden. Starten Sie ihn unter Dienste oder schalten Sie den Autostart in den Einstellungen aus und wieder ein."
+LangString SERVICE_START_FAILED ${LANG_KOREAN} "설치 후 백그라운드 서비스를 다시 시작하지 못했습니다. 서비스에서 수동으로 시작하거나 설정에서 자동 시작을 껐다가 다시 켜세요."
+LangString SERVICE_START_FAILED ${LANG_FRENCH} "Le service d’arrière-plan n’a pas pu redémarrer après l’installation. Vous pouvez le démarrer dans Services ou désactiver puis réactiver le démarrage automatique dans les réglages."
+LangString SERVICE_START_FAILED ${LANG_RUSSIAN} "Не удалось перезапустить фоновую службу после установки. Запустите её в «Службах» или выключите и снова включите автозапуск в настройках."
+LangString SERVICE_START_FAILED ${LANG_TURKISH} "Kurulumdan sonra arka plan hizmeti yeniden başlatılamadı. Hizmetler’den başlatabilir veya Ayarlar’da otomatik başlatmayı kapatıp yeniden açabilirsiniz."
+LangString SERVICE_START_FAILED ${LANG_PORTUGUESEBR} "Não foi possível reiniciar o serviço em segundo plano após a instalação. Você pode iniciá-lo em Serviços ou desativar e reativar o início automático nas Configurações."
+LangString SERVICE_START_FAILED ${LANG_HEBREW} "לא ניתן היה להפעיל מחדש את שירות הרקע לאחר ההתקנה. אפשר להפעיל אותו בשירותים או לכבות ולהפעיל מחדש את ההפעלה האוטומטית בהגדרות."
+LangString SERVICE_START_FAILED ${LANG_UKRAINIAN} "Не вдалося перезапустити фонову службу після встановлення. Запустіть її в «Службах» або вимкніть і знову ввімкніть автозапуск у налаштуваннях."
+LangString SERVICE_START_FAILED ${LANG_ARABIC} "تعذّرت إعادة تشغيل خدمة الخلفية بعد التثبيت. يمكنك تشغيلها من «الخدمات» أو إيقاف التشغيل التلقائي من الإعدادات ثم إعادة تفعيله."
+
 LangString OLD_WINDOWS ${LANG_ENGLISH} "ProxyFilterGUI needs Windows 7 or later."
 LangString OLD_WINDOWS ${LANG_SIMPCHINESE} "ProxyFilterGUI 需要 Windows 7 或更高版本。"
 LangString OLD_WINDOWS ${LANG_TRADCHINESE} "ProxyFilterGUI 需要 Windows 7 或更新版本。"
@@ -606,6 +636,7 @@ Var WasRunning
   ${If} $0 == 0
     StrCpy ${OUT_STOPPED} 1
     StrCpy $2 0
+    StrCpy $3 0
     ${DoWhile} $2 < 20
       Sleep 500
       IntOp $2 $2 + 1
@@ -613,9 +644,16 @@ Var WasRunning
       Pop $0
       Pop $1
       ${If} $0 == 0
+        StrCpy $3 1
         ${ExitDo}
       ${EndIf}
     ${Loop}
+    ${If} $3 == 0
+      DetailPrint "ProxyFilterService did not report STOPPED within 10 seconds."
+      ${IfNot} ${Silent}
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(SERVICE_STOP_TIMEOUT)"
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 !macroend
 
@@ -1070,6 +1108,12 @@ Section "$(SEC_CORE)" SecCore
     nsExec::ExecToStack '"$SYSDIR\sc.exe" start ProxyFilterService'
     Pop $0
     Pop $1
+    ${If} $0 != 0
+      DetailPrint "Failed to restart ProxyFilterService (exit code $0)."
+      ${IfNot} ${Silent}
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(SERVICE_START_FAILED)"
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 SectionEnd
 

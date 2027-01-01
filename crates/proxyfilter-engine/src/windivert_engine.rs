@@ -1812,7 +1812,7 @@ mod win_worker {
             }
             _ => {
                 let node = match &outcome.action {
-                    RuleAction::Proxy(id) => snapshot.lookup_route(id),
+                    RuleAction::Proxy(id) => snapshot.lookup_route_for(id, transport),
                     _ => None,
                 };
                 let effective_mtu = effective_udp_mtu(&outcome.action, node.as_ref(), meta.is_ipv6);

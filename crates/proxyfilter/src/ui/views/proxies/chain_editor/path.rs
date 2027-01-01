@@ -70,7 +70,8 @@ struct Hop {
     detail: String,
 }
 
-fn describe(id: &str, cfg: &Lists<'_>) -> Hop {
+fn describe(hops: &[String], i: usize, cfg: &Lists<'_>) -> Hop {
+    let id = hops[i].as_str();
     if let Some(node) = cfg.nodes.iter().find(|n| n.id == id) {
         let host = proxyfilter_core::bare_ip_host(&node.host);
         let address = if host.contains(':') {
@@ -93,7 +94,7 @@ fn describe(id: &str, cfg: &Lists<'_>) -> Hop {
     Hop {
         name: group.name.clone(),
         // The member a connection would use right now.
-        detail: match reach::member(id, cfg) {
+        detail: match reach::hop_member(hops, i, cfg) {
             Some(node) => format!("{strategy} → {}", node.name),
             None => format!("{strategy} · {}", node_tr::resolved_none()),
         },
@@ -238,8 +239,8 @@ fn hop_card(
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let id = draft.hops[idx].as_str();
-    let hop = describe(id, cfg);
-    let reach = reach::of_hop(app, id, cfg);
+    let hop = describe(&draft.hops, idx, cfg);
+    let reach = reach::hop_member(&draft.hops, idx, cfg).map(|node| reach::of_node(app, node));
     let warning = hop_warning(id, cfg.nodes, cfg.groups, cfg.chains);
     // Only the first hop is dialed from here.
     let unreachable = idx > 0 && reach.is_some_and(|reach| reach != Reach::Public);

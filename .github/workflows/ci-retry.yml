@@ -46,7 +46,7 @@ jobs:
             id=$(base64 -d <<< "$row" | jq -r '.databaseId')
             echo "Checking unsuccessful job: $name ($id)"
             case "$name" in
-              "Headless (macos-"*|"Full Headless (macos-"*|"Native desktop (macos-"*|"Full desktop (macos-"*|"Package macos-"*) ;;
+              "Headless (macos-"*|"Full Headless (macos-"*|"Native desktop (macos-"*|"Full desktop (macos-"*|"Package macos-"*|"Upgrade from the last release (macos-"*) ;;
               *)
                 echo "Non-macOS job unsuccessful ($name); leaving run as-is."
                 exit 0
