@@ -845,6 +845,8 @@ pub struct TunStack {
     wake: Waker,
     udp_reply_tx: mpsc::Sender<Vec<u8>>,
     udp_reply_rx: mpsc::Receiver<Vec<u8>>,
+    /// Echo replies come back through `udp_reply_tx`, whole IP packets too.
+    pinger: super::icmp::Pinger,
     guard: OutboundGuard,
     buffer_cfg: ResolvedTunBuffer,
     rx_scratch: Vec<u8>,
@@ -908,6 +910,7 @@ impl TunStack {
             wake: Arc::new(|| {}),
             udp_reply_tx,
             udp_reply_rx,
+            pinger: super::icmp::Pinger::new(cfg),
             guard: cfg.outbound_guard,
             buffer_cfg: ResolvedTunBuffer::from(&cfg.buffer),
             rx_scratch: vec![0u8; RX_SCRATCH_MAX],
@@ -1125,6 +1128,12 @@ impl TunStack {
         let Some(pkt) = self.fragments.accept(pkt) else {
             return;
         };
+        if self
+            .pinger
+            .take(&pkt, ctx, rt, &self.udp_reply_tx, &self.wake)
+        {
+            return;
+        }
         let Some(parsed) = parse_ip_packet(&pkt) else {
             return;
         };

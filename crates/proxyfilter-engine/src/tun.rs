@@ -6,6 +6,7 @@ pub mod buffer;
 pub mod device;
 pub(crate) mod eim;
 pub(crate) mod fragments;
+pub(crate) mod icmp;
 #[cfg(test)]
 mod ipv6_tests;
 #[cfg_attr(not(windows), allow(dead_code))]

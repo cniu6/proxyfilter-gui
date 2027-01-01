@@ -738,6 +738,7 @@ pub(super) fn run_system_loop(
     let shared = nat.shared();
     let epoch = nat.epoch();
     let mut udp = SystemUdpState::new();
+    let pinger = super::icmp::Pinger::new(&cfg);
     let mut fragments = Reassembler::default();
     let wake = device.waker();
 
@@ -796,39 +797,35 @@ pub(super) fn run_system_loop(
             let mut got = false;
             let res = device.try_recv_with(&mut |raw| {
                 got = true;
-                if is_ip_fragment(raw) {
-                    if let Some(full) = fragments.accept(raw.to_vec()) {
-                        handle_packet(
-                            &full,
-                            &cfg,
-                            relay_port_v4,
-                            relay_port_v6,
-                            peer_v4,
-                            peer_v6,
-                            &mut nat,
-                            &mut udp,
-                            &dns_cfg,
-                            &ctx,
-                            &wake,
-                            device.as_ref(),
-                        );
+                let full;
+                let pkt = if is_ip_fragment(raw) {
+                    match fragments.accept(raw.to_vec()) {
+                        Some(whole) => {
+                            full = whole;
+                            &full[..]
+                        }
+                        None => return,
                     }
                 } else {
-                    handle_packet(
-                        raw,
-                        &cfg,
-                        relay_port_v4,
-                        relay_port_v6,
-                        peer_v4,
-                        peer_v6,
-                        &mut nat,
-                        &mut udp,
-                        &dns_cfg,
-                        &ctx,
-                        &wake,
-                        device.as_ref(),
-                    );
+                    raw
+                };
+                if pinger.take(pkt, &ctx, &rt, &udp.reply_tx, &wake) {
+                    return;
                 }
+                handle_packet(
+                    pkt,
+                    &cfg,
+                    relay_port_v4,
+                    relay_port_v6,
+                    peer_v4,
+                    peer_v6,
+                    &mut nat,
+                    &mut udp,
+                    &dns_cfg,
+                    &ctx,
+                    &wake,
+                    device.as_ref(),
+                );
             });
             if !got || res.is_err() {
                 break;
