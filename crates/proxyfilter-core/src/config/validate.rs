@@ -89,6 +89,7 @@ impl AppConfig {
                 .is_none_or(|url| url.is_empty() || crate::LatencyTarget::parse(url).is_some()),
             Issue::InvalidLatencyUrl
         );
+        crate::rulesets::validate_lists(&self.rule_lists)?;
         let listener = self.listener()?;
         self.validate_ports(listener)?;
         self.validate_forwards(listener)?;

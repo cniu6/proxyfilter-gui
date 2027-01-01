@@ -7,8 +7,9 @@
 use super::programs::Program;
 use ipnet::IpNet;
 use proxyfilter_core::{
-    program_matches, rule_networks, AutoBypassReason, CompiledRuleSnapshot, DnsAndLeakConfig,
-    Ipv6LeakPolicy, QuicFallbackPolicy, RoutingRule, RuleAction, TransportProtocol,
+    program_matches, rule_networks, rulesets::rule_uses_sets, AutoBypassReason,
+    CompiledRuleSnapshot, DnsAndLeakConfig, Ipv6LeakPolicy, QuicFallbackPolicy, RoutingRule,
+    RuleAction, TransportProtocol,
 };
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
@@ -467,7 +468,8 @@ fn requires_domain_matching(rule: &RoutingRule) -> bool {
     // Rules requiring domain matching (including domain+CIDR AND rules, and
     // match_any_host rules with no CIDRs to constrain ALE filtering) cannot be
     // enforced safely at WFP ALE without DNS mapping; skipping avoids over-blocking.
-    !rule.domains.is_empty() && (!rule.match_any_host || rule.cidrs.is_empty())
+    rule_uses_sets(rule)
+        || (!rule.domains.is_empty() && (!rule.match_any_host || rule.cidrs.is_empty()))
 }
 
 fn port_bounds(port: WfpPortMatch) -> (u16, u16) {
@@ -604,7 +606,8 @@ struct SkippedPermit {
 
 impl SkippedPermit {
     fn from_rule(rule: &RoutingRule, protocol: TransportProtocol) -> Option<Self> {
-        let cidrs = if rule.cidrs.is_empty() {
+        // A set can hold any address, so the exception is not narrowed.
+        let cidrs = if rule.cidrs.is_empty() || rule_uses_sets(rule) {
             Vec::new()
         } else {
             let parsed = rule_networks(rule);

@@ -24,6 +24,8 @@ pub(super) struct RuleIndex {
     global: HostIndex,
     /// Ranks of rules with a domain condition, in priority order.
     by_domain: Vec<usize>,
+    /// The rule set data the filters were read from.
+    generation: u64,
 }
 
 impl RuleIndex {
@@ -34,6 +36,11 @@ impl RuleIndex {
             file_str(&mut self.by_process_name, pattern, rank);
         }
     }
+    /// Whether the rule set data has not changed since this was compiled.
+    pub fn current(&self) -> bool {
+        self.generation == crate::rulesets::generation()
+    }
+
     /// Compare the actual source fields (not just a hash). Actions, protocol and node
     /// health are read from the new snapshot, never from the cached index.
     pub fn reusable(old: &[RoutingRule], new: &[RoutingRule]) -> bool {
@@ -54,6 +61,7 @@ impl RuleIndex {
         let order = super::order::evaluation_order(rules);
         let mut index = Self {
             ranked: Vec::with_capacity(rules.len()),
+            generation: crate::rulesets::generation(),
             ..Self::default()
         };
         for source in order {
@@ -63,7 +71,7 @@ impl RuleIndex {
                 continue;
             }
             let rank = index.ranked.len();
-            if !filters.domain_patterns().is_empty() {
+            if filters.has_domains() {
                 index.by_domain.push(rank);
             }
             if filters.processes.is_empty() {

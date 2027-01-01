@@ -2,6 +2,7 @@
 //! tokens that cannot parse as IP/CIDR/range/wildcard are rejected instead of
 //! silently becoming never-matching domains (the `1.2.3` trap).
 use super::terms::{quote_term, split_terms, TermError};
+use proxyfilter_core::rulesets::SetTerm;
 
 /// Which stored list a token belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,9 +97,11 @@ pub(super) fn classify_token(token: &str) -> HostToken {
     } else {
         None
     };
+    // `geoip:` names addresses; `geosite:` and `list:` are read with the names.
+    let address_set = matches!(SetTerm::parse(token), Some(Some(SetTerm::GeoIp(_))));
     let target = if invalid.is_some() {
         HostTarget::Domain
-    } else if address_shaped(token) && parses_as_address(token) {
+    } else if address_set || (address_shaped(token) && parses_as_address(token)) {
         HostTarget::Address
     } else {
         HostTarget::Domain
@@ -173,6 +176,13 @@ mod tests {
                 "2001:db8::1-2001:db8::ff"
             ]
         );
+    }
+
+    #[test]
+    fn sets_go_to_the_list_they_are_matched_in() {
+        let (domains, cidrs) = split("geosite:cn; geoip:cn; list:mine; GeoIP:private");
+        assert_eq!(domains, ["geosite:cn", "list:mine"]);
+        assert_eq!(cidrs, ["geoip:cn", "GeoIP:private"]);
     }
 
     #[test]

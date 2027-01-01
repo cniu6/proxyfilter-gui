@@ -43,6 +43,7 @@ fn write_selectors(out: &mut String, tag: &str, list: &[String]) -> Result<()> {
 
 fn write_rule(out: &mut String, ids: &HashMap<&str, usize>, r: &RoutingRule) -> Result<()> {
     ensure!(r.protocol == TransportProtocol::Any, Issue::PpxProtocol);
+    ensure!(!crate::rulesets::rule_uses_sets(r), Issue::ExtendedExport);
     ensure!(
         r.cidrs.is_empty() || r.domains.is_empty(),
         Issue::PpxCombined

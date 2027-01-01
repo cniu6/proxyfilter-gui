@@ -298,7 +298,9 @@ impl CompiledRuleSnapshot {
         };
         let previous = previous.filter(|old| !old.invalid);
         let index = match previous {
-            Some(old) if RuleIndex::reusable(&old.rules, &rules) => Arc::clone(&old.index),
+            Some(old) if old.index.current() && RuleIndex::reusable(&old.rules, &rules) => {
+                Arc::clone(&old.index)
+            }
             _ => Arc::new(RuleIndex::compile(&rules)?),
         };
         let hits = if let Some(old) = previous.filter(|old| {

@@ -230,6 +230,12 @@ impl Lifecycle {
             target
         };
         let unchanged = super::Probes::restore_observations(&old, &mut cfg);
+        // Picks up changed subscriptions and files another process downloaded;
+        // unchanged files change nothing.
+        proxyfilter_core::rulesets::install(proxyfilter_core::rulesets::RuleDataFiles::in_dir(
+            self.persistence.data_dir(),
+            &cfg.rule_lists,
+        ));
         let candidate = self.rule_engine.candidate(&cfg);
         let ports = self.plan_ports(&cfg, &candidate)?;
         let forwards = match self.plan_forwards(&cfg, &candidate) {
@@ -396,6 +402,10 @@ impl Lifecycle {
         *self.active_engine.write() = next;
         *committed = cfg;
         *self.engine_error.write() = None;
+        self.rule_data_missing.store(
+            proxyfilter_core::rulesets::any_missing(&committed.rules),
+            Ordering::Relaxed,
+        );
         // Readers pair this revision with the profile under the same write guard.
         self.revision.fetch_add(1, Ordering::Release);
         drop(committed);

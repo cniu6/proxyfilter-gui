@@ -71,6 +71,7 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 | | `web password [--file PATH \| --clear]` | 设置其他设备登录用的密码（至少 8 个字符，只存 Argon2id 哈希）。不带参数时在终端两次输入，或从标准输入读一行；**密码不接受命令行参数**。`--clear` 删除密码。忘记密码时直接重新设置。 |
 | `encryption` | `encryption status` | 返回 `{"ok":true,"encrypted":bool,"passphrase_file_configured":bool}`，绝不读取或打印口令文件内容。 |
 | `autostart` | `autostart [status]` / `autostart on` / `autostart off` | 与设置页“开机自动启动”同一个开关：当前账户的登录项加上登录前运行的开机服务。管理服务需要管理员/root：Windows 会弹 UAC；Linux/macOS 只改登录项，返回 `needs_admin` 和要执行的 `admin_command`。配置加密时只写登录项并返回 `sign_in_only`。以 `sudo` 运行时不写登录项。 |
+| `rule-data` | `rule-data [status]` / `rule-data update [--proxy http://HOST:PORT]` | `geosite:`、`geoip:`、`list:` 规则用的数据。`update` 下载 GeoSite、GeoIP（v2fly，核对 SHA-256）和配置里的全部订阅列表，运行中的实例随即重载。订阅写在 `config.toml` 的 `[[rule_lists]]`（`name`、`url`）。 |
 | `prompt` | `prompt [--lang <TAG>]` | 返回指定语言（或当前语言）的一键 Agent 提示词 JSON（与桌面端「设置 → CLI / Agent 模式」一致）。 |
 
 ### 网页接口（HTTP）

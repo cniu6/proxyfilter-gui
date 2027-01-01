@@ -44,6 +44,8 @@ fn should_defer_for_elevation(
         && level == proxyfilter_engine::ReadinessLevel::NeedsElevation
 }
 
+#[cfg(feature = "console")]
+pub(crate) mod rule_data;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "console")]
@@ -72,7 +74,7 @@ use proxyfilter_engine::{
 pub(crate) use shared::Layer;
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
@@ -158,6 +160,8 @@ struct Lifecycle {
     persistence: Arc<PersistenceStore>,
     session: Arc<Mutex<Option<Session>>>,
     engine_error: RwLock<Option<Problem>>,
+    /// A rule names data that has not been downloaded.
+    rule_data_missing: AtomicBool,
     journal: Arc<Journal>,
     profiles: Arc<ProfileLibrary>,
     /// Last profile write-through failure. Kept separate from `engine_error`
@@ -371,6 +375,12 @@ impl UnifiedCore {
         let start_now = cfg.auto_start_listener || (!opts.respect_auto_start && !standalone);
         let loop_guard = Arc::new(LoopGuard::new());
         loop_guard.sync_servers(&cfg.proxies);
+        // Rules compile against whatever rule data was downloaded.
+        proxyfilter_core::rulesets::install(proxyfilter_core::rulesets::RuleDataFiles::in_dir(
+            &data_dir,
+            &cfg.rule_lists,
+        ));
+        let missing_data = proxyfilter_core::rulesets::any_missing(&cfg.rules);
         let rule_engine = LiveRules::new(&cfg, Arc::clone(&telemetry), Arc::clone(&loop_guard));
         let ports = Arc::new(ports::Ports::default());
         let forwards = Arc::new(forwards::Forwards::default());
@@ -409,6 +419,7 @@ impl UnifiedCore {
                 closing: false,
             }))),
             engine_error: RwLock::new(None),
+            rule_data_missing: AtomicBool::new(missing_data),
             journal,
             profiles: Arc::new(ProfileLibrary::with_session_key(&data_dir, session_key)),
             profile_sync_error: RwLock::new(None),

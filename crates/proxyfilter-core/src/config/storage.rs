@@ -304,6 +304,11 @@ impl<T: Default> Document<T> {
 }
 
 impl PersistenceStore {
+    /// The folder the configuration lives in.
+    pub fn data_dir(&self) -> &Path {
+        self.config_path.parent().unwrap_or(Path::new("."))
+    }
+
     /// Construct a store without creating files or directories.
     pub fn new(base_dir: impl AsRef<Path>) -> Self {
         Self {
