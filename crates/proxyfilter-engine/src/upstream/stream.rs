@@ -123,6 +123,22 @@ impl UpstreamStream {
         }
     }
 
+    /// The socket itself when nothing wraps it.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn tcp_ref(&self) -> Option<&TcpStream> {
+        match &self.io {
+            StreamInner::Tcp(s) => Some(s),
+            StreamInner::Boxed(_) => None,
+        }
+    }
+
+    pub(crate) fn tcp_mut(&mut self) -> Option<&mut TcpStream> {
+        match &mut self.io {
+            StreamInner::Tcp(s) => Some(s),
+            StreamInner::Boxed(_) => None,
+        }
+    }
+
     /// Local address of the socket dialed to the entry hop.
     pub fn local_addr(&self) -> SocketAddr {
         self.local
