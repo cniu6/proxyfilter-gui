@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     fn a_datagram_comes_out_as_it_went_in_and_only_once() {
-        for cipher in [Cipher::Aes128, Cipher::Aes256, Cipher::TripleDes] {
+        for cipher in [Cipher::Aes128, Cipher::Aes256] {
             for hash in [Hash::Sha1, Hash::Sha256] {
                 let (mut near, mut far) = pair(cipher, hash);
                 for len in [0, 1, 15, 16, 17, 1400] {

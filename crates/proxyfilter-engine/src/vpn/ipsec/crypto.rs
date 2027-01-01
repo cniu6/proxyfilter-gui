@@ -5,7 +5,6 @@ use aes::{Aes128, Aes256};
 use anyhow::{anyhow, ensure, Result};
 use cbc::cipher::block_padding::NoPadding;
 use cbc::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
-use des::TdesEde3;
 use num_bigint::BigUint;
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::{digest, hmac};
@@ -48,7 +47,6 @@ impl Hash {
 pub(super) enum Cipher {
     Aes128,
     Aes256,
-    TripleDes,
 }
 
 impl Cipher {
@@ -56,15 +54,11 @@ impl Cipher {
         match self {
             Self::Aes128 => 16,
             Self::Aes256 => 32,
-            Self::TripleDes => 24,
         }
     }
 
     pub(super) fn block_len(self) -> usize {
-        match self {
-            Self::Aes128 | Self::Aes256 => 16,
-            Self::TripleDes => 8,
-        }
+        16
     }
 
     /// Encrypt whole blocks in place.
@@ -78,10 +72,6 @@ impl Cipher {
                 .encrypt_padded::<NoPadding>(data, len)
                 .map(drop),
             Self::Aes256 => cbc::Encryptor::<Aes256>::new_from_slices(key, iv)
-                .map_err(bad)?
-                .encrypt_padded::<NoPadding>(data, len)
-                .map(drop),
-            Self::TripleDes => cbc::Encryptor::<TdesEde3>::new_from_slices(key, iv)
                 .map_err(bad)?
                 .encrypt_padded::<NoPadding>(data, len)
                 .map(drop),
@@ -102,10 +92,6 @@ impl Cipher {
                 .decrypt_padded::<NoPadding>(data)
                 .map(drop),
             Self::Aes256 => cbc::Decryptor::<Aes256>::new_from_slices(key, iv)
-                .map_err(bad)?
-                .decrypt_padded::<NoPadding>(data)
-                .map(drop),
-            Self::TripleDes => cbc::Decryptor::<TdesEde3>::new_from_slices(key, iv)
                 .map_err(bad)?
                 .decrypt_padded::<NoPadding>(data)
                 .map(drop),

@@ -16,7 +16,7 @@
 ## IPsec
 
 - IKEv1 主模式 + 快速模式，只支持预共享密钥（不支持证书）。命令行用 `--ipsec-psk-env` 或 `--ipsec-psk-file`。
-- 阶段一按顺序提议 AES-256/128 或 3DES，SHA-256 或 SHA-1，DH 组 14 或 2；ESP 提议 AES-CBC 或 3DES，HMAC-SHA1-96 或 SHA-256-128。不支持 AES-GCM、椭圆曲线组和 IKEv2。
+- 阶段一按顺序提议 AES-256/128，SHA-256 或 SHA-1，DH 组 14 或 2；ESP 提议 AES-CBC，HMAC-SHA1-96 或 SHA-256-128。不支持 3DES、AES-GCM、椭圆曲线组和 IKEv2；只支持 3DES 的旧服务器连不上。
 - 始终使用 NAT 穿越（UDP 500 协商，之后 UDP 4500 承载 ESP），服务器需支持 RFC 3947。只有 IPv4。
 - 不做重新协商：提议的有效期是 8 小时。服务器提前结束安全关联时当前连接会断开，下一次连接重新登录。
 - 预共享密钥和节点密码一样，以配置里的方式保存，日志里会被遮盖。

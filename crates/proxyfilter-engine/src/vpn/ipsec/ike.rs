@@ -237,24 +237,20 @@ fn value(attributes: &[(u16, u32)], kind: u16) -> Option<u32> {
 }
 
 fn phase1_transforms() -> Vec<(u8, Vec<u8>)> {
-    // Encryption (7 AES-CBC with its key length, 5 3DES), hash (2 SHA-1,
-    // 4 SHA-256) and group, best first.
+    // Always AES-CBC (7): key length, hash (2 SHA-1, 4 SHA-256) and group,
+    // best first.
     [
-        (7, Some(256), 4, 14),
-        (7, Some(256), 2, 14),
-        (7, Some(128), 2, 14),
-        (7, Some(256), 2, 2),
-        (7, Some(128), 2, 2),
-        (5, None, 2, 14),
-        (5, None, 2, 2),
+        (256, 4, 14),
+        (256, 2, 14),
+        (128, 2, 14),
+        (256, 2, 2),
+        (128, 2, 2),
     ]
     .into_iter()
-    .map(|(cipher, bits, hash, group)| {
+    .map(|(bits, hash, group)| {
         let mut out = Vec::new();
-        attribute(&mut out, 1, cipher);
-        if let Some(bits) = bits {
-            attribute(&mut out, 14, bits);
-        }
+        attribute(&mut out, 1, 7);
+        attribute(&mut out, 14, bits);
         attribute(&mut out, 2, hash);
         attribute(&mut out, 3, 1); // pre-shared key
         attribute(&mut out, 4, group);
@@ -266,34 +262,26 @@ fn phase1_transforms() -> Vec<(u8, Vec<u8>)> {
 }
 
 fn phase2_transforms() -> Vec<(u8, Vec<u8>)> {
-    // ESP cipher (12 AES-CBC, 3 3DES) and check (2 HMAC-SHA1, 5 HMAC-SHA-256).
-    [
-        (12, Some(256), 2),
-        (12, Some(128), 2),
-        (12, Some(256), 5),
-        (3, None, 2),
-    ]
-    .into_iter()
-    .map(|(cipher, bits, check)| {
-        let mut out = Vec::new();
-        attribute(&mut out, 1, 1); // lifetime in seconds
-        attribute(&mut out, 2, PHASE2_SECONDS);
-        attribute(&mut out, 4, 4); // UDP-encapsulated transport
-        attribute(&mut out, 5, check);
-        if let Some(bits) = bits {
+    // Always ESP AES-CBC (12): key length and check (2 HMAC-SHA1, 5 HMAC-SHA-256).
+    [(256, 2), (128, 2), (256, 5)]
+        .into_iter()
+        .map(|(bits, check)| {
+            let mut out = Vec::new();
+            attribute(&mut out, 1, 1); // lifetime in seconds
+            attribute(&mut out, 2, PHASE2_SECONDS);
+            attribute(&mut out, 4, 4); // UDP-encapsulated transport
+            attribute(&mut out, 5, check);
             attribute(&mut out, 6, bits);
-        }
-        (cipher, out)
-    })
-    .collect()
+            (12, out)
+        })
+        .collect()
 }
 
-fn cipher_of(aes: bool, bits: Option<u32>) -> Result<Cipher> {
-    Ok(match (aes, bits) {
-        (false, _) => Cipher::TripleDes,
-        (true, Some(128) | None) => Cipher::Aes128,
-        (true, Some(256)) => Cipher::Aes256,
-        (true, Some(bits)) => bail!("IPsec AES-{bits} is not supported"),
+fn cipher_of(bits: Option<u32>) -> Result<Cipher> {
+    Ok(match bits {
+        Some(128) | None => Cipher::Aes128,
+        Some(256) => Cipher::Aes256,
+        Some(bits) => bail!("IPsec AES-{bits} is not supported"),
     })
 }
 
@@ -534,8 +522,7 @@ pub(in crate::vpn) async fn establish(
         "IPsec 服务器不支持 NAT 穿越（RFC 3947）"
     );
     let cipher = match value(&picked, 1) {
-        Some(5) => cipher_of(false, None)?,
-        Some(7) => cipher_of(true, value(&picked, 14))?,
+        Some(7) => cipher_of(value(&picked, 14))?,
         _ => bail!("IPsec 服务器选了不支持的加密"),
     };
     let hash = match value(&picked, 2) {
@@ -686,8 +673,7 @@ pub(in crate::vpn) async fn establish(
     } = chosen(find(&found, SA)?)?;
     let outbound_spi = u32::from_be_bytes(spi.as_slice().try_into().context("IPsec SPI")?);
     let esp_cipher = match transform {
-        3 => cipher_of(false, None)?,
-        12 => cipher_of(true, value(&picked, 6))?,
+        12 => cipher_of(value(&picked, 6))?,
         _ => bail!("IPsec 服务器选了不支持的 ESP 加密"),
     };
     let esp_hash = match value(&picked, 5) {
