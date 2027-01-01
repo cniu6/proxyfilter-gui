@@ -192,16 +192,26 @@ if __name__ == "__main__":
         checks.append(f"tcp table rows before step: {len(rows)}")
 
     os.environ["SPLIT_UPLOADS"] = "1"
+    def tun(name, **env):
+        return (name, lambda: ours(name, "fix.exe", "Tun", env=env))
+    def paced(name, step):
+        def run_paced():
+            os.environ["SPLIT_PACED"] = "1"
+            try:
+                step()
+            finally:
+                del os.environ["SPLIT_PACED"]
+        return (name, run_paced)
     variants = [
-        ("ours tun", lambda: ours("ours tun", "fix.exe", "Tun")),
-        ("ours tun w16", lambda: ours("ours tun w16", "fix.exe", "Tun", env={"PF_WORKERS": "16"})),
-        ("ours tun block", lambda: ours("ours tun block", "fix.exe", "Tun", env={"PF_BLOCKING": "1"})),
-        ("ours tun spin", lambda: ours("ours tun spin", "fix.exe", "Tun", env={"PF_SPIN": "500"})),
+        tun("ours 50us", PF_LINGER="50"),
+        tun("ours 200us", PF_LINGER="200"),
+        tun("ours 500us", PF_LINGER="500"),
+        tun("ours sleep", PF_LINGER="0"),
         ("mihomo tun", lambda: mihomo("mihomo tun", True)),
-        ("ours mixed 2w", lambda: ours("ours mixed 2w", "fix.exe", "MixedInbound", env={"PF_MIXED_WORKERS": "2"})),
-        ("ours mixed", lambda: ours("ours mixed", "fix.exe", "MixedInbound")),
-        ("ours mixed block", lambda: ours("ours mixed block", "fix.exe", "MixedInbound", env={"PF_BLOCKING": "1"})),
-        ("mihomo mixed", lambda: mihomo("mihomo mixed", False)),
+        paced("paced 200us", lambda: ours("paced 200us", "fix.exe", "Tun", env={"PF_LINGER": "200"})),
+        paced("paced sleep", lambda: ours("paced sleep", "fix.exe", "Tun", env={"PF_LINGER": "0"})),
+        paced("paced nogate", lambda: ours("paced nogate", "fix.exe", "Tun", env={"PF_LINGER": "200", "PF_POLLMIN": "0"})),
+        paced("paced mihomo", lambda: mihomo("paced mihomo", True)),
     ]
     def drain():
         time.sleep(15)
@@ -226,7 +236,7 @@ if __name__ == "__main__":
                 except ValueError:
                     pass
         keys = ("open50", "cps", "c64k", "c1m", "c16m", "c16mopen", "c16mwrite", "c16mack",
-                "uplong", "up1", "up2", "up4", "up8", "down1", "failed", "cpu_s")
+                "uplong", "up1", "up2", "up4", "up8", "paced", "down1", "failed", "cpu_s")
         return [f"{label:16} n={len(v.get('conn50', []))} " + " ".join(
             f"{k}={statistics.median(v[k]):g}" for k in keys if k in v) for label, v in rows.items()]
 

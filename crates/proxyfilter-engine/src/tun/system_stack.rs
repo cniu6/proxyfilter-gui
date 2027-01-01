@@ -15,6 +15,7 @@ use super::fragments::{self, Reassembler};
 use super::nat_table::{
     peer_ipv4, peer_ipv6, rewrite_tcp_leg1, rewrite_tcp_leg2, NatSlot, SharedNatMap, SystemNatTable,
 };
+use super::polling::Polling;
 use super::stack::{
     build_frag_needed, build_port_unreachable, build_tcp_reset, decide_tcp, hello_cut_short,
     is_valid_tcp_syn, known_only_by_address, parse_ip_packet, reap_udp_sessions,
@@ -783,17 +784,11 @@ pub(super) fn run_system_loop(
     }
 
     let mut last_prune = Instant::now();
+    let mut polling = Polling::new(last_prune);
     let mut fault = None;
     let (mut pf_pkts, mut pf_bytes, mut pf_wait, mut pf_last) =
         (0u64, 0u64, Duration::ZERO, Instant::now());
     let pf_start = Instant::now();
-    let pf_spin = Duration::from_micros(
-        std::env::var("PF_SPIN")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0),
-    );
-    let mut pf_got = Instant::now();
     while !*shutdown.borrow_and_update() {
         let ctx = ctx_swap.load_full();
         if device.displaced() {
@@ -865,17 +860,17 @@ pub(super) fn run_system_loop(
             last_prune = Instant::now();
         }
 
-        if processed != 0 {
-            pf_got = Instant::now();
-        } else if pf_got.elapsed() < pf_spin {
-            std::thread::yield_now();
-            continue;
-        }
+        let now = Instant::now();
+        polling.saw(processed, now);
         if processed == 0 {
-            let wait = if udp.has_pending() { 1 } else { 5 };
-            let asleep = Instant::now();
-            device.wait_readable(Duration::from_millis(wait));
-            pf_wait += asleep.elapsed();
+            if polling.keep_polling(now) {
+                std::thread::yield_now();
+            } else {
+                let wait = if udp.has_pending() { 1 } else { 5 };
+                let asleep = Instant::now();
+                device.wait_readable(Duration::from_millis(wait));
+                pf_wait += asleep.elapsed();
+            }
         }
         if pf_last.elapsed() >= Duration::from_secs(1) {
             pf_last = Instant::now();

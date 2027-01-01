@@ -257,6 +257,23 @@ fn main() {
     };
     // The first connection pays for process lookup caches and the like.
     let _ = once(p);
+    if std::env::var_os("SPLIT_PACED").is_some() {
+        // A light steady stream: 1 KiB every millisecond or so for 10 s.
+        let mut sent = 0u64;
+        if let Ok(mut s) = connect(p) {
+            let mut header = vec![b'U'];
+            header.extend_from_slice(&(1u64 << 40).to_be_bytes());
+            let start = Instant::now();
+            if s.write_all(&header).is_ok() {
+                while start.elapsed() < Duration::from_secs(10) && s.write_all(&[3u8; 1024]).is_ok() {
+                    sent += 1;
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+        println!("conn50=0 paced={sent}");
+        return;
+    }
     if std::env::var_os("SPLIT_UPLOADS").is_some() {
         let mut parts = Vec::new();
         for streams in [1, 2, 4, 8] {
