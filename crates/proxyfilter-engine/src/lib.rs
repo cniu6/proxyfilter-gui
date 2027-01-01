@@ -48,7 +48,9 @@ pub(crate) mod transparent;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tun;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod udp_chain;
+pub mod udp_chain;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod udp_probe;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod udp_socket;
 #[cfg(unix)]
@@ -147,6 +149,28 @@ pub struct EngineCapabilities {
     pub requires_admin: bool,
     pub requires_driver: bool,
 }
+
+/// Outcome of a real UDP forwarding & NAT mapping check through a proxy node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UdpProbeOutcome {
+    /// Bidirectional UDP relay succeeded; `full_cone` compares the mapped
+    /// external address across two independent STUN targets when available.
+    Supported {
+        latency_ms: u32,
+        full_cone: Option<bool>,
+    },
+    /// Node protocol or `supports_udp` flag does not enable UDP relaying.
+    Unsupported,
+    /// Upstream refused `UDP ASSOCIATE` or returned an invalid relay endpoint.
+    RelayRefused,
+    /// Control handshake succeeded (or SS sent datagrams), but no UDP reply arrived.
+    Timeout,
+    /// Resolution, TCP control connect, local bind, or loop guard failed.
+    Failed,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use udp_probe::probe_node_udp;
 
 /// Runtime state. `StubReady` is a placeholder and never a running data plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

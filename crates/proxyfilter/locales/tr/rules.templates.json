@@ -8,5 +8,7 @@
   "proxy_core_direct": "Proxy çekirdeği döngüsüz doğrudan",
   "block_quic": "QUIC'i engelle",
   "block_quic_hint": "QUIC'i engelle · UDP 443",
-  "anti_loop_direct": "Döngü önleme · proxy çekirdeği doğrudan"
+  "anti_loop_direct": "Döngü önleme · proxy çekirdeği doğrudan",
+  "mcbe_game": "Minecraft Bedrock / Xbox",
+  "mcbe_game_name": "MC-BE / Xbox"
 }

@@ -368,3 +368,28 @@ fn direct_rule_probe_updates_observation_without_republishing_snapshot() {
     assert!(probe(&core).contains("TCP 可达"));
     assert_eq!(core.rule_engine.version(), version_before);
 }
+
+#[test]
+fn udp_probe_tracks_config_changes_and_closing_session() {
+    let (_dir, core, _) = fixture();
+    let listener = reserve();
+    let mut cfg = core.config.read().clone();
+    let mut node = proxy(listener.local_addr().unwrap());
+    node.supports_udp = true;
+    cfg.proxies.push(node);
+    core.apply_config(cfg.clone()).unwrap();
+
+    // Calling probe_node_udp starts an async probe against the local endpoint.
+    assert_eq!(core.probe_node_udp("local").unwrap(), 1);
+    assert!(core.udp_probe_state("local").is_some());
+
+    // Toggling `supports_udp` off must invalidate the prior UDP probe entry.
+    cfg.proxies[0].supports_udp = false;
+    core.apply_config(cfg.clone()).unwrap();
+    assert!(core.udp_probe_state("local").is_none());
+    assert_eq!(core.probe_node_udp("local").unwrap(), 0);
+
+    // Closing session rejects new UDP probes.
+    core.shutdown().unwrap();
+    assert!(core.probe_node_udp("local").is_err());
+}

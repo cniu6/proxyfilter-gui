@@ -158,7 +158,7 @@ fn natural(rows: &[RuleRow], cx: &App) -> Natural {
         cx,
         "action",
         rows.iter().map(|r| Cow::Owned(cells::action_text(r))),
-        36.,
+        68.,
     );
     natural
 }
@@ -179,7 +179,7 @@ pub(in crate::ui::views::rules) fn visible(app: &ProxyFilterApp, cx: &App) -> Ve
     let nics = app
         .interfaces
         .as_deref()
-        .map(rows::nic_names)
+        .map(rows::all_nic_names)
         .unwrap_or_default();
     filter::visible_rows_with_extra(
         &cfg,
@@ -736,6 +736,9 @@ fn row_el(
             } else {
                 None
             };
+            if this.rule_screen.selected.is_some() {
+                this.ensure_interfaces_loaded(cx);
+            }
             this.confirm = None;
             cx.notify();
         }

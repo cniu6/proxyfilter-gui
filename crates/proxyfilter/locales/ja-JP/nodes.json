@@ -152,5 +152,17 @@
   "picker_choose_members": "メンバーを選択",
   "picker_stale": "項目が別の場所で変更されたため、保存済みの内容を表示します",
   "picker_now": "現在 {name}",
-  "picker_chain_editor": "プロキシチェーン編集"
+  "picker_chain_editor": "プロキシチェーン編集",
+  "udp_probing": "UDP 検査中…",
+  "udp_ok_full_cone": "UDP 可 · フルコーン {ms} ms",
+  "udp_ok_symmetric": "UDP 可 · 対称 {ms} ms",
+  "udp_ok": "UDP 可 {ms} ms",
+  "udp_timeout": "UDP 応答なし",
+  "udp_refused": "UDP 拒否",
+  "udp_failed": "UDP 失敗",
+  "udp_unsupported": "UDP 非対応",
+  "udp_test_action": "UDP テスト",
+  "udp_tip_full_cone": "2つの STUN サーバーが同じ外部アドレスを返しました（Full-Cone / EIM）。ゲームや P2P に適しています。",
+  "udp_tip_symmetric": "2つの STUN サーバーが異なるポートを返しました（対称型 NAT）。一部の P2P ゲームで制限される場合があります。",
+  "udp_tip_timeout": "ハンドシェイク成功または送信後に応答がありませんでした。サーバーの UDP ポートとファイアウォールを確認してください。"
 }

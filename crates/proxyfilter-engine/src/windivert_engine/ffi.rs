@@ -169,6 +169,8 @@ pub fn describe_open_error(code: u32) -> String {
         5 => "拒绝访问 (ERROR_ACCESS_DENIED)：需要以管理员权限运行才能打开 WinDivert 驱动".into(),
         577 => "驱动签名校验被拒 (ERROR_INVALID_IMAGE_HASH)：可能受 Secure Boot / 驱动签名强制或 Windows 11 24H2 HVCI 策略拦截，建议改用 L5 TUN (wintun.dll)".into(),
         1058 => "WinDivert 内核服务已被系统禁用 (ERROR_SERVICE_DISABLED)".into(),
+        1072 => "WinDivert 内核服务正在卸载重启中 (ERROR_SERVICE_MARKED_FOR_DELETE)，请稍候重试或重启电脑".into(),
+        170 => "WinDivert 驱动正忙 (ERROR_BUSY)，请稍候重试".into(),
         1275 => "驱动加载被内核安全策略阻止 (ERROR_DRIVER_BLOCKED / HVCI 内存完整性)，建议改用 L5 TUN 或 L7 WFP 无驱动防火墙".into(),
         other => format!("WinDivertOpen 失败 (Win32 error {other})"),
     }
@@ -188,9 +190,18 @@ impl WinDivertHandle {
         let api = WinDivertApi::load()?;
 
         let c_filter = CString::new(filter).context("WinDivert 过滤表达式包含非法空字节")?;
-        let handle = unsafe { (api.open)(c_filter.as_ptr(), WINDIVERT_LAYER_NETWORK, priority, 0) };
-        if handle == INVALID_HANDLE_VALUE || handle.is_invalid() {
+        let mut attempt = 0u32;
+        let handle = loop {
+            let h = unsafe { (api.open)(c_filter.as_ptr(), WINDIVERT_LAYER_NETWORK, priority, 0) };
+            if h != INVALID_HANDLE_VALUE && !h.is_invalid() {
+                break h;
+            }
             let err = unsafe { GetLastError().0 };
+            if matches!(err, 1072 | 170) && attempt < 6 {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                continue;
+            }
             // Typed, so the page can say why and offer what can be done.
             if let Some(refused) = crate::driver_policy::DriverRefused::from_code(err) {
                 return Err(anyhow::Error::new(refused).context(describe_open_error(err)));
@@ -199,7 +210,7 @@ impl WinDivertHandle {
                 anyhow::Error::new(crate::driver_policy::DriverOpenError::new(err))
                     .context(describe_open_error(err)),
             );
-        }
+        };
 
         // Tune capture ring queue to avoid packet drops under burst load.
         unsafe {

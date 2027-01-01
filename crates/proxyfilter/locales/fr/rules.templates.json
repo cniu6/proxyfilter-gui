@@ -8,5 +8,7 @@
   "proxy_core_direct": "Cœur de proxy en direct (anti-boucle)",
   "block_quic": "Bloquer QUIC",
   "block_quic_hint": "Bloquer QUIC · UDP 443",
-  "anti_loop_direct": "Anti-boucle · cœur de proxy en direct"
+  "anti_loop_direct": "Anti-boucle · cœur de proxy en direct",
+  "mcbe_game": "Minecraft Bedrock / Xbox",
+  "mcbe_game_name": "MC-BE / Xbox"
 }

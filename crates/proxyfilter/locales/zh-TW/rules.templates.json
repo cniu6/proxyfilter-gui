@@ -8,5 +8,7 @@
   "proxy_core_direct": "代理核心防環直連",
   "block_quic": "封鎖 QUIC",
   "block_quic_hint": "封鎖 QUIC · UDP 443",
-  "anti_loop_direct": "防止循環 · 代理核心直連"
+  "anti_loop_direct": "防止循環 · 代理核心直連",
+  "mcbe_game": "Minecraft 基岩版 / Xbox",
+  "mcbe_game_name": "MC-BE / Xbox 連線"
 }

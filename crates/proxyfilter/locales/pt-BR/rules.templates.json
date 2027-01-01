@@ -8,5 +8,7 @@
   "proxy_core_direct": "Núcleo de proxy direto (antiloop)",
   "block_quic": "Bloquear QUIC",
   "block_quic_hint": "Bloquear QUIC · UDP 443",
-  "anti_loop_direct": "Antiloop · núcleo de proxy direto"
+  "anti_loop_direct": "Antiloop · núcleo de proxy direto",
+  "mcbe_game": "Minecraft Bedrock / Xbox",
+  "mcbe_game_name": "MC-BE / Xbox"
 }

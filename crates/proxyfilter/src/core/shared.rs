@@ -1016,6 +1016,13 @@ pub(crate) struct HostFacts {
     pub manual_uninstall_command: Option<String>,
 }
 
+/// Status of a real UDP relay & NAT mapping check for one proxy node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum UdpProbeState {
+    Running,
+    Done(proxyfilter_engine::UdpProbeOutcome),
+}
+
 /// Everything the window reads while it draws, sent to the page in one piece.
 #[cfg(feature = "console")]
 #[derive(serde::Serialize)]
@@ -1059,6 +1066,8 @@ pub(crate) struct Mirror {
     pub loop_diagnostics: proxyfilter_engine::loop_guard::LoopDiagnostics,
     pub probe_running: bool,
     pub probe_status: HashMap<String, String>,
+    #[serde(default)]
+    pub udp_probe: HashMap<String, UdpProbeState>,
     pub node_server_ips: HashMap<String, (Option<Ipv4Addr>, Option<Ipv6Addr>)>,
     pub node_ip_problems: std::collections::HashMap<String, crate::problem::Problem>,
     pub node_ips: HashMap<String, NodeIps>,

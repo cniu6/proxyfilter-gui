@@ -152,5 +152,17 @@
   "picker_choose_members": "Вибрати учасників",
   "picker_stale": "Запис змінили в іншому місці, тому показано збережену версію",
   "picker_now": "Зараз {name}",
-  "picker_chain_editor": "Редактор ланцюжка проксі"
+  "picker_chain_editor": "Редактор ланцюжка проксі",
+  "udp_probing": "Перевірка UDP…",
+  "udp_ok_full_cone": "UDP OK · Full-Cone {ms} ms",
+  "udp_ok_symmetric": "UDP OK · Симетр. {ms} ms",
+  "udp_ok": "UDP OK {ms} ms",
+  "udp_timeout": "UDP без відповіді",
+  "udp_refused": "UDP відхилено",
+  "udp_failed": "Помилка UDP",
+  "udp_unsupported": "Без UDP",
+  "udp_test_action": "Тест UDP",
+  "udp_tip_full_cone": "Два незалежні STUN-сервери повернули однакову зовнішню адресу (Full-Cone / EIM), ідеально для ігор і P2P.",
+  "udp_tip_symmetric": "Два STUN-сервери повернули різні порти (симетричний NAT); деякі P2P-ігри можуть працювати гірше.",
+  "udp_tip_timeout": "Зʼєднання відбулося або пакети надіслано, але відповіді UDP немає. Перевірте UDP-порт і брандмауер сервера."
 }

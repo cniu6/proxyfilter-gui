@@ -156,6 +156,18 @@ crate::i18n::catalog! {
     picker_stale;
     picker_now(name);
     picker_chain_editor;
+    udp_probing;
+    udp_ok_full_cone(ms);
+    udp_ok_symmetric(ms);
+    udp_ok(ms);
+    udp_timeout;
+    udp_refused;
+    udp_failed;
+    udp_unsupported;
+    udp_test_action;
+    udp_tip_full_cone;
+    udp_tip_symmetric;
+    udp_tip_timeout;
 }
 
 /// A probe's round trip. Loopback and LAN nodes answer within a millisecond;

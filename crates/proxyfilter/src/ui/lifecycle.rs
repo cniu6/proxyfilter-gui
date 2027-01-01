@@ -140,6 +140,10 @@ impl ProxyFilterApp {
                         app.pending_crash_scan = false;
                         app.refresh_crash_logs(cx);
                     }
+                    if app.pending_interfaces_load {
+                        app.pending_interfaces_load = false;
+                        app.ensure_interfaces_loaded(cx);
+                    }
                     if due || crash_scan {
                         cx.notify();
                     }

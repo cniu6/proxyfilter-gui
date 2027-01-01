@@ -152,5 +152,17 @@
   "picker_choose_members": "選擇成員",
   "picker_stale": "原本編輯的內容已在別處改過，現在顯示已儲存的版本",
   "picker_now": "目前 {name}",
-  "picker_chain_editor": "代理鏈編輯"
+  "picker_chain_editor": "代理鏈編輯",
+  "udp_probing": "UDP 檢測中…",
+  "udp_ok_full_cone": "UDP 通 · 全錐 {ms} ms",
+  "udp_ok_symmetric": "UDP 通 · 對稱 {ms} ms",
+  "udp_ok": "UDP 通 {ms} ms",
+  "udp_timeout": "UDP 無回包",
+  "udp_refused": "UDP 被拒",
+  "udp_failed": "UDP 失敗",
+  "udp_unsupported": "不支援 UDP",
+  "udp_test_action": "檢測 UDP",
+  "udp_tip_full_cone": "兩個獨立 STUN 目標傳回相同外網對映位址（Full-Cone / EIM），適合遊戲連線與 P2P。",
+  "udp_tip_symmetric": "兩個 STUN 目標傳回不同連接埠對映（對稱型 NAT），部分 P2P / 遊戲連線可能受限。",
+  "udp_tip_timeout": "UDP 交握成功或已送出封包但未收到回覆，請檢查遠端節點 UDP 連接埠與防火牆。"
 }

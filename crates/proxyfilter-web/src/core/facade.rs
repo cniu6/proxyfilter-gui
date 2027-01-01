@@ -479,6 +479,10 @@ impl UnifiedCore {
         self.seen.read().probe_status.get(id).cloned()
     }
 
+    pub fn udp_probe_state(&self, id: &str) -> Option<crate::core::shared::UdpProbeState> {
+        self.seen.read().udp_probe.get(id).copied()
+    }
+
     pub fn node_server_ips(&self, id: &str) -> (Option<Ipv4Addr>, Option<Ipv6Addr>) {
         self.seen
             .read()
@@ -759,6 +763,10 @@ impl UnifiedCore {
 
     pub fn probe_all_nodes(&self, ids: &[String]) -> Result<usize> {
         self.change_then_poll("probe_all_nodes", json!([ids]))
+    }
+
+    pub fn probe_nodes_udp(&self, ids: &[String]) -> Result<usize> {
+        self.change_then_poll("probe_nodes_udp", json!([ids]))
     }
 
     pub(crate) fn refresh_node_ips(&self, ids: &[String]) -> Result<usize> {

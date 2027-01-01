@@ -1018,18 +1018,56 @@ mod win_worker {
         pub(crate) udp_port: u16,
     }
 
-    impl RelaySockets {
-        pub(crate) fn bind() -> Result<Self> {
+    fn bind_dual_stack_tcp_pair() -> Result<(TcpListener, TcpListener, u16)> {
+        let mut last_err = None;
+        for _ in 0..16 {
             let tcp4 = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))
                 .context("无法绑定 WinDivert IPv4 TCP 中继端口")?;
-            let tcp_port = tcp4.local_addr()?.port();
-            let tcp6 = TcpListener::bind((Ipv6Addr::UNSPECIFIED, tcp_port))
-                .context("无法绑定 WinDivert IPv6 TCP 中继端口")?;
+            let port = tcp4.local_addr()?.port();
+            match TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)) {
+                Ok(tcp6) => return Ok((tcp4, tcp6, port)),
+                Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                    last_err = Some(err);
+                    drop(tcp4);
+                }
+                Err(err) => {
+                    return Err(err).context("无法绑定 WinDivert IPv6 TCP 中继端口");
+                }
+            }
+        }
+        Err(last_err
+            .map(anyhow::Error::from)
+            .unwrap_or_else(|| anyhow::anyhow!("端口冲突")))
+        .context("无法绑定 WinDivert IPv6 TCP 中继端口")
+    }
+
+    fn bind_dual_stack_udp_pair() -> Result<(UdpSocket, UdpSocket, u16)> {
+        let mut last_err = None;
+        for _ in 0..16 {
             let udp4 = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
                 .context("无法绑定 WinDivert IPv4 UDP 中继端口")?;
-            let udp_port = udp4.local_addr()?.port();
-            let udp6 = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, udp_port))
-                .context("无法绑定 WinDivert IPv6 UDP 中继端口")?;
+            let port = udp4.local_addr()?.port();
+            match UdpSocket::bind((Ipv6Addr::UNSPECIFIED, port)) {
+                Ok(udp6) => return Ok((udp4, udp6, port)),
+                Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                    last_err = Some(err);
+                    drop(udp4);
+                }
+                Err(err) => {
+                    return Err(err).context("无法绑定 WinDivert IPv6 UDP 中继端口");
+                }
+            }
+        }
+        Err(last_err
+            .map(anyhow::Error::from)
+            .unwrap_or_else(|| anyhow::anyhow!("端口冲突")))
+        .context("无法绑定 WinDivert IPv6 UDP 中继端口")
+    }
+
+    impl RelaySockets {
+        pub(crate) fn bind() -> Result<Self> {
+            let (tcp4, tcp6, tcp_port) = bind_dual_stack_tcp_pair()?;
+            let (udp4, udp6, udp_port) = bind_dual_stack_udp_pair()?;
             crate::widen_relay_window(&tcp4);
             crate::widen_relay_window(&tcp6);
             crate::udp_socket::configure_std_udp_socket(&udp4);
@@ -1115,6 +1153,15 @@ mod win_worker {
                         errors = consecutive_errors,
                         "{} recv failed repeatedly; stopping packet loop",
                         H::NAME
+                    );
+                    ctx_swap.load().telemetry.mem_logs().push(
+                        MemLogLevel::Error,
+                        MemLogCategory::Error,
+                        H::NAME,
+                        format!(
+                            "{} recv failed {consecutive_errors} times in a row; packet loop stopped",
+                            H::NAME
+                        ),
                     );
                     break;
                 }
@@ -3098,5 +3145,27 @@ mod queue_tests {
         // After draining `f1`, a new flow may be queued again.
         assert!(queue.enqueue(f3, 100));
         assert_eq!(queue.take(&f3).into_iter().collect::<Vec<_>>(), vec![100]);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod relay_bind_tests {
+    #[test]
+    fn relay_sockets_bind_dual_stack_tcp_and_udp_pairs() {
+        let relays = super::win_worker::RelaySockets::bind().expect("dual-stack relay bind");
+        assert_eq!(relays.tcp4.local_addr().unwrap().port(), relays.tcp_port);
+        assert_eq!(relays.tcp6.local_addr().unwrap().port(), relays.tcp_port);
+        assert_eq!(relays.udp4.local_addr().unwrap().port(), relays.udp_port);
+        assert_eq!(relays.udp6.local_addr().unwrap().port(), relays.udp_port);
+    }
+
+    #[test]
+    fn windivert_open_error_describes_transient_retry_codes() {
+        assert!(
+            super::ffi::describe_open_error(1072).contains("1072")
+                || super::ffi::describe_open_error(1072)
+                    .contains("ERROR_SERVICE_MARKED_FOR_DELETE")
+        );
+        assert!(super::ffi::describe_open_error(170).contains("ERROR_BUSY"));
     }
 }

@@ -130,6 +130,20 @@ impl AppConfig {
         }
     }
 
+    /// Move profiles saved before schema 8 off the old blocking defaults
+    /// (`DropUdp443ToForceTcp` and `block_non_a_aaaa_dns_over_proxy = true`).
+    /// Re-enabling either after schema 8 is kept untouched.
+    pub(super) fn adopt_default_protection(&mut self) {
+        if self.schema_version < 8 {
+            if self.dns_and_leak.quic_policy == crate::QuicFallbackPolicy::DropUdp443ToForceTcp {
+                self.dns_and_leak.quic_policy = crate::QuicFallbackPolicy::FollowRules;
+            }
+            if self.advanced_protection.block_non_a_aaaa_dns_over_proxy {
+                self.advanced_protection.block_non_a_aaaa_dns_over_proxy = false;
+            }
+        }
+    }
+
     /// Move a file that still has the old default listener to the new one,
     /// unless something in it already uses that port.
     pub(super) fn adopt_default_port(&mut self) {
@@ -264,5 +278,34 @@ mod tests {
         )
         .unwrap();
         assert_eq!(occupied_by_dns.mixed_listen_addr, "127.0.0.1:17890");
+    }
+
+    #[test]
+    fn old_blocking_protection_defaults_migrate_to_follow_rules_and_keep_v8_choices() {
+        let load = |text: &str| super::super::native::decode_toml(text).unwrap();
+        let migrated = load(
+            "schema_version = 7\n[dns_and_leak]\nquic_policy = 'DropUdp443ToForceTcp'\n[advanced_protection]\nblock_non_a_aaaa_dns_over_proxy = true\n",
+        );
+        assert_eq!(migrated.schema_version, 8);
+        assert_eq!(
+            migrated.dns_and_leak.quic_policy,
+            crate::QuicFallbackPolicy::FollowRules
+        );
+        assert!(!migrated.advanced_protection.block_non_a_aaaa_dns_over_proxy);
+
+        let direct_quic = load("schema_version = 7\n[dns_and_leak]\nquic_policy = 'DirectUdp'\n");
+        assert_eq!(
+            direct_quic.dns_and_leak.quic_policy,
+            crate::QuicFallbackPolicy::DirectUdp
+        );
+
+        let kept_v8 = load(
+            "schema_version = 8\n[dns_and_leak]\nquic_policy = 'DropUdp443ToForceTcp'\n[advanced_protection]\nblock_non_a_aaaa_dns_over_proxy = true\n",
+        );
+        assert_eq!(
+            kept_v8.dns_and_leak.quic_policy,
+            crate::QuicFallbackPolicy::DropUdp443ToForceTcp
+        );
+        assert!(kept_v8.advanced_protection.block_non_a_aaaa_dns_over_proxy);
     }
 }

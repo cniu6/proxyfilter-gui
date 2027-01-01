@@ -8,5 +8,7 @@
   "proxy_core_direct": "نواة الوكيل مباشرة لمنع الحلقات",
   "block_quic": "حظر QUIC",
   "block_quic_hint": "حظر QUIC · UDP 443",
-  "anti_loop_direct": "منع الحلقات · نواة الوكيل مباشرة"
+  "anti_loop_direct": "منع الحلقات · نواة الوكيل مباشرة",
+  "mcbe_game": "Minecraft Bedrock / Xbox",
+  "mcbe_game_name": "MC-BE / Xbox"
 }

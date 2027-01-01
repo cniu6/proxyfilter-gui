@@ -262,6 +262,83 @@ fn interactive_action(
             c.child(dt::muted(udp, cx))
         })
         .when_some(via_text(row), |c, via| c.child(dt::muted(via, cx)))
+        .children(action_extra_badges(app, row, cx))
+}
+
+fn action_extra_badges(app: &ProxyFilterApp, row: &RuleRow, cx: &App) -> Option<AnyElement> {
+    if row.action.kind == super::super::super::rows::ActionKind::DirectNic {
+        let nic_info = row.action.nic_id.as_deref().and_then(|id| {
+            let member = proxyfilter_core::nic_members(id).into_iter().next()?;
+            app.adapters().iter().find(|n| n.id == member)
+        });
+        let mut extra = h_flex().min_w_0().items_center().gap_1().flex_shrink_0();
+        let mut any = false;
+        if let Some(info) = nic_info {
+            if !info.is_up {
+                extra = extra.child(tag_pill(
+                    crate::i18n::rules::nic_offline(),
+                    TagTone::Warning,
+                    cx,
+                ));
+                any = true;
+            } else if let Some(ip) = info.ipv4.first() {
+                extra = extra.child(dt::muted(ip.clone(), cx).flex_shrink_0());
+                any = true;
+            }
+        }
+        if row.action.nic_missing_policy == proxyfilter_core::NicMissingPolicy::Block {
+            extra = extra.child(tag_pill(
+                crate::i18n::rules::nic_block_on_missing(),
+                TagTone::Warning,
+                cx,
+            ));
+            any = true;
+        }
+        return any.then(|| extra.into_any_element());
+    }
+    if let Some(pid) = row.action.proxy_id.as_deref() {
+        let mut extra = h_flex().min_w_0().items_center().gap_1().flex_shrink_0();
+        let mut any = false;
+        let (latency, udp_target_id) = {
+            let cfg = app.core.config.read();
+            if let Some(node) = cfg.proxies.iter().find(|n| n.id == pid) {
+                (
+                    node.healthy.then_some(node.latency_ms).flatten(),
+                    Some(node.id.clone()),
+                )
+            } else if let Some(group) = cfg.proxy_groups.iter().find(|g| g.id == pid) {
+                let res = proxyfilter_core::preview_group_resolution_with_chains(
+                    &group.id,
+                    TransportProtocol::Tcp,
+                    &cfg.proxies,
+                    &cfg.proxy_groups,
+                    &cfg.proxy_chains,
+                );
+                (
+                    res.healthy.then_some(res.latency_ms).flatten(),
+                    res.resolved_node_id,
+                )
+            } else if let Some(chain) = cfg.proxy_chains.iter().find(|c| c.id == pid) {
+                (chain.healthy.then_some(chain.latency_ms).flatten(), None)
+            } else {
+                (None, None)
+            }
+        };
+        if let Some(ms) = latency {
+            extra = extra.child(dt::muted(crate::i18n::nodes::measured(ms), cx).flex_shrink_0());
+            any = true;
+        }
+        if let Some(udp) = udp_target_id
+            .as_deref()
+            .and_then(|id| app.core.udp_probe_state(id))
+        {
+            let (label, _, tone) = crate::ui::views::proxies::describe_udp_probe(udp);
+            extra = extra.child(tag_pill(label, tone, cx));
+            any = true;
+        }
+        return any.then(|| extra.into_any_element());
+    }
+    None
 }
 
 /// The TCP pill keeps its text; a long UDP note beside it is what gets cut.

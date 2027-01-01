@@ -175,6 +175,7 @@ fn decode<'de>(de: impl serde::Deserializer<'de>, source: Option<&str>) -> Resul
     }
     cfg.adopt_default_port();
     cfg.adopt_default_mtu();
+    cfg.adopt_default_protection();
     cfg.validate()?;
     cfg.schema_version = CURRENT_SCHEMA_VERSION;
     Ok(cfg)
