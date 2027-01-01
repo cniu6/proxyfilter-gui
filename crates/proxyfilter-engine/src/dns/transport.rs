@@ -10,19 +10,81 @@ use hyper::body::Bytes;
 use hyper::header::{ACCEPT, CONTENT_TYPE, HOST};
 use hyper::{Request, Version};
 use hyper_util::rt::{TokioExecutor, TokioIo};
+use parking_lot::Mutex;
 use proxyfilter_core::{DnsUpstream, DohUrl};
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream, UdpSocket};
 
 const DNS_MESSAGE: &str = "application/dns-message";
 const MAX_MESSAGE: usize = u16::MAX as usize;
+/// A kept DoH connection is not trusted after this long without a query.
+const KEEP_IDLE: Duration = Duration::from_secs(30);
+/// A kept connection that does not answer this fast may be dead (a changed
+/// network, an expired NAT entry); a new one is opened instead.
+const KEEP_WAIT: Duration = Duration::from_millis(1500);
+
+type Sender = hyper::client::conn::http2::SendRequest<Full<Bytes>>;
+
+/// HTTP/2 connections to DoH servers kept between queries, so that a lookup
+/// after the first costs one round trip, not a TCP and TLS handshake as well.
+#[derive(Default)]
+pub(crate) struct DohPool(Mutex<HashMap<String, Kept>>);
+
+struct Kept {
+    sender: Sender,
+    /// The connection left through this; another guard needs another one.
+    guard: OutboundGuard,
+    used: Instant,
+}
+
+impl DohPool {
+    fn get(&self, key: &str, guard: OutboundGuard) -> Option<Sender> {
+        let mut kept = self.0.lock();
+        let entry = kept.get_mut(key)?;
+        if entry.guard != guard || entry.sender.is_closed() || entry.used.elapsed() >= KEEP_IDLE {
+            kept.remove(key);
+            return None;
+        }
+        entry.used = Instant::now();
+        Some(entry.sender.clone())
+    }
+
+    fn put(&self, key: String, guard: OutboundGuard, sender: Sender) {
+        let used = Instant::now();
+        self.0.lock().insert(
+            key,
+            Kept {
+                sender,
+                guard,
+                used,
+            },
+        );
+    }
+
+    fn forget(&self, key: &str) {
+        self.0.lock().remove(key);
+    }
+}
 
 /// Ask `server` from this machine. `guard` keeps the socket out of our own
 /// capture. A DoH server written as a name is looked up with `bootstrap`
 /// first, or the system resolver when there is none. The caller bounds the
 /// time.
 pub(crate) async fn direct(
+    server: &DnsUpstream,
+    packet: &[u8],
+    guard: OutboundGuard,
+    bootstrap: &[SocketAddr],
+) -> Result<Vec<u8>> {
+    direct_kept(None, server, packet, guard, bootstrap).await
+}
+
+/// [`direct`], reusing and keeping DoH connections in `pool`.
+pub(crate) async fn direct_kept(
+    pool: Option<&DohPool>,
     server: &DnsUpstream,
     packet: &[u8],
     guard: OutboundGuard,
@@ -38,6 +100,16 @@ pub(crate) async fn direct(
             }
         }
         DnsUpstream::Https(url) => {
+            let key = format!("{}{}", url.authority(), url.path);
+            if let Some(pool) = pool {
+                if let Some(mut sender) = pool.get(&key, guard) {
+                    let asked = send_h2(&mut sender, url, packet);
+                    match tokio::time::timeout(KEEP_WAIT, asked).await {
+                        Ok(Ok(response)) => return checked(response, packet),
+                        _ => pool.forget(&key),
+                    }
+                }
+            }
             let mut last = None;
             let mut stream = None;
             for ip in addresses(url, guard, bootstrap).await?.into_iter().take(4) {
@@ -52,7 +124,26 @@ pub(crate) async fn direct(
             let Some(stream) = stream else {
                 return Err(last.unwrap_or_else(|| anyhow::anyhow!("无法解析 DoH 服务器地址")));
             };
-            https(Box::new(stream), url, packet).await?
+            match pool {
+                Some(pool) => {
+                    let (io, h2) = tls::connect_https(Box::new(stream), &url.host).await?;
+                    if h2 {
+                        let (mut sender, connection) = hyper::client::conn::http2::handshake(
+                            TokioExecutor::new(),
+                            TokioIo::new(io),
+                        )
+                        .await?;
+                        // Ends when the sender is dropped or the server closes.
+                        tokio::spawn(connection);
+                        let response = send_h2(&mut sender, url, packet).await?;
+                        pool.put(key, guard, sender);
+                        response
+                    } else {
+                        http1(TokioIo::new(io), url, packet).await?
+                    }
+                }
+                None => https(Box::new(stream), url, packet).await?,
+            }
         }
     };
     checked(response, packet)
@@ -245,11 +336,8 @@ where
     Ok(response)
 }
 
-/// RFC 8484 POST over a fresh TLS connection to `url`.
-async fn https(io: Box<dyn Io>, url: &DohUrl, packet: &[u8]) -> Result<Vec<u8>> {
-    let (io, h2) = tls::connect_https(io, &url.host).await?;
-    let io = TokioIo::new(io);
-    let body = Full::new(Bytes::copy_from_slice(packet));
+/// The RFC 8484 POST for `packet`.
+fn post(url: &DohUrl, packet: &[u8], h2: bool) -> Result<Request<Full<Bytes>>> {
     let request = Request::post(if h2 {
         format!("https://{}{}", url.authority(), url.path)
     } else {
@@ -257,37 +345,60 @@ async fn https(io: Box<dyn Io>, url: &DohUrl, packet: &[u8]) -> Result<Vec<u8>> 
     })
     .header(CONTENT_TYPE, DNS_MESSAGE)
     .header(ACCEPT, DNS_MESSAGE);
+    let request = if h2 {
+        request.version(Version::HTTP_2)
+    } else {
+        request.header(HOST, url.authority())
+    };
+    Ok(request.body(Full::new(Bytes::copy_from_slice(packet)))?)
+}
+
+async fn answer(response: hyper::Response<hyper::body::Incoming>) -> Result<Vec<u8>> {
+    ensure!(
+        response.status() == 200,
+        "DoH 服务器返回 {}",
+        response.status()
+    );
+    let body = Limited::new(response.into_body(), MAX_MESSAGE)
+        .collect()
+        .await
+        .map_err(|_| anyhow::anyhow!("DoH 响应读取失败"))?;
+    Ok(body.to_bytes().to_vec())
+}
+
+/// One query on a connection that stays open.
+async fn send_h2(sender: &mut Sender, url: &DohUrl, packet: &[u8]) -> Result<Vec<u8>> {
+    sender.ready().await?;
+    answer(sender.send_request(post(url, packet, true)?).await?).await
+}
+
+/// RFC 8484 POST over a fresh TLS connection to `url`.
+async fn https(io: Box<dyn Io>, url: &DohUrl, packet: &[u8]) -> Result<Vec<u8>> {
+    let (io, h2) = tls::connect_https(io, &url.host).await?;
+    let io = TokioIo::new(io);
+    if !h2 {
+        return http1(io, url, packet).await;
+    }
     // The connection is driven here, beside the request, so nothing outlives
     // the query or depends on another runtime.
-    if h2 {
-        let request = request.version(Version::HTTP_2).body(body)?;
-        let (mut sender, connection) =
-            hyper::client::conn::http2::handshake(TokioExecutor::new(), io).await?;
-        exchange(sender.send_request(request), connection).await
-    } else {
-        let request = request.header(HOST, url.authority()).body(body)?;
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(io).await?;
-        exchange(sender.send_request(request), connection).await
-    }
+    let (mut sender, connection) =
+        hyper::client::conn::http2::handshake(TokioExecutor::new(), io).await?;
+    exchange(sender.send_request(post(url, packet, true)?), connection).await
+}
+
+async fn http1<T>(io: T, url: &DohUrl, packet: &[u8]) -> Result<Vec<u8>>
+where
+    T: hyper::rt::Read + hyper::rt::Write + Unpin + 'static,
+{
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(io).await?;
+    exchange(sender.send_request(post(url, packet, false)?), connection).await
 }
 
 async fn exchange<E>(
     response: impl std::future::Future<Output = hyper::Result<hyper::Response<hyper::body::Incoming>>>,
     connection: impl std::future::Future<Output = std::result::Result<(), E>>,
 ) -> Result<Vec<u8>> {
-    let read = async {
-        let response = response.await?;
-        ensure!(
-            response.status() == 200,
-            "DoH 服务器返回 {}",
-            response.status()
-        );
-        let body = Limited::new(response.into_body(), MAX_MESSAGE)
-            .collect()
-            .await
-            .map_err(|_| anyhow::anyhow!("DoH 响应读取失败"))?;
-        Ok(body.to_bytes().to_vec())
-    };
+    let read = async { answer(response.await?).await };
     tokio::pin!(read, connection);
     tokio::select! {
         biased;

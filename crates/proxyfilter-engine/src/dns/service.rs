@@ -9,6 +9,7 @@ use anyhow::{ensure, Context, Result};
 use proxyfilter_core::{DnsServerConfig, DnsServerMode, DnsUpstream};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// TTL placed on FakeIP answers. Short so clients re-ask and refresh the mapping.
@@ -63,6 +64,8 @@ pub struct DnsService {
     guard: Option<OutboundGuard>,
     timeout: Duration,
     counters: Counters,
+    /// DoH connections kept between lookups.
+    doh: Arc<transport::DohPool>,
 }
 
 /// Names that must keep resolving for real even in FakeIP mode, and that a
@@ -178,6 +181,7 @@ impl DnsService {
             guard: Some(guard),
             timeout: UPSTREAM_TIMEOUT,
             counters: Counters::default(),
+            doh: Arc::default(),
         })
     }
 
@@ -359,6 +363,7 @@ impl DnsService {
         let guard = self.guard.unwrap_or_else(super::outbound_guard);
         if self.resolvers.len() == 1 {
             return query_upstream(
+                &self.doh,
                 &self.resolvers[0],
                 &packet,
                 guard,
@@ -378,8 +383,9 @@ impl DnsService {
             let packet = std::sync::Arc::clone(&packet);
             let bootstrap = std::sync::Arc::clone(&bootstrap);
             *idx += 1;
+            let doh = Arc::clone(&self.doh);
             set.spawn(async move {
-                query_upstream(&resolver, &packet, guard, &bootstrap, timeout).await
+                query_upstream(&doh, &resolver, &packet, guard, &bootstrap, timeout).await
             });
         };
 
@@ -428,7 +434,8 @@ impl DnsService {
 
     async fn exchange(&self, resolver: &DnsUpstream, packet: &[u8]) -> Result<Vec<u8>> {
         let guard = self.guard.unwrap_or_else(super::outbound_guard);
-        let work = transport::direct(resolver, packet, guard, &self.bootstrap);
+        let work =
+            transport::direct_kept(Some(&self.doh), resolver, packet, guard, &self.bootstrap);
         tokio::time::timeout(self.timeout, work)
             .await
             .context("上游 DNS 超时")?
@@ -436,13 +443,14 @@ impl DnsService {
 }
 
 async fn query_upstream(
+    doh: &transport::DohPool,
     resolver: &DnsUpstream,
     packet: &[u8],
     guard: OutboundGuard,
     bootstrap: &[SocketAddr],
     timeout: Duration,
 ) -> Result<Vec<IpAddr>> {
-    let work = transport::direct(resolver, packet, guard, bootstrap);
+    let work = transport::direct_kept(Some(doh), resolver, packet, guard, bootstrap);
     let resp = tokio::time::timeout(timeout, work)
         .await
         .context("上游 DNS 超时")??;
