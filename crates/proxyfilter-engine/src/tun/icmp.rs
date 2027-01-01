@@ -339,8 +339,16 @@ mod send {
 
     const IP_SUCCESS: u32 = 0;
 
+    /// The source an echo leaves from: the physical adapter's address, or
+    /// `unspecified` where the system sends past the tunnel by itself (LAN,
+    /// static routes). Anything else would come back into the tunnel.
+    fn echo_source<T>(pinned: Option<T>, past_tunnel: bool, unspecified: T) -> Option<T> {
+        pinned.or_else(|| past_tunnel.then_some(unspecified))
+    }
+
     pub(super) fn ping(to: IpAddr, data: &[u8], guard: OutboundGuard, timeout: Duration) -> bool {
         let source = guard.preferred_bind_ip(SocketAddr::new(to, 0));
+        let past_tunnel = matches!(guard, OutboundGuard::None) || guard.routed_around_tunnel(to);
         let millis = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
         let Ok(size) = u16::try_from(data.len()) else {
             return false;
@@ -350,9 +358,12 @@ mod send {
         let room = (reply.len() * 8) as u32;
         match to {
             IpAddr::V4(to) => {
-                let from = match source {
-                    Some(IpAddr::V4(from)) => from,
-                    _ => Ipv4Addr::UNSPECIFIED,
+                let pinned = match source {
+                    Some(IpAddr::V4(from)) => Some(from),
+                    _ => None,
+                };
+                let Some(from) = echo_source(pinned, past_tunnel, Ipv4Addr::UNSPECIFIED) else {
+                    return false;
                 };
                 // SAFETY: the buffers outlive this synchronous call, and the
                 // handle is closed after it.
@@ -379,9 +390,12 @@ mod send {
                 }
             }
             IpAddr::V6(to) => {
-                let from = match source {
-                    Some(IpAddr::V6(from)) => from,
-                    _ => Ipv6Addr::UNSPECIFIED,
+                let pinned = match source {
+                    Some(IpAddr::V6(from)) => Some(from),
+                    _ => None,
+                };
+                let Some(from) = echo_source(pinned, past_tunnel, Ipv6Addr::UNSPECIFIED) else {
+                    return false;
                 };
                 let from = super::super::windows_wintun::sockaddr_v6(from);
                 let to = super::super::windows_wintun::sockaddr_v6(to);
@@ -409,6 +423,20 @@ mod send {
                         && (*reply.as_ptr().cast::<ICMPV6_ECHO_REPLY_LH>()).Status == IP_SUCCESS
                 }
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod source_tests {
+        use super::*;
+
+        #[test]
+        fn an_echo_without_the_adapters_address_only_goes_past_the_tunnel() {
+            let unset = Ipv4Addr::UNSPECIFIED;
+            let adapter = Ipv4Addr::new(192, 0, 2, 1);
+            assert_eq!(echo_source(Some(adapter), false, unset), Some(adapter));
+            assert_eq!(echo_source(None, true, unset), Some(unset));
+            assert_eq!(echo_source(None, false, unset), None);
         }
     }
 }

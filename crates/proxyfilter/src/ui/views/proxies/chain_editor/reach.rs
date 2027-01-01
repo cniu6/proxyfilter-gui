@@ -4,7 +4,10 @@
 use super::Lists;
 use crate::core::ip_info::{local_place, Place};
 use crate::ui::ProxyFilterApp;
-use proxyfilter_core::{preview_group_resolution_with_chains, ProxyNode, TransportProtocol};
+use proxyfilter_core::{
+    preview_chain_route, preview_group_resolution_with_chains, ProxyChain, ProxyNode,
+    TransportProtocol,
+};
 use std::net::IpAddr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -64,10 +67,30 @@ pub(super) fn member<'a>(id: &str, cfg: &Lists<'a>) -> Option<&'a ProxyNode> {
     cfg.nodes.iter().find(|n| n.id == picked)
 }
 
+/// The node hop `i` of `hops` would dial. A group picks there with the rest of
+/// the chain in view; while another hop has no node, it picks on its own.
+pub(super) fn hop_member<'a>(hops: &[String], i: usize, cfg: &Lists<'a>) -> Option<&'a ProxyNode> {
+    const DRAFT: &str = "chain-draft";
+    let chain = ProxyChain {
+        id: DRAFT.into(),
+        hops: hops.to_vec(),
+        ..Default::default()
+    };
+    let path = preview_chain_route(DRAFT, cfg.nodes, cfg.groups, std::slice::from_ref(&chain));
+    let Some(path) = path else {
+        return member(&hops[i], cfg);
+    };
+    let picked = path.via.iter().chain(std::iter::once(&path.exit)).nth(i)?;
+    cfg.nodes.iter().find(|n| n.id == picked.id)
+}
+
 /// A hop's reach, also counting the local address its name was last seen at.
 /// `None` when the hop has no node to dial.
 pub(super) fn of_hop(app: &ProxyFilterApp, id: &str, cfg: &Lists<'_>) -> Option<Reach> {
-    let node = member(id, cfg)?;
+    member(id, cfg).map(|node| of_node(app, node))
+}
+
+pub(super) fn of_node(app: &ProxyFilterApp, node: &ProxyNode) -> Reach {
     let named = Reach::of_host(&node.host);
     let (v4, v6) = app.core.node_server_ips(&node.id);
     // Fake and reserved answers from an engine's DNS say nothing about reach.
@@ -79,7 +102,7 @@ pub(super) fn of_hop(app: &ProxyFilterApp, id: &str, cfg: &Lists<'_>) -> Option<
             Some(Place::Lan) => Some(Reach::Lan),
             _ => None,
         });
-    Some(seen.map_or(named, |seen| seen.min(named)))
+    seen.map_or(named, |seen| seen.min(named))
 }
 
 #[cfg(test)]

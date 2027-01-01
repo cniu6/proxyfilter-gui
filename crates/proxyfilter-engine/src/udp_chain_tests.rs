@@ -118,12 +118,24 @@ pub(crate) async fn echo() -> SocketAddr {
     addr
 }
 
+pub(crate) fn random_password() -> String {
+    let bytes = ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new())
+        .expect("system random")
+        .expose();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// A Shadowsocks server's UDP side.
 async fn shadowsocks_server(node: &mut ProxyNode) -> Arc<AtomicUsize> {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     node.port = socket.local_addr().unwrap().port();
     node.cipher = Some(proxyfilter_core::ShadowsocksCipher::Aes256Gcm);
-    node.password = Some("secret".into());
+    node.password = Some(random_password());
+    shadowsocks_relay(socket, node)
+}
+
+/// [`shadowsocks_server`] on a socket already bound to the node's port.
+pub(crate) fn shadowsocks_relay(socket: UdpSocket, node: &ProxyNode) -> Arc<AtomicUsize> {
     let session = shadowsocks::UdpSession::from_node(node).unwrap();
     let forwarded = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&forwarded);
@@ -148,7 +160,7 @@ async fn shadowsocks_server(node: &mut ProxyNode) -> Arc<AtomicUsize> {
     forwarded
 }
 
-async fn round_trip(route: &UpstreamRoute, entry: SocketAddr) -> UdpChain {
+pub(crate) async fn round_trip(route: &UpstreamRoute, entry: SocketAddr) -> UdpChain {
     let (chain, relay) = UdpChain::connect(route, entry, || async move {
         Ok::<_, anyhow::Error>(TcpStream::connect(entry).await?)
     })

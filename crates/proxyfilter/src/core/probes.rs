@@ -220,6 +220,21 @@ pub(super) fn draft_route(hops: &[String], cfg: &AppConfig) -> Option<UpstreamRo
     )
 }
 
+/// The first `n` of `hops` as a connection through all of them would dial
+/// them: a group picks with the whole chain in view. While a later hop can't be
+/// used, the first `n` are resolved on their own.
+#[cfg(feature = "console")]
+pub(super) fn draft_layer(hops: &[String], n: usize, cfg: &AppConfig) -> Option<UpstreamRoute> {
+    let Some(whole) = draft_route(hops, cfg) else {
+        return draft_route(&hops[..n], cfg);
+    };
+    let mut via = whole.via;
+    via.push(whole.exit);
+    via.truncate(n);
+    let exit = via.pop()?;
+    Some(UpstreamRoute { via, exit })
+}
+
 /// Resolve a node id to the snapshot stored with a scheduled probe.
 /// Unknown ids and unavailable listeners are rejected before any task starts.
 fn node_target(id: &str, cfg: &AppConfig) -> Result<Target> {
