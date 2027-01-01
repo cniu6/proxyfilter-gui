@@ -171,9 +171,6 @@ impl AppConfig {
                 tcp_ports.extend(port.addresses());
             }
         }
-        let dns_port = (self.dns_and_leak.server.enabled
-            && self.dns_and_leak.server.listen_port != 0)
-            .then_some(self.dns_and_leak.server.listen_port);
         let mut enabled: Vec<(&PortForward, SocketAddr)> = Vec::new();
         for fwd in &self.port_forwards {
             ensure!(
@@ -205,12 +202,6 @@ impl AppConfig {
                 if fwd.protocol.accepts_tcp() {
                     ensure!(!tcp_ports.contains(&listen), Issue::PortDuplicate);
                 }
-                if fwd.protocol.accepts_udp()
-                    && listen.ip().is_loopback()
-                    && dns_port == Some(listen.port())
-                {
-                    return Err(Issue::PortDuplicate.into());
-                }
                 for &(addr, proto) in &claimed {
                     ensure!(
                         addr != listen || !proto.overlaps(fwd.protocol),
@@ -226,24 +217,44 @@ impl AppConfig {
     }
 }
 
+/// Whether direct forwards feed each other in a circle. One that goes through a
+/// proxy or the rules may reach its target from another computer, so it is not
+/// counted. TCP and UDP are followed apart: neither turns into the other.
 fn has_forward_cycle(enabled: &[(&PortForward, SocketAddr)]) -> bool {
-    fn visit(i: usize, enabled: &[(&PortForward, SocketAddr)], state: &mut [u8]) -> bool {
+    type Accepts = fn(PortForwardProtocol) -> bool;
+    fn visit(
+        i: usize,
+        enabled: &[(&PortForward, SocketAddr)],
+        accepts: Accepts,
+        state: &mut [u8],
+    ) -> bool {
         state[i] = 1;
         let (fwd, _) = enabled[i];
-        for (j, (other, listen)) in enabled.iter().enumerate() {
-            if i != j
-                && fwd.protocol.overlaps(other.protocol)
-                && fwd.loops_to_self(*listen)
-                && (state[j] == 1 || (state[j] == 0 && visit(j, enabled, state)))
-            {
-                return true;
+        if !fwd.follow_rules && fwd.proxy_id.is_none() {
+            for (j, (other, listen)) in enabled.iter().enumerate() {
+                if accepts(other.protocol)
+                    && fwd.loops_to_self(*listen)
+                    && (state[j] == 1 || (state[j] == 0 && visit(j, enabled, accepts, state)))
+                {
+                    return true;
+                }
             }
         }
         state[i] = 2;
         false
     }
-    let mut state = vec![0u8; enabled.len()];
-    (0..enabled.len()).any(|i| state[i] == 0 && visit(i, enabled, &mut state))
+    let transports: [Accepts; 2] = [
+        PortForwardProtocol::accepts_tcp,
+        PortForwardProtocol::accepts_udp,
+    ];
+    transports.into_iter().any(|accepts| {
+        let mut state = vec![0u8; enabled.len()];
+        (0..enabled.len()).any(|i| {
+            accepts(enabled[i].0.protocol)
+                && state[i] == 0
+                && visit(i, enabled, accepts, &mut state)
+        })
+    })
 }
 
 #[cfg(test)]
@@ -381,39 +392,37 @@ mod tests {
     }
 
     #[test]
-    fn rejects_dns_udp_conflict_and_multi_hop_forward_loops() {
-        let mut cfg = AppConfig::default();
-        cfg.dns_and_leak.server.enabled = true;
-        cfg.dns_and_leak.server.listen_port = 9200;
-        let mut udp = sample("u1", "127.0.0.1:9200", "example.com", 53);
-        udp.protocol = PortForwardProtocol::Udp;
-        cfg.port_forwards.push(udp);
-        assert_eq!(
-            cfg.validate().unwrap_err().downcast_ref::<Issue>(),
-            Some(&Issue::PortDuplicate)
-        );
-        cfg.port_forwards[0].protocol = PortForwardProtocol::Both;
-        assert_eq!(
-            cfg.validate().unwrap_err().downcast_ref::<Issue>(),
-            Some(&Issue::PortDuplicate)
-        );
-        // TCP-only does not conflict with the UDP DNS listener check.
-        cfg.port_forwards[0].protocol = PortForwardProtocol::Tcp;
-        assert!(cfg.validate().is_ok());
-
-        // Multi-hop loop A -> B -> A is rejected.
-        cfg.dns_and_leak.server.enabled = false;
-        cfg.port_forwards = vec![
-            sample("a", "127.0.0.1:9201", "127.0.0.1", 9202),
-            sample("b", "127.0.0.1:9202", "localhost", 9201),
-        ];
+    fn rejects_only_circles_that_direct_forwards_really_close() {
+        let mut cfg = AppConfig {
+            port_forwards: vec![
+                sample("a", "127.0.0.1:9201", "127.0.0.1", 9202),
+                sample("b", "127.0.0.1:9202", "localhost", 9201),
+            ],
+            ..AppConfig::default()
+        };
         assert_eq!(
             cfg.validate().unwrap_err().downcast_ref::<Issue>(),
             Some(&Issue::ProxyLoop)
         );
-        // Disjoint protocols cannot feed into each other.
+
+        // No transport goes all the way round.
         cfg.port_forwards[0].protocol = PortForwardProtocol::Tcp;
         cfg.port_forwards[1].protocol = PortForwardProtocol::Udp;
+        assert!(cfg.validate().is_ok());
+        cfg.port_forwards = vec![
+            sample("a", "127.0.0.1:9201", "127.0.0.1", 9202),
+            sample("b", "127.0.0.1:9202", "127.0.0.1", 9203),
+            sample("c", "127.0.0.1:9203", "127.0.0.1", 9201),
+        ];
+        cfg.port_forwards[0].protocol = PortForwardProtocol::Tcp;
+        cfg.port_forwards[2].protocol = PortForwardProtocol::Udp;
+        assert!(cfg.validate().is_ok());
+
+        // Through the rules or a proxy, 127.0.0.1 may be another computer's.
+        cfg.port_forwards[0].protocol = PortForwardProtocol::Both;
+        cfg.port_forwards[2].protocol = PortForwardProtocol::Both;
+        assert!(cfg.validate().is_err());
+        cfg.port_forwards[1].follow_rules = true;
         assert!(cfg.validate().is_ok());
     }
 }

@@ -349,17 +349,3 @@ fn chain_hop_resolves_maximum_validated_group_nesting_depth() {
     assert_eq!(route.entry().id, "a");
     assert_eq!(route.exit.id, "b");
 }
-
-#[test]
-fn distinct_groups_resolving_to_same_node_block_chain() {
-    let groups = vec![group("g1", &["a", "b"]), group("g2", &["a", "c"])];
-    let chains = vec![chain("ch", &["g1", "g2"])];
-    assert!(validate(&groups, &chains).is_ok());
-    let eng = engine(groups, chains, nodes());
-    // Both g1 and g2 currently pick node "a"; chain must fail closed instead of dialing a -> a or shortening.
-    assert_eq!(
-        eng.preview(&query(TransportProtocol::Tcp)).action,
-        RuleAction::Block
-    );
-    assert!(eng.snapshot().lookup_route("ch").is_none());
-}

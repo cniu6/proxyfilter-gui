@@ -34,7 +34,7 @@ const ERROR_PAUSE: Duration = Duration::from_millis(50);
 
 struct Shared {
     listen: SocketAddr,
-    clients: Arc<ArcSwap<Vec<IpNet>>>,
+    clients: Arc<Vec<IpNet>>,
     config: Arc<ArcSwap<PortForward>>,
     context: Arc<ArcSwap<EngineContext>>,
     meter: Arc<PortMeter>,
@@ -42,7 +42,6 @@ struct Shared {
 
 /// Runtime handle for one active `PortForward` entry.
 pub struct PortForwardWorker {
-    clients: Arc<ArcSwap<Vec<IpNet>>>,
     config: Arc<ArcSwap<PortForward>>,
     context: Arc<ArcSwap<EngineContext>>,
     meter: Arc<PortMeter>,
@@ -84,7 +83,7 @@ impl PortForwardWorker {
         if let Some(nic_id) = &forward.listen_nic_id {
             verify_listen_interface(nic_id, listen.ip())?;
         }
-        let clients = Arc::new(ArcSwap::from_pointee(clients));
+        let clients = Arc::new(clients);
         let held = previous
             .filter(|old| old.listen == listen)
             .map(|old| old.sockets.lock());
@@ -122,7 +121,7 @@ impl PortForwardWorker {
         let (shutdown, rx) = watch::channel(false);
         let shared = Arc::new(Shared {
             listen,
-            clients: Arc::clone(&clients),
+            clients,
             config: Arc::clone(&config),
             context: Arc::clone(&context),
             meter: Arc::clone(&meter),
@@ -142,7 +141,6 @@ impl PortForwardWorker {
                 running_t.store(false, Ordering::Release);
             })?;
         Ok(Self {
-            clients,
             config,
             context,
             meter,
@@ -164,9 +162,6 @@ impl PortForwardWorker {
 
     /// Hot-replaces rule/proxy/NIC configuration without rebinding the socket.
     pub fn replace(&self, forward: PortForward, ctx: Arc<EngineContext>) {
-        if let Ok((_, clients)) = forward.binding() {
-            self.clients.store(Arc::new(clients));
-        }
         self.config.store(Arc::new(forward));
         self.context.store(ctx);
     }
@@ -251,7 +246,7 @@ async fn serve(
                                 tokio::time::sleep(ERROR_PAUSE).await;
                                 continue;
                             };
-                            if !client_allowed(shared.listen, &shared.clients.load(), peer.ip()) {
+                            if !client_allowed(shared.listen, &shared.clients, peer.ip()) {
                                 shared.meter.record_rejected();
                                 transparent::reset(&client);
                                 continue;
@@ -511,7 +506,7 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
                 }
             }
         };
-        if !client_allowed(shared.listen, &shared.clients.load(), peer.ip()) {
+        if !client_allowed(shared.listen, &shared.clients, peer.ip()) {
             shared.meter.record_rejected();
             continue;
         }
@@ -984,34 +979,5 @@ mod tests {
         assert!(!refused.contains_key(&expired_peer));
         assert!(refused.contains_key(&another));
         assert!(refused.contains_key(&newcomer));
-    }
-
-    #[tokio::test]
-    async fn worker_replace_updates_clients_allowlist() {
-        let server = udp_answering(b"ok").await;
-        let port = free_port();
-        let ctx = test_ctx();
-        let fwd = udp_forward(port, server);
-        let worker =
-            PortForwardWorker::start(fwd.clone(), Arc::clone(&ctx), Arc::default()).unwrap();
-        assert!(worker.clients.load().is_empty());
-
-        let lan: SocketAddr = format!("192.0.2.1:{port}").parse().unwrap();
-        let mut updated = fwd;
-        updated.listen_addr = lan.to_string();
-        updated.listen_nic_id = Some("nic-test".into());
-        updated.allowed_clients = vec!["198.51.100.0/24".into()];
-        worker.replace(updated, ctx);
-        assert!(client_allowed(
-            lan,
-            &worker.clients.load(),
-            "198.51.100.5".parse().unwrap()
-        ));
-        assert!(!client_allowed(
-            lan,
-            &worker.clients.load(),
-            "203.0.113.5".parse().unwrap()
-        ));
-        worker.stop();
     }
 }

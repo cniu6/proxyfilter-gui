@@ -67,6 +67,9 @@ struct Inner {
     auto_clear_count: u64,
     total_recorded: u64,
     entries: VecDeque<MemoryLogEntry>,
+    /// The last `seq` issued before [`MemoryLogRing::clear`]. A mirror that
+    /// read up to there still holds what was cleared.
+    cleared_through: u64,
     /// Per group of [`MemoryLogRing::push_sampled`]: when it last wrote, and
     /// how many it has left out since.
     samples: HashMap<String, (u64, u64)>,
@@ -80,6 +83,7 @@ impl Default for Inner {
             auto_clear_count: 0,
             total_recorded: 0,
             entries: VecDeque::new(),
+            cleared_through: 0,
             samples: HashMap::new(),
         }
     }
@@ -278,7 +282,8 @@ impl MemoryLogRing {
         inner.entries.clear();
         inner.entries.shrink_to(64);
         inner.used_bytes = 0;
-        inner.auto_clear_count = inner.auto_clear_count.saturating_add(1);
+        // Not counted in `auto_clear_count`: the page shows that number.
+        inner.cleared_through = inner.next_seq.wrapping_sub(1);
         inner.samples.clear();
     }
 
@@ -332,6 +337,7 @@ impl MemoryLogRing {
             entries: inner.entries.iter().rev().take(limit).cloned().collect(),
         };
         if since_seq == 0
+            || since_seq <= inner.cleared_through
             || inner.auto_clear_count != known_clears
             || inner.used_bytes < known_used
             || newest_seq < since_seq
@@ -575,6 +581,8 @@ mod tests {
             .delta_since(since, clears, used, 10)
             .unwrap()
             .is_err());
+        // The user's clear is not shown as an automatic one.
+        assert_eq!(source.version().1, clears);
     }
 
     #[test]
