@@ -326,6 +326,7 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
             (tr::type_ss_udp(), TypeTone::Shadowsocks)
         }
         ProxyProtocol::Shadowsocks => (tr::type_ss(), TypeTone::Shadowsocks),
+        ProxyProtocol::L2tp => ("L2TP", TypeTone::Socks),
     };
     let health = match (node.healthy, node.latency_ms) {
         (true, ms) => Health::Up(ms),

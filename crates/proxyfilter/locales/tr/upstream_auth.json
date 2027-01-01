@@ -13,6 +13,7 @@
   "tls_skip_verify": "Sertifika doğrulamasını atla",
   "tls_skip_verify_warning": "Güvenli değil: doğrulanmamış bir proxy kimlik bilgilerinizi ve trafiğinizi okuyabilir.",
   "auth_hint_creds": "Kimlik bilgileri yerel profilinizde saklanır ve günlüklere hiçbir zaman yazılmaz.",
+  "vpn_hint": "L2TP bağlantısını uygulama kendisi kurar, sistem ağını değiştirmez. Şimdilik yalnızca IPsec’siz L2TP desteklenir (trafiğin kendisi şifrelenmez). Kullanıcı adı ve parola gerekir; proxy zincirinde ilk atlama olmalıdır.",
   "auth_error": "Kimlik bilgilerini denetleyin: boş olmamalı, en fazla 255 bayt, denetim karaktersiz; parola için kullanıcı adı gerekir (HTTP'de ':' olmaz).",
   "cipher_error": "Shadowsocks için desteklenen bir AEAD şifreleme yöntemi ve parola gerekir, kullanıcı adı olmaz.",
   "auth_badge": "Kimlik",

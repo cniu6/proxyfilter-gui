@@ -89,6 +89,7 @@ pub(crate) fn proxy_endpoint_signature(node: &ProxyNode) -> u64 {
         ProxyProtocol::Http => 3,
         ProxyProtocol::Https => 4,
         ProxyProtocol::Shadowsocks => 5,
+        ProxyProtocol::L2tp => 6,
     };
     feed(&[proto_tag]);
     feed(strip_brackets(&node.host).to_ascii_lowercase().as_bytes());
@@ -846,6 +847,11 @@ enum EimPeer {
         chain: Box<UdpChain>,
         hop: SocketAddr,
     },
+    /// Inside a VPN link; replies are framed like a SOCKS5 relay's.
+    Vpn {
+        relay: Box<crate::vpn::VpnRelay>,
+        hop: SocketAddr,
+    },
 }
 
 struct SubflowEntry {
@@ -962,11 +968,37 @@ async fn open_eim_socket(cfg: &EimTransportConfig) -> Result<(EimPeer, Option<Tc
             let route = cfg.node.as_ref().context("缺少代理节点")?;
             ensure!(
                 route.carries_udp(),
-                "仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 上游"
+                "仅支持已启用 UDP 的 SOCKS5、Shadowsocks 或 L2TP 上游"
             );
             // The only server dialed from here; a chain's later hops are
             // reached through it.
             let proxy = route.entry();
+            if proxy.protocol.is_vpn() {
+                let link = crate::vpn::Egress {
+                    loop_guard: &cfg.ctx.loop_guard,
+                    outbound: cfg.guard,
+                    nic: cfg.nic.as_deref(),
+                    nic_missing_policy: cfg.nic_missing_policy,
+                }
+                .open(route, |server| {
+                    ensure!(
+                        !cfg.ctx
+                            .loop_guard
+                            .targets_listener(&server.ip().to_string(), server.port()),
+                        "TUN 上游指向本地代理端口"
+                    );
+                    Ok(())
+                })
+                .await?;
+                let relay = Box::new(link.relay()?);
+                return Ok((
+                    EimPeer::Vpn {
+                        relay,
+                        hop: link.server,
+                    },
+                    None,
+                ));
+            }
             let mut hops = resolve_proxy_hops(proxy).await?;
             order_udp_hops(&mut hops, proxy.protocol, cfg.guard);
             ensure!(
@@ -1577,7 +1609,8 @@ async fn run_eim_transport(
                     }
                     EimPeer::Socks5 { hop, .. }
                     | EimPeer::Shadowsocks { hop, .. }
-                    | EimPeer::Chain { hop, .. } => {
+                    | EimPeer::Chain { hop, .. }
+                    | EimPeer::Vpn { hop, .. } => {
                         let hop = *hop;
                         let needs_init = subflows
                             .get(&orig_dst)
@@ -1734,6 +1767,27 @@ async fn run_eim_transport(
                                     }
                                 }
                             }
+                            EimPeer::Vpn { relay, .. } => {
+                                let Some(t) =
+                                    subflows.get(&orig_dst).and_then(|s| s.resolved_target.as_ref())
+                                else {
+                                    continue;
+                                };
+                                match relay.send_to(&t.host, t.port, &pkt.payload).await {
+                                    Ok(()) => Ok(pkt.payload.len()),
+                                    // One name that does not resolve costs its
+                                    // datagram, not the other destinations.
+                                    Err(error) => {
+                                        cfg.ctx.telemetry.mem_logs().push_sampled(
+                                            MemLogLevel::Warn,
+                                            MemLogCategory::Error,
+                                            log_label,
+                                            format!("TUN EIM VPN send failed -> {orig_dst}: {error}"),
+                                        );
+                                        continue;
+                                    }
+                                }
+                            }
                             EimPeer::Direct(_) => unreachable!(),
                         }
                     }
@@ -1815,6 +1869,12 @@ async fn run_eim_transport(
                         .await
                         .map(|n| (n, None, false))
                         .map_err(|err| (err, false)),
+                    EimPeer::Vpn { relay, .. } => {
+                        poll_fn(|cx| relay.poll_recv_framed(cx, &mut rbuf))
+                            .await
+                            .map(|n| (n, None, false))
+                            .map_err(|err| (err, false))
+                    }
                 }
             } => {
                 let (n, direct_from, from_bypass) = match recv_res {
@@ -1872,7 +1932,7 @@ async fn run_eim_transport(
                         };
                         (src, buf)
                     }
-                    EimPeer::Socks5 { .. } => {
+                    EimPeer::Socks5 { .. } | EimPeer::Vpn { .. } => {
                         let Some(frame) = wire::Datagram::parse_raw(&rbuf[..n]) else {
                             continue;
                         };

@@ -153,5 +153,6 @@
   "chain_length": "A proxy chain needs 2 to 8 hops.",
   "chain_hop": "A hop of the proxy chain does not exist or points to another chain.",
   "chain_duplicate_hop": "The same node or group appears twice in the proxy chain.",
-  "chain_nested_group": "A hop of the proxy chain is a group that contains a proxy chain."
+  "chain_nested_group": "A hop of the proxy chain is a group that contains a proxy chain.",
+  "chain_vpn_hop": "A VPN node can only be the first hop of a proxy chain."
 }

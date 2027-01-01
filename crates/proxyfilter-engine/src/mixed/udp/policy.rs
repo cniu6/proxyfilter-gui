@@ -860,7 +860,7 @@ impl Route {
                     return blocked(
                         (
                             RuleSource::UdpUnsupportedProxy,
-                            "UDP 仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 节点",
+                            "UDP 仅支持已启用 UDP 的 SOCKS5、Shadowsocks 或 L2TP 节点",
                         ),
                         None,
                     );

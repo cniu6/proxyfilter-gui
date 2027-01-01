@@ -4,7 +4,7 @@ mod dial;
 mod http;
 mod lifecycle;
 mod node_tunnel;
-pub use node_tunnel::route_tunnel;
+pub use node_tunnel::{route_tunnel, vpn_sign_in, vpn_tunnel};
 mod port;
 pub use port::PortBinding;
 mod protocol;

@@ -78,6 +78,11 @@ impl UpstreamRoute {
     /// Whether datagrams can take this route. Every hop has to relay them
     /// itself: one that can't would leave them to go around it.
     pub fn carries_udp(&self) -> bool {
+        // A VPN carries its own datagrams, but relays of further hops are not
+        // opened inside it.
+        if self.is_chain() && self.entry().protocol.is_vpn() {
+            return false;
+        }
         self.via
             .iter()
             .chain(std::iter::once(&self.exit))

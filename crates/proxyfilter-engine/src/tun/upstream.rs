@@ -434,6 +434,9 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
             if serves_the_node(req, &hops).await {
                 return dial_around(req, dst).await;
             }
+            if entry.protocol.is_vpn() {
+                return connect_through_vpn(req, route, &target_host, dst).await;
+            }
             let nic = req.nic.as_deref().or(entry.bind_nic_id.as_deref());
             let mut last_err = None;
             let mut connected = None;
@@ -494,6 +497,37 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
         }
         _ => bail!("不支持的 TUN 路由动作"),
     }
+}
+
+/// The flow through a route that starts at a VPN node.
+async fn connect_through_vpn(
+    req: &UpstreamTarget,
+    route: &UpstreamRoute,
+    target_host: &str,
+    dst: SocketAddr,
+) -> Result<UpstreamStream> {
+    let link = crate::vpn::Egress {
+        loop_guard: &req.ctx.loop_guard,
+        outbound: req.guard,
+        nic: req.nic.as_deref(),
+        nic_missing_policy: req.nic_missing_policy,
+    }
+    .open(route, |server| {
+        ensure_no_upstream_loop_host(&req.ctx, target_host, dst.port(), server)?;
+        // A domain is resolved by the proxy, so no local IPv6 address leaks.
+        if req.domain.is_none() {
+            ensure_ipv6_guard(&req.ctx, dst, server)?;
+        }
+        Ok(())
+    })
+    .await?;
+    let resolved = crate::dns::resolve_through(&route.exit, target_host, |host, port| {
+        let link = &link;
+        async move { link.connect_route(route, &host, port).await }
+    })
+    .await?;
+    let asked_host = resolved.map_or_else(|| target_host.to_owned(), |ip| ip.to_string());
+    link.connect_route(route, &asked_host, dst.port()).await
 }
 
 /// Whether the program behind this flow serves the local node it would be sent
@@ -573,6 +607,20 @@ pub(super) async fn tunnel_to_route(
     port: u16,
 ) -> Result<UpstreamStream> {
     let entry = route.entry();
+    if entry.protocol.is_vpn() {
+        let egress = crate::vpn::Egress {
+            loop_guard: &ctx.loop_guard,
+            outbound: guard,
+            nic: req_nic,
+            nic_missing_policy,
+        };
+        let link = egress
+            .open(route, |server| {
+                ensure_no_upstream_loop_host(ctx, &host, port, server)
+            })
+            .await?;
+        return link.connect_route(route, &host, port).await;
+    }
     let nic = req_nic.or(entry.bind_nic_id.as_deref());
     let mut last_err = None;
     let mut hops = resolve_proxy_hops(entry).await?;
@@ -709,7 +757,7 @@ pub(super) async fn dial_raw(
     Ok(stream)
 }
 
-pub(super) async fn bind_udp(
+pub(crate) async fn bind_udp(
     target: SocketAddr,
     fallback: IpAddr,
     nic: Option<&str>,
@@ -759,14 +807,52 @@ pub(super) fn validate_socks5_relay_host(bnd: &str, node: &str, hop: IpAddr) -> 
     crate::udp_socket::resolve_socks5_relay_host(bnd, node, hop)
 }
 
+/// Where a session's datagrams go.
+enum Wire {
+    Socket(UdpSocket),
+    /// Inside a VPN link.
+    Vpn(Box<crate::vpn::VpnRelay>),
+}
+
+impl Wire {
+    async fn send(&self, data: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Socket(socket) => socket.send(data).await,
+            Self::Vpn(_) => Err(std::io::ErrorKind::Unsupported.into()),
+        }
+    }
+
+    /// A datagram through the VPN to `target`.
+    async fn send_to(&self, target: &wire::Target, data: &[u8]) -> std::io::Result<usize> {
+        let Self::Vpn(relay) = self else {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        };
+        relay
+            .send_to(&target.host, target.port, data)
+            .await
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        Ok(data.len())
+    }
+
+    /// The next reply; a VPN's comes framed like a SOCKS5 relay's.
+    async fn recv(&self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Socket(socket) => socket.recv(buf).await,
+            Self::Vpn(relay) => std::future::poll_fn(|cx| relay.poll_recv_framed(cx, buf)).await,
+        }
+    }
+}
+
 enum UdpPeer {
     Direct,
+    /// Datagrams through a VPN link.
+    Vpn,
     Socks5(TcpStream),
     Shadowsocks(shadowsocks::UdpSession),
     Chain(Box<UdpChain>),
 }
 
-async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, UdpPeer)> {
+async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(Wire, UdpPeer)> {
     let (sock, peer, remote) = match &req.action {
         RuleAction::Direct | RuleAction::DirectNic(_) => {
             let any: IpAddr = if dst.is_ipv4() {
@@ -789,7 +875,7 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
             let route = req.node.as_ref().context("缺少代理节点")?;
             ensure!(
                 route.carries_udp(),
-                "仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 上游"
+                "仅支持已启用 UDP 的 SOCKS5、Shadowsocks 或 L2TP 上游"
             );
             // The only server dialed from here; a chain's later hops are
             // reached through it.
@@ -818,6 +904,23 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
             // FakeIPv6 placeholders resolve remotely on the proxy without leaking local IPv6.
             let is_fake_domain =
                 req.domain.is_some() && crate::dns::current().is_some_and(|s| s.owns(dst.ip()));
+            if proxy.protocol.is_vpn() {
+                let link = crate::vpn::Egress {
+                    loop_guard: &req.ctx.loop_guard,
+                    outbound: req.guard,
+                    nic: req.nic.as_deref(),
+                    nic_missing_policy: req.nic_missing_policy,
+                }
+                .open(route, |server| {
+                    ensure_no_upstream_loop(&req.ctx, dst, server)?;
+                    if !is_fake_domain && !req.named {
+                        ensure_ipv6_guard(&req.ctx, dst, server)?;
+                    }
+                    Ok(())
+                })
+                .await?;
+                return Ok((Wire::Vpn(Box::new(link.relay()?)), UdpPeer::Vpn));
+            }
             let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
             let mut last_err = None;
             let mut opened = None;
@@ -938,7 +1041,7 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
         remote,
     };
     req.ctx.loop_guard.register_outbound_socket(tuple);
-    Ok((sock, peer))
+    Ok((Wire::Socket(sock), peer))
 }
 
 /// DNS questions for a route that carries no UDP go through it over TCP, which
@@ -1188,7 +1291,9 @@ pub(crate) async fn run_udp(
                 match &mut peer {
                     UdpPeer::Socks5(ctl) => ctl.read(&mut ctl_buf).await,
                     UdpPeer::Chain(chain) => chain.closed().await.map(|()| 0),
-                    UdpPeer::Direct | UdpPeer::Shadowsocks(_) => std::future::pending().await,
+                    UdpPeer::Direct | UdpPeer::Shadowsocks(_) | UdpPeer::Vpn => {
+                        std::future::pending().await
+                    }
                 }
             } => {
                 if let Err(err) = res {
@@ -1228,6 +1333,7 @@ pub(crate) async fn run_udp(
                     }
                 }
                 let sent = match (&peer, &hdr, &target) {
+                    (UdpPeer::Vpn, _, Some(t)) => sock.send_to(t, &data).await,
                     (UdpPeer::Socks5(_), Some(h), _) => {
                         send_buf.clear();
                         send_buf.reserve(h.len() + data.len());
@@ -1305,7 +1411,7 @@ pub(crate) async fn run_udp(
                 Ok(n) if n > 0 => {
                     let owned_payload;
                     let payload = match (&peer, &target) {
-                        (UdpPeer::Socks5(_), Some(expected)) => {
+                        (UdpPeer::Socks5(_) | UdpPeer::Vpn, Some(expected)) => {
                             let Some(f) = wire::Datagram::parse_raw(&rbuf[..n]) else { continue; };
                             if !expected.accepts_reply(&f.target) { continue; }
                             f.payload

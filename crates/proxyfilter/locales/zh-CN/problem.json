@@ -153,5 +153,6 @@
   "chain_length": "代理链需要 2 至 8 跳",
   "chain_hop": "代理链的某一跳不存在，或引用了另一条代理链",
   "chain_duplicate_hop": "代理链中同一节点或代理组重复出现",
-  "chain_nested_group": "代理链的某一跳是包含代理链的代理组"
+  "chain_nested_group": "代理链的某一跳是包含代理链的代理组",
+  "chain_vpn_hop": "VPN 节点只能放在代理链的第一跳。"
 }

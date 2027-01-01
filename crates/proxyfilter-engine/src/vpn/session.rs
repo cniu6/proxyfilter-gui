@@ -13,7 +13,7 @@ use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::socket::{tcp, udp};
 use smoltcp::time::Instant as SmolInstant;
 use smoltcp::wire::{HardwareAddress, IpAddress, IpCidr, IpEndpoint};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::future::poll_fn;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
@@ -27,6 +27,9 @@ use tokio::sync::{watch, Notify};
 /// Signing in: the tunnel, the call and PPP.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a name looked up through the link is believed.
+const NAME_TTL: Duration = Duration::from_secs(60);
+const NAMES: usize = 512;
 const TCP_BUFFER: usize = 256 * 1024;
 const UDP_BUFFER: usize = 128 * 1024;
 const UDP_PACKETS: usize = 64;
@@ -203,12 +206,25 @@ struct Shared {
 pub(crate) struct Session {
     shared: Arc<Shared>,
     lease: Lease,
+    /// Names already looked up through this link.
+    names: Mutex<HashMap<String, (Instant, Ipv4Addr)>>,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         self.shared.inner.lock().abandoned = true;
         self.shared.wake.notify_one();
+    }
+}
+
+/// Marks the session over even when the runtime drops the driver part-way.
+struct Ended(Arc<Shared>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let mut inner = self.0.inner.lock();
+        inner.dead.get_or_insert_with(|| "VPN 连接已关闭".into());
+        inner.abort_all();
     }
 }
 
@@ -219,6 +235,7 @@ async fn drive(
     password: String,
     state: watch::Sender<Option<Result<Lease, String>>>,
 ) {
+    let _ended = Ended(Arc::clone(&shared));
     let mut buf = vec![0; 65_535];
     let mut up = false;
     // Hanging up, in order: PPP first, then the call and the tunnel.
@@ -364,6 +381,7 @@ impl Session {
         // Hang up if the caller gives up while the server is still answering.
         let mut session = Self {
             shared,
+            names: Mutex::default(),
             lease: Lease {
                 address: Ipv4Addr::UNSPECIFIED,
                 gateway: Ipv4Addr::UNSPECIFIED,
@@ -383,6 +401,20 @@ impl Session {
             Some(Err(why)) => bail!(why),
             None => bail!("VPN 连接中断"),
         }
+    }
+
+    pub(super) fn remembered(&self, host: &str) -> Option<Ipv4Addr> {
+        let names = self.names.lock();
+        let (at, ip) = names.get(host)?;
+        (at.elapsed() < NAME_TTL).then_some(*ip)
+    }
+
+    pub(super) fn remember(&self, host: &str, ip: Ipv4Addr) {
+        let mut names = self.names.lock();
+        if names.len() >= NAMES {
+            names.clear();
+        }
+        names.insert(host.to_owned(), (Instant::now(), ip));
     }
 
     pub(crate) fn lease(&self) -> &Lease {

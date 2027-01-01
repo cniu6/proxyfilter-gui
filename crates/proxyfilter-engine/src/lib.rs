@@ -59,6 +59,8 @@ mod unix_command;
 pub mod upstream;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod vpn;
+#[cfg(not(target_arch = "wasm32"))]
+pub use vpn::disconnect_all as disconnect_vpns;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(not(target_arch = "wasm32"))]

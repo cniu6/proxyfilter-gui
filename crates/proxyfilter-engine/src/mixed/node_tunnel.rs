@@ -6,7 +6,7 @@ use crate::nic::{connect_tcp_interface, NicFamilyMismatch, NicMissingOrOffline, 
 use crate::{chain, upstream::UpstreamStream, LoopGuard};
 use anyhow::{ensure, Result};
 use proxyfilter_core::{NicMissingPolicy, UpstreamRoute};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use tokio::net::TcpSocket;
 
 /// Connect an IP echo request to `host:443` through a configured upstream only:
@@ -28,6 +28,11 @@ pub async fn route_tunnel(
         "chain hop points back at a listener"
     );
     let node = route.entry();
+    if node.protocol.is_vpn() {
+        return vpn_tunnel(route, &target.host, target.port, guard)
+            .await
+            .map(|(stream, _)| stream);
+    }
     let upstream = Endpoint::new(crate::chain::bare_host(&node.host), node.port)?;
     let addrs = crate::dns::resolve_node(node, &upstream.host, upstream.port).await?;
     for address in addrs.into_iter().take(16) {
@@ -72,6 +77,42 @@ pub async fn route_tunnel(
         return Ok(stream);
     }
     anyhow::bail!("no usable proxy address")
+}
+
+/// Open `host:port` through a route that starts at a VPN node, signing in when
+/// needed. Also says which server address carries it.
+pub async fn vpn_tunnel(
+    route: &UpstreamRoute,
+    host: &str,
+    port: u16,
+    guard: &LoopGuard,
+) -> Result<(UpstreamStream, IpAddr)> {
+    let link = vpn_link(route, guard).await?;
+    let stream = link.connect_route(route, host, port).await?;
+    Ok((stream, link.server.ip()))
+}
+
+/// Sign in to the VPN node `route` starts at; the server address reached.
+pub async fn vpn_sign_in(route: &UpstreamRoute, guard: &LoopGuard) -> Result<IpAddr> {
+    Ok(vpn_link(route, guard).await?.server.ip())
+}
+
+async fn vpn_link(route: &UpstreamRoute, guard: &LoopGuard) -> Result<crate::vpn::Link> {
+    ensure!(route.entry().protocol.is_vpn(), "not a VPN node");
+    crate::vpn::Egress {
+        loop_guard: guard,
+        outbound: guard.socket_guard(false),
+        nic: None,
+        nic_missing_policy: NicMissingPolicy::Block,
+    }
+    .open(route, |server| {
+        ensure!(
+            !guard.targets_listener(&server.ip().to_string(), server.port()),
+            "proxy points back at a listener"
+        );
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]

@@ -2,7 +2,8 @@
 //! `PROXYFILTER_L2TP_TEST=address,user,password,echo-address`, where the echo
 //! address is a TCP and UDP echo service reached through the server.
 
-use super::{Carrier, Session};
+use super::carrier::Carrier;
+use super::session::Session;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;

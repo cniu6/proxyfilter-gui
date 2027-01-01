@@ -13,6 +13,7 @@
   "tls_skip_verify": "Ignorer la vérification du certificat",
   "tls_skip_verify_warning": "Risqué : un proxy non vérifié peut lire vos identifiants et votre trafic.",
   "auth_hint_creds": "Les identifiants sont stockés dans votre profil local et jamais écrits dans les journaux.",
+  "vpn_hint": "L’application établit elle-même la connexion L2TP sans toucher au réseau du système. Seul L2TP sans IPsec est pris en charge pour l’instant (le trafic n’est pas chiffré). Un nom d’utilisateur et un mot de passe sont requis ; dans une chaîne, ce doit être le premier saut.",
   "auth_error": "Vérifiez les identifiants : non vides, 255 octets maximum, sans caractères de contrôle, mot de passe avec nom d’utilisateur (sans « : » en HTTP).",
   "cipher_error": "Shadowsocks exige un chiffrement AEAD pris en charge et un mot de passe, sans nom d’utilisateur.",
   "auth_badge": "Auth",

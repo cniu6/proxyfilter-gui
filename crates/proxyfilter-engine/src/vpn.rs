@@ -4,11 +4,12 @@
 mod carrier;
 mod l2tp;
 mod mschap;
+mod node;
 mod ppp;
+mod resolve;
 #[cfg(test)]
 mod server_tests;
 mod session;
 
-pub(crate) use carrier::Carrier;
-pub(crate) use l2tp::PORT as L2TP_PORT;
-pub(crate) use session::{Session, VpnStream, VpnUdp};
+pub use node::disconnect_all;
+pub(crate) use node::{Egress, Link, VpnRelay};

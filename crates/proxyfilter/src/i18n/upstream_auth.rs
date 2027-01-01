@@ -15,6 +15,7 @@ crate::i18n::catalog! {
     tls_skip_verify;
     tls_skip_verify_warning;
     auth_hint_creds;
+    vpn_hint;
     auth_error;
     cipher_error;
     auth_badge;

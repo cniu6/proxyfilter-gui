@@ -491,6 +491,8 @@ impl Lifecycle {
         // What still runs, such as independent ports, is let through again.
         self.sync_strict();
         stopped?;
+        // VPN sign-ins end with the engine; one still in use ends with its flows.
+        proxyfilter_engine::disconnect_vpns();
         session.want_running = false;
         *self.engine_error.write() = None;
         Ok(())

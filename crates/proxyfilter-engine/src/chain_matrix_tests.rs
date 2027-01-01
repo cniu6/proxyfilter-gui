@@ -183,6 +183,7 @@ async fn server(protocol: ProxyProtocol, cipher: ShadowsocksCipher) -> Server {
                     },
                     ProxyProtocol::Socks4a => socks4a(stream, &log).await,
                     ProxyProtocol::Socks5 => socks5(stream, &log).await,
+                    ProxyProtocol::L2tp => unreachable!("no local VPN server in these tests"),
                     ProxyProtocol::Shadowsocks => {
                         let mut s = shadowsocks::ShadowsocksStream::new(stream, cipher, secret());
                         match s.read_u8().await {
@@ -650,5 +651,137 @@ async fn a_udp_port_forward_goes_up_a_chain_or_a_group_of_chains() {
         assert_eq!(first_count.load(Ordering::SeqCst), 1, "{pinned}");
         assert_eq!(second_count.load(Ordering::SeqCst), 1, "{pinned}");
         worker.stop();
+    }
+}
+
+/// A VPN node against a real server, named as in `vpn/server_tests.rs`.
+/// `PROXYFILTER_L2TP_BACK` is an address of this machine the VPN server can
+/// reach, and `PROXYFILTER_L2TP_BACK_NAME` a name only its resolver knows for it.
+#[tokio::test]
+#[ignore = "needs a real L2TP server"]
+async fn a_vpn_node_works_alone_and_as_the_first_hop() {
+    let value = std::env::var("PROXYFILTER_L2TP_TEST").expect("PROXYFILTER_L2TP_TEST");
+    let mut parts = value.split(',');
+    let address: SocketAddr = parts.next().unwrap().parse().unwrap();
+    let mut vpn = udp_fixtures::node(address, ProxyProtocol::L2tp);
+    vpn.id = "vpn".into();
+    vpn.username = parts.next().map(str::to_owned);
+    vpn.password = parts.next().map(str::to_owned);
+    let echo: SocketAddr = parts.next().unwrap().parse().unwrap();
+    let back: std::net::IpAddr = std::env::var("PROXYFILTER_L2TP_BACK")
+        .expect("PROXYFILTER_L2TP_BACK")
+        .parse()
+        .unwrap();
+    let name = std::env::var("PROXYFILTER_L2TP_BACK_NAME").expect("PROXYFILTER_L2TP_BACK_NAME");
+
+    // A second hop the VPN server can reach: a SOCKS5 proxy on this machine.
+    let listener = TcpListener::bind((back, 0)).await.unwrap();
+    let seen: Seen = Default::default();
+    let mut second = udp_fixtures::node(listener.local_addr().unwrap(), ProxyProtocol::Socks5);
+    second.supports_udp = false;
+    let log = Arc::clone(&seen);
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let log = Arc::clone(&log);
+            tokio::spawn(async move { socks5(stream, &log).await });
+        }
+    });
+    let hop = Server { node: second, seen };
+    let node = Server {
+        node: vpn,
+        seen: Default::default(),
+    };
+
+    let service = TcpListener::bind((back, 0)).await.unwrap();
+    let service_port = service.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = service.accept().await {
+            tokio::spawn(async move {
+                let (mut read, mut write) = stream.split();
+                let _ = tokio::io::copy(&mut read, &mut write).await;
+            });
+        }
+    });
+
+    let connect = |to: String| async move {
+        let mut s = TcpStream::connect(to.split_once(' ').unwrap().0)
+            .await
+            .unwrap();
+        let to = to.split_once(' ').unwrap().1.to_owned();
+        s.write_all(format!("CONNECT {to} HTTP/1.1\r\nHost: {to}\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let head = timeout(LIMIT, until(&mut s, b"\r\n\r\n"))
+            .await
+            .expect("answer")
+            .unwrap();
+        assert!(
+            head.starts_with(b"HTTP/1.1 200"),
+            "{to}: {}",
+            String::from_utf8_lossy(&head)
+        );
+        echoes(&mut s, &to).await;
+    };
+
+    for (chains, action, what) in [
+        (Vec::new(), "vpn", "alone"),
+        (
+            vec![chain_of("ch", &["vpn", &hop.node.id])],
+            "ch",
+            "then SOCKS5",
+        ),
+    ] {
+        let ctx = context(&[&node, &hop], Vec::new(), chains, action);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listen = listener.local_addr().unwrap();
+        let (_stop, stopped) = watch::channel(false);
+        tokio::spawn(serve_listener(listener, ctx, stopped));
+        if what == "alone" {
+            connect(format!("{listen} {echo}")).await;
+            // A name is looked up through the VPN.
+            connect(format!("{listen} {name}:{service_port}")).await;
+            datagrams(listen, echo).await;
+        } else {
+            connect(format!("{listen} {back}:{service_port}")).await;
+            assert_eq!(
+                hop.seen.lock().as_slice(),
+                [format!("{back}:{service_port}")]
+            );
+        }
+    }
+}
+
+/// SOCKS5 UDP ASSOCIATE on `listen`, then datagrams to `echo` and back.
+async fn datagrams(listen: SocketAddr, echo: SocketAddr) {
+    let mut control = TcpStream::connect(listen).await.unwrap();
+    control.write_all(&[5, 1, 0]).await.unwrap();
+    control.read_exact(&mut [0; 2]).await.unwrap();
+    control
+        .write_all(&[5, 3, 0, 1, 0, 0, 0, 0, 0, 0])
+        .await
+        .unwrap();
+    let mut reply = [0; 10];
+    control.read_exact(&mut reply).await.unwrap();
+    assert_eq!(reply[1], 0, "UDP ASSOCIATE");
+    let relay = u16::from_be_bytes([reply[8], reply[9]]);
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    socket.connect(("127.0.0.1", relay)).await.unwrap();
+    let std::net::IpAddr::V4(ip) = echo.ip() else {
+        panic!("IPv4 echo address");
+    };
+    let mut header = vec![0, 0, 0, 1];
+    header.extend_from_slice(&ip.octets());
+    header.extend_from_slice(&echo.port().to_be_bytes());
+    let mut got = [0; 4096];
+    // The last one is larger than the link carries in one packet.
+    for size in [1, 1200, 3000] {
+        let mut frame = header.clone();
+        frame.resize(header.len() + size, 7);
+        socket.send(&frame).await.unwrap();
+        let n = timeout(LIMIT, socket.recv(&mut got))
+            .await
+            .unwrap_or_else(|_| panic!("no datagram of {size}"))
+            .unwrap();
+        assert_eq!(&got[..n], &frame[..], "datagram of {size}");
     }
 }

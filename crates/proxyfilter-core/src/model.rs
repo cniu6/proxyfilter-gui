@@ -82,6 +82,8 @@ pub enum ProxyProtocol {
     Http,
     Https,
     Shadowsocks,
+    /// An L2TPv2 server with PPP sign-in, dialled by the app itself.
+    L2tp,
 }
 
 impl ProxyProtocol {
@@ -93,12 +95,19 @@ impl ProxyProtocol {
             Self::Http => "HTTP CONNECT",
             Self::Https => "HTTPS (TLS)",
             Self::Shadowsocks => "Shadowsocks",
+            Self::L2tp => "L2TP VPN",
         }
     }
 
     /// Protocol capability. A usable route also requires node and engine support.
     pub fn supports_udp(&self) -> bool {
-        matches!(self, Self::Socks5 | Self::Shadowsocks)
+        matches!(self, Self::Socks5 | Self::Shadowsocks | Self::L2tp)
+    }
+
+    /// A VPN server rather than a proxy: one signed-in link carries every
+    /// connection, and the app opens it from this machine.
+    pub fn is_vpn(&self) -> bool {
+        matches!(self, Self::L2tp)
     }
 
     /// Upstream TCP protocols the engines can speak. Every variant is a TCP
@@ -107,13 +116,18 @@ impl ProxyProtocol {
     pub fn supports_mixed_tcp(&self) -> bool {
         matches!(
             self,
-            Self::Http | Self::Https | Self::Socks5 | Self::Socks4a | Self::Shadowsocks
+            Self::Http
+                | Self::Https
+                | Self::Socks5
+                | Self::Socks4a
+                | Self::Shadowsocks
+                | Self::L2tp
         )
     }
 
     /// Upstream UDP protocols supported by the engines' UDP relays.
     pub fn supports_mixed_udp(&self) -> bool {
-        matches!(self, Self::Socks5 | Self::Shadowsocks)
+        matches!(self, Self::Socks5 | Self::Shadowsocks | Self::L2tp)
     }
 
     /// Whether the protocol can carry a username (SOCKS4a user id, SOCKS5
@@ -121,7 +135,7 @@ impl ProxyProtocol {
     pub fn supports_username(&self) -> bool {
         matches!(
             self,
-            Self::Socks5 | Self::Socks4a | Self::Http | Self::Https
+            Self::Socks5 | Self::Socks4a | Self::Http | Self::Https | Self::L2tp
         )
     }
 
@@ -130,7 +144,7 @@ impl ProxyProtocol {
     pub fn supports_password(&self) -> bool {
         matches!(
             self,
-            Self::Socks5 | Self::Http | Self::Https | Self::Shadowsocks
+            Self::Socks5 | Self::Http | Self::Https | Self::Shadowsocks | Self::L2tp
         )
     }
 
@@ -316,6 +330,10 @@ impl ProxyNode {
         let user = self.username.as_deref();
         let pass = self.password.as_deref();
         if user.is_some_and(|u| !valid_secret(u)) || pass.is_some_and(|p| !valid_secret(p)) {
+            return Some(Issue::Credentials);
+        }
+        // An L2TP server signs its users in, so both halves are needed.
+        if self.protocol == ProxyProtocol::L2tp && (user.is_none() || pass.is_none()) {
             return Some(Issue::Credentials);
         }
         if self.protocol == ProxyProtocol::Shadowsocks {

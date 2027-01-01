@@ -9,6 +9,7 @@ use proxyfilter_core::{
 };
 use proxyfilter_engine::chain::{bare_host, reach_exit};
 use proxyfilter_engine::dns::resolve_node;
+use proxyfilter_engine::mixed::vpn_tunnel;
 use proxyfilter_engine::nic::{connect_tcp_interface, NicFamilyMismatch};
 
 /// Structural fingerprint of a chain hop (direct node or recursive proxy group)
@@ -149,6 +150,20 @@ pub(super) async fn measure_chain(
             }
         }
         let entry = route.entry();
+        if entry.protocol.is_vpn() {
+            // Reach the exit's own address through the hops in front of it.
+            let mut front = route.clone();
+            let mut via = std::mem::take(&mut front.via);
+            let last = via
+                .pop()
+                .ok_or_else(|| Problem::new(tr::chain_unusable, "PF1210"))?;
+            front.exit = last;
+            front.via = via;
+            return vpn_tunnel(&front, bare_host(&route.exit.host), route.exit.port, guard)
+                .await
+                .map(|(stream, _)| stream)
+                .map_err(|_| Problem::new(tr::chain_hop_failed, "PF1211"));
+        }
         let targets: Vec<SocketAddr> = resolve_node(entry, bare_host(&entry.host), entry.port)
             .await
             .map_err(|_| Problem::new(tr::resolve, "PF1204"))?

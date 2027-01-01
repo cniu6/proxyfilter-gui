@@ -153,5 +153,6 @@
   "chain_length": "Bir proxy zinciri 2-8 atlama içermelidir.",
   "chain_hop": "Proxy zincirindeki bir atlama yok veya başka bir zincire işaret ediyor.",
   "chain_duplicate_hop": "Aynı düğüm veya grup proxy zincirinde iki kez geçiyor.",
-  "chain_nested_group": "Proxy zincirindeki bir atlama, proxy zinciri içeren bir grup."
+  "chain_nested_group": "Proxy zincirindeki bir atlama, proxy zinciri içeren bir grup.",
+  "chain_vpn_hop": "VPN düğümü yalnızca proxy zincirinin ilk atlaması olabilir."
 }

@@ -236,6 +236,8 @@ pub(super) fn render(cfg: &AppConfig, rules: Vec<&RoutingRule>) -> Result<String
             ProxyProtocol::Socks4a => "socks4",
             ProxyProtocol::Http | ProxyProtocol::Https => "http",
             ProxyProtocol::Shadowsocks => "ss",
+            // Clash has no type for a VPN server.
+            ProxyProtocol::L2tp => bail!(Issue::ClashExport),
         };
         output.proxies.push(Proxy {
             name: p.name.clone(),

@@ -13,6 +13,7 @@
   "tls_skip_verify": "Omitir verificación del certificado",
   "tls_skip_verify_warning": "No es seguro: un proxy sin verificar puede leer tus credenciales y tu tráfico.",
   "auth_hint_creds": "Las credenciales se guardan en tu perfil local y nunca se escriben en los registros.",
+  "vpn_hint": "La aplicación gestiona la conexión L2TP y no modifica la red del sistema. Por ahora solo se admite L2TP sin IPsec (el tráfico no va cifrado). Requiere usuario y contraseña, y en una cadena de proxies debe ser el primer salto.",
   "auth_error": "Revisa las credenciales: no pueden estar vacías, máximo 255 bytes, sin caracteres de control; la contraseña necesita un usuario (sin ':' en HTTP).",
   "cipher_error": "Shadowsocks requiere un cifrado AEAD compatible y contraseña, sin usuario.",
   "auth_badge": "Auth",

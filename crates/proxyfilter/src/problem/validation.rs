@@ -144,5 +144,6 @@ pub(super) fn describe(issue: Issue) -> Problem {
         Issue::ChainHop => Problem::new(tr::chain_hop, "PF3083"),
         Issue::ChainDuplicateHop => Problem::new(tr::chain_duplicate_hop, "PF3084"),
         Issue::ChainNestedGroup => Problem::new(tr::chain_nested_group, "PF3085"),
+        Issue::ChainVpnHop => Problem::new(tr::chain_vpn_hop, "PF3094"),
     }
 }

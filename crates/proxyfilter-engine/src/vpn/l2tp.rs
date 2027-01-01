@@ -5,8 +5,6 @@ use ring::rand::{SecureRandom, SystemRandom};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-pub(crate) const PORT: u16 = 1701;
-
 const TYPE: u16 = 0x8000;
 const LENGTH: u16 = 0x4000;
 const SEQUENCE: u16 = 0x0800;

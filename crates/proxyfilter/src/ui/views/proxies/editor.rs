@@ -30,6 +30,7 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
         (ProxyProtocol::Http, "HTTP"),
         (ProxyProtocol::Https, "HTTPS"),
         (ProxyProtocol::Shadowsocks, "Shadowsocks"),
+        (ProxyProtocol::L2tp, "L2TP"),
     ];
     let entity = cx.entity().downgrade();
     let current_cipher = draft.cipher;
@@ -115,6 +116,9 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
             },
             cx,
         ))
+        .when(draft.protocol.is_vpn(), |view| {
+            view.child(hint(auth_tr::vpn_hint(), cx))
+        })
         .child(draft.name.render(tr::display_name(), cx))
         .child(draft.tags.render(tr::tags_label(), cx))
         .child(

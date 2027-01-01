@@ -50,6 +50,7 @@
   "suggest_port_clash_alt": "Clash 常見連接埠",
   "suggest_port_debug_proxy": "代理 / 除錯連接埠",
   "suggest_port_ss": "Shadowsocks 預設連接埠",
+  "suggest_port_l2tp": "L2TP VPN",
   "suggest_next_free": "建議可用位址",
   "suggest_local_nic": "本機網路卡 · {name}",
   "suggest_common_listens": "常用監聽位址",

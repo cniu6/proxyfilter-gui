@@ -13,6 +13,7 @@
   "tls_skip_verify": "略過憑證驗證",
   "tls_skip_verify_warning": "不安全：略過驗證後，中間人可讀取你的憑證與流量。",
   "auth_hint_creds": "憑證僅保存在本機設定中，不會寫入日誌。",
+  "vpn_hint": "應用程式內建 L2TP 連線，不變更系統網路。目前只支援不含 IPsec 的 L2TP（流量本身不加密），需要使用者名稱和密碼；代理鏈中只能放在第一跳。",
   "auth_error": "請檢查憑證：非空、不超過 255 位元組、不含控制字元；填寫密碼時需同時填寫使用者名稱，HTTP 使用者名稱不能含冒號。",
   "cipher_error": "Shadowsocks 需要受支援的 AEAD 加密方式與密碼，且不能填寫使用者名稱。",
   "auth_badge": "認證",

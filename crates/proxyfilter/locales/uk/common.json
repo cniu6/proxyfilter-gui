@@ -50,6 +50,7 @@
   "suggest_port_clash_alt": "Поширений порт Clash",
   "suggest_port_debug_proxy": "Порт проксі / налагодження",
   "suggest_port_ss": "Shadowsocks типово",
+  "suggest_port_l2tp": "L2TP VPN",
   "suggest_next_free": "Рекомендована вільна адреса",
   "suggest_local_nic": "Локальний адаптер · {name}",
   "suggest_common_listens": "Поширені адреси прослуховування",
