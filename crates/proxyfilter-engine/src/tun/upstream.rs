@@ -700,13 +700,6 @@ pub(super) async fn dial_raw(
     let stream = tokio::time::timeout(CONNECT_TIMEOUT, connect).await???;
     let _ = stream.set_nodelay(true);
     crate::udp_socket::configure_tcp_keepalive(&stream);
-    // Temporary: the benchmark picks the sizes.
-    if let Some(size) = std::env::var("PF_UPSND").ok().and_then(|v| v.parse().ok()) {
-        let _ = socket2::SockRef::from(&stream).set_send_buffer_size(size);
-    }
-    if let Some(size) = std::env::var("PF_UPRCV").ok().and_then(|v| v.parse().ok()) {
-        let _ = socket2::SockRef::from(&stream).set_recv_buffer_size(size);
-    }
     let tuple = OutboundFiveTuple {
         proto: TransportProtocol::Tcp,
         local: stream.local_addr()?,

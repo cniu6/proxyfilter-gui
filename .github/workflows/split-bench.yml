@@ -36,6 +36,10 @@ jobs:
           New-Item -ItemType Directory -Force bin | Out-Null
           Copy-Item target/release/proxyfilter.exe bin/fix.exe
           Copy-Item target/release/examples/split_server.exe, target/release/examples/split_load.exe bin/
+          git fetch --depth=1 origin 1de5f3be5b1c4ce419c87698509a84b8e15cb26a
+          git worktree add ../base 1de5f3be5b1c4ce419c87698509a84b8e15cb26a
+          cargo build --locked --release -p proxyfilter --no-default-features --manifest-path ../base/Cargo.toml --target-dir target
+          Copy-Item target/release/proxyfilter.exe bin/base.exe
       - name: Download mihomo
         shell: pwsh
         env:

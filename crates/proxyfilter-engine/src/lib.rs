@@ -249,19 +249,7 @@ pub trait TrafficEngine: Send + Sync {
 pub(crate) fn widen_relay_window(listener: &std::net::TcpListener) {
     #[cfg(windows)]
     {
-        // Temporary: the benchmark picks the sizes.
-        let pick = |name: &str| {
-            std::env::var(name)
-                .ok()
-                .and_then(|v| v.parse::<usize>().ok())
-        };
-        let receive = pick("PF_RCVBUF").unwrap_or(RELAY_RECV_BUFFER);
-        if receive > 0 {
-            let _ = socket2::SockRef::from(listener).set_recv_buffer_size(receive);
-        }
-        if let Some(send) = pick("PF_SNDBUF") {
-            let _ = socket2::SockRef::from(listener).set_send_buffer_size(send);
-        }
+        let _ = socket2::SockRef::from(listener).set_recv_buffer_size(RELAY_RECV_BUFFER);
     }
     #[cfg(not(windows))]
     let _ = listener;

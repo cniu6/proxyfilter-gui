@@ -191,30 +191,15 @@ if __name__ == "__main__":
         rows = run(["netstat", "-an", "-p", "tcp"])[1].splitlines()
         checks.append(f"tcp table rows before step: {len(rows)}")
 
-    os.environ["SPLIT_UPLOADS"] = "1"
-    def tun(name, **env):
-        return (name, lambda: ours(name, "fix.exe", "Tun", env=env))
-    def paced(name, step):
-        def run_paced():
-            os.environ["SPLIT_PACED"] = "1"
-            try:
-                step()
-            finally:
-                del os.environ["SPLIT_PACED"]
-        return (name, run_paced)
     variants = [
-        tun("ours 50us", PF_LINGER="50"),
-        tun("ours 200us", PF_LINGER="200"),
-        tun("ours 500us", PF_LINGER="500"),
-        tun("ours sleep", PF_LINGER="0"),
+        ("ours", lambda: ours("ours", "fix.exe", "Tun")),
+        ("base", lambda: ours("base", "base.exe", "Tun")),
         ("mihomo tun", lambda: mihomo("mihomo tun", True)),
-        paced("paced 200us", lambda: ours("paced 200us", "fix.exe", "Tun", env={"PF_LINGER": "200"})),
-        paced("paced sleep", lambda: ours("paced sleep", "fix.exe", "Tun", env={"PF_LINGER": "0"})),
-        paced("paced nogate", lambda: ours("paced nogate", "fix.exe", "Tun", env={"PF_LINGER": "200", "PF_POLLMIN": "0"})),
-        paced("paced mihomo", lambda: mihomo("paced mihomo", True)),
+        ("ours mixed", lambda: ours("ours mixed", "fix.exe", "MixedInbound")),
+        ("base mixed", lambda: ours("base mixed", "base.exe", "MixedInbound")),
     ]
     def drain():
-        time.sleep(15)
+        time.sleep(45)
         table()
 
     steps = []

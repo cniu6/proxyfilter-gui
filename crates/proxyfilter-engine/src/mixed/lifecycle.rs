@@ -76,12 +76,7 @@ fn start_worker(listener: TcpListener, settings: Published) -> Result<Worker> {
         .spawn(move || {
             let initialize = || -> Result<_> {
                 let runtime = tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(
-                        std::env::var("PF_MIXED_WORKERS")
-                            .ok()
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or_else(crate::limits::relay_workers),
-                    )
+                    .worker_threads(crate::limits::relay_workers())
                     .enable_all()
                     .max_blocking_threads(16)
                     .build()?;

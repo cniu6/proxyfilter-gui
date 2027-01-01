@@ -631,14 +631,8 @@ async fn relay_tcp_connection(
     orig_dst: SocketAddr,
     guard: OutboundGuard,
 ) {
-    // Temporary: time the stages of a new connection.
-    let began = Instant::now();
-    let owner = if std::env::var_os("PF_NOOWNER").is_some() {
-        None
-    } else {
-        crate::process::resolver::resolve((TransportProtocol::Tcp, orig_src, orig_dst)).await
-    };
-    let owner_us = began.elapsed().as_micros();
+    let owner =
+        crate::process::resolver::resolve((TransportProtocol::Tcp, orig_src, orig_dst)).await;
     let announced = if known_only_by_address(orig_dst)
         && crate::sniff::wants_host(
             &ctx,
@@ -703,10 +697,6 @@ async fn relay_tcp_connection(
                     }
                 }
             };
-            if std::env::var_os("PF_STAGES").is_some() {
-                println!("PFMIX owner_us={owner_us}");
-                println!("PFMIX dial_us={}", start.elapsed().as_micros());
-            }
             req.flow
                 .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
             let dns = (req.dst.port() == 53).then(|| {
@@ -786,9 +776,6 @@ pub(super) fn run_system_loop(
     let mut last_prune = Instant::now();
     let mut polling = Polling::new(last_prune);
     let mut fault = None;
-    let (mut pf_pkts, mut pf_bytes, mut pf_wait, mut pf_last) =
-        (0u64, 0u64, Duration::ZERO, Instant::now());
-    let pf_start = Instant::now();
     while !*shutdown.borrow_and_update() {
         let ctx = ctx_swap.load_full();
         if device.displaced() {
@@ -812,8 +799,6 @@ pub(super) fn run_system_loop(
             let mut got = false;
             let res = device.try_recv_with(&mut |raw| {
                 got = true;
-                pf_pkts += 1;
-                pf_bytes += raw.len() as u64;
                 let full;
                 let pkt = if is_ip_fragment(raw) {
                     match fragments.accept(raw.to_vec()) {
@@ -867,20 +852,8 @@ pub(super) fn run_system_loop(
                 std::thread::yield_now();
             } else {
                 let wait = if udp.has_pending() { 1 } else { 5 };
-                let asleep = Instant::now();
                 device.wait_readable(Duration::from_millis(wait));
-                pf_wait += asleep.elapsed();
             }
-        }
-        if pf_last.elapsed() >= Duration::from_secs(1) {
-            pf_last = Instant::now();
-            println!(
-                "PFSTAT pkts={pf_pkts} MB={} busy_ms={} full={} lost={}",
-                pf_bytes / 1_000_000,
-                (pf_start.elapsed() - pf_wait).as_millis(),
-                super::PF_FULL.load(std::sync::atomic::Ordering::Relaxed),
-                super::PF_LOST.load(std::sync::atomic::Ordering::Relaxed),
-            );
         }
     }
 

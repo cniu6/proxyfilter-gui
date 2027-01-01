@@ -330,13 +330,21 @@ impl Session {
                 pending = &pending[n..];
             }
         }
-        if std::env::var_os("PF_BLOCKING").is_some() && !check_dns {
-            if let Some(up) = upstream.tcp_mut() {
-                if crate::transparent::blocking_copy(&client, up).await.is_ok() {
+        // Plain sockets can move bulk data without copying it through here.
+        #[cfg(target_os = "linux")]
+        if let Some(upstream) = upstream.tcp_ref().filter(|_| !check_dns) {
+            let transfer = tokio::select! {
+                biased;
+                _ = flow.aborted() => {
                     flow.close();
                     return Ok(());
                 }
-            }
+                res = crate::transparent::zero_copy::relay(&client, upstream, &flow, name) => {
+                    res.map_err(anyhow::Error::from)
+                }
+            };
+            let transfer = transfer.map(drop);
+            return finish(&self.telemetry, flow, &process, &target, transfer);
         }
         let (client_in, client_out) = split(client);
         let (upstream_in, upstream_out) = split(upstream);
@@ -386,42 +394,53 @@ impl Session {
                 }
             } => res,
         };
-        match transfer {
-            Ok(_) => {
-                flow.close();
-                Ok(())
+        finish(&self.telemetry, flow, &process, &target, transfer.map(drop))
+    }
+}
+
+/// Record how a tunnel ended.
+fn finish(
+    telemetry: &proxyfilter_core::TelemetryStore,
+    flow: FlowGuard,
+    process: &ClientProcess,
+    target: &Endpoint,
+    transfer: Result<()>,
+) -> Result<()> {
+    match transfer {
+        Ok(()) => {
+            flow.close();
+            Ok(())
+        }
+        Err(err) => {
+            let proc_name = if process.name.is_empty() {
+                "mixed-client"
+            } else {
+                &process.name
+            };
+            if err.is::<Blocked>() {
+                flow.block();
+                telemetry.mem_logs().push(
+                    MemLogLevel::Warn,
+                    MemLogCategory::Bypass,
+                    proc_name,
+                    format!(
+                        "TCP stream blocked -> {}:{}: {err}",
+                        target.host, target.port
+                    ),
+                );
+            } else {
+                flow.end_relay(crate::failure::classify(&err, false));
+                telemetry.mem_logs().push(
+                    MemLogLevel::Error,
+                    MemLogCategory::Error,
+                    proc_name,
+                    format!(
+                        "TCP relay closed with error -> {}:{}: {err}",
+                        target.host, target.port
+                    ),
+                );
             }
-            Err(err) => {
-                let proc_name = if process.name.is_empty() {
-                    "mixed-client"
-                } else {
-                    &process.name
-                };
-                if err.is::<Blocked>() {
-                    flow.block();
-                    self.telemetry.mem_logs().push(
-                        MemLogLevel::Warn,
-                        MemLogCategory::Bypass,
-                        proc_name,
-                        format!(
-                            "TCP stream blocked -> {}:{}: {err}",
-                            target.host, target.port
-                        ),
-                    );
-                } else {
-                    flow.end_relay(crate::failure::classify(&err, false));
-                    self.telemetry.mem_logs().push(
-                        MemLogLevel::Error,
-                        MemLogCategory::Error,
-                        proc_name,
-                        format!(
-                            "TCP relay closed with error -> {}:{}: {err}",
-                            target.host, target.port
-                        ),
-                    );
-                }
-                Err(err)
-            }
+            Err(err)
         }
     }
 }

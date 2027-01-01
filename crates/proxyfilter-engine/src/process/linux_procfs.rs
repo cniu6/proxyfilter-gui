@@ -420,11 +420,9 @@ pub(crate) fn owners_batch(
     let is_dgram =
         |p: TransportProtocol| matches!(p, TransportProtocol::Udp | TransportProtocol::Quic);
     let needs = |udp: bool| flows.iter().any(|(p, ..)| is_dgram(*p) == udp);
-    let tcp = if needs(false) {
-        tcp_rows(root)
-    } else {
-        Vec::new()
-    };
+    // Read only if the kernel cannot answer for one of the connections.
+    let mut tcp: Option<Vec<ProcRow>> = None;
+    let live = root == Path::new("/proc");
     let udp = if needs(true) {
         udp_rows(root)
     } else {
@@ -438,7 +436,21 @@ pub(crate) fn owners_batch(
             if is_dgram(proto) {
                 select_udp_candidates(udp.clone(), local, remote)
             } else {
-                tcp.iter()
+                let diag = live
+                    .then(|| crate::transparent::linux_sock::tcp_socket(local, remote))
+                    .flatten();
+                if let Some((inode, uid)) = diag {
+                    return vec![ProcRow {
+                        protocol: TransportProtocol::Tcp,
+                        local,
+                        remote,
+                        state: 0x01,
+                        uid,
+                        inode,
+                    }];
+                }
+                tcp.get_or_insert_with(|| tcp_rows(root))
+                    .iter()
                     .find(|row| {
                         row.state != 0x0A
                             && canonical(row.local) == local

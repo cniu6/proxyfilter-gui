@@ -3,10 +3,6 @@
 //! user-space IPv4/IPv6 TCP+UDP stack.
 
 pub mod buffer;
-#[cfg(windows)]
-pub(crate) static PF_FULL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-#[cfg(windows)]
-pub(crate) static PF_LOST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub mod device;
 pub(crate) mod eim;
 pub(crate) mod fragments;
@@ -413,12 +409,7 @@ impl TrafficEngine for TunEngine {
                 // workers; a current-thread runtime would never poll them.
                 let workers = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(4, 8));
                 let runtime = match tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(
-                        std::env::var("PF_WORKERS")
-                            .ok()
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(workers),
-                    )
+                    .worker_threads(workers)
                     .thread_name("tun-upstream")
                     .enable_all()
                     .max_blocking_threads(16)

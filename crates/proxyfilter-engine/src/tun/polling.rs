@@ -50,17 +50,8 @@ impl Polling {
     }
 
     pub(super) fn keep_polling(&self, now: Instant) -> bool {
-        // Temporary: the benchmark picks the values.
-        static KNOBS: std::sync::OnceLock<(usize, Duration)> = std::sync::OnceLock::new();
-        let (min, linger) = *KNOBS.get_or_init(|| {
-            let read = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
-            (
-                read("PF_POLLMIN").map_or(POLL_PACKETS, |v| v as usize),
-                read("PF_LINGER").map_or(POLL_LINGER, Duration::from_micros),
-            )
-        });
-        (self.packets >= min || self.previous >= min)
-            && now.saturating_duration_since(self.last_packet) < linger
+        (self.packets >= POLL_PACKETS || self.previous >= POLL_PACKETS)
+            && now.saturating_duration_since(self.last_packet) < POLL_LINGER
     }
 }
 

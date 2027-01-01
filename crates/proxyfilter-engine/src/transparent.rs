@@ -13,6 +13,8 @@ pub(crate) mod linux_sock;
 pub(crate) mod runner;
 #[cfg(unix)]
 pub(crate) mod serve;
+#[cfg(target_os = "linux")]
+pub(crate) mod zero_copy;
 // Windows redirects TCP only, so the UDP return path is unused there.
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) mod udp;
@@ -289,14 +291,17 @@ pub(crate) async fn splice(
     dns: DnsCheck<'_>,
 ) {
     crate::udp_socket::configure_tcp_keepalive(client);
-    let mut upstream = upstream;
-    if std::env::var_os("PF_BLOCKING").is_some() && dns.is_none() {
-        if let Some(up) = upstream.tcp_mut() {
-            if blocking_copy(client, up).await.is_ok() {
-                flow.close();
-                return;
+    // Plain sockets can move bulk data without copying it through here.
+    #[cfg(target_os = "linux")]
+    if let Some(upstream) = upstream.tcp_ref().filter(|_| dns.is_none()) {
+        let result = tokio::select! {
+            biased;
+            _ = flow.aborted() => None,
+            res = zero_copy::relay(client, upstream, &flow, sniff::NameProbe::new(&flow)) => {
+                Some(res)
             }
-        }
+        };
+        return settle(client, flow, result);
     }
     let result = {
         let (client_in, client_out) = client.split();
@@ -309,15 +314,20 @@ pub(crate) async fn splice(
                     pump(client_in, up_out, &flow, true, dns),
                     pump(up_in, client_out, &flow, false, None),
                 )
-            } => Some(res),
+            } => Some(res.map(|_| ())),
         }
     };
+    settle(client, flow, result);
+}
+
+/// Close a relayed flow the way it ended; `None` means it was disconnected.
+fn settle(client: &TcpStream, flow: FlowGuard, result: Option<std::io::Result<()>>) {
     match result {
         None => {
             reset(client);
             flow.close();
         }
-        Some(Ok(_)) => flow.close(),
+        Some(Ok(())) => flow.close(),
         Some(Err(err)) => {
             if cut_off(err.kind()) {
                 // A plain close would make a broken download look complete.
@@ -326,37 +336,6 @@ pub(crate) async fn splice(
             flow.end_relay(crate::failure::io_reason(err.kind()));
         }
     }
-}
-
-/// Temporary: relay with blocking sockets on two threads per connection.
-pub(crate) async fn blocking_copy(a: &TcpStream, b: &TcpStream) -> std::io::Result<()> {
-    use std::io::{Read, Write};
-    let dup = |s: &TcpStream| -> std::io::Result<std::net::TcpStream> {
-        let socket = socket2::SockRef::from(s).try_clone()?;
-        socket.set_nonblocking(false)?;
-        Ok(socket.into())
-    };
-    let (a1, b1) = (dup(a)?, dup(b)?);
-    let (a2, b2) = (a1.try_clone()?, b1.try_clone()?);
-    let mut waits = Vec::new();
-    for (mut from, mut to) in [(a1, b1), (b2, a2)] {
-        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        std::thread::spawn(move || {
-            let mut buf = vec![0u8; 256 * 1024];
-            while let Ok(n) = from.read(&mut buf) {
-                if n == 0 || to.write_all(&buf[..n]).is_err() {
-                    break;
-                }
-            }
-            let _ = to.shutdown(std::net::Shutdown::Write);
-            let _ = tx.send(());
-        });
-        waits.push(rx);
-    }
-    for rx in waits {
-        let _ = rx.await;
-    }
-    Ok(())
 }
 
 /// Make the coming close a reset, so the app fails fast as on a firewall reject.
@@ -398,9 +377,7 @@ pub(crate) async fn pump(
     dns: DnsCheck<'_>,
 ) -> std::io::Result<()> {
     const MAX_RELAY_BUF: usize = 256 * 1024;
-    // Temporary: the benchmark picks the first read size.
-    let first = std::env::var("PF_PUMP").ok().and_then(|v| v.parse().ok());
-    let mut buf = vec![0u8; first.unwrap_or(16 * 1024)];
+    let mut buf = vec![0u8; 16 * 1024];
     let mut frames = crate::loop_guard::DnsFrames::default();
     let mut name = if upload {
         sniff::NameProbe::new(flow)
