@@ -90,6 +90,7 @@ pub(crate) fn proxy_endpoint_signature(node: &ProxyNode) -> u64 {
         ProxyProtocol::Https => 4,
         ProxyProtocol::Shadowsocks => 5,
         ProxyProtocol::L2tp => 6,
+        ProxyProtocol::Pptp => 7,
     };
     feed(&[proto_tag]);
     feed(strip_brackets(&node.host).to_ascii_lowercase().as_bytes());

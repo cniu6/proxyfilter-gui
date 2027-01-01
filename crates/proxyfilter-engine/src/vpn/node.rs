@@ -11,7 +11,7 @@ use crate::tun::device::OutboundGuard;
 use crate::upstream::UpstreamStream;
 use anyhow::{bail, ensure, Context as _, Result};
 use parking_lot::Mutex;
-use proxyfilter_core::{NicMissingPolicy, ProxyNode, UpstreamRoute};
+use proxyfilter_core::{NicMissingPolicy, ProxyNode, ProxyProtocol, UpstreamRoute};
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -19,6 +19,8 @@ use std::sync::{Arc, LazyLock, Weak};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
+/// Placing a PPTP call: the control connection's two exchanges.
+const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 /// A session no connection has used for this long is hung up.
 const IDLE: Duration = Duration::from_secs(600);
 const SWEEP: Duration = Duration::from_secs(30);
@@ -34,6 +36,7 @@ struct Key {
     password: String,
     psk: Option<String>,
     nic: Option<String>,
+    pptp: bool,
 }
 
 #[derive(Default)]
@@ -106,6 +109,7 @@ impl Egress<'_> {
             password: password.clone(),
             psk: node.ipsec_psk.clone(),
             nic: nic.map(str::to_owned),
+            pptp: node.protocol == ProxyProtocol::Pptp,
         };
         let slot = Arc::clone(SESSIONS.lock().entry(key).or_default());
         let mut state = slot.lock().await;
@@ -121,8 +125,13 @@ impl Egress<'_> {
         }
         let mut last = None;
         for &server in servers.iter().take(2) {
-            let psk = node.ipsec_psk.as_deref();
-            match self.sign_in(server, nic, user, password, psk).await {
+            let signed_in = if node.protocol == ProxyProtocol::Pptp {
+                self.sign_in_pptp(server, nic, user, password).await
+            } else {
+                let psk = node.ipsec_psk.as_deref();
+                self.sign_in(server, nic, user, password, psk).await
+            };
+            match signed_in {
                 Ok(session) => {
                     let link = Link { session, server };
                     state.open = Some((link.clone(), Instant::now()));
@@ -165,6 +174,63 @@ impl Egress<'_> {
         };
         Session::connect(carrier, user, password).await
     }
+
+    async fn sign_in_pptp(
+        &self,
+        server: SocketAddr,
+        nic: Option<&str>,
+        user: &str,
+        password: &str,
+    ) -> Result<Arc<Session>> {
+        ensure!(server.is_ipv4(), "PPTP 只支持 IPv4 服务器地址");
+        // Before anything is sent: without the right to use GRE there is no link.
+        let raw = gre_socket()?;
+        let control = crate::tun::upstream::dial_guarded(
+            self.loop_guard,
+            server,
+            nic,
+            self.nic_missing_policy,
+            self.outbound,
+        )
+        .await
+        .context("无法连接 PPTP 服务器")?;
+        let gre_to = SocketAddr::new(server.ip(), 0);
+        // The server matches the GRE packets to the call by their source.
+        raw.bind(&SocketAddr::new(control.local_addr()?.ip(), 0).into())?;
+        if nic.is_none() || self.outbound.applies_with_explicit_nic() {
+            self.outbound
+                .protect(&raw, server)
+                .context("PPTP 防回环失败")?;
+        }
+        let gre = tokio::net::UdpSocket::from_std(raw.into())?;
+        if let Some(id) = nic {
+            crate::nic::pin_interface(gre_to, id, self.nic_missing_policy, &gre).await?;
+        }
+        let call = super::pptp::Pptp::call(control, gre, gre_to, true);
+        let pptp = tokio::time::timeout(CALL_TIMEOUT, call)
+            .await
+            .context("PPTP 服务器没有回应")??;
+        Session::connect(Carrier::Pptp(Box::new(pptp)), user, password).await
+    }
+}
+
+/// A raw socket for GRE, which only an administrator may open.
+fn gre_socket() -> Result<socket2::Socket> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let socket = Socket::new(
+        Domain::IPV4,
+        Type::RAW,
+        Some(Protocol::from(super::pptp::GRE)),
+    )
+    .map_err(|error| match error.kind() {
+        io::ErrorKind::PermissionDenied => {
+            anyhow::anyhow!("PPTP 需要管理员（root）权限才能收发 GRE 数据包")
+        }
+        _ => anyhow::Error::new(error).context("无法创建 GRE 套接字"),
+    })?;
+    socket.set_nonblocking(true)?;
+    let _ = socket.set_recv_buffer_size(1024 * 1024);
+    Ok(socket)
 }
 
 async fn hang_up_when_idle(slot: Weak<tokio::sync::Mutex<State>>) {

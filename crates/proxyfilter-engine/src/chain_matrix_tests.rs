@@ -183,7 +183,9 @@ async fn server(protocol: ProxyProtocol, cipher: ShadowsocksCipher) -> Server {
                     },
                     ProxyProtocol::Socks4a => socks4a(stream, &log).await,
                     ProxyProtocol::Socks5 => socks5(stream, &log).await,
-                    ProxyProtocol::L2tp => unreachable!("no local VPN server in these tests"),
+                    ProxyProtocol::L2tp | ProxyProtocol::Pptp => {
+                        unreachable!("no local VPN server in these tests")
+                    }
                     ProxyProtocol::Shadowsocks => {
                         let mut s = shadowsocks::ShadowsocksStream::new(stream, cipher, secret());
                         match s.read_u8().await {

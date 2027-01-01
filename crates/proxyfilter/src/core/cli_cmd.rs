@@ -377,6 +377,7 @@ fn parse_proxy_protocol(raw: &str) -> Result<ProxyProtocol> {
         "https" => Ok(ProxyProtocol::Https),
         "shadowsocks" | "ss" => Ok(ProxyProtocol::Shadowsocks),
         "l2tp" => Ok(ProxyProtocol::L2tp),
+        "pptp" => Ok(ProxyProtocol::Pptp),
         _ => bail!(UNKNOWN),
     }
 }

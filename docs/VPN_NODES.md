@@ -2,7 +2,7 @@
 
 节点类型除了代理协议，还可以是 VPN 服务器。应用自己完成整个协议（不调用系统 VPN、不建系统网卡、不改路由和 DNS），在隧道内用自带的用户态 TCP/IP 栈打开连接，所以它和其它节点一样用在规则、代理组和代理链里。
 
-目前支持 **L2TP** 和 **L2TP/IPsec（预共享密钥）**。PPTP 尚未支持。
+目前支持 **L2TP**、**L2TP/IPsec（预共享密钥）** 和 **PPTP**。
 
 ## L2TP
 
@@ -21,6 +21,14 @@
 - 不做重新协商：提议的有效期是 8 小时。服务器提前结束安全关联时当前连接会断开，下一次连接重新登录。
 - 预共享密钥和节点密码一样，以配置里的方式保存，日志里会被遮盖。
 
+## PPTP
+
+- RFC 2637：TCP 1723 控制连接 + GRE 承载 PPP。认证只用 MS-CHAP-V2，并要求 **MPPE 128 位**加密（RFC 3078 / 3079，无状态或有状态）；服务器做不到就登录失败，不会改用明文。不支持 MPPC 压缩和 40 / 56 位密钥。
+- **这套加密能被破解**，只适合必须对接现有 PPTP 服务器的场合；能选时用 L2TP/IPsec。
+- 收发 GRE 要原始套接字，**应用必须以管理员（Linux / macOS 为 root）权限运行**，否则连接时报错。
+- 路上的路由器要能转发 GRE（IP 协议 47），在 NAT 后面需要路由器支持 PPTP 穿透；防火墙可能需要放行入站 GRE。只有 IPv4。
+- 域名解析、会话共用和空闲断开与 L2TP 相同。
+
 ## 在链里
 
 | 用法 | TCP | UDP |
@@ -31,10 +39,12 @@
 
 ## 导入导出
 
-原生 TOML / JSON 配置保存 L2TP 节点。Clash 和 PPX 格式没有对应类型，导出含 L2TP 节点的配置时会报错而不是丢掉节点。旧版本读不了含 L2TP 节点的配置。
+原生 TOML / JSON 配置保存 L2TP 和 PPTP 节点。Clash 和 PPX 格式没有对应类型，导出含这些节点的配置时会报错而不是丢掉节点。旧版本读不了含这些节点的配置。
 
 ## 验证范围
 
 对 SoftEther VPN Server 实测（L2TP 和 L2TP/IPsec）：登录、错误密码和错误密钥、TCP 大流量与并发、UDP（含超过链路 MTU 的数据报）、隧道内解析域名、单节点与链首跳。其它服务器实现（含 Windows RRAS、路由器、strongSwan + xl2tpd）、Windows / macOS 实机、经虚拟网卡和透明代理引擎的路径还没有实测。
+
+PPTP **没有对任何现成的服务器实现测过**（pptpd、Windows RRAS、路由器都没有）。验证的是：密钥推导和 RC4 与 RFC 3079 公布的样例一致；对测试代码里写的模拟服务器完成登录、无状态和有状态加密下的 TCP 与 UDP 收发、拒绝错误密码和不支持加密的服务器；在 Linux 上以 root 经真实 GRE 套接字跑通过一次（`carries_traffic_in_real_gre`，默认跳过）。
 
 需要真实服务器的测试默认跳过（设 `PROXYFILTER_L2TP_PSK` 即测 IPsec），运行方式见 `crates/proxyfilter-engine/src/vpn/server_tests.rs` 开头和 `chain_matrix_tests.rs` 里的 `a_vpn_node_works_alone_and_as_the_first_hop`。

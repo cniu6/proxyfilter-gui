@@ -4,9 +4,11 @@
 mod carrier;
 mod ipsec;
 mod l2tp;
+mod mppe;
 mod mschap;
 mod node;
 mod ppp;
+mod pptp;
 mod resolve;
 #[cfg(test)]
 mod server_tests;

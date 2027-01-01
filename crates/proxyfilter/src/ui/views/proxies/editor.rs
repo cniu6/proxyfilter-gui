@@ -31,6 +31,7 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
         (ProxyProtocol::Https, "HTTPS"),
         (ProxyProtocol::Shadowsocks, "Shadowsocks"),
         (ProxyProtocol::L2tp, "L2TP"),
+        (ProxyProtocol::Pptp, "PPTP"),
     ];
     let entity = cx.entity().downgrade();
     let current_cipher = draft.cipher;

@@ -55,6 +55,7 @@ crate::i18n::catalog! {
     suggest_port_debug_proxy;
     suggest_port_ss;
     suggest_port_l2tp;
+    suggest_port_pptp;
     suggest_next_free;
     suggest_local_nic(name);
     suggest_common_listens;

@@ -51,6 +51,7 @@
   "suggest_port_debug_proxy": "פורט פרוקסי / ניפוי באגים",
   "suggest_port_ss": "ברירת מחדל Shadowsocks",
   "suggest_port_l2tp": "L2TP VPN",
+  "suggest_port_pptp": "PPTP VPN",
   "suggest_next_free": "כתובת פנויה מומלצת",
   "suggest_local_nic": "מתאם מקומי · {name}",
   "suggest_common_listens": "כתובות האזנה נפוצות",

@@ -29,9 +29,13 @@ fn bare_user(user: &str) -> &str {
     user.rsplit('\\').next().unwrap_or(user)
 }
 
-pub(super) fn password_hash(password: &str) -> [u8; 16] {
+fn password_hash(password: &str) -> [u8; 16] {
     let wide: Vec<u8> = password.encode_utf16().flat_map(u16::to_le_bytes).collect();
     md4(&wide)
+}
+
+pub(super) fn password_hash_hash(password: &str) -> [u8; 16] {
+    md4(&password_hash(password))
 }
 
 fn challenge_hash(peer: &[u8; 16], server: &[u8; 16], user: &str) -> [u8; 8] {
@@ -79,7 +83,7 @@ pub(super) fn authenticator_response(
     password: &str,
     response: &[u8; 24],
 ) -> String {
-    let hash_hash = md4(&password_hash(password));
+    let hash_hash = password_hash_hash(password);
     let digest = sha1(&[&hash_hash, response, MAGIC_SERVER]);
     let digest = sha1(&[&digest, &challenge_hash(peer, server, user), MAGIC_PAD]);
     let hex: String = digest.iter().map(|b| format!("{b:02X}")).collect();

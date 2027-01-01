@@ -51,6 +51,7 @@
   "suggest_port_debug_proxy": "Proxy / hata ayıklama portu",
   "suggest_port_ss": "Shadowsocks varsayılan",
   "suggest_port_l2tp": "L2TP VPN",
+  "suggest_port_pptp": "PPTP VPN",
   "suggest_next_free": "Önerilen boş adres",
   "suggest_local_nic": "Yerel bağdaştırıcı · {name}",
   "suggest_common_listens": "Yaygın dinleme adresleri",

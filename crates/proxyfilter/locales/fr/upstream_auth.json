@@ -13,7 +13,7 @@
   "tls_skip_verify": "Ignorer la vérification du certificat",
   "tls_skip_verify_warning": "Risqué : un proxy non vérifié peut lire vos identifiants et votre trafic.",
   "auth_hint_creds": "Les identifiants sont stockés dans votre profil local et jamais écrits dans les journaux.",
-  "vpn_hint": "L’application établit elle-même la connexion L2TP sans toucher au réseau du système. Avec une clé prépartagée, elle utilise L2TP/IPsec (chiffré) ; sans clé, L2TP non chiffré. Un nom d’utilisateur et un mot de passe sont requis ; dans une chaîne, ce doit être le premier saut.",
+  "vpn_hint": "L’application établit elle-même la connexion VPN sans toucher au réseau du système. Un nom d’utilisateur et un mot de passe sont requis, et dans une chaîne de proxys ce doit être le premier saut. L2TP avec une clé prépartagée devient L2TP/IPsec chiffré ; sans clé, il n’est pas chiffré. PPTP chiffre avec MPPE-128, qui peut être cassé, et exige les droits d’administrateur.",
   "ipsec_psk": "Clé prépartagée IPsec",
   "ipsec_psk_placeholder": "Facultatif, fournie par le serveur L2TP/IPsec",
   "auth_error": "Vérifiez les identifiants : non vides, 255 octets maximum, sans caractères de contrôle, mot de passe avec nom d’utilisateur (sans « : » en HTTP).",

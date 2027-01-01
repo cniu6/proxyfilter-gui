@@ -706,6 +706,17 @@ pub(super) async fn dial_raw(
     nic_missing_policy: NicMissingPolicy,
     guard: OutboundGuard,
 ) -> Result<TcpStream> {
+    dial_guarded(&ctx.loop_guard, target, nic, nic_missing_policy, guard).await
+}
+
+/// A TCP connection that leaves this machine the way `guard` and `nic` say.
+pub(crate) async fn dial_guarded(
+    loop_guard: &crate::LoopGuard,
+    target: SocketAddr,
+    nic: Option<&str>,
+    nic_missing_policy: NicMissingPolicy,
+    guard: OutboundGuard,
+) -> Result<TcpStream> {
     let target = canonical(target);
     let prepare = |sock: &TcpSocket, bound_to_nic: bool| {
         if should_apply_guard(guard, bound_to_nic) {
@@ -753,7 +764,7 @@ pub(super) async fn dial_raw(
         local: stream.local_addr()?,
         remote: stream.peer_addr()?,
     };
-    ctx.loop_guard.register_outbound_socket(tuple);
+    loop_guard.register_outbound_socket(tuple);
     Ok(stream)
 }
 

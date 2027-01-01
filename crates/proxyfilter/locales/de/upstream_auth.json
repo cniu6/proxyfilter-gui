@@ -13,7 +13,7 @@
   "tls_skip_verify": "Zertifikatsprüfung überspringen",
   "tls_skip_verify_warning": "Unsicher: Ein nicht geprüfter Proxy kann Ihre Zugangsdaten und Ihren Traffic lesen.",
   "auth_hint_creds": "Zugangsdaten werden im lokalen Profil gespeichert und nie in Logs geschrieben.",
-  "vpn_hint": "Die App baut die L2TP-Verbindung selbst auf und ändert das Systemnetzwerk nicht. Mit vorab geteiltem Schlüssel wird L2TP/IPsec verwendet (verschlüsselt), ohne ihn unverschlüsseltes L2TP. Benutzername und Passwort sind erforderlich; in einer Proxy-Kette muss es der erste Hop sein.",
+  "vpn_hint": "Die App baut die VPN-Verbindung selbst auf und lässt das Netzwerk des Systems unberührt. Benutzername und Passwort sind nötig, und in einer Proxy-Kette muss es der erste Knoten sein. L2TP wird mit Pre-Shared Key zu verschlüsseltem L2TP/IPsec, ohne ihn bleibt es unverschlüsselt. PPTP verschlüsselt mit MPPE-128, das sich knacken lässt, und braucht Administratorrechte.",
   "ipsec_psk": "Vorab geteilter IPsec-Schlüssel",
   "ipsec_psk_placeholder": "Optional, vom L2TP/IPsec-Server",
   "auth_error": "Zugangsdaten prüfen: nicht leer, bis zu 255 Bytes, keine Steuerzeichen, Passwort nur mit Benutzername (bei HTTP ohne ':').",

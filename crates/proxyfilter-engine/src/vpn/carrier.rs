@@ -1,7 +1,8 @@
-//! What the datagrams of an L2TP tunnel travel over: a UDP socket, or ESP in
-//! UDP once IKE has agreed on keys.
+//! What a link's datagrams travel over: for L2TP a UDP socket, or ESP in UDP
+//! once IKE has agreed on keys; for PPTP, PPP frames in GRE.
 
 use super::ipsec::{self, EspSa, IkeSa};
+use super::pptp::Pptp;
 use anyhow::Result;
 use std::io;
 use std::net::SocketAddr;
@@ -11,7 +12,60 @@ use tokio::net::UdpSocket;
 /// A NAT forgets a quiet mapping; one byte keeps it (RFC 3948 §2.3).
 const KEEPALIVE: Duration = Duration::from_secs(20);
 
-pub(crate) struct Carrier {
+pub(crate) enum Carrier {
+    Udp(Udp),
+    /// Its datagrams are the PPP frames themselves.
+    Pptp(Box<Pptp>),
+}
+
+impl Carrier {
+    pub(crate) fn udp(socket: UdpSocket, server: SocketAddr) -> Self {
+        Self::Udp(Udp::plain(socket, server))
+    }
+
+    pub(crate) async fn ipsec(socket: UdpSocket, server: SocketAddr, psk: &str) -> Result<Self> {
+        Udp::ipsec(socket, server, psk).await.map(Self::Udp)
+    }
+
+    pub(crate) async fn send(&mut self, datagram: &[u8]) -> io::Result<()> {
+        match self {
+            Self::Udp(udp) => udp.send(datagram).await,
+            Self::Pptp(pptp) => pptp.send(datagram).await,
+        }
+    }
+
+    pub(crate) async fn keepalive(&mut self) {
+        match self {
+            Self::Udp(udp) => udp.keepalive().await,
+            Self::Pptp(pptp) => pptp.keepalive().await,
+        }
+    }
+
+    /// Tell the server this end is done.
+    pub(crate) async fn close(&mut self) {
+        match self {
+            Self::Udp(udp) => udp.close().await,
+            Self::Pptp(pptp) => pptp.close().await,
+        }
+    }
+
+    pub(crate) async fn recv(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Udp(udp) => udp.recv(buf).await,
+            Self::Pptp(pptp) => pptp.recv(buf).await,
+        }
+    }
+
+    /// A datagram already waiting, if any.
+    pub(crate) fn try_recv(&mut self, buf: &mut [u8]) -> Option<io::Result<usize>> {
+        match self {
+            Self::Udp(udp) => udp.try_recv(buf),
+            Self::Pptp(pptp) => pptp.try_recv(buf),
+        }
+    }
+}
+
+pub(crate) struct Udp {
     socket: UdpSocket,
     /// A server may answer from another port than the one it was asked on.
     server: SocketAddr,
@@ -31,8 +85,8 @@ enum Taken {
     Ended,
 }
 
-impl Carrier {
-    pub(crate) fn udp(socket: UdpSocket, server: SocketAddr) -> Self {
+impl Udp {
+    fn plain(socket: UdpSocket, server: SocketAddr) -> Self {
         Self {
             socket,
             server,
@@ -42,7 +96,7 @@ impl Carrier {
 
     /// Negotiate IPsec with the pre-shared key, then carry the datagrams for
     /// `server` (its L2TP address and port) inside it.
-    pub(crate) async fn ipsec(socket: UdpSocket, server: SocketAddr, psk: &str) -> Result<Self> {
+    async fn ipsec(socket: UdpSocket, server: SocketAddr, psk: &str) -> Result<Self> {
         let ike = SocketAddr::new(server.ip(), ipsec::IKE_PORT);
         let agreed = ipsec::establish(&socket, ike, server.port(), psk).await?;
         Ok(Self {
@@ -56,7 +110,7 @@ impl Carrier {
         })
     }
 
-    pub(crate) async fn send(&mut self, datagram: &[u8]) -> io::Result<()> {
+    async fn send(&mut self, datagram: &[u8]) -> io::Result<()> {
         let Some(ipsec) = &mut self.ipsec else {
             return self.socket.send_to(datagram, self.server).await.map(drop);
         };
@@ -65,7 +119,7 @@ impl Carrier {
         self.socket.send_to(&packet, self.server).await.map(drop)
     }
 
-    pub(crate) async fn keepalive(&mut self) {
+    async fn keepalive(&mut self) {
         if let Some(ipsec) = &mut self.ipsec {
             if ipsec.sent.elapsed() >= KEEPALIVE {
                 ipsec.sent = Instant::now();
@@ -75,7 +129,7 @@ impl Carrier {
     }
 
     /// Tell the server the IPsec connection is over.
-    pub(crate) async fn close(&mut self) {
+    async fn close(&mut self) {
         if let Some(ipsec) = &mut self.ipsec {
             for packet in ipsec.ike.goodbyes(ipsec.esp.inbound.spi) {
                 let _ = self.socket.send_to(&packet, self.server).await;
@@ -111,7 +165,7 @@ impl Carrier {
         }
     }
 
-    pub(crate) async fn recv(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+    async fn recv(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             let (n, from) = self.socket.recv_from(buf).await?;
             match self.take(buf, n, from) {
@@ -122,8 +176,7 @@ impl Carrier {
         }
     }
 
-    /// A datagram already waiting, if any.
-    pub(crate) fn try_recv(&mut self, buf: &mut [u8]) -> Option<io::Result<usize>> {
+    fn try_recv(&mut self, buf: &mut [u8]) -> Option<io::Result<usize>> {
         loop {
             match self.socket.try_recv_from(buf) {
                 Ok((n, from)) => match self.take(buf, n, from) {

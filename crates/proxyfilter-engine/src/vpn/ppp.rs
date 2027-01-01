@@ -1,8 +1,9 @@
 //! PPP (RFC 1661) as L2TP and PPTP carry it: LCP, whichever of PAP, CHAP or
-//! MS-CHAP-V2 the server asks for, then IPCP for an address. No I/O here:
-//! frames go in, frames to send come out.
+//! MS-CHAP-V2 the server asks for, CCP and MPPE where the link has to encrypt
+//! (PPTP), then IPCP for an address. No I/O here: frames go in, frames to send
+//! come out.
 
-use super::mschap;
+use super::{mppe, mschap};
 use md5::{Digest, Md5};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::net::Ipv4Addr;
@@ -13,6 +14,8 @@ const LCP: u16 = 0xc021;
 const PAP: u16 = 0xc023;
 const CHAP: u16 = 0xc223;
 const IPCP: u16 = 0x8021;
+const CCP: u16 = 0x80fd;
+const COMPRESSED: u16 = 0x00fd;
 
 const CONF_REQ: u8 = 1;
 const CONF_ACK: u8 = 2;
@@ -23,6 +26,8 @@ const TERM_ACK: u8 = 6;
 const PROTO_REJ: u8 = 8;
 const ECHO_REQ: u8 = 9;
 const ECHO_REPLY: u8 = 10;
+const RESET_REQ: u8 = 14;
+const RESET_ACK: u8 = 15;
 
 const OPT_MRU: u8 = 1;
 const OPT_ACCM: u8 = 2;
@@ -30,6 +35,7 @@ const OPT_AUTH: u8 = 3;
 const OPT_MAGIC: u8 = 5;
 const OPT_PFC: u8 = 7;
 const OPT_ACFC: u8 = 8;
+const OPT_MPPE: u8 = 18;
 const OPT_IP: u8 = 3;
 const OPT_DNS: u8 = 129;
 const OPT_DNS2: u8 = 131;
@@ -55,6 +61,8 @@ pub(crate) enum Failure {
     Closed,
     /// The server gave no IPv4 address.
     NoAddress,
+    /// The link has to encrypt and the server cannot.
+    NoEncryption,
 }
 
 impl std::fmt::Display for Failure {
@@ -65,6 +73,7 @@ impl std::fmt::Display for Failure {
             Self::Silent => "VPN 服务器没有回应",
             Self::Closed => "VPN 服务器断开了连接",
             Self::NoAddress => "VPN 服务器没有分配 IPv4 地址",
+            Self::NoEncryption => "VPN 服务器不支持 MPPE-128 加密",
         })
     }
 }
@@ -89,6 +98,7 @@ enum Auth {
 enum Phase {
     Lcp,
     Auth,
+    Encryption,
     Network,
     Open,
     Dead(Failure),
@@ -114,6 +124,19 @@ pub(crate) struct Ppp {
     auth: Option<Auth>,
     /// What an MS-CHAP-V2 success has to carry.
     expected: Option<String>,
+    // MPPE
+    encrypt: bool,
+    /// The server was asked once to use MS-CHAP-V2, which MPPE needs.
+    auth_nak: bool,
+    /// Our MS-CHAP-V2 answer, which the keys come from.
+    response: Option<[u8; 24]>,
+    /// The MPPE bits we ask to receive with.
+    ccp_bits: u32,
+    ccp_naks: u8,
+    sender: Option<mppe::Sender>,
+    receiver: Option<mppe::Receiver>,
+    /// The last packet decrypted.
+    plain: Vec<u8>,
     // IPCP
     address: Ipv4Addr,
     dns: [Option<Ipv4Addr>; 2],
@@ -194,6 +217,14 @@ impl Ppp {
             their_lcp_done: false,
             auth: None,
             expected: None,
+            encrypt: false,
+            auth_nak: false,
+            response: None,
+            ccp_bits: mppe::STATELESS | mppe::KEY_128,
+            ccp_naks: 0,
+            sender: None,
+            receiver: None,
+            plain: Vec::new(),
             address: Ipv4Addr::UNSPECIFIED,
             dns: [Some(Ipv4Addr::UNSPECIFIED); 2],
             gateway: Ipv4Addr::UNSPECIFIED,
@@ -204,6 +235,12 @@ impl Ppp {
         };
         ppp.request_lcp(now);
         ppp
+    }
+
+    /// Require MPPE-128, as a link with no protection of its own does.
+    pub(crate) fn encrypted(mut self) -> Self {
+        self.encrypt = true;
+        self
     }
 
     pub(crate) fn failure(&self) -> Option<Failure> {
@@ -234,11 +271,13 @@ impl Ppp {
     }
 
     /// Wrap an IPv4 packet for the link.
-    pub(crate) fn ip_frame(&self, ip: &[u8]) -> Vec<u8> {
-        frame(IPV4, ip)
+    pub(crate) fn ip_frame(&mut self, ip: &[u8]) -> Vec<u8> {
+        match &mut self.sender {
+            Some(sender) => frame(COMPRESSED, &sender.seal(IPV4, ip)),
+            None => frame(IPV4, ip),
+        }
     }
 
-    /// Ask the server to end the link.
     /// Ask the server to end the link. It is over once [`Self::failure`]
     /// says so; a server that never answers is the caller's to give up on.
     pub(crate) fn close(&mut self) {
@@ -325,7 +364,7 @@ impl Ppp {
     }
 
     /// Take a frame from the server. Returns the IPv4 packet it carried.
-    pub(crate) fn receive<'a>(&mut self, data: &'a [u8], now: Instant) -> Option<&'a [u8]> {
+    pub(crate) fn receive<'a>(&'a mut self, data: &'a [u8], now: Instant) -> Option<&'a [u8]> {
         let data = data.strip_prefix(&[0xff, 0x03]).unwrap_or(data);
         // The protocol field may have been shortened to its odd second byte.
         let (protocol, payload) = match data {
@@ -335,7 +374,12 @@ impl Ppp {
         };
         if protocol == IPV4 {
             self.unanswered = 0;
-            return (self.phase == Phase::Open).then_some(payload);
+            // Nothing in the clear is taken where packets have to be encrypted.
+            return (self.phase == Phase::Open && !self.encrypt).then_some(payload);
+        }
+        if protocol == COMPRESSED && self.encrypt {
+            self.unanswered = 0;
+            return self.decrypt(payload);
         }
         if self.failure().is_some() || payload.len() < 4 {
             return None;
@@ -351,6 +395,11 @@ impl Ppp {
             CHAP => self.chap(code, id, body, now),
             IPCP if self.our_lcp_done && self.their_lcp_done => self.ipcp(code, id, body, now),
             IPCP => {}
+            CCP if self.encrypt => {
+                if matches!(self.phase, Phase::Encryption | Phase::Network | Phase::Open) {
+                    self.ccp(code, id, body, now);
+                }
+            }
             other => {
                 // Compression, IPv6 and anything else we do not speak.
                 let mut rejected = other.to_be_bytes().to_vec();
@@ -398,6 +447,9 @@ impl Ppp {
                 self.unanswered = 0;
             }
             ECHO_REPLY => self.unanswered = 0,
+            PROTO_REJ if self.encrypt && body.starts_with(&CCP.to_be_bytes()) => {
+                self.fail(Failure::NoEncryption);
+            }
             _ => {}
         }
     }
@@ -413,6 +465,13 @@ impl Ppp {
             match kind {
                 OPT_MRU | OPT_ACCM | OPT_MAGIC | OPT_PFC | OPT_ACFC => {}
                 OPT_AUTH => {
+                    if self.encrypt && value != [0xc2, 0x23, CHAP_MSV2] {
+                        if std::mem::replace(&mut self.auth_nak, true) {
+                            return self.fail(Failure::NoEncryption);
+                        }
+                        option(&mut nak, OPT_AUTH, &[0xc2, 0x23, CHAP_MSV2]);
+                        continue;
+                    }
                     auth = match value {
                         [0xc0, 0x23] => Some(Auth::Pap),
                         [0xc2, 0x23, CHAP_MD5] => Some(Auth::Md5),
@@ -434,6 +493,10 @@ impl Ppp {
             (CONF_ACK, body.to_vec())
         };
         self.out.push(frame(LCP, &packet(code, id, &answer)));
+        if code == CONF_ACK && self.encrypt && auth.is_none() {
+            // No sign-in, so nothing to make keys from.
+            return self.fail(Failure::NoEncryption);
+        }
         if code == CONF_ACK {
             self.auth = auth;
             self.their_lcp_done = true;
@@ -465,10 +528,126 @@ impl Ppp {
     }
 
     fn authenticated(&mut self, now: Instant) {
-        if matches!(self.phase, Phase::Lcp | Phase::Auth) {
+        if !matches!(self.phase, Phase::Lcp | Phase::Auth) {
+            return;
+        }
+        if self.encrypt {
+            self.phase = Phase::Encryption;
+            self.request_ccp(now);
+        } else {
             self.phase = Phase::Network;
             self.request_ipcp(now);
         }
+    }
+
+    fn request_ccp(&mut self, now: Instant) {
+        let mut data = Vec::new();
+        option(&mut data, OPT_MPPE, &self.ccp_bits.to_be_bytes());
+        let id = self.id();
+        self.request(CCP, id, packet(CONF_REQ, id, &data), now);
+    }
+
+    /// Negotiate MPPE-128, without compression. Each end's request says how it
+    /// wants to be sent to.
+    fn ccp(&mut self, code: u8, id: u8, body: &[u8], now: Instant) {
+        let ours = matches!(self.pending, Some((CCP, pending, _)) if pending == id);
+        let Some(response) = self.response else {
+            return self.fail(Failure::NoEncryption);
+        };
+        let (send_key, receive_key) = mppe::start_keys(&self.password, &response);
+        match code {
+            CONF_REQ => {
+                let Some(asked) = options(body) else { return };
+                let mut rejected = Vec::new();
+                let mut bits = None;
+                for (kind, value, whole) in asked {
+                    match (kind, <[u8; 4]>::try_from(value)) {
+                        (OPT_MPPE, Ok(value)) => bits = Some(u32::from_be_bytes(value)),
+                        _ => rejected.extend_from_slice(whole),
+                    }
+                }
+                let wanted = bits.unwrap_or(0) & (mppe::STATELESS | mppe::KEY_128);
+                let (code, answer) = if !rejected.is_empty() {
+                    (CONF_REJ, rejected)
+                } else if bits != Some(wanted) || wanted & mppe::KEY_128 == 0 {
+                    self.ccp_naks += 1;
+                    if bits.is_none() || self.ccp_naks > 3 {
+                        return self.fail(Failure::NoEncryption);
+                    }
+                    let mut nak = Vec::new();
+                    let offer = (wanted & mppe::STATELESS) | mppe::KEY_128;
+                    option(&mut nak, OPT_MPPE, &offer.to_be_bytes());
+                    (CONF_NAK, nak)
+                } else {
+                    // A repeat of what was agreed must not restart the keys.
+                    if self.sender.is_none() {
+                        let stateless = wanted & mppe::STATELESS != 0;
+                        self.sender = Some(mppe::Sender::new(send_key, stateless));
+                    }
+                    (CONF_ACK, body.to_vec())
+                };
+                self.out.push(frame(CCP, &packet(code, id, &answer)));
+            }
+            CONF_ACK if ours => {
+                self.pending = None;
+                let stateless = self.ccp_bits & mppe::STATELESS != 0;
+                self.receiver = Some(mppe::Receiver::new(receive_key, stateless));
+            }
+            CONF_NAK if ours => {
+                let offered =
+                    options(body)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find_map(|(kind, value, _)| {
+                            let value = <[u8; 4]>::try_from(value).ok()?;
+                            (kind == OPT_MPPE).then(|| u32::from_be_bytes(value))
+                        });
+                self.ccp_naks += 1;
+                match offered {
+                    Some(bits) if bits & mppe::KEY_128 != 0 && self.ccp_naks <= 3 => {
+                        self.ccp_bits = (bits & mppe::STATELESS) | mppe::KEY_128;
+                        self.request_ccp(now);
+                    }
+                    _ => self.fail(Failure::NoEncryption),
+                }
+            }
+            CONF_REJ if ours => self.fail(Failure::NoEncryption),
+            TERM_REQ => {
+                self.out.push(frame(CCP, &packet(TERM_ACK, id, &[])));
+                self.fail(Failure::NoEncryption);
+            }
+            RESET_REQ => {
+                if let Some(sender) = &mut self.sender {
+                    sender.reset();
+                }
+                self.out.push(frame(CCP, &packet(RESET_ACK, id, &[])));
+            }
+            _ => {}
+        }
+        if self.phase == Phase::Encryption && self.sender.is_some() && self.receiver.is_some() {
+            self.phase = Phase::Network;
+            self.request_ipcp(now);
+        }
+    }
+
+    /// The IPv4 packet inside an MPPE one.
+    fn decrypt(&mut self, packet_body: &[u8]) -> Option<&[u8]> {
+        let opened = self.receiver.as_mut()?.open(packet_body);
+        match opened {
+            mppe::Opened::Plain(plain) => self.plain = plain,
+            mppe::Opened::Lost => {
+                let id = self.id();
+                self.out.push(frame(CCP, &packet(RESET_REQ, id, &[])));
+                return None;
+            }
+            mppe::Opened::Nothing => return None,
+        }
+        if self.phase != Phase::Open {
+            return None;
+        }
+        self.plain
+            .strip_prefix(&IPV4.to_be_bytes())
+            .or_else(|| self.plain.strip_prefix(&[IPV4 as u8]))
     }
 
     fn pap(&mut self, code: u8, _body: &[u8], now: Instant) {
@@ -510,6 +689,8 @@ impl Ppp {
                         };
                         let peer: [u8; 16] = random();
                         let nt = mschap::nt_response(&server, &peer, &self.user, &self.password);
+                        // The keys start from the first answer.
+                        self.response.get_or_insert(nt);
                         self.expected = Some(mschap::authenticator_response(
                             &server,
                             &peer,

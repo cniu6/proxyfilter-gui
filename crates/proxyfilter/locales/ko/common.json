@@ -51,6 +51,7 @@
   "suggest_port_debug_proxy": "프록시 / 디버그 포트",
   "suggest_port_ss": "Shadowsocks 기본값",
   "suggest_port_l2tp": "L2TP VPN",
+  "suggest_port_pptp": "PPTP VPN",
   "suggest_next_free": "권장 사용 가능 주소",
   "suggest_local_nic": "로컬 어댑터 · {name}",
   "suggest_common_listens": "자주 쓰는 수신 주소",

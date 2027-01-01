@@ -13,7 +13,7 @@
   "tls_skip_verify": "Sertifika doğrulamasını atla",
   "tls_skip_verify_warning": "Güvenli değil: doğrulanmamış bir proxy kimlik bilgilerinizi ve trafiğinizi okuyabilir.",
   "auth_hint_creds": "Kimlik bilgileri yerel profilinizde saklanır ve günlüklere hiçbir zaman yazılmaz.",
-  "vpn_hint": "L2TP bağlantısını uygulama kendisi kurar, sistem ağını değiştirmez. Önceden paylaşılan anahtar girilirse L2TP/IPsec (şifreli), girilmezse şifrelenmemiş L2TP kullanılır. Kullanıcı adı ve parola gerekir; proxy zincirinde ilk atlama olmalıdır.",
+  "vpn_hint": "VPN bağlantısını uygulama kendisi kurar, sistem ağına dokunmaz. Kullanıcı adı ve parola gerekir; proxy zincirinde ilk atlama olmalıdır. L2TP, ön paylaşımlı anahtarla şifreli L2TP/IPsec olur; anahtar yoksa şifrelenmez. PPTP kırılabilen MPPE-128 ile şifreler ve uygulamanın yönetici olarak çalışmasını gerektirir.",
   "ipsec_psk": "IPsec önceden paylaşılan anahtarı",
   "ipsec_psk_placeholder": "İsteğe bağlı, L2TP/IPsec sunucusundan",
   "auth_error": "Kimlik bilgilerini denetleyin: boş olmamalı, en fazla 255 bayt, denetim karaktersiz; parola için kullanıcı adı gerekir (HTTP'de ':' olmaz).",

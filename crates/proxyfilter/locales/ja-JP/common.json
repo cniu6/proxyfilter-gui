@@ -51,6 +51,7 @@
   "suggest_port_debug_proxy": "プロキシ / デバッグポート",
   "suggest_port_ss": "Shadowsocks デフォルト",
   "suggest_port_l2tp": "L2TP VPN",
+  "suggest_port_pptp": "PPTP VPN",
   "suggest_next_free": "利用可能な推奨アドレス",
   "suggest_local_nic": "ローカル NIC · {name}",
   "suggest_common_listens": "よく使う待ち受けアドレス",

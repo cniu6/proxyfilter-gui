@@ -13,7 +13,7 @@
   "tls_skip_verify": "跳过证书校验",
   "tls_skip_verify_warning": "不安全：跳过校验后，中间人可读取你的凭据与流量。",
   "auth_hint_creds": "凭据仅保存在本地配置中，不会写入日志。",
-  "vpn_hint": "应用内置 L2TP 连接，不改动系统网络。填了预共享密钥就用 L2TP/IPsec（流量加密）；不填则是不加密的 L2TP。需要用户名和密码；代理链里只能放在第一跳。",
+  "vpn_hint": "应用内置 VPN 连接，不改动系统网络。需要用户名和密码；代理链里只能放在第一跳。L2TP 填了预共享密钥就是加密的 L2TP/IPsec，不填则不加密。PPTP 用 MPPE-128 加密（这种加密能被破解），并且要用管理员权限运行。",
   "ipsec_psk": "IPsec 预共享密钥",
   "ipsec_psk_placeholder": "可选，L2TP/IPsec 服务器给的密钥",
   "auth_error": "请检查凭据：非空、不超过 255 字节、不含控制字符；填写密码时需同时填写用户名，HTTP 用户名不能含冒号。",

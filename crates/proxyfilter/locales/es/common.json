@@ -51,6 +51,7 @@
   "suggest_port_debug_proxy": "Puerto proxy / depuración",
   "suggest_port_ss": "Shadowsocks predeterminado",
   "suggest_port_l2tp": "L2TP VPN",
+  "suggest_port_pptp": "PPTP VPN",
   "suggest_next_free": "Dirección libre sugerida",
   "suggest_local_nic": "Adaptador local · {name}",
   "suggest_common_listens": "Direcciones de escucha comunes",

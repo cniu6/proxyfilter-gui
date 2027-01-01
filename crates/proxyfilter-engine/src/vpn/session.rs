@@ -4,7 +4,7 @@
 //! and datagram sockets work on the stack under its lock.
 
 use super::carrier::Carrier;
-use super::l2tp::L2tp;
+use super::l2tp::{self, L2tp};
 use super::ppp::{Lease, Ppp};
 use anyhow::{anyhow, bail, Result};
 use parking_lot::Mutex;
@@ -41,19 +41,19 @@ const HANG_UP_STEP: Duration = Duration::from_secs(1);
 pub(crate) const LINK_MTU: u16 = 1360;
 
 #[derive(Default)]
-struct Queue {
-    rx: VecDeque<Vec<u8>>,
-    tx: VecDeque<Vec<u8>>,
+pub(super) struct Queue {
+    pub(super) rx: VecDeque<Vec<u8>>,
+    pub(super) tx: VecDeque<Vec<u8>>,
 }
 
-struct Rx(Vec<u8>);
+pub(super) struct Rx(Vec<u8>);
 impl RxToken for Rx {
     fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
         f(&self.0)
     }
 }
 
-struct Tx<'a>(&'a mut VecDeque<Vec<u8>>);
+pub(super) struct Tx<'a>(&'a mut VecDeque<Vec<u8>>);
 impl TxToken for Tx<'_> {
     fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
         let mut packet = vec![0; len];
@@ -84,8 +84,74 @@ impl Device for Queue {
     }
 }
 
+/// What stands between the carrier and PPP. L2TP has a tunnel of its own to
+/// run; PPTP's is its control connection, which the carrier holds.
+enum Tunnel {
+    L2tp(L2tp),
+    Direct,
+}
+
+impl Tunnel {
+    fn on_timer(&mut self, now: Instant) {
+        if let Self::L2tp(l2tp) = self {
+            l2tp.on_timer(now);
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        match self {
+            Self::L2tp(l2tp) => l2tp.is_open(),
+            Self::Direct => true,
+        }
+    }
+
+    fn failure(&self) -> Option<l2tp::Failure> {
+        match self {
+            Self::L2tp(l2tp) => l2tp.failure(),
+            Self::Direct => None,
+        }
+    }
+
+    /// The datagram carrying one PPP frame.
+    fn data(&self, frame: &[u8]) -> Vec<u8> {
+        match self {
+            Self::L2tp(l2tp) => l2tp.data(frame),
+            Self::Direct => frame.to_vec(),
+        }
+    }
+
+    fn take_output(&mut self) -> Vec<Vec<u8>> {
+        match self {
+            Self::L2tp(l2tp) => l2tp.take_output(),
+            Self::Direct => Vec::new(),
+        }
+    }
+
+    fn receive<'a>(&mut self, datagram: &'a [u8], now: Instant) -> Option<&'a [u8]> {
+        match self {
+            Self::L2tp(l2tp) => l2tp.receive(datagram, now),
+            Self::Direct => Some(datagram),
+        }
+    }
+
+    fn close(&mut self, now: Instant) {
+        if let Self::L2tp(l2tp) = self {
+            l2tp.close(now);
+        }
+    }
+
+    fn settled(&self) -> bool {
+        match self {
+            Self::L2tp(l2tp) => l2tp.settled(),
+            Self::Direct => true,
+        }
+    }
+}
+
 struct Inner {
-    link: L2tp,
+    link: Tunnel,
+    /// PPP has to encrypt: nothing under it does.
+    encrypt: bool,
     ppp: Option<Ppp>,
     device: Queue,
     iface: Interface,
@@ -115,17 +181,18 @@ impl Inner {
         let now = Instant::now();
         self.link.on_timer(now);
         if self.link.is_open() && self.ppp.is_none() {
-            self.ppp = Some(Ppp::new(user, password, LINK_MTU, now));
+            let ppp = Ppp::new(user, password, LINK_MTU, now);
+            self.ppp = Some(if self.encrypt { ppp.encrypted() } else { ppp });
         }
         let mut frames = Vec::new();
         if let Some(ppp) = &mut self.ppp {
             ppp.on_timer(now);
             let at = self.now();
             self.iface.poll(at, &mut self.device, &mut self.sockets);
+        }
+        if let Some(ppp) = &mut self.ppp {
             for packet in self.device.tx.drain(..) {
-                if let Some(ppp) = &self.ppp {
-                    frames.push(ppp.ip_frame(&packet));
-                }
+                frames.push(ppp.ip_frame(&packet));
             }
         }
         if let Some(ppp) = &mut self.ppp {
@@ -156,8 +223,9 @@ impl Inner {
             return;
         };
         if let Some(ppp) = &mut self.ppp {
-            if let Some(packet) = ppp.receive(frame, now) {
-                self.device.rx.push_back(packet.to_vec());
+            let packet = ppp.receive(frame, now).map(<[u8]>::to_vec);
+            if let Some(packet) = packet {
+                self.device.rx.push_back(packet);
                 // Take it in before the next one arrives.
                 let at = self.now();
                 self.iface.poll(at, &mut self.device, &mut self.sockets);
@@ -385,7 +453,11 @@ impl Session {
         let started = Instant::now();
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner {
-                link: L2tp::new(started),
+                link: match &carrier {
+                    Carrier::Udp(_) => Tunnel::L2tp(L2tp::new(started)),
+                    Carrier::Pptp(_) => Tunnel::Direct,
+                },
+                encrypt: matches!(carrier, Carrier::Pptp(_)),
                 ppp: None,
                 device,
                 iface,

@@ -50,7 +50,7 @@ Tarayıcı Hong Kong'dan, müzik Tokyo'dan, ofis ağı doğrudan, reklam alan ad
 | | |
 | :--- | :--- |
 | **Kurallar** | Program, alan adı, IP/CIDR, port ve protokole göre eşleşir; sürükleyerek sıralanır. Çıkış: doğrudan, düğüm, grup, zincir, arayüz veya engel; UDP ayrı seçilebilir. İsabet sayıları ve kural deneme. |
-| **Düğümler** | SOCKS5, SOCKS4a, HTTP, HTTPS, Shadowsocks, [L2TP / L2TP+IPsec VPN](../VPN_NODES.md). Gruplar, zincirler, gecikme testi ve düğüme özel DNS. |
+| **Düğümler** | SOCKS5, SOCKS4a, HTTP, HTTPS, Shadowsocks, [L2TP / L2TP+IPsec / PPTP VPN](../VPN_NODES.md). Gruplar, zincirler, gecikme testi ve düğüme özel DNS. |
 | **Proxy portları** | Her biri kendi düğümü, arayüzü, parolası ve izinli istemcileri olan 32'ye kadar HTTP/SOCKS girişi. Tek tıkla sistem proxy'si olur. |
 | **Birden çok ağ kartı** | Birkaç arayüzde dinler; çıkışta birleştirir veya öncelik sırasıyla yedekler. |
 | **Görünürlük** | Anlık hız, uygulama ve düğüm toplamları, bağlantı kaydı, yönlendirme haritası. |

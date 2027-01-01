@@ -50,7 +50,7 @@ Send the browser through Hong Kong, the music app through Tokyo, keep the office
 | | |
 | :--- | :--- |
 | **Routing rules** | Match program, domain, IP/CIDR, port and protocol; drag to reorder. Exit: direct, node, group, chain, network interface or block, with a separate choice for UDP. Hit counts and a rule tester. |
-| **Proxy nodes** | SOCKS5, SOCKS4a, HTTP, HTTPS, Shadowsocks, [L2TP / L2TP+IPsec VPN](../VPN_NODES.md). Groups, chains, latency tests and per-node DNS. |
+| **Proxy nodes** | SOCKS5, SOCKS4a, HTTP, HTTPS, Shadowsocks, [L2TP / L2TP+IPsec / PPTP VPN](../VPN_NODES.md). Groups, chains, latency tests and per-node DNS. |
 | **Proxy ports** | Up to 32 independent HTTP/SOCKS listeners, each with its own node, interface, password and client allowlist. One click to set as system proxy. |
 | **Multiple NICs** | Listen on several interfaces; combine outbound interfaces or keep them as ordered fallbacks. |
 | **Visibility** | Live speed, totals per app and node, connection log, routing topology. |

@@ -139,7 +139,9 @@ where
             socks4::connect(io, via.username.as_deref().unwrap_or(""), host, port).await?;
         }
         ProxyProtocol::Shadowsocks => bail!("Shadowsocks has its own framing"),
-        ProxyProtocol::L2tp => bail!("a VPN node is reached through its own link"),
+        ProxyProtocol::L2tp | ProxyProtocol::Pptp => {
+            bail!("a VPN node is reached through its own link")
+        }
     }
     Ok(())
 }
