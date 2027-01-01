@@ -109,7 +109,7 @@ async fn carries_tcp_and_udp() {
 #[ignore = "needs an L2TP server"]
 async fn a_wrong_password_is_refused() {
     let server = server();
-    let error = sign_in(&server, "not-the-password")
+    let error = sign_in(&server, &crate::udp_chain::tests::random_password())
         .await
         .err()
         .expect("refused");

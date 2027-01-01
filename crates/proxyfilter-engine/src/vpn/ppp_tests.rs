@@ -1,4 +1,5 @@
 use super::*;
+use crate::udp_chain::tests::random_password;
 
 fn packet(protocol: u16, code: u8, id: u8, body: &[u8]) -> Vec<u8> {
     let mut out = vec![0xff, 0x03];
@@ -31,8 +32,8 @@ fn sent(ppp: &mut Ppp, protocol: u16, code: u8) -> (u8, Vec<u8>) {
 }
 
 /// LCP up with the server asking for PAP.
-fn authenticating(now: Instant) -> (Ppp, Vec<u8>) {
-    let mut ppp = Ppp::new("alice", "s3cret", 1400, now);
+fn authenticating(password: &str, now: Instant) -> (Ppp, Vec<u8>) {
+    let mut ppp = Ppp::new("alice", password, 1400, now);
     let (id, options) = sent(&mut ppp, LCP, CONF_REQ);
     ppp.receive(&packet(LCP, CONF_ACK, id, &options), now);
     ppp.receive(&packet(LCP, CONF_REQ, 7, &[OPT_AUTH, 4, 0xc0, 0x23]), now);
@@ -48,9 +49,13 @@ fn authenticating(now: Instant) -> (Ppp, Vec<u8>) {
 #[test]
 fn signs_in_with_pap_and_takes_an_address_and_dns() {
     let now = Instant::now();
-    let (mut ppp, request) = authenticating(now);
+    let password = random_password();
+    let (mut ppp, request) = authenticating(&password, now);
     let (_, _, id, body) = parse(&request);
-    assert_eq!(body, b"\x05alice\x06s3cret");
+    let mut expected = b"\x05alice".to_vec();
+    expected.push(password.len() as u8);
+    expected.extend_from_slice(password.as_bytes());
+    assert_eq!(body, expected);
 
     ppp.receive(&packet(PAP, 2, id, &[0]), now);
     let (id, options) = sent(&mut ppp, IPCP, CONF_REQ);
@@ -80,7 +85,7 @@ fn signs_in_with_pap_and_takes_an_address_and_dns() {
 #[test]
 fn a_refused_password_ends_the_link() {
     let now = Instant::now();
-    let (mut ppp, request) = authenticating(now);
+    let (mut ppp, request) = authenticating(&random_password(), now);
     let (_, _, id, _) = parse(&request);
     ppp.receive(&packet(PAP, 3, id, &[0]), now);
     assert_eq!(ppp.failure(), Some(Failure::Refused));
@@ -89,7 +94,7 @@ fn a_refused_password_ends_the_link() {
 #[test]
 fn a_server_that_never_answers_is_given_up() {
     let mut now = Instant::now();
-    let mut ppp = Ppp::new("alice", "s3cret", 1400, now);
+    let mut ppp = Ppp::new("alice", &random_password(), 1400, now);
     for _ in 0..=MAX_RETRIES {
         now += RETRY;
         ppp.on_timer(now);
