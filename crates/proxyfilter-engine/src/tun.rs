@@ -3,6 +3,10 @@
 //! user-space IPv4/IPv6 TCP+UDP stack.
 
 pub mod buffer;
+#[cfg(windows)]
+pub(crate) static PF_FULL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+pub(crate) static PF_LOST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub mod device;
 pub(crate) mod eim;
 pub(crate) mod fragments;

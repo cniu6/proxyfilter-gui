@@ -257,6 +257,15 @@ fn main() {
     };
     // The first connection pays for process lookup caches and the like.
     let _ = once(p);
+    if std::env::var_os("SPLIT_UPLOADS").is_some() {
+        let mut parts = Vec::new();
+        for streams in [1, 2, 4, 8] {
+            parts.push(format!("up{streams}={:.0}", upload_many(p, streams, 5)));
+            thread::sleep(Duration::from_secs(1));
+        }
+        println!("conn50=0 {}", parts.join(" "));
+        return;
+    }
     let mut opens = Vec::new();
     let mut connects = Vec::new();
     let mut failed = 0;

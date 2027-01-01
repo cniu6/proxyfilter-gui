@@ -1031,7 +1031,11 @@ impl WintunDevice {
             }
         };
 
-        let session = unsafe { (api.start_session)(adapter, WINTUN_RING_CAPACITY) };
+        let capacity = std::env::var("PF_RING")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(WINTUN_RING_CAPACITY);
+        let session = unsafe { (api.start_session)(adapter, capacity) };
         if session.is_null() {
             drop(routes);
             unsafe { (api.close_adapter)(adapter) };
@@ -1219,7 +1223,20 @@ impl TunDevice for WintunDevice {
 
     fn send_with(&self, len: usize, f: &mut dyn FnMut(&mut [u8])) -> Result<()> {
         let size = u32::try_from(len).context("TUN 数据包过大")?;
-        let dst = unsafe { (self.api.allocate_send_packet)(self.session, size) };
+        let mut dst = unsafe { (self.api.allocate_send_packet)(self.session, size) };
+        if dst.is_null() {
+            crate::tun::PF_FULL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if std::env::var_os("PF_RETRY").is_some() {
+                let started = std::time::Instant::now();
+                while dst.is_null() && started.elapsed() < Duration::from_millis(3) {
+                    std::thread::yield_now();
+                    dst = unsafe { (self.api.allocate_send_packet)(self.session, size) };
+                }
+            }
+        }
+        if dst.is_null() {
+            crate::tun::PF_LOST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         ensure!(!dst.is_null(), "Wintun 发送环形缓冲区已满");
         let slice = unsafe { std::slice::from_raw_parts_mut(dst, len) };
         f(slice);

@@ -135,8 +135,7 @@ def ours(label, exe, mode, cleanup=None, env=None, **kw):
                 stages.setdefault(key, []).append(int(value.split()[0]))
         pf = [l for l in (data / "out.log").read_text(errors="replace").splitlines() if "PFSTAT" in l]
         if pf:
-            busy = sorted(pf, key=lambda l: -len(l))[:4]
-            stats.append(f"{label}: " + " | ".join(l[:200] for l in busy))
+            stats.append(f"{label}: " + pf[-1][pf[-1].index("PFSTAT"):][:200])
         if stages:
             stats.append(f"{label}: " + " ".join(
                 f"{k} median={statistics.median(v):g} max={max(v)} n={len(v)}" for k, v in stages.items()))
@@ -192,19 +191,20 @@ if __name__ == "__main__":
         rows = run(["netstat", "-an", "-p", "tcp"])[1].splitlines()
         checks.append(f"tcp table rows before step: {len(rows)}")
 
+    os.environ["SPLIT_UPLOADS"] = "1"
     variants = [
         ("ours", lambda: ours("ours", "fix.exe", "Tun")),
         ("mihomo", lambda: mihomo("mihomo", True)),
-        ("mihomo findproc", lambda: mihomo("mihomo findproc", True, find="always")),
+        ("ours retry", lambda: ours("ours retry", "fix.exe", "Tun", env={"PF_RETRY": "1"})),
+        ("ours ring32", lambda: ours("ours ring32", "fix.exe", "Tun", env={"PF_RING": str(32 * 1024 * 1024)})),
         ("ours noowner", lambda: ours("ours noowner", "fix.exe", "Tun", env={"PF_NOOWNER": "1"})),
     ]
-    # Long enough for the previous step's TIME_WAIT rows to leave the table.
     def drain():
-        time.sleep(135)
+        time.sleep(15)
         table()
 
-    steps = [drain, lambda: ours("ours stages", "fix.exe", "Tun", env={"PF_STAGES": "1"})]
-    for rep in range(3):
+    steps = []
+    for rep in range(5):
         for name, step in (variants if rep % 2 == 0 else list(reversed(variants))):
             steps += [drain, step]
     started = time.monotonic()
@@ -222,8 +222,8 @@ if __name__ == "__main__":
                 except ValueError:
                     pass
         keys = ("open50", "cps", "c64k", "c1m", "c16m", "c16mopen", "c16mwrite", "c16mack",
-                "uplong", "up8", "down1", "failed", "cpu_s")
-        return [f"{label:16} n={len(v.get('open50', []))} " + " ".join(
+                "uplong", "up1", "up2", "up4", "up8", "down1", "failed", "cpu_s")
+        return [f"{label:16} n={len(v.get('conn50', []))} " + " ".join(
             f"{k}={statistics.median(v[k]):g}" for k in keys if k in v) for label, v in rows.items()]
 
     def report():

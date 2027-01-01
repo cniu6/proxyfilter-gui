@@ -784,6 +784,9 @@ pub(super) fn run_system_loop(
 
     let mut last_prune = Instant::now();
     let mut fault = None;
+    let (mut pf_pkts, mut pf_bytes, mut pf_wait, mut pf_last) =
+        (0u64, 0u64, Duration::ZERO, Instant::now());
+    let pf_start = Instant::now();
     while !*shutdown.borrow_and_update() {
         let ctx = ctx_swap.load_full();
         if device.displaced() {
@@ -807,6 +810,8 @@ pub(super) fn run_system_loop(
             let mut got = false;
             let res = device.try_recv_with(&mut |raw| {
                 got = true;
+                pf_pkts += 1;
+                pf_bytes += raw.len() as u64;
                 let full;
                 let pkt = if is_ip_fragment(raw) {
                     match fragments.accept(raw.to_vec()) {
@@ -855,7 +860,19 @@ pub(super) fn run_system_loop(
 
         if processed == 0 {
             let wait = if udp.has_pending() { 1 } else { 5 };
+            let asleep = Instant::now();
             device.wait_readable(Duration::from_millis(wait));
+            pf_wait += asleep.elapsed();
+        }
+        if pf_last.elapsed() >= Duration::from_secs(1) {
+            pf_last = Instant::now();
+            println!(
+                "PFSTAT pkts={pf_pkts} MB={} busy_ms={} full={} lost={}",
+                pf_bytes / 1_000_000,
+                (pf_start.elapsed() - pf_wait).as_millis(),
+                super::PF_FULL.load(std::sync::atomic::Ordering::Relaxed),
+                super::PF_LOST.load(std::sync::atomic::Ordering::Relaxed),
+            );
         }
     }
 
