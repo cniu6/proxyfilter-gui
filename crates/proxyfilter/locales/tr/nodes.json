@@ -152,5 +152,17 @@
   "picker_choose_members": "Üyeleri seç",
   "picker_stale": "Kayıt başka bir yerde değiştirildiği için kaydedilen sürüm gösteriliyor",
   "picker_now": "Şu an {name}",
-  "picker_chain_editor": "Proxy zinciri düzenleyici"
+  "picker_chain_editor": "Proxy zinciri düzenleyici",
+  "udp_probing": "UDP test ediliyor…",
+  "udp_ok_full_cone": "UDP OK · Full-Cone {ms} ms",
+  "udp_ok_symmetric": "UDP OK · Simetrik {ms} ms",
+  "udp_ok": "UDP OK {ms} ms",
+  "udp_timeout": "UDP yanıt yok",
+  "udp_refused": "UDP reddedildi",
+  "udp_failed": "UDP başarısız",
+  "udp_unsupported": "UDP yok",
+  "udp_test_action": "UDP testi",
+  "udp_tip_full_cone": "İki bağımsız STUN hedefi aynı dış eşlemeyi döndürdü (Full-Cone / EIM); oyun ve P2P için uygundur.",
+  "udp_tip_symmetric": "İki STUN hedefi farklı portlar döndürdü (Simetrik NAT); bazı P2P oyunlarda bağlantı kısıtlanabilir.",
+  "udp_tip_timeout": "El sıkışma başarılı veya paketler gönderildi ancak UDP yanıtı gelmedi. Sunucunun UDP portunu ve güvenlik duvarını kontrol edin."
 }

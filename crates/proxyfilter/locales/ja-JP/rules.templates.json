@@ -8,5 +8,7 @@
   "proxy_core_direct": "プロキシコアのループ防止（直接接続）",
   "block_quic": "QUIC をブロック",
   "block_quic_hint": "QUIC をブロック · UDP 443",
-  "anti_loop_direct": "ループ防止 · プロキシコア直接接続"
+  "anti_loop_direct": "ループ防止 · プロキシコア直接接続",
+  "mcbe_game": "Minecraft 統合版 / Xbox",
+  "mcbe_game_name": "MC-BE / Xbox"
 }

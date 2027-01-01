@@ -67,6 +67,7 @@ const SHARED_FOLDER_METHODS: &[&str] = &[
     "export_bundle",
     "import_bundle",
     "probe_all_nodes",
+    "probe_nodes_udp",
     "refresh_node_ips",
     "trial_chain",
     "refresh_draft_exit",
@@ -337,6 +338,10 @@ fn mirror(
         .iter()
         .filter_map(|id| Some((id.clone(), core.probe_status(id)?)))
         .collect();
+    let udp_probe = ids
+        .iter()
+        .filter_map(|id| Some((id.clone(), core.udp_probe_state(id)?)))
+        .collect();
     let node_server_ips = ids
         .iter()
         .map(|id| (id.clone(), core.node_server_ips(id)))
@@ -431,6 +436,7 @@ fn mirror(
         loop_diagnostics: core.loop_guard.diagnostics(),
         probe_running: core.any_probe_running(),
         probe_status,
+        udp_probe,
         node_server_ips,
         node_ip_problems: exit_ids
             .iter()
@@ -674,6 +680,9 @@ fn run(
         // Checks the user starts.
         "probe_all_nodes" => arg::<Vec<String>>(params, 0)
             .and_then(|ids| core.probe_all_nodes(&ids))
+            .and_then(value),
+        "probe_nodes_udp" => arg::<Vec<String>>(params, 0)
+            .and_then(|ids| core.probe_nodes_udp(&ids))
             .and_then(value),
         "refresh_node_ips" => arg::<Vec<String>>(params, 0)
             .and_then(|ids| core.refresh_node_ips(&ids))

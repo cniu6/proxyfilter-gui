@@ -11,4 +11,6 @@ crate::i18n::catalog! {
     block_quic;
     block_quic_hint;
     anti_loop_direct;
+    mcbe_game;
+    mcbe_game_name;
 }

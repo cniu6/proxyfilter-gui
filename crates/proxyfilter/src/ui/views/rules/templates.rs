@@ -101,6 +101,17 @@ pub(super) fn templates(detected: &[String]) -> Vec<Template> {
                 RuleAction::Direct,
             ),
         },
+        Template {
+            label: tr::mcbe_game(),
+            seed: seed(
+                tr::mcbe_game_name(),
+                "Minecraft.Windows.exe; LeviLauncher.exe; GamingServices.exe; GamingServicesNet.exe; XGameHelper.exe; XboxPcAppFT.exe".to_owned(),
+                "",
+                "",
+                TransportProtocol::Any,
+                RuleAction::Direct,
+            ),
+        },
     ]
 }
 
@@ -126,7 +137,7 @@ mod tests {
     #[test]
     fn every_template_builds_a_valid_rule() {
         let rules = all_rules();
-        assert_eq!(rules.len(), 4);
+        assert_eq!(rules.len(), 5);
         validate_rules(&rules, &[], &RuleAction::Direct).expect("模板规则必须通过校验");
     }
 

@@ -134,6 +134,8 @@ pub struct DivertedFlow {
     pub host: Option<String>,
     /// The name decided the route, so a proxy connects to it, not to the address.
     pub named: bool,
+    /// Whether the first UDP datagram looked like a QUIC Long Header packet.
+    pub is_quic: bool,
     pub pid: u32,
     pub process_name: String,
     pub process_path: String,
@@ -1008,6 +1010,7 @@ mod tests {
             orig_dst: dst,
             host: None,
             named: false,
+            is_quic: false,
             pid: 42,
             process_name: "app.exe".into(),
             process_path: "C:\\app.exe".into(),

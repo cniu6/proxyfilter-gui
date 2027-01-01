@@ -152,5 +152,17 @@
   "picker_choose_members": "구성원 선택",
   "picker_stale": "항목이 다른 곳에서 변경되어 저장된 버전을 표시합니다",
   "picker_now": "현재 {name}",
-  "picker_chain_editor": "프록시 체인 편집"
+  "picker_chain_editor": "프록시 체인 편집",
+  "udp_probing": "UDP 확인 중…",
+  "udp_ok_full_cone": "UDP 가능 · 풀콘 {ms} ms",
+  "udp_ok_symmetric": "UDP 가능 · 대칭 {ms} ms",
+  "udp_ok": "UDP 가능 {ms} ms",
+  "udp_timeout": "UDP 응답 없음",
+  "udp_refused": "UDP 거부됨",
+  "udp_failed": "UDP 실패",
+  "udp_unsupported": "UDP 미지원",
+  "udp_test_action": "UDP 테스트",
+  "udp_tip_full_cone": "두 STUN 대상이 같은 외부 매핑 주소를 반환했습니다(Full-Cone / EIM). 게임과 P2P에 적합합니다.",
+  "udp_tip_symmetric": "두 STUN 대상이 서로 다른 포트를 반환했습니다(대칭형 NAT). 일부 P2P 게임 연결이 제한될 수 있습니다.",
+  "udp_tip_timeout": "핸드셰이크 또는 전송 후 UDP 응답이 없었습니다. 서버 UDP 포트와 방화벽을 확인하세요."
 }

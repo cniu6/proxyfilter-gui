@@ -20,6 +20,8 @@ fn known(word: &str) -> bool {
             | "Google"
             | "Chrome"
             | "Edge"
+            | "Minecraft"
+            | "Xbox"
             | "Linux"
             | "Wayland"
             | "macOS"

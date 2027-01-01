@@ -585,7 +585,7 @@ async fn udp_443_policy_rejection_notes_non_quic_payload_and_attributes_udp_poli
         is_proxy_core: false,
     });
 
-    // STUN Binding Request on UDP:443 has first byte 0x00 (Header Form bit clear).
+    // STUN Binding Request and DTLS ClientHello on UDP:443 must pass through.
     let stun_flow = Intercepted {
         src: "127.0.0.1:59131".parse().unwrap(),
         dst: "127.0.0.1:443".parse().unwrap(),
@@ -593,9 +593,18 @@ async fn udp_443_policy_rejection_notes_non_quic_payload_and_attributes_udp_poli
         owner: owner.clone(),
         local: None,
     };
-    hub.dispatch(&app, stun_flow, vec![0x00, 0x01, 0x00, 0x00], &rt);
+    hub.dispatch(&app, stun_flow, vec![0x00, 0x01, 0x00, 0x00, 0x21], &rt);
 
-    // QUIC Long Header on UDP:443 has first byte 0xc0 (Header Form bit set).
+    let dtls_flow = Intercepted {
+        src: "127.0.0.1:59133".parse().unwrap(),
+        dst: "127.0.0.1:443".parse().unwrap(),
+        domain: None,
+        owner: owner.clone(),
+        local: None,
+    };
+    hub.dispatch(&app, dtls_flow, vec![0x16, 0xfe, 0xfd, 0x00, 0x00], &rt);
+
+    // QUIC Long Header on UDP:443 must be blocked with RuleSource::UdpPolicy.
     let quic_flow = Intercepted {
         src: "127.0.0.1:59132".parse().unwrap(),
         dst: "127.0.0.1:443".parse().unwrap(),
@@ -603,16 +612,16 @@ async fn udp_443_policy_rejection_notes_non_quic_payload_and_attributes_udp_poli
         owner,
         local: None,
     };
-    hub.dispatch(&app, quic_flow, vec![0xc0, 0x00, 0x00, 0x01], &rt);
+    hub.dispatch(&app, quic_flow, vec![0xc0, 0x00, 0x00, 0x00, 0x01], &rt);
 
     let snap = app.telemetry.snapshot(10);
-    assert_eq!(snap.blocked_connections, 2);
+    assert_eq!(snap.blocked_connections, 1);
     assert_eq!(
         snap.recent_connections
             .iter()
             .filter(|rec| rec.rule_source == RuleSource::UdpPolicy)
             .count(),
-        2
+        1
     );
     let logs = app.telemetry.mem_logs().snapshot("", None, 10);
     let policy_logs: Vec<&str> = logs
@@ -621,15 +630,7 @@ async fn udp_443_policy_rejection_notes_non_quic_payload_and_attributes_udp_poli
         .map(|entry| entry.message.as_str())
         .filter(|msg| msg.contains("DropUdp443ToForceTcp"))
         .collect();
-    assert_eq!(policy_logs.len(), 2);
-    assert_eq!(
-        policy_logs
-            .iter()
-            .filter(|msg| msg.contains("(non-QUIC payload, e.g. STUN/DTLS/game)"))
-            .count(),
-        1,
-        "only the non-QUIC UDP:443 payload should carry the non-QUIC hint: {policy_logs:?}"
-    );
+    assert_eq!(policy_logs.len(), 1);
 }
 
 #[tokio::test]

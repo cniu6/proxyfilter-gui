@@ -8,5 +8,7 @@
   "proxy_core_direct": "Проксі-програми напряму (без петель)",
   "block_quic": "Блок QUIC",
   "block_quic_hint": "Блок QUIC · UDP 443",
-  "anti_loop_direct": "Без петель · проксі-програми напряму"
+  "anti_loop_direct": "Без петель · проксі-програми напряму",
+  "mcbe_game": "Minecraft Bedrock / Xbox",
+  "mcbe_game_name": "MC-BE / Xbox"
 }

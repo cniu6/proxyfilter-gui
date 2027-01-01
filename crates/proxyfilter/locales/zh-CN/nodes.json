@@ -152,5 +152,17 @@
   "picker_choose_members": "选择成员",
   "picker_stale": "原来编辑的内容已在别处改过，现在显示已保存的版本",
   "picker_now": "当前 {name}",
-  "picker_chain_editor": "代理链编辑"
+  "picker_chain_editor": "代理链编辑",
+  "udp_probing": "UDP 检测中…",
+  "udp_ok_full_cone": "UDP 通 · 全锥 {ms} ms",
+  "udp_ok_symmetric": "UDP 通 · 对称 {ms} ms",
+  "udp_ok": "UDP 通 {ms} ms",
+  "udp_timeout": "UDP 无回包",
+  "udp_refused": "UDP 被拒",
+  "udp_failed": "UDP 失败",
+  "udp_unsupported": "不支持 UDP",
+  "udp_test_action": "检测 UDP",
+  "udp_tip_full_cone": "两个独立 STUN 目标返回同一外网映射地址（全锥型 / EIM），适合游戏联机与 P2P。",
+  "udp_tip_symmetric": "两个 STUN 目标返回不同端口映射（对称型 NAT），部分 P2P / 游戏联机可能受限。",
+  "udp_tip_timeout": "UDP 握手成功或已发包但未收到回包，请检查远端节点 UDP 端口与防火墙。"
 }

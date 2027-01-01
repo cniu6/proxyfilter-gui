@@ -152,5 +152,17 @@
   "picker_choose_members": "Elegir miembros",
   "picker_stale": "La entrada se cambió en otro lugar; se muestra la versión guardada",
   "picker_now": "Ahora {name}",
-  "picker_chain_editor": "Editor de cadena de proxies"
+  "picker_chain_editor": "Editor de cadena de proxies",
+  "udp_probing": "Probando UDP…",
+  "udp_ok_full_cone": "UDP OK · Full-Cone {ms} ms",
+  "udp_ok_symmetric": "UDP OK · Simétrico {ms} ms",
+  "udp_ok": "UDP OK {ms} ms",
+  "udp_timeout": "UDP sin respuesta",
+  "udp_refused": "UDP rechazado",
+  "udp_failed": "UDP falló",
+  "udp_unsupported": "Sin UDP",
+  "udp_test_action": "Probar UDP",
+  "udp_tip_full_cone": "Dos destinos STUN independientes devolvieron la misma dirección mapeada (Full-Cone / EIM), ideal para juegos y P2P.",
+  "udp_tip_symmetric": "Dos destinos STUN devolvieron puertos distintos (NAT simétrico); algunos juegos P2P pueden fallar.",
+  "udp_tip_timeout": "El enlace funcionó o se enviaron paquetes, pero no llegó respuesta UDP. Revise el puerto UDP y el cortafuegos del servidor."
 }

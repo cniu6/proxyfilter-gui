@@ -339,6 +339,10 @@ pub(super) fn sockaddr_ip(addr: &SOCKADDR_INET) -> Option<IpAddr> {
 struct RouteGuard {
     split_rows: Vec<MIB_IPFORWARD_ROW2>,
     bypass_rows: Vec<(IpAddr, MIB_IPFORWARD_ROW2)>,
+    /// Bypass IPs whose routes already existed before this run started; kept
+    /// in `OWN_BYPASS_IPS` so our own proxy sockets stay protected, but never
+    /// deleted on `Drop`.
+    existing_bypass_ips: Vec<IpAddr>,
     /// Addresses this run added. IPv4 is left untouched because old configs
     /// relied on the adapter keeping its address; a pre-existing ULA address
     /// is not ours to delete even when the opt-in is enabled.
@@ -400,6 +404,7 @@ impl RouteGuard {
         let mut guard = Self {
             split_rows: Vec::new(),
             bypass_rows: Vec::new(),
+            existing_bypass_ips: Vec::new(),
             addresses: Vec::new(),
         };
 
@@ -425,6 +430,7 @@ impl RouteGuard {
                     let mut row = MIB_IPFORWARD_ROW2::default();
                     unsafe { InitializeIpForwardEntry(&mut row) };
                     row.InterfaceLuid = via.luid;
+                    row.InterfaceIndex = via.if_index;
                     row.DestinationPrefix.Prefix = sockaddr_v4(v4);
                     row.DestinationPrefix.PrefixLength = 32;
                     row.NextHop = via.next_hop;
@@ -440,6 +446,9 @@ impl RouteGuard {
                         guard.bypass_rows.push((ip, row));
                         guard.sync_own_bypass_ips();
                         guard.record_bypass();
+                    } else if rc == ERROR_OBJECT_ALREADY_EXISTS {
+                        guard.existing_bypass_ips.push(ip.to_canonical());
+                        guard.sync_own_bypass_ips();
                     }
                 }
                 IpAddr::V6(v6) if cfg.ipv6_enabled => {
@@ -455,6 +464,7 @@ impl RouteGuard {
                     let mut row = MIB_IPFORWARD_ROW2::default();
                     unsafe { InitializeIpForwardEntry(&mut row) };
                     row.InterfaceLuid = via.luid;
+                    row.InterfaceIndex = via.if_index;
                     row.DestinationPrefix.Prefix = sockaddr_v6(v6);
                     row.DestinationPrefix.PrefixLength = 128;
                     row.NextHop = via.next_hop;
@@ -470,6 +480,9 @@ impl RouteGuard {
                         guard.bypass_rows.push((ip, row));
                         guard.sync_own_bypass_ips();
                         guard.record_bypass();
+                    } else if rc == ERROR_OBJECT_ALREADY_EXISTS {
+                        guard.existing_bypass_ips.push(ip.to_canonical());
+                        guard.sync_own_bypass_ips();
                     }
                 }
                 IpAddr::V6(_) => {}
@@ -574,6 +587,9 @@ fn configure_interface_mtu(luid: NET_LUID_LH, family: ADDRESS_FAMILY, mtu: u16) 
     }
     row.SitePrefixLength = 0;
     row.NlMtu = u32::from(mtu);
+    // Allow replies injected back into our own Wintun adapter even when a
+    // socket is bound to a different local interface address.
+    row.WeakHostReceive = true;
     let rc = unsafe { SetIpInterfaceEntry(&mut row) };
     if rc != ERROR_SUCCESS {
         tracing::warn!(
@@ -587,7 +603,12 @@ fn configure_interface_mtu(luid: NET_LUID_LH, family: ADDRESS_FAMILY, mtu: u16) 
 
 impl RouteGuard {
     fn sync_own_bypass_ips(&self) {
-        set_own_bypass_ips(self.bypass_rows.iter().map(|(ip, _)| *ip));
+        set_own_bypass_ips(
+            self.bypass_rows
+                .iter()
+                .map(|(ip, _)| *ip)
+                .chain(self.existing_bypass_ips.iter().copied()),
+        );
     }
 
     fn record_bypass(&self) {
@@ -610,19 +631,32 @@ impl RouteGuard {
         v4_egress: Option<PhysicalEgress>,
         v6_egress: Option<PhysicalEgress>,
     ) {
-        let current: Vec<IpAddr> = self.bypass_rows.iter().map(|(ip, _)| *ip).collect();
+        let current: Vec<IpAddr> = self
+            .bypass_rows
+            .iter()
+            .map(|(ip, _)| *ip)
+            .chain(self.existing_bypass_ips.iter().copied())
+            .collect();
         let (to_add, to_remove) = compute_bypass_diff(&current, ips, ipv6_enabled);
         if to_add.is_empty() && to_remove.is_empty() {
             return;
         }
         let remove_set: HashSet<IpAddr> = to_remove.into_iter().collect();
         let mut changed = false;
+        let mut own_changed = false;
+        let before_existing = self.existing_bypass_ips.len();
+        self.existing_bypass_ips
+            .retain(|ip| !remove_set.contains(&ip.to_canonical()));
+        if self.existing_bypass_ips.len() != before_existing {
+            own_changed = true;
+        }
         let mut kept = Vec::with_capacity(self.bypass_rows.len() + to_add.len());
         for (ip, row) in self.bypass_rows.drain(..) {
             if remove_set.contains(&ip.to_canonical()) {
                 let rc = unsafe { DeleteIpForwardEntry2(&row) };
                 if rc == ERROR_SUCCESS || rc == ERROR_NOT_FOUND {
                     changed = true;
+                    own_changed = true;
                 } else {
                     tracing::warn!(
                         code = rc.0,
@@ -653,11 +687,20 @@ impl RouteGuard {
             } else if rc == ERROR_SUCCESS {
                 kept.push((ip, row));
                 changed = true;
+                own_changed = true;
+            } else if rc == ERROR_OBJECT_ALREADY_EXISTS {
+                let canonical = ip.to_canonical();
+                if !self.existing_bypass_ips.contains(&canonical) {
+                    self.existing_bypass_ips.push(canonical);
+                    own_changed = true;
+                }
             }
         }
         self.bypass_rows = kept;
-        if changed {
+        if own_changed {
             self.sync_own_bypass_ips();
+        }
+        if changed {
             self.record_bypass();
         }
     }
@@ -731,6 +774,7 @@ impl Drop for RouteGuard {
         }
         failed.reverse();
         self.bypass_rows = failed;
+        self.existing_bypass_ips.clear();
         set_own_bypass_ips(std::iter::empty());
         self.record_bypass();
         for row in self.split_rows.drain(..).rev() {
@@ -1399,6 +1443,32 @@ mod tests {
 
         row.InterfaceIndex = 0;
         assert_eq!(resolve_route_index(&row, ADAPTER_LUID), None);
+    }
+
+    #[test]
+    fn existing_bypass_ips_stay_protected_without_deleting_foreign_routes() {
+        let _lock = OWN_BYPASS_TEST_LOCK.lock();
+        let _reset = OwnBypassResetGuard;
+        let existing_ip: IpAddr = "198.51.100.42".parse().unwrap();
+        let initially_routed_around = routed_around_tunnel(existing_ip);
+        assert!(!super::is_own_bypass_ip(existing_ip));
+
+        let guard = super::RouteGuard {
+            split_rows: Vec::new(),
+            bypass_rows: Vec::new(),
+            existing_bypass_ips: vec![existing_ip.to_canonical()],
+            addresses: Vec::new(),
+        };
+        guard.sync_own_bypass_ips();
+        assert!(super::is_own_bypass_ip(existing_ip));
+        assert!(!routed_around_tunnel(existing_ip));
+        assert!(guard.bypass_rows.is_empty());
+
+        drop(guard);
+        assert!(!super::is_own_bypass_ip(existing_ip));
+        if initially_routed_around {
+            assert!(routed_around_tunnel(existing_ip));
+        }
     }
 
     #[test]

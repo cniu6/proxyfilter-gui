@@ -84,7 +84,7 @@ impl Default for AdvancedProtectionConfig {
             dns_ip_leak_protection: true,
             handle_direct_connections: true,
             udp_policy: UdpPolicy::FollowRules,
-            block_non_a_aaaa_dns_over_proxy: true,
+            block_non_a_aaaa_dns_over_proxy: false,
             loop_detection: LoopDetectionConfig::default(),
             max_concurrent_flows: DEFAULT_FLOW_LIMIT,
             tun_buffer: crate::tun_tuning::TunBufferConfig::default(),

@@ -8,5 +8,7 @@
   "proxy_core_direct": "Proxy-Kern direkt (gegen Schleifen)",
   "block_quic": "QUIC blockieren",
   "block_quic_hint": "QUIC blockieren · UDP 443",
-  "anti_loop_direct": "Gegen Schleifen · Proxy-Kern direkt"
+  "anti_loop_direct": "Gegen Schleifen · Proxy-Kern direkt",
+  "mcbe_game": "Minecraft Bedrock / Xbox",
+  "mcbe_game_name": "MC-BE / Xbox"
 }

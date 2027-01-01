@@ -137,6 +137,55 @@ pub(super) fn interface_toggle(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp
 }
 
 impl ProxyFilterApp {
+    /// Silently populate `self.interfaces` once when entering Rules/Proxies
+    /// or opening an inline action picker so NIC names stay readable without
+    /// flashing a toast or clearing already-loaded data.
+    pub(super) fn ensure_interfaces_loaded(&mut self, cx: &mut Context<Self>) {
+        if self.interfaces.is_some() || self.interfaces_pending {
+            return;
+        }
+        self.interfaces_pending = true;
+        self.interfaces_epoch = self.interfaces_epoch.wrapping_add(1);
+        let epoch = self.interfaces_epoch;
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |weak, cx| {
+                let result = proxyfilter_engine::try_list_system_interfaces_async().await;
+                let _ = weak.update(cx, |app, cx| {
+                    if app.interfaces_epoch != epoch {
+                        return;
+                    }
+                    app.interfaces_pending = false;
+                    if let Ok(list) = result {
+                        app.interfaces = Some(list);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let task = cx
+                .background_executor()
+                .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
+            cx.spawn(async move |weak, cx| {
+                let result = task.await;
+                let _ = weak.update(cx, |app, cx| {
+                    if app.interfaces_epoch != epoch {
+                        return;
+                    }
+                    app.interfaces_pending = false;
+                    if let Ok(list) = result {
+                        app.interfaces = Some(list);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
     /// Explicitly refresh the local adapter picker off the UI thread; never enumerate from render.
     pub(super) fn refresh_interfaces(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.interfaces_pending {

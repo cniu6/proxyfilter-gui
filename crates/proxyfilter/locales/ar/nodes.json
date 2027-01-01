@@ -152,5 +152,17 @@
   "picker_choose_members": "اختيار الأعضاء",
   "picker_stale": "تم تغيير العنصر في مكان آخر، لذا تُعرض النسخة المحفوظة",
   "picker_now": "الحالي {name}",
-  "picker_chain_editor": "محرر سلسلة الوكلاء"
+  "picker_chain_editor": "محرر سلسلة الوكلاء",
+  "udp_probing": "جارٍ فحص UDP…",
+  "udp_ok_full_cone": "UDP يعمل · Full-Cone {ms} ms",
+  "udp_ok_symmetric": "UDP يعمل · متماثل {ms} ms",
+  "udp_ok": "UDP يعمل {ms} ms",
+  "udp_timeout": "لا رد UDP",
+  "udp_refused": "تم رفض UDP",
+  "udp_failed": "فشل UDP",
+  "udp_unsupported": "بلا UDP",
+  "udp_test_action": "اختبار UDP",
+  "udp_tip_full_cone": "أعاد خادما STUN مستقلان نفس العنوان الخارجي (Full-Cone / EIM)، وهو مناسب للألعاب وP2P.",
+  "udp_tip_symmetric": "أعاد خادما STUN منافذ مختلفة (NAT متماثل)؛ قد تواجه بعض ألعاب P2P قيودًا.",
+  "udp_tip_timeout": "نجحت المصافحة أو أُرسلت الحزم ولكن لم يصل رد UDP. تحقق من منفذ UDP وجدار الحماية للخادم."
 }

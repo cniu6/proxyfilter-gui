@@ -70,10 +70,27 @@ pub fn build_rows(
 
 /// Friendly names for adapter ids, keyed by `NetworkInterfaceInfo::id`.
 /// Only `is_up` interfaces are offered; an unread list yields an empty map.
+#[cfg(test)]
 pub fn nic_names(interfaces: &[NetworkInterfaceInfo]) -> HashMap<String, String> {
     interfaces
         .iter()
         .filter(|info| info.is_up)
+        .map(|info| {
+            let name = if info.friendly_name.is_empty() {
+                info.name.as_str()
+            } else {
+                info.friendly_name.as_str()
+            };
+            (info.id.clone(), name.to_owned())
+        })
+        .collect()
+}
+
+/// Friendly names for every enumerated adapter (including offline ones), so
+/// rules bound to a disconnected NIC still show its name with an offline hint.
+pub fn all_nic_names(interfaces: &[NetworkInterfaceInfo]) -> HashMap<String, String> {
+    interfaces
+        .iter()
         .map(|info| {
             let name = if info.friendly_name.is_empty() {
                 info.name.as_str()
@@ -218,6 +235,15 @@ pub(super) fn default_row_view(
             udp_label: None,
             udp_kind: None,
             via_nic: false,
+            nic_id: match &cfg.default_action {
+                RuleAction::DirectNic(id) => Some(id.clone()),
+                _ => None,
+            },
+            nic_missing_policy: proxyfilter_core::NicMissingPolicy::FallbackDirect,
+            proxy_id: match &cfg.default_action {
+                RuleAction::Proxy(id) => Some(id.clone()),
+                _ => None,
+            },
             nic_label,
         },
         host_logic: HostLogic::None,
@@ -306,6 +332,10 @@ fn action_of(
         _ => rule.via_nic.as_deref(),
     };
     let nic_label = nic_id.map(|id| nic_name(&id.to_owned()));
+    let proxy_id = match &rule.action {
+        RuleAction::Proxy(id) => Some(id.clone()),
+        _ => None,
+    };
     ActionView {
         kind,
         label,
@@ -313,6 +343,9 @@ fn action_of(
         udp_kind,
         via_nic: rule.via_nic.is_some(),
         nic_label,
+        nic_id: nic_id.map(str::to_owned),
+        nic_missing_policy: rule.nic_missing_policy,
+        proxy_id,
     }
 }
 

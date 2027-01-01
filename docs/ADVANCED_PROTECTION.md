@@ -34,7 +34,7 @@
    认不出的情况：节点由另一台虚拟机或容器提供（端口属于转发进程），或两个分属不同软件、各自独立启动的内核串联。可把内核进程名加进 `exempt_process_names`，或把后一级端口也配成节点。
    进程归属查不到时不放行，按普通流量走规则。本程序和其他客户端的 TUN 不能同时开（会争抢默认路由与 DNS，本程序会提示 PF3093 并让开）；Windows 上对方开着 TUN 时可手动改用 WinDivert 模式。对方使用 fake-ip 时，本程序拿到的是假地址：发给远端节点（无域名规则时）和指定网卡的连接会失败，让对方改用 redir-host 或关掉它的 TUN。
 2. 区分域名交给代理解析和真正传入 53 端口的 DNS 请求。直连域名和上游主机名可能使用系统解析。经代理传递目标域名时，远端 DNS 行为取决于上游配置。
-3. 各转发引擎都检查发往 **目标端口 53** 的请求。TCP 按长度前缀读取完整查询，再决定是否转发该帧。UDP 按数据报检查。`block_non_a_aaaa_dns_over_proxy` 默认开启，仅对经代理的查询允许 A 和 AAAA。关闭此过滤后，独立的循环检测仍可拒绝重复或不合规问题。
+3. 各转发引擎都检查发往 **目标端口 53** 的请求。TCP 按长度前缀读取完整查询，再决定是否转发该帧。UDP 按数据报检查。`block_non_a_aaaa_dns_over_proxy` 默认关闭（不拦截 SRV、HTTPS、TXT 等游戏与现代软件常用的正常 DNS 查询）；需要严格防泄漏时可手动开启，仅对经代理的查询允许 A 和 AAAA。关闭此过滤后，独立的循环检测仍可拒绝重复或不合规问题。
 4. 结合诊断计数与应用实际重试记录复核。DoH、DoT、非标准端口及上游内部查询不在上述检查范围内。内置 DNS 与 FakeIP 见下文[内置 DNS 与 FakeIP](#内置-dns-与-fakeip)：它只回答被明确指向它的客户端，不提供系统级 DNS 服务，也不会修改系统 DNS 设置。
 
 ## UDP 与 IPv6
@@ -49,10 +49,10 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 | `BlockQuic443OnRuleMatch` | 拒绝 UDP 443，其他端口遵循规则 |
 | `BlockAllUdpOnRuleMatch` | 拒绝所有 UDP |
 
-`quic_policy` 对 UDP 443 生效，**与 `BlockQuic443OnRuleMatch` 一样均按端口 `443` 阻断而不解析 L7 QUIC 载荷**，默认同样为 `FollowRules`（跟随规则放行，不再默认阻止 QUIC）；可选切换为 `DirectUdp`（仅直连）、`ProxyOverSocks5Udp`（仅代理）或 `DropUdp443ToForceTcp`（丢弃 UDP:443 以诱导应用回退 TCP）。高级防护页使用统一样式下拉触发器切换这两项策略。
+`quic_policy` 对 UDP 443 生效，默认同样为 `FollowRules`（跟随规则放行，不再默认阻止 QUIC）；可选切换为 `DirectUdp`（仅直连）、`ProxyOverSocks5Udp`（仅代理）或 `DropUdp443ToForceTcp`（丢弃 UDP:443 上的 QUIC 流量以诱导应用回退 TCP）。从 schema 7 及更早版本加载配置时，历史默认残留的 `DropUdp443ToForceTcp` 与 `block_non_a_aaaa_dns_over_proxy = true` 会自动迁移为 `FollowRules` 与 `false`；在 schema 8 及之后手动重新开启的选项会原样保留。高级防护页使用统一样式下拉触发器切换这两项策略。
 
 > [!NOTE]
-> 由于 `DropUdp443ToForceTcp` 和 `BlockQuic443OnRuleMatch` 不解析应用层 QUIC 协议特征，启用后会同时拦截走 UDP:443 的非 QUIC 流量（如 WebRTC TURN/STUN、DTLS 及 Minecraft Bedrock NetherNet / Realms）。游戏与实时音视频场景建议保持 `FollowRules`。各引擎对策略阻断已统一归因为 `RuleSource::UdpPolicy`，当被拦截的 UDP:443 首包非 QUIC 载荷（首字节高位为 0 或空包）时，内存诊断日志会附带 `(non-QUIC payload, e.g. STUN/DTLS/game)` 提示。
+> 数据面转发引擎（TUN、WinDivert、NDIS、Mixed 及 Transparent）现已检查 UDP:443 首包是否符合 QUIC 长包头（`(first & 0xC0) == 0xC0` 且长度 ≥ 5 字节），因此 `DropUdp443ToForceTcp` 与 `BlockQuic443OnRuleMatch` 仅拦截 QUIC，不再误杀同走 UDP:443 的非 QUIC 流量（如 WebRTC TURN/STUN、DTLS、QQ 及 Minecraft Bedrock NetherNet / Realms）；策略阻断统一归因为 `RuleSource::UdpPolicy`。独立 WFP 防火墙工作在 ALE 连接层、无法查看载荷，仍按端口 `443` 拦截。游戏与实时音视频场景仍建议保持 `FollowRules`。
 
 `dns_ip_leak_protection` 与 `BlockIpv6WhenProxyIsV4` 同时开启时，对已知 IPv6 目标经 IPv4 上游的请求作限制。远端解析域名所得地址可能不可见。`DualStack` 与 `DirectIpv6` 均不强制将代理请求改为直连。
 

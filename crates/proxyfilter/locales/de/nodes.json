@@ -152,5 +152,17 @@
   "picker_choose_members": "Mitglieder wählen",
   "picker_stale": "Der Eintrag wurde anderswo geändert, daher wird die gespeicherte Version angezeigt",
   "picker_now": "Jetzt {name}",
-  "picker_chain_editor": "Proxy-Ketten-Editor"
+  "picker_chain_editor": "Proxy-Ketten-Editor",
+  "udp_probing": "UDP-Test…",
+  "udp_ok_full_cone": "UDP OK · Full-Cone {ms} ms",
+  "udp_ok_symmetric": "UDP OK · Symmetrisch {ms} ms",
+  "udp_ok": "UDP OK {ms} ms",
+  "udp_timeout": "UDP keine Antwort",
+  "udp_refused": "UDP abgelehnt",
+  "udp_failed": "UDP fehlgeschlagen",
+  "udp_unsupported": "Kein UDP",
+  "udp_test_action": "UDP testen",
+  "udp_tip_full_cone": "Zwei unabhängige STUN-Ziele lieferten dieselbe externe Zuordnung (Full-Cone / EIM), ideal für Spiele und P2P.",
+  "udp_tip_symmetric": "Zwei STUN-Ziele lieferten unterschiedliche Ports (Symmetrisches NAT); manche P2P-Spiele können eingeschränkt sein.",
+  "udp_tip_timeout": "Handshake erfolgreich oder Pakete gesendet, aber keine UDP-Antwort. Prüfen Sie UDP-Port und Firewall des Servers."
 }
