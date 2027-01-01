@@ -124,6 +124,14 @@ pub(crate) fn tun_tcp_limit(ctx: &EngineContext) -> usize {
         .min(TUN_FLOW_CAP as usize)
 }
 
+/// The Windows System Stack's TCP limit. The kernel terminates these, so the
+/// user-space stack's buffer ceiling does not apply; each flow holds two
+/// sockets.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn system_tcp_limit(ctx: &EngineContext) -> usize {
+    flow_limit(ctx)
+}
+
 /// Count a refused flow and log it at most once every ten seconds.
 pub(crate) fn note_limit_reached(ctx: &EngineContext, engine: &str, limit: usize) {
     ctx.loop_guard.count_flow_limit_hit();

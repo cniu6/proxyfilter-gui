@@ -21,7 +21,7 @@
 
 ## 并发连接上限
 
-`max_concurrent_flows` 是每个引擎同时转发的连接数上限，TCP 和 UDP 分开计，默认 8192，可设 256 到 65,536（超出范围为 `PF3090`）。高级防护页提供 2048、8192、32768 三档。达到上限后新连接被拒绝，诊断区的“连接数达上限”计数加一，内存日志每 10 秒最多记一条。实际上限还受本进程打开文件数约束，而每条连接占的句柄数因引擎而异：Mixed、nftables、eBPF、pf、Network Extension、WinDivert 要接受客户端连接再拨上游，每条占 **2 个**句柄；TUN 的 UDP 会话在用户态协议栈里、Linux/macOS 的 TCP 也在用户态 `smoltcp` 里，客户端一侧不占文件描述符，每条只占上游 **1 个**句柄（句柄预算不限制 TUN 的 TCP 条数）；Windows 优先由内核 System Stack 终止 TCP，客户端连接改由本机回环监听接收（实际占用 2 个套接字句柄；Windows 的 `file_budget_for` 不做 `RLIMIT_NOFILE` 限制返回 `usize::MAX`，实际并发仍由 `max_concurrent_flows` 和 `TUN_FLOW_CAP` 约束）。TUN 的 `smoltcp` 路径采用两层自适应 TCP 缓冲（可在引擎页「TUN 设置」模态框里切换，Windows 系统栈路径下这些数值仅作用于 UDP 与回退路径）：第一层 `smoltcp` 环形缓冲默认每方向 64 KiB（`Adaptive`，4096 条最坏 512 MiB，与旧版固定 128 KiB/流持平；`LowMemory` 档每方向 8 KiB，最坏 64 MiB；`HighThroughput` 档每方向 256 KiB，最坏 2 GiB），第二层弹性暂存缓冲闲置时占 0 字节、有突发时无损倍增并在闲置后自动收缩归零；TUN 的 TCP 连接仍保留 4096 的硬上限。程序启动时把本进程的打开文件数上限提到系统允许的最大值，实际可用数量还受这个值约束。
+`max_concurrent_flows` 是每个引擎同时转发的连接数上限，TCP 和 UDP 分开计，默认 8192，可设 256 到 65,536（超出范围为 `PF3090`）。高级防护页提供 2048、8192、32768 三档。达到上限后新连接被拒绝，诊断区的“连接数达上限”计数加一，内存日志每 10 秒最多记一条。实际上限还受本进程打开文件数约束，而每条连接占的句柄数因引擎而异：Mixed、nftables、eBPF、pf、Network Extension、WinDivert 要接受客户端连接再拨上游，每条占 **2 个**句柄；TUN 的 UDP 会话在用户态协议栈里、Linux/macOS 的 TCP 也在用户态 `smoltcp` 里，客户端一侧不占文件描述符，每条只占上游 **1 个**句柄（句柄预算不限制 TUN 的 TCP 条数）；Windows 优先由内核 System Stack 终止 TCP，客户端连接改由本机回环监听接收（实际占用 2 个套接字句柄；Windows 的 `file_budget_for` 不做 `RLIMIT_NOFILE` 限制返回 `usize::MAX`，实际并发只由 `max_concurrent_flows` 约束；已关闭、仍在 10 秒宽限期里的 NAT 项不占名额）。TUN 的 `smoltcp` 路径采用两层自适应 TCP 缓冲（可在引擎页「TUN 设置」模态框里切换，Windows 系统栈路径下这些数值仅作用于 UDP 与回退路径）：第一层 `smoltcp` 环形缓冲默认每方向 64 KiB（`Adaptive`，4096 条最坏 512 MiB，与旧版固定 128 KiB/流持平；`LowMemory` 档每方向 8 KiB，最坏 64 MiB；`HighThroughput` 档每方向 256 KiB，最坏 2 GiB），第二层弹性暂存缓冲闲置时占 0 字节、有突发时无损倍增并在闲置后自动收缩归零；`smoltcp` 路径的 TCP 连接仍保留 4096 的硬上限。程序启动时把本进程的打开文件数上限提到系统允许的最大值，实际可用数量还受这个值约束。
 
 ## DNS 与本地上游共存
 
@@ -105,7 +105,7 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 - **失败即关闭**：目的地址落在池内却没有映射（从未分配、已过期或已淘汰）时，TUN 回应拒绝/丢弃，Mixed 拒绝连接，并计入“拒绝未映射”计数，绝不会把假地址当真地址拨出去。
 - **转发（普通模式及非地址类型）**：向配置的上游发送普通 UDP 查询，响应被截断时改用 TCP。TUN 下上游套接字带有出站防回环保护（Linux `SO_MARK`、macOS `IP_BOUND_IF`、Windows `IP_UNICAST_IF`），查询不会回到 TUN。
 - **接入方式**：TUN 引擎会自动应答被捕获的 UDP/TCP 53（豁免进程、自身进程与被规则阻止的 DNS 除外；直接发给网关地址的查询只有内置解析器能回答，一律应答）。Mixed 引擎可选在 `127.0.0.1:端口` 提供回环 DNS 监听（端口为 0 表示关闭），需要用户自行把应用或系统 DNS 指向它。**除下面的开关外，软件不会自动修改系统 DNS 或系统代理。**
-- **接管系统 DNS**（`takeover_system_dns`，默认关闭，仅 Windows 的 TUN，需同时启用内置 DNS）：Windows 的域名解析由 DNS 客户端服务 `svchost.exe` 代发，默认按防环规则直连，发给局域网路由器的查询还根本不进隧道，所以 FakeIP 和按域名分流主要靠嗅探。打开后：TUN 网卡的 DNS 指向网关地址（`netsh`）并清一次解析缓存；动态 WFP 会话拦掉隧道以外的 53 端口（放行本程序、启动时已在运行的本机代理核心和回环）；`svchost.exe` 的查询也由内置解析器应答。停止引擎时复原，进程崩溃时过滤器和网卡由 Windows 自动删除。代价与限制：路由器分配的设备名可能查不到；DoH/DoT 走 443/853，不受此开关约束；启动后才运行的代理核心若自己绑定物理网卡查 DNS 会被拦，重启引擎即可。设置失败时引擎启动失败并报错。尚未在实机验证。做法参考 mihomo（sing-tun）的 strict route，代码独立实现。实现见 [system_dns.rs](../crates/proxyfilter-engine/src/tun/system_dns.rs)。
+- **接管系统 DNS**（`takeover_system_dns`，默认关闭，仅 TUN，需同时启用内置 DNS）：系统发给局域网路由器这类直连地址的查询不进隧道，FakeIP 和按域名分流主要靠嗅探。打开后系统的查询改由内置解析器应答，停止引擎时复原。Windows：TUN 网卡的 DNS 指向网关地址（`netsh`）并清一次解析缓存；动态 WFP 会话拦掉隧道以外的 53 端口（放行本程序、启动时已在运行的本机代理核心和回环）；DNS 客户端服务 `svchost.exe` 的查询也由内置解析器应答；进程崩溃时过滤器和网卡由 Windows 自动删除。Linux：用 `resolvectl` 把 systemd-resolved 的全部查询交给 TUN 网卡，设置随网卡消失；没有 systemd-resolved 时引擎启动失败。macOS：用 `scutil` 登记临时解析器，本进程退出时系统自动删除。代价与限制：路由器分配的设备名可能查不到；DoH/DoT 走 443/853，不受此开关约束；Windows 上启动后才运行的代理核心若自己绑定物理网卡查 DNS 会被拦，重启引擎即可。设置失败时引擎启动失败并报错。三个系统都还没有实机验证。做法参考 mihomo（sing-tun），代码独立实现。实现见 [system_dns.rs](../crates/proxyfilter-engine/src/tun/system_dns.rs)。
 - **范围与限制**：配置项在引擎重启后生效；Mixed 的 UDP 通过 FakeIP 访问时，发往上游 SOCKS5/Shadowsocks 代理的请求头已还原为域名（直连应答携带真实源地址，代理应答保留上游返回的地址头）；上游支持普通 DNS 和 DoH（见下节），不支持 DoT、EDNS 选项、DNSSEC 与 EDNS 客户端子网；映射仅在内存，重启后全部失效。
 
 ## 全局 DNS、DoH 与节点 DNS
@@ -117,5 +117,5 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 - `doh_only`（强制 DoH）：绝不退回普通 DNS，地址必须写数字 IP，全部失败时解析失败。
 - 节点的 `dns`（节点编辑“高级”，最多 4 项 `IP[:端口]` 或 `https://` 地址，留空跟随全局）：网站域名经过本节点向这些服务器查询，再按地址连接，查询失败则连接失败，不会把域名交给代理解析。节点服务器地址也先用它们从本机查询，本机连不上时退回全局 DNS。TCP 与 UDP 都适用，答案缓存 60 秒（上限 2048 条，满容量时先清过期项，仍满则按时间戳淘汰最旧 25% 批次，不再整表清空引发惊群）。代理链取出口节点的设置。HTTP 代理常拒绝连接 53 端口，请写 `https://` 地址。
 
-DNS over TLS 未支持。每次未命中缓存的 DoH 查询单独建立一次 TLS 连接。
+DNS over TLS 未支持。HTTP/2 的 DoH 连接会保留复用：30 秒内的下一次查询不再握手；复用的连接 1.5 秒没回应或已关闭时换一条新的。HTTP/1.1 和经代理的节点 DNS 仍每次单独建立连接。
 

@@ -121,9 +121,13 @@ WinDivert 被系统拒绝时（错误 577 或 1275）报 PF1054 或 PF1055，不
 
 “内存完整性开着”只说明它可能是原因。WinDivert 2.2.2 驱动带微软的硬件兼容发布者签名，拦截原因要以那台电脑的错误码和“代码完整性”事件日志为准。
 
+## TUN 下的 ping
+
+TUN 的分半路由把回显请求也收进隧道，SOCKS 和 Shadowsocks 都带不了 ICMP。规则判直连（含指定网卡）的目标，由本机在隧道外发出真实 ping，有回应才回给应用；FakeIP 目标先解析出真实地址。走代理和被阻断的目标保持无响应：应答会声称一个没人测过的可达性，直连去 ping 又会让对方看到本机地址。规则里带端口的条件不匹配 ping。实现见 [icmp.rs](../crates/proxyfilter-engine/src/tun/icmp.rs)。Windows 与 macOS 上尚未实机验证。
+
 ## 内置 DNS 与 FakeIP
 
-TUN 引擎启用内置 DNS 时，进入隧道的 UDP/TCP 53 由内置解析器应答（Windows 系统自己的查询要打开「接管系统 DNS」才交给它）；FakeIP 模式下，目的地址在池内的流量先还原为域名再评估规则，直连用上游解析器取得真实地址，代理节点收到域名。Mixed 引擎可额外提供回环 DNS 监听，并对 CONNECT/SOCKS5 目标中的 FakeIP 做同样还原。池内未映射的地址一律拒绝。详见[内置 DNS 与 FakeIP](ADVANCED_PROTECTION.md#内置-dns-与-fakeip)。
+TUN 引擎启用内置 DNS 时，进入隧道的 UDP/TCP 53 由内置解析器应答（系统自己的查询要打开「接管系统 DNS」才一定交给它）；FakeIP 模式下，目的地址在池内的流量先还原为域名再评估规则，直连用上游解析器取得真实地址，代理节点收到域名。Mixed 引擎可额外提供回环 DNS 监听，并对 CONNECT/SOCKS5 目标中的 FakeIP 做同样还原。池内未映射的地址一律拒绝。详见[内置 DNS 与 FakeIP](ADVANCED_PROTECTION.md#内置-dns-与-fakeip)。
 
 ## 路由判定
 

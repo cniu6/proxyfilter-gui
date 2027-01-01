@@ -6,6 +6,7 @@ pub mod buffer;
 pub mod device;
 pub(crate) mod eim;
 pub(crate) mod fragments;
+pub(crate) mod icmp;
 #[cfg(test)]
 mod ipv6_tests;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -156,7 +157,6 @@ impl TunEngine {
 
     /// Point the system's DNS at the tunnel's resolver when the profile asks
     /// for it. `Ok(None)` leaves the system as it was.
-    #[cfg(windows)]
     fn take_over_system_dns(
         ctx: &EngineContext,
         adapter: &str,
@@ -168,9 +168,10 @@ impl TunEngine {
             return Ok(None);
         }
         let (v4, v6) = system_dns::resolver_addresses(&dns.server, ctx.tun_ipv6)?;
-        // Local proxy cores keep asking their own servers: they are exempt
-        // from the tunnel already, and a blocked lookup would cut them off.
-        let cores: Vec<String> = if dns.auto_exempt_proxy_cores {
+        // Windows blocks port 53 outside the tunnel. Local proxy cores keep
+        // asking their own servers: they are exempt from the tunnel already,
+        // and a blocked lookup would cut them off.
+        let cores: Vec<String> = if cfg!(windows) && dns.auto_exempt_proxy_cores {
             crate::process::list_running_processes()
                 .into_iter()
                 .filter(|p| {
@@ -188,23 +189,6 @@ impl TunEngine {
         system_dns::SystemDns::apply(adapter, v4, v6, &cores)
             .context("接管系统 DNS 失败，可在防护页关闭该开关")
             .map(Some)
-    }
-
-    #[cfg(not(windows))]
-    fn take_over_system_dns(
-        ctx: &EngineContext,
-        _adapter: &str,
-        _resolver_running: bool,
-    ) -> Result<Option<system_dns::SystemDns>> {
-        if ctx.dns_cfg.load().takes_over_system_dns() {
-            ctx.telemetry.mem_logs().push(
-                MemLogLevel::Warn,
-                MemLogCategory::Engine,
-                "tun",
-                "接管系统 DNS 目前只支持 Windows / Taking over system DNS is Windows-only",
-            );
-        }
-        Ok(None)
     }
 
     fn verify_prerequisites(ctx: &EngineContext) -> Result<()> {

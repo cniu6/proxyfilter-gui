@@ -110,6 +110,63 @@ async fn doh_answers_over_http2_and_http1() {
     }
 }
 
+/// A DoH server that counts TLS connections and hangs up on request.
+async fn counting_server() -> (String, Arc<AtomicUsize>, Arc<tokio::sync::Notify>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}/dns-query", listener.local_addr().unwrap());
+    let connections = Arc::new(AtomicUsize::new(0));
+    let hang_up = Arc::new(tokio::sync::Notify::new());
+    let (count, close) = (Arc::clone(&connections), Arc::clone(&hang_up));
+    let acceptor = acceptor("h2");
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let tls = acceptor.accept(stream).await.unwrap();
+            count.fetch_add(1, Ordering::SeqCst);
+            let service = service_fn(|request: Request<hyper::body::Incoming>| async move {
+                let body = request.into_body().collect().await?.to_bytes();
+                let query = wire::parse_query(&body).unwrap();
+                let answer = wire::build_response(&query, wire::RCODE_OK, &[], 60);
+                Ok::<_, hyper::Error>(Response::new(Full::new(Bytes::from(answer))))
+            });
+            let close = Arc::clone(&close);
+            tokio::spawn(async move {
+                let serve = http2::Builder::new(TokioExecutor::new())
+                    .serve_connection(TokioIo::new(tls), service);
+                tokio::select! {
+                    _ = serve => {}
+                    _ = close.notified() => {}
+                }
+            });
+        }
+    });
+    (url, connections, hang_up)
+}
+
+#[tokio::test]
+async fn a_kept_doh_connection_serves_later_queries_and_is_replaced_once_closed() {
+    let (url, connections, hang_up) = counting_server().await;
+    let server = parse_dns_upstream(&url).unwrap();
+    let pool = DohPool::default();
+    let ask = |id: u16| {
+        let (pool, server) = (&pool, &server);
+        async move {
+            let query = wire::build_query(id, "name.example", wire::TYPE_A).unwrap();
+            direct_kept(Some(pool), server, &query, OutboundGuard::None, &[])
+                .await
+                .unwrap();
+        }
+    };
+    for id in 1..4 {
+        ask(id).await;
+    }
+    assert_eq!(connections.load(Ordering::SeqCst), 1, "one handshake");
+    hang_up.notify_waiters();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    ask(4).await;
+    assert_eq!(connections.load(Ordering::SeqCst), 2, "a new connection");
+}
+
 #[tokio::test]
 async fn forced_doh_never_asks_plain_dns_even_when_it_fails() {
     let plain = UdpSocket::bind("127.0.0.1:0").await.unwrap();

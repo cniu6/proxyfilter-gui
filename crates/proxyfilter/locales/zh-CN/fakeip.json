@@ -4,7 +4,7 @@
   "enabled": "启用内置 DNS",
   "enabled_detail": "随 TUN 或 Mixed 引擎启动，重启引擎后生效。",
   "takeover_dns": "接管系统 DNS",
-  "takeover_dns_detail": "仅 Windows 的 TUN。系统自己的域名查询也交给内置解析器，隧道以外的 53 端口会被拦下。局域网设备名可能查不到。重启引擎后生效。",
+  "takeover_dns_detail": "仅 TUN。系统自己的域名查询也交给内置解析器；Windows 上会拦下隧道以外的 53 端口，Linux 需要系统自带的域名解析服务。局域网设备名可能查不到。重启引擎后生效。",
   "mode": "模式",
   "mode_fake": "FakeIP 模式",
   "mode_normal": "转发到上游",
