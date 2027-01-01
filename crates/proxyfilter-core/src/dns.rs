@@ -110,9 +110,9 @@ pub struct DnsServerConfig {
     /// Forced DoH: never fall back to plain DNS.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub doh_only: bool,
-    /// TUN on Windows: make the system ask the built-in resolver. The tunnel
-    /// adapter gets it as its DNS server, port 53 outside the tunnel is
-    /// blocked, and the DNS Client service stops being exempt.
+    /// TUN: make the system ask the built-in resolver. The tunnel adapter
+    /// gets it as its DNS server; on Windows port 53 outside the tunnel is
+    /// also blocked and the DNS Client service stops being exempt.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub takeover_system_dns: bool,
 }

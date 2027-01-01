@@ -15,6 +15,7 @@ use super::fragments::{self, Reassembler};
 use super::nat_table::{
     peer_ipv4, peer_ipv6, rewrite_tcp_leg1, rewrite_tcp_leg2, NatSlot, SharedNatMap, SystemNatTable,
 };
+use super::polling::Polling;
 use super::stack::{
     build_frag_needed, build_port_unreachable, build_tcp_reset, decide_tcp, hello_cut_short,
     is_valid_tcp_syn, known_only_by_address, parse_ip_packet, reap_udp_sessions,
@@ -773,6 +774,7 @@ pub(super) fn run_system_loop(
     }
 
     let mut last_prune = Instant::now();
+    let mut polling = Polling::new(last_prune);
     let mut fault = None;
     while !*shutdown.borrow_and_update() {
         let ctx = ctx_swap.load_full();
@@ -843,9 +845,15 @@ pub(super) fn run_system_loop(
             last_prune = Instant::now();
         }
 
+        let now = Instant::now();
+        polling.saw(processed, now);
         if processed == 0 {
-            let wait = if udp.has_pending() { 1 } else { 5 };
-            device.wait_readable(Duration::from_millis(wait));
+            if polling.keep_polling(now) {
+                std::thread::yield_now();
+            } else {
+                let wait = if udp.has_pending() { 1 } else { 5 };
+                device.wait_readable(Duration::from_millis(wait));
+            }
         }
     }
 
