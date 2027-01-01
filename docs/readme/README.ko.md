@@ -64,7 +64,7 @@
 
 ### 1. 빌드
 
-**버전 0.01**이 나왔습니다: [`v0.01` 릴리스 페이지](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.01). 보통 [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-windows-setup.exe)(Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-arm64.dmg)(Apple Silicon, [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-macos-x64.dmg)) 또는 [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.01/ProxyFilterGUI-0.01-linux-x64.deb)(Debian / Ubuntu x64)을 받습니다. 설치 파일은 서명되지 않았습니다. 전체 파일과 검증 방법은 [다운로드와 설치](../INSTALL.md)를 참고하세요. 소스에서 직접 빌드할 수도 있습니다:
+**버전 0.02**이 나왔습니다: [`v0.02` 릴리스 페이지](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.02). 보통 [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-windows-setup.exe)(Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-arm64.dmg)(Apple Silicon, [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-x64.dmg)) 또는 [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-linux-x64.deb)(Debian / Ubuntu x64)을 받습니다. 설치 파일은 서명되지 않았습니다. 전체 파일과 검증 방법은 [다운로드와 설치](../INSTALL.md)를 참고하세요. 소스에서 직접 빌드할 수도 있습니다:
 
 최신 stable Rust가 필요합니다(`rustup update stable`). Windows는 MSVC 빌드 도구, macOS는 Xcode가 필요합니다.
 
@@ -199,7 +199,7 @@ proxyfilter --headless
 
 ## 현재 상태
 
-버전 0.01, 개발 중입니다. WinDivert 실기 차단, macOS 시스템 확장, 다중 NIC는 실기에서 검증하지 않았습니다. 중국어(간체·번체), 영어, 일본어 외 번역은 기계 번역이며 원어민 검수를 거치지 않았습니다.
+버전 0.02, 개발 중입니다. WinDivert 실기 차단, macOS 시스템 확장, 다중 NIC는 실기에서 검증하지 않았습니다. 중국어(간체·번체), 영어, 일본어 외 번역은 기계 번역이며 원어민 검수를 거치지 않았습니다.
 
 ## 문서
 

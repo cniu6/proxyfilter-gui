@@ -5548,7 +5548,7 @@ dependencies = [
 
 [[package]]
 name = "proxyfilter"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -5599,7 +5599,7 @@ dependencies = [
 
 [[package]]
 name = "proxyfilter-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -5624,7 +5624,7 @@ dependencies = [
 
 [[package]]
 name = "proxyfilter-engine"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -5657,7 +5657,7 @@ dependencies = [
 
 [[package]]
 name = "proxyfilter-web"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "arc-swap",

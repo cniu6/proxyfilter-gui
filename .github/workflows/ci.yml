@@ -643,8 +643,14 @@ jobs:
               --notes "Prerelease test build (not a formal release). Unsigned build. 测试预发布版本（非正式版），未签名构建。Windows builds use the third-party WinpkFilter driver: non-commercial use only. Windows 版使用第三方 WinpkFilter 驱动，仅限非商业使用。See SHA256SUMS.txt." \
               dist/ProxyFilterGUI-* dist/SHA256SUMS.txt dist/agent-readme.md
           else
+            # The release text lives in the repository, so the draft is ready to
+            # publish as it is: Chinese first, English folded away.
+            if [ -f "docs/releases/$TAG.md" ]; then
+              notes=(--notes-file "docs/releases/$TAG.md")
+            else
+              notes=(--notes "Unsigned build. 未签名构建。Windows builds use the third-party WinpkFilter driver: non-commercial use only. Windows 版使用第三方 WinpkFilter 驱动，仅限非商业使用。See SHA256SUMS.txt.")
+            fi
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "ProxyFilterGUI ${TAG#v}" \
-              --notes "Unsigned build. 未签名构建。Windows builds use the third-party WinpkFilter driver: non-commercial use only. Windows 版使用第三方 WinpkFilter 驱动，仅限非商业使用。See SHA256SUMS.txt." \
+              --title "ProxyFilterGUI ${TAG#v}" "${notes[@]}" \
               dist/ProxyFilterGUI-* dist/SHA256SUMS.txt dist/agent-readme.md
           fi
