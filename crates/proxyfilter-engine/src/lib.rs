@@ -57,6 +57,8 @@ pub(crate) mod udp_socket;
 mod unix_command;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod upstream;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod vpn;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(not(target_arch = "wasm32"))]
