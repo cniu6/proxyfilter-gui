@@ -113,7 +113,7 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist \
 
 ## 六个目标一起打包
 
-[GitHub Actions 工作流](../.github/workflows/ci.yml)手动选 `build` 时，在测试全部通过后同时打包六个目标，各自产出安装版和便携版，最后汇总 `SHA256SUMS.txt`。这是测试打包：不创建 Release、不打标签；运行页的制品每个文件单独一项，下载即文件本身，不套 zip：
+[GitHub Actions 工作流](../.github/workflows/ci.yml)手动选 `build` 时，打包六个目标和各项检查同时进行，各自产出安装版和便携版；检查与打包全部通过后才汇总 `SHA256SUMS.txt`。打包任务会对要发布的程序做架构（Linux 为 glibc 上限 2.35）、版本与回环转发验证。这是测试打包：不创建 Release、不打标签；运行页的制品每个文件单独一项，下载即文件本身，不套 zip：
 
 | 目标 | 运行环境 | 安装版 | 便携版 |
 | --- | --- | --- | --- |
@@ -125,4 +125,4 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist \
 
 Linux 两个目标另有 `.AppImage`；Windows 有一个通用安装包（含 [Windows 7 网页界面版](INSTALL.md#系统要求与旧电脑)，由 `installer/build-setup.sh` 把四个便携包合成），四个便携包的 ZIP 和单文件 `.exe` 也原样发布，另有两个 Windows 7 带浏览器的安装包，所以共 29 个文件。汇总步骤会核对文件清单，多一个或少一个都失败。
 
-推送 `v*` 版本标签（例如 `v0.01`，必须等于 `Cargo.toml` 的产品版本）也会触发同样的检查和打包，之后 `draft-release` 任务把 29 个文件、`SHA256SUMS.txt` 和 `agent-readme.md` 上传到同名的**草稿** Release。草稿不公开，应用内更新也看不到，维护者核对后在 GitHub 上手动点发布。写权限只给这一个任务。工作流不签名、不公证。Linux 选 Ubuntu 22.04 构建，使包只要求 glibc 2.35。
+发版时（见[构建与验收](TESTING.md)）同样打包，全部检查通过后由 `publish` 任务把 29 个文件、`SHA256SUMS.txt` 和 `agent-readme.md` 发布到 `v<版本>` Release，没有手动步骤。工作流不签名、不公证。Linux 选 Ubuntu 22.04 构建，使包只要求 glibc 2.35。

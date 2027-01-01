@@ -282,6 +282,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup-rust-cached
+        with:
+          components: clippy
+          cache-key: unix-desktop
+          extra-key: ${{ runner.os == 'Linux' && '2.35' || runner.os }}
+          # Only main saves: these caches are large, and a pull request
+          # restores main's.
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/check-unix-desktop
         env:
           PF_MAX_GLIBC: ${{ runner.os == 'Linux' && '2.35' || '' }}
