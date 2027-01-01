@@ -76,7 +76,7 @@ fn start_worker(listener: TcpListener, settings: Published) -> Result<Worker> {
         .spawn(move || {
             let initialize = || -> Result<_> {
                 let runtime = tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
+                    .worker_threads(crate::limits::relay_workers())
                     .enable_all()
                     .max_blocking_threads(16)
                     .build()?;

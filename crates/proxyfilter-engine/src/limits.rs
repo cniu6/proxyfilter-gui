@@ -124,6 +124,12 @@ pub(crate) fn tun_tcp_limit(ctx: &EngineContext) -> usize {
         .min(TUN_FLOW_CAP as usize)
 }
 
+/// Threads for an engine that copies relayed bytes itself: one per core, so
+/// several large transfers are not squeezed through one or two.
+pub(crate) fn relay_workers() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8))
+}
+
 /// The Windows System Stack's TCP limit. The kernel terminates these, so the
 /// user-space stack's buffer ceiling does not apply; each flow holds two
 /// sockets.
