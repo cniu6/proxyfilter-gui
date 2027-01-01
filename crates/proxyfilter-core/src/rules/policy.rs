@@ -349,13 +349,16 @@ pub(super) fn resolve_with_groups(
     rr: Option<&AtomicUsize>,
 ) -> ResolvedRoute {
     match action {
-        RuleAction::Proxy(id) => resolve_target(id, proto, proxies, groups, chains, obs, rr, 0)
-            .unwrap_or(ResolvedRoute {
-                action: RuleAction::Block,
-                via_nic: None,
-                latency_ms: None,
-                healthy: false,
-            }),
+        RuleAction::Proxy(id) => {
+            resolve_target(id, proto, proxies, groups, chains, obs, rr, &[], 0).unwrap_or(
+                ResolvedRoute {
+                    action: RuleAction::Block,
+                    via_nic: None,
+                    latency_ms: None,
+                    healthy: false,
+                },
+            )
+        }
         RuleAction::AdaptiveGroup { .. } => ResolvedRoute {
             action: resolve_adaptive(action, proto, proxies, obs),
             via_nic: None,
@@ -404,6 +407,7 @@ pub fn preview_group_resolution_with_chains(
         &chain_map,
         &Observations::Static,
         None,
+        &[],
         0,
     ) {
         Some(res) => match res.action {
@@ -447,6 +451,9 @@ fn node_compatible(node: &ProxyNode, proto: TransportProtocol) -> bool {
     proto_ok && node.auth_issue().is_none()
 }
 
+/// Resolve `id` to what one flow dials. `used` are the nodes a proxy chain
+/// already goes through: a group that picks its member itself takes another one
+/// where it can.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_target(
     id: &str,
@@ -456,6 +463,7 @@ pub(super) fn resolve_target(
     chains: &HashMap<String, ProxyChain>,
     obs: &Observations<'_>,
     rr: Option<&AtomicUsize>,
+    used: &[&str],
     depth: usize,
 ) -> Option<ResolvedRoute> {
     if let Some(node) = proxies.get(id) {
@@ -487,6 +495,7 @@ pub(super) fn resolve_target(
             chains,
             obs,
             rr,
+            used,
             depth + 1,
         ) else {
             continue;
@@ -510,6 +519,32 @@ pub(super) fn resolve_target(
         });
     }
 
+    let is_used = |route: &ResolvedRoute| matches!(&route.action, RuleAction::Proxy(id) if used.contains(&id.as_str()));
+    if group.strategy == ProxyGroupStrategy::Manual || !candidates.iter().any(|(_, r)| is_used(r)) {
+        return Some(pick_member(group, candidates, rr));
+    }
+    let unused: Vec<_> = candidates
+        .iter()
+        .filter(|(_, r)| !is_used(r))
+        .cloned()
+        .collect();
+    let picked = pick_member(group, candidates, rr);
+    if !is_used(&picked) || unused.is_empty() {
+        return Some(picked);
+    }
+    let other = pick_member(group, unused, rr);
+    // Leaving a working node for one that is not would take the chain down.
+    let as_good = matches!(other.action, RuleAction::Proxy(_))
+        && (other.healthy || (!picked.healthy && other.latency_ms.is_none()));
+    Some(if as_good { other } else { picked })
+}
+
+/// The member `group`'s strategy takes out of `candidates`, which is not empty.
+fn pick_member(
+    group: &ProxyGroup,
+    candidates: Vec<(&str, ResolvedRoute)>,
+    rr: Option<&AtomicUsize>,
+) -> ResolvedRoute {
     // Unknown/unprobed health must never authorize falling back to Direct.
     let any_measured = candidates.iter().any(|(_, r)| r.latency_ms.is_some());
     let has_unprobed = candidates.iter().any(|(_, r)| r.latency_ms.is_none());
@@ -519,7 +554,7 @@ pub(super) fn resolve_target(
         ProxyGroupStrategy::Manual => {
             if let Some(sel) = group.selected_member.as_deref() {
                 if let Some((_, route)) = candidates.iter().find(|(m, _)| *m == sel) {
-                    return Some(route.clone());
+                    return route.clone();
                 }
             }
             candidates.into_iter().next().map(|(_, r)| r)
@@ -528,12 +563,12 @@ pub(super) fn resolve_target(
             if let Some((_, route)) = candidates.iter().find(|(_, r)| r.healthy) {
                 Some(route.clone())
             } else if may_fallback_direct {
-                return Some(ResolvedRoute {
+                return ResolvedRoute {
                     action: RuleAction::Direct,
                     via_nic: group.bind_nic_id.clone(),
                     latency_ms: None,
                     healthy: false,
-                });
+                };
             } else {
                 candidates
                     .iter()
@@ -563,18 +598,18 @@ pub(super) fn resolve_target(
                         healthy_within.iter().find(|(m, _, _)| *m == sel)
                     {
                         if *sel_ms <= best_ms.saturating_add(group.tolerance_ms) {
-                            return Some((*sel_route).clone());
+                            return (*sel_route).clone();
                         }
                     }
                 }
                 Some((*best_route).clone())
             } else if may_fallback_direct {
-                return Some(ResolvedRoute {
+                return ResolvedRoute {
                     action: RuleAction::Direct,
                     via_nic: group.bind_nic_id.clone(),
                     latency_ms: None,
                     healthy: false,
-                });
+                };
             } else if let Some((_, any_healthy)) = candidates
                 .iter()
                 .filter(|(_, r)| r.healthy)
@@ -587,7 +622,7 @@ pub(super) fn resolve_target(
                         .iter()
                         .find(|(m, r)| *m == sel && r.latency_ms.is_none())
                     {
-                        return Some(route.clone());
+                        return route.clone();
                     }
                 }
                 candidates
@@ -606,12 +641,12 @@ pub(super) fn resolve_target(
             let pool: Vec<&ResolvedRoute> = if !healthy_pool.is_empty() {
                 healthy_pool
             } else if may_fallback_direct {
-                return Some(ResolvedRoute {
+                return ResolvedRoute {
                     action: RuleAction::Direct,
                     via_nic: group.bind_nic_id.clone(),
                     latency_ms: None,
                     healthy: false,
-                });
+                };
             } else {
                 let unprobed: Vec<&ResolvedRoute> = candidates
                     .iter()
@@ -633,7 +668,7 @@ pub(super) fn resolve_target(
         }
     };
 
-    Some(picked.unwrap_or(ResolvedRoute {
+    picked.unwrap_or(ResolvedRoute {
         action: if may_fallback_direct {
             RuleAction::Direct
         } else {
@@ -642,7 +677,7 @@ pub(super) fn resolve_target(
         via_nic: group.bind_nic_id.clone(),
         latency_ms: None,
         healthy: false,
-    }))
+    })
 }
 
 fn resolve_adaptive(
@@ -830,11 +865,20 @@ pub(super) fn observation_changes_routing(
                 chains,
                 &before_obs,
                 None,
+                &[],
                 0,
             )
             .map(|r| (r.action, r.via_nic));
             let after = resolve_target(
-                group_id, proto, proxies, groups, chains, &after_obs, None, 0,
+                group_id,
+                proto,
+                proxies,
+                groups,
+                chains,
+                &after_obs,
+                None,
+                &[],
+                0,
             )
             .map(|r| (r.action, r.via_nic));
             if before != after {

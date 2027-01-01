@@ -65,7 +65,7 @@ impl UnifiedCore {
             let cfg = self.config.read();
             let routes: Vec<_> = (1..=hops.len())
                 .filter(|n| only.is_none_or(|only| only == *n))
-                .map(|n| (n - 1, draft_route(&hops[..n], &cfg)))
+                .map(|n| (n - 1, draft_layer(hops, n, &cfg)))
                 .collect();
             (
                 listener(&cfg)?,
