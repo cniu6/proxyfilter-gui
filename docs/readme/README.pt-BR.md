@@ -50,7 +50,7 @@ Navegador por Hong Kong, música por Tóquio, rede do escritório direta e domí
 | | |
 | :--- | :--- |
 | **Regras** | Por programa, domínio, IP/CIDR, porta e protocolo; ordem por arrastar. Saída: direta, nó, grupo, cadeia, interface ou bloqueio, com escolha separada para UDP. Contagem de acertos e teste de regras. |
-| **Nós** | SOCKS5, SOCKS4a, HTTP, HTTPS, Shadowsocks. Grupos, cadeias, teste de latência e DNS por nó. |
+| **Nós** | SOCKS5, SOCKS4a, HTTP, HTTPS, Shadowsocks, [L2TP VPN](../VPN_NODES.md). Grupos, cadeias, teste de latência e DNS por nó. |
 | **Portas proxy** | Até 32 entradas HTTP/SOCKS independentes, cada uma com nó, interface, senha e clientes permitidos. Um clique para usar como proxy do sistema. |
 | **Várias placas** | Escuta em várias interfaces; na saída, soma ou reserva por prioridade. |
 | **Visibilidade** | Velocidade ao vivo, totais por aplicativo e nó, registro de conexões e topologia. |

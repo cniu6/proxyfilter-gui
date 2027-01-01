@@ -50,7 +50,7 @@ El navegador por Hong Kong, la música por Tokio, la red de la oficina en direct
 | | |
 | :--- | :--- |
 | **Reglas** | Coinciden por programa, dominio, IP/CIDR, puerto y protocolo; se ordenan arrastrando. Salida: directa, nodo, grupo, cadena, interfaz o bloqueo, con opción aparte para UDP. Contador de aciertos y probador de reglas. |
-| **Nodos** | SOCKS5, SOCKS4a, HTTP, HTTPS, Shadowsocks. Grupos, cadenas, pruebas de latencia y DNS por nodo. |
+| **Nodos** | SOCKS5, SOCKS4a, HTTP, HTTPS, Shadowsocks, [L2TP VPN](../VPN_NODES.md). Grupos, cadenas, pruebas de latencia y DNS por nodo. |
 | **Puertos proxy** | Hasta 32 entradas HTTP/SOCKS independientes, cada una con su nodo, interfaz, contraseña y clientes permitidos. Un clic para usarla como proxy del sistema. |
 | **Varias tarjetas** | Escucha en varias interfaces; las de salida se combinan o quedan como respaldo ordenado. |
 | **Visibilidad** | Velocidad en vivo, totales por aplicación y nodo, registro de conexiones y topología. |
