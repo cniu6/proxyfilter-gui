@@ -14,8 +14,12 @@ pub const UDP_ASSOCIATE: u8 = 3;
 /// Append `ATYP ADDR` for `host` (a literal IP or a domain name kept as a name
 /// so the proxy resolves it).
 fn push_address(frame: &mut Vec<u8>, host: &str) -> Result<()> {
+    let host = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
     if let Ok(ip) = host.parse::<IpAddr>() {
-        match ip {
+        match ip.to_canonical() {
             IpAddr::V4(v4) => {
                 frame.push(1);
                 frame.extend_from_slice(&v4.octets());
@@ -39,7 +43,9 @@ where
 {
     let host = match atyp {
         1 => Ipv4Addr::from(stream.read_u32().await?).to_string(),
-        4 => Ipv6Addr::from(stream.read_u128().await?).to_string(),
+        4 => IpAddr::V6(Ipv6Addr::from(stream.read_u128().await?))
+            .to_canonical()
+            .to_string(),
         3 => {
             let len = stream.read_u8().await?;
             ensure!(len > 0, "empty SOCKS5 domain");
@@ -121,4 +127,50 @@ where
         head[1]
     );
     read_address(stream, head[3]).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn push_address_strips_brackets_and_canonicalizes_ipv4_mapped() {
+        let mut frame = Vec::new();
+        push_address(&mut frame, "192.0.2.1").unwrap();
+        assert_eq!(frame, [1, 192, 0, 2, 1]);
+
+        frame.clear();
+        push_address(&mut frame, "::ffff:192.0.2.1").unwrap();
+        assert_eq!(frame, [1, 192, 0, 2, 1]);
+
+        frame.clear();
+        push_address(&mut frame, "[::ffff:192.0.2.1]").unwrap();
+        assert_eq!(frame, [1, 192, 0, 2, 1]);
+
+        let v6: Ipv6Addr = "2001:db8::1".parse().unwrap();
+        frame.clear();
+        push_address(&mut frame, "[2001:db8::1]").unwrap();
+        assert_eq!(frame[0], 4);
+        assert_eq!(&frame[1..], &v6.octets());
+
+        frame.clear();
+        push_address(&mut frame, "example.test").unwrap();
+        assert_eq!(&frame[..2], &[3, 12]);
+        assert_eq!(&frame[2..], b"example.test");
+
+        assert!(push_address(&mut frame, "").is_err());
+        assert!(push_address(&mut frame, "[]").is_err());
+    }
+
+    #[tokio::test]
+    async fn read_address_canonicalizes_ipv4_mapped_v6() {
+        let mapped = Ipv4Addr::new(192, 0, 2, 1).to_ipv6_mapped();
+        let mut bytes = Vec::with_capacity(18);
+        bytes.extend_from_slice(&mapped.octets());
+        bytes.extend_from_slice(&53u16.to_be_bytes());
+        let mut cursor = Cursor::new(bytes);
+        let (host, port) = read_address(&mut cursor, 4).await.unwrap();
+        assert_eq!((host.as_str(), port), ("192.0.2.1", 53));
+    }
 }

@@ -47,9 +47,11 @@ impl ActiveWfp {
             self.ctx.protection.load().dns_ip_leak_protection,
             self_exe_path().as_deref(),
             self.programs.list(),
+            self.ctx.stack.companion,
         );
         if self.ctx.stack.companion {
             report.drop_default_block();
+            report.drop_leak_guards();
         }
         if appeared || report.specs != self.report.specs {
             self.installed_filters = self.session.apply_specs(&report.specs)?;

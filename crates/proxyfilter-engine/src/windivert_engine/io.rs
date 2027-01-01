@@ -11,6 +11,10 @@ pub(crate) trait PacketAddr: Copy + Default + Send + Sync + 'static {
     /// Mark a packet of our own making, so it is not captured again.
     fn set_impostor(&mut self, impostor: bool);
     fn mark_checksums_valid(&mut self);
+    /// Maximum IP packet size (bytes) this address/link can transmit in one frame.
+    fn max_ip_mtu(&self) -> usize {
+        65_535
+    }
 }
 
 /// Stops a capture and wakes its blocked `recv`.

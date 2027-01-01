@@ -334,3 +334,37 @@ fn on_demand_probe_updates_runtime_only_and_invalidates_changed_targets() {
     core.shutdown().unwrap();
     assert!(core.probe_node("local").is_err());
 }
+
+#[test]
+fn direct_rule_probe_updates_observation_without_republishing_snapshot() {
+    let (_dir, core, _) = fixture();
+    let node = reserve();
+    let mut cfg = core.config.read().clone();
+    tcp_only(&mut cfg);
+    cfg.proxies.push(proxy(node.local_addr().unwrap()));
+    cfg.rules.push(proxyfilter_core::RoutingRule {
+        id: "mcbe".to_owned(),
+        name: "MCBE".to_owned(),
+        enabled: true,
+        priority: 100,
+        processes: vec!["Minecraft.Windows.exe".to_owned()],
+        action: RuleAction::Proxy("local".to_owned()),
+        ..Default::default()
+    });
+    cfg.default_action = RuleAction::Direct;
+    core.apply_config(cfg).unwrap();
+
+    let version_before = core.rule_engine.version();
+    assert!(!core.rule_engine.lookup_proxy("local").unwrap().healthy);
+    assert!(probe(&core).contains("TCP 可达"));
+    assert_eq!(core.rule_engine.version(), version_before);
+    let obs = core.rule_engine.lookup_proxy("local").unwrap();
+    assert!(obs.healthy);
+    assert!(obs.latency_ms.is_some());
+    assert!(core.config.read().proxies[0].healthy);
+    assert!(core.config.read().proxies[0].latency_ms.is_some());
+
+    // Repeated probe also skips republish.
+    assert!(probe(&core).contains("TCP 可达"));
+    assert_eq!(core.rule_engine.version(), version_before);
+}

@@ -33,15 +33,33 @@ impl Cache {
     }
 
     pub(super) fn put(&self, scope: &str, name: &str, ips: &[IpAddr]) {
+        self.put_at(scope, name, ips, Instant::now());
+    }
+
+    fn put_at(&self, scope: &str, name: &str, ips: &[IpAddr], now: Instant) {
+        let key = (scope.to_owned(), name.to_ascii_lowercase());
         let mut map = self.0.lock();
-        if map.len() >= Self::ENTRIES {
-            map.retain(|_, (at, _)| at.elapsed() < Self::TTL);
+        if !map.contains_key(&key) && map.len() >= Self::ENTRIES {
+            map.retain(|_, (at, _)| now.saturating_duration_since(*at) < Self::TTL);
             if map.len() >= Self::ENTRIES {
-                map.clear();
+                evict_oldest_batch(&mut map, Self::ENTRIES);
             }
         }
-        let key = (scope.to_owned(), name.to_ascii_lowercase());
-        map.insert(key, (Instant::now(), ips.to_vec()));
+        map.insert(key, (now, ips.to_vec()));
+    }
+}
+
+/// Evict the oldest 25% batch when all cached entries are still fresh so a full
+/// cache never triggers a thundering herd with a total clear.
+fn evict_oldest_batch(map: &mut Answers, limit: usize) {
+    let drop_count = (limit / 4).max(1).min(map.len());
+    let mut entries: Vec<((String, String), Instant)> =
+        map.iter().map(|(k, (at, _))| (k.clone(), *at)).collect();
+    if drop_count < entries.len() {
+        entries.select_nth_unstable_by_key(drop_count, |(_, at)| *at);
+    }
+    for (key, _) in entries.into_iter().take(drop_count) {
+        map.remove(&key);
     }
 }
 
@@ -281,5 +299,61 @@ mod tests {
             .await
             .expect("trailing-dot FQDN must query node.dns instead of falling through to OS DNS");
         assert_eq!(resolved, vec!["198.51.100.42:1080".parse().unwrap()]);
+    }
+
+    #[test]
+    fn cache_evicts_expired_first_then_oldest_quarter_without_clearing_newest() {
+        let cache = Cache::default();
+        let base = Instant::now();
+        let ip = [IpAddr::V4(std::net::Ipv4Addr::new(198, 51, 100, 1))];
+        for i in 0..Cache::ENTRIES {
+            let at = base + Duration::from_millis(i as u64);
+            cache.put_at("s", &format!("h{i}.example"), &ip, at);
+        }
+        assert_eq!(cache.0.lock().len(), Cache::ENTRIES);
+
+        // Updating an existing entry when full must not evict anything.
+        let refresh_at = base + Duration::from_millis(Cache::ENTRIES as u64);
+        cache.put_at("s", "h2047.example", &ip, refresh_at);
+        assert_eq!(cache.0.lock().len(), Cache::ENTRIES);
+
+        // All entries are still within the 60s TTL; inserting a new key must evict
+        // the oldest 25% (512 entries) and keep the newest 75%.
+        let next_at = base + Duration::from_millis(Cache::ENTRIES as u64 + 1);
+        cache.put_at("s", "fresh.example", &ip, next_at);
+        {
+            let map = cache.0.lock();
+            assert_eq!(map.len(), Cache::ENTRIES - Cache::ENTRIES / 4 + 1);
+            assert!(map.contains_key(&("s".into(), "fresh.example".into())));
+            for i in 0..(Cache::ENTRIES / 4) {
+                assert!(
+                    !map.contains_key(&("s".into(), format!("h{i}.example"))),
+                    "oldest entry h{i}.example should be evicted"
+                );
+            }
+            for i in (Cache::ENTRIES / 4)..Cache::ENTRIES {
+                assert!(
+                    map.contains_key(&("s".into(), format!("h{i}.example"))),
+                    "newer entry h{i}.example should be retained"
+                );
+            }
+        }
+
+        // Refill to capacity with entries that will expire before the next insert.
+        let cache2 = Cache::default();
+        let old = Instant::now() - Cache::TTL - Duration::from_secs(1);
+        let fresh = Instant::now();
+        for i in 0..10 {
+            cache2.put_at("s", &format!("exp{i}.example"), &ip, old);
+        }
+        for i in 10..Cache::ENTRIES {
+            cache2.put_at("s", &format!("live{i}.example"), &ip, fresh);
+        }
+        cache2.put_at("s", "newest.example", &ip, fresh);
+        let map2 = cache2.0.lock();
+        assert_eq!(map2.len(), Cache::ENTRIES - 10 + 1);
+        assert!(!map2.contains_key(&("s".into(), "exp0.example".into())));
+        assert!(map2.contains_key(&("s".into(), "live10.example".into())));
+        assert!(map2.contains_key(&("s".into(), "newest.example".into())));
     }
 }

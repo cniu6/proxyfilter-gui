@@ -130,21 +130,22 @@ impl Run {
 
 #[tokio::test]
 async fn udp_destination_budget_is_bounded_and_does_not_evict_active_peers() {
+    const MAX_FLOWS: usize = 64;
     timeout(LIMIT, async {
         let run = Run::open(LOCAL).await;
         let mut remotes = Vec::new();
-        for _ in 0..17 {
+        for _ in 0..=MAX_FLOWS {
             remotes.push(run.target().await);
         }
-        for remote in &remotes[..16] {
+        for remote in &remotes[..MAX_FLOWS] {
             run.exchange(remote).await;
         }
-        run.send(&remotes[16], b"overflow").await;
+        run.send(&remotes[MAX_FLOWS], b"overflow").await;
         run.exchange(&remotes[0]).await;
-        let snapshot = run.ctx.telemetry.snapshot(20);
-        assert_eq!(snapshot.active_connections, 16);
+        let snapshot = run.ctx.telemetry.snapshot(MAX_FLOWS + 4);
+        assert_eq!(snapshot.active_connections, MAX_FLOWS);
         assert_eq!(snapshot.blocked_connections, 1);
-        assert_eq!(snapshot.direct_up_bytes, 17 * 4);
+        assert_eq!(snapshot.direct_up_bytes, (MAX_FLOWS as u64 + 1) * 4);
         run.stop().await;
     })
     .await

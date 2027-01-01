@@ -10,13 +10,15 @@
 //! [`super::stack`].
 
 use super::device::{OutboundGuard, TunConfig, TunDevice, Waker};
+use super::eim::{EimTransportHandle, EimTransportKey};
 use super::fragments::{self, Reassembler};
 use super::nat_table::{
     peer_ipv4, peer_ipv6, rewrite_tcp_leg1, rewrite_tcp_leg2, NatSlot, SharedNatMap, SystemNatTable,
 };
 use super::stack::{
-    build_port_unreachable, build_tcp_reset, decide_tcp, hello_cut_short, is_valid_tcp_syn,
-    known_only_by_address, parse_ip_packet, start_udp_flow, FlowKey, OwnerAnswer, TcpRoute,
+    build_frag_needed, build_port_unreachable, build_tcp_reset, decide_tcp, hello_cut_short,
+    is_valid_tcp_syn, known_only_by_address, parse_ip_packet, reap_udp_sessions,
+    refresh_udp_policy, start_udp_flow, FlowKey, InboundUdpDatagram, OwnerAnswer, TcpRoute,
     UdpOutcome, UdpSessionEntry, PENDING_PACKETS, UDP_REFUSED_FOR,
 };
 use super::upstream;
@@ -144,9 +146,10 @@ impl Drop for SlotCloser {
 
 struct SystemUdpState {
     sessions: HashMap<FlowKey, UdpSessionEntry>,
-    pending: HashMap<FlowKey, Vec<Vec<u8>>>,
+    eim_transports: HashMap<EimTransportKey, EimTransportHandle>,
+    pending: HashMap<FlowKey, Vec<InboundUdpDatagram>>,
     half_hello: HashMap<FlowKey, (Option<crate::process::RunningProcessInfo>, Instant)>,
-    refused: HashMap<FlowKey, Instant>,
+    refused: HashMap<FlowKey, (Instant, bool)>,
     policy: Option<(
         Arc<CompiledRuleSnapshot>,
         Arc<AdvancedProtectionConfig>,
@@ -161,10 +164,11 @@ struct SystemUdpState {
 
 impl SystemUdpState {
     fn new() -> Self {
-        let (reply_tx, reply_rx) = mpsc::channel(256);
+        let (reply_tx, reply_rx) = mpsc::channel(1024);
         let (owners_tx, owners_rx) = std::sync::mpsc::channel();
         Self {
             sessions: HashMap::new(),
+            eim_transports: HashMap::new(),
             pending: HashMap::new(),
             half_hello: HashMap::new(),
             refused: HashMap::new(),
@@ -182,18 +186,13 @@ impl SystemUdpState {
     }
 
     fn refresh_policy(&mut self, ctx: &EngineContext) -> Arc<DnsAndLeakConfig> {
-        let rules = ctx.rules.snapshot();
-        let protection = ctx.protection.load_full();
-        let dns_cfg = ctx.dns_cfg.load_full();
-        let current = self.policy.as_ref().is_some_and(|(r, p, d)| {
-            Arc::ptr_eq(r, &rules) && Arc::ptr_eq(p, &protection) && Arc::ptr_eq(d, &dns_cfg)
-        });
-        if !current {
-            self.sessions.clear();
-            self.refused.clear();
-            self.policy = Some((rules, protection, Arc::clone(&dns_cfg)));
-        }
-        dns_cfg
+        refresh_udp_policy(
+            ctx,
+            &mut self.policy,
+            &mut self.sessions,
+            &mut self.eim_transports,
+            &mut self.refused,
+        )
     }
 
     fn take_owners(
@@ -207,13 +206,13 @@ impl SystemUdpState {
         let mut done = 0;
         while let Ok((_proto, key, owner)) = self.owners_rx.try_recv() {
             done += 1;
-            if let Some(payloads) = self.pending.remove(&key) {
-                if hello_cut_short(ctx, key.1, owner.as_ref(), &payloads) {
-                    self.pending.insert(key, payloads);
+            if let Some(datagrams) = self.pending.remove(&key) {
+                if hello_cut_short(ctx, key.1, owner.as_ref(), &datagrams) {
+                    self.pending.insert(key, datagrams);
                     self.half_hello
                         .insert(key, (owner, Instant::now() + crate::sniff::QUIC_WAIT));
                 } else {
-                    self.open(key, owner, payloads, ctx, rt, guard, wake, device);
+                    self.open(key, owner, datagrams, ctx, rt, guard, wake, device);
                 }
             }
         }
@@ -234,17 +233,18 @@ impl SystemUdpState {
             .iter()
             .filter(|(key, (_, until))| {
                 now >= *until
-                    || self
-                        .pending
-                        .get(*key)
-                        .is_none_or(|p| crate::sniff::quic_host(p) != crate::sniff::Found::More)
+                    || self.pending.get(*key).is_none_or(|dgrams| {
+                        let payloads: Vec<Vec<u8>> =
+                            dgrams.iter().map(|d| d.payload.clone()).collect();
+                        crate::sniff::quic_host(&payloads) != crate::sniff::Found::More
+                    })
             })
             .map(|(key, _)| *key)
             .collect();
         for key in ready {
             let owner = self.half_hello.remove(&key).and_then(|(owner, _)| owner);
-            if let Some(payloads) = self.pending.remove(&key) {
-                self.open(key, owner, payloads, ctx, rt, guard, wake, device);
+            if let Some(datagrams) = self.pending.remove(&key) {
+                self.open(key, owner, datagrams, ctx, rt, guard, wake, device);
             }
         }
     }
@@ -254,40 +254,59 @@ impl SystemUdpState {
         &mut self,
         src: SocketAddr,
         dst: SocketAddr,
-        payload: Vec<u8>,
+        dgram: InboundUdpDatagram,
         dns_cfg: &DnsAndLeakConfig,
         ctx: &Arc<EngineContext>,
         wake: &Waker,
         device: &dyn TunDevice,
     ) {
         let key = (src, dst);
-        let payload = if let Some(existing) = self.sessions.get_mut(&key) {
-            existing.last_active = Instant::now();
-            match existing.tx.try_send(payload) {
-                Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => return,
-                Err(mpsc::error::TrySendError::Closed(pkt)) => {
+        let dgram = if let Some(existing) = self.sessions.get_mut(&key) {
+            if !existing.is_dns_hijack
+                && dgram.df_set
+                && dgram.orig_len > usize::from(existing.effective_mtu)
+            {
+                if let Some(quote) = dgram.quote_for_icmp(src, dst) {
+                    if let Some(icmp) = build_frag_needed(src, dst, &quote, existing.effective_mtu)
+                    {
+                        let _ = device.send(&icmp);
+                    }
+                }
+                return;
+            }
+            let df_set = dgram.df_set;
+            let orig_len = dgram.orig_len;
+            let orig_prefix = dgram.orig_prefix;
+            match existing.try_send(dst, dgram.payload) {
+                Ok(()) => return,
+                Err(payload) => {
                     self.sessions.remove(&key);
-                    pkt
+                    InboundUdpDatagram {
+                        payload,
+                        df_set,
+                        orig_len,
+                        orig_prefix,
+                    }
                 }
             }
         } else {
-            payload
+            dgram
         };
         if let Some(waiting) = self.pending.get_mut(&key) {
             if waiting.len() < PENDING_PACKETS {
-                waiting.push(payload);
+                waiting.push(dgram);
             }
             return;
         }
-        if self
-            .refused
-            .get(&key)
-            .is_some_and(|at| at.elapsed() < UDP_REFUSED_FOR)
-        {
-            if let Some(reply) = build_port_unreachable(src, dst, &payload) {
-                let _ = device.send(&reply);
+        if let Some(&(at, send_unreachable)) = self.refused.get(&key) {
+            if at.elapsed() < UDP_REFUSED_FOR {
+                if send_unreachable {
+                    if let Some(reply) = build_port_unreachable(src, dst, &dgram.payload) {
+                        let _ = device.send(&reply);
+                    }
+                }
+                return;
             }
-            return;
         }
         let limit = crate::limits::tun_udp_limit(ctx);
         if self.sessions.len() + self.pending.len() >= limit {
@@ -297,7 +316,7 @@ impl SystemUdpState {
         if dns_cfg.bypass_lan_multicast && is_multicast_or_link_local(dst.ip()) {
             return;
         }
-        self.pending.insert(key, vec![payload]);
+        self.pending.insert(key, vec![dgram]);
         let tx = self.owners_tx.clone();
         let wake = Arc::clone(wake);
         crate::process::resolver::resolve_with((TransportProtocol::Udp, src, dst), move |owner| {
@@ -311,30 +330,43 @@ impl SystemUdpState {
         &mut self,
         key: FlowKey,
         owner: Option<crate::process::RunningProcessInfo>,
-        payloads: Vec<Vec<u8>>,
+        datagrams: Vec<InboundUdpDatagram>,
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
         guard: OutboundGuard,
         wake: &Waker,
         device: &dyn TunDevice,
     ) {
+        let first_payload = datagrams.first().map(|d| d.payload.clone());
         match start_udp_flow(
             key,
             owner,
-            payloads.clone(),
+            datagrams,
             ctx,
             rt,
             guard,
             &self.reply_tx,
             wake,
+            &mut self.eim_transports,
         ) {
-            UdpOutcome::Started(entry) => {
-                self.sessions.insert(key, entry);
+            UdpOutcome::Started {
+                entry,
+                icmp_packets,
+            } => {
+                self.sessions.insert(key, *entry);
+                for icmp in icmp_packets {
+                    let _ = device.send(&icmp);
+                }
+            }
+            UdpOutcome::PmtudOnly { icmp_packets } => {
+                for icmp in icmp_packets {
+                    let _ = device.send(&icmp);
+                }
             }
             UdpOutcome::Refused { send_unreachable } => {
-                self.refused.insert(key, Instant::now());
+                self.refused.insert(key, (Instant::now(), send_unreachable));
                 if send_unreachable {
-                    if let Some(first) = payloads.first() {
+                    if let Some(first) = first_payload.as_deref() {
                         if let Some(reply) = build_port_unreachable(key.0, key.1, first) {
                             let _ = device.send(&reply);
                         }
@@ -357,15 +389,26 @@ impl SystemUdpState {
                 let _ = device.send(&part);
             }
         }
-        self.sessions
-            .retain(|_, s| !s.tx.is_closed() && s.last_active.elapsed() < s.idle_timeout);
-        self.refused.retain(|_, at| at.elapsed() < UDP_REFUSED_FOR);
+        reap_udp_sessions(
+            &mut self.sessions,
+            &mut self.eim_transports,
+            &mut self.refused,
+        );
     }
 }
 
 #[inline]
-fn is_ipv4_fragment(pkt: &[u8]) -> bool {
-    pkt.len() >= 20 && (pkt[0] >> 4) == 4 && (u16::from_be_bytes([pkt[6], pkt[7]]) & 0x3FFF) != 0
+pub(super) fn is_ip_fragment(pkt: &[u8]) -> bool {
+    match pkt.first().map(|b| b >> 4) {
+        Some(4) => pkt.len() >= 20 && (u16::from_be_bytes([pkt[6], pkt[7]]) & 0x3FFF) != 0,
+        Some(6) if pkt.len() >= 48 => {
+            let payload_len = u16::from_be_bytes([pkt[4], pkt[5]]) as usize;
+            let end = 40usize.saturating_add(payload_len).min(pkt.len());
+            super::stack::skip_ipv6_ext_headers(pkt[6], &pkt[40..end])
+                .is_some_and(|(nh, rest)| nh == 44 && rest.len() >= 8)
+        }
+        _ => false,
+    }
 }
 
 fn send_rewritten_leg1(
@@ -503,15 +546,8 @@ fn handle_packet(
         }
         17 => {
             if let Some(parsed) = parse_ip_packet(pkt) {
-                udp.handle_datagram(
-                    parsed.src,
-                    parsed.dst,
-                    parsed.payload.to_vec(),
-                    dns_cfg,
-                    ctx,
-                    wake,
-                    device,
-                );
+                let dgram = InboundUdpDatagram::from_packet(pkt, parsed.payload);
+                udp.handle_datagram(parsed.src, parsed.dst, dgram, dns_cfg, ctx, wake, device);
             }
         }
         _ => {}
@@ -560,6 +596,7 @@ fn spawn_accept_loop(
             };
             slot.mark_accepted();
             let _ = client.set_nodelay(true);
+            crate::udp_socket::configure_tcp_keepalive(&client);
             let ctx = accept.ctx_swap.load_full();
             let guard = accept.guard;
             let epoch = accept.epoch;
@@ -759,7 +796,7 @@ pub(super) fn run_system_loop(
             let mut got = false;
             let res = device.try_recv_with(&mut |raw| {
                 got = true;
-                if is_ipv4_fragment(raw) {
+                if is_ip_fragment(raw) {
                     if let Some(full) = fragments.accept(raw.to_vec()) {
                         handle_packet(
                             &full,

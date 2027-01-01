@@ -3,6 +3,8 @@
   "summary": "指定されたアプリにだけ応答する小さなリゾルバーです。システムの DNS は変更しません。",
   "enabled": "内蔵 DNS を有効にする",
   "enabled_detail": "TUN または Mixed エンジンと一緒に起動し、エンジンの再起動後に反映されます。",
+  "takeover_dns": "システム DNS を引き継ぐ",
+  "takeover_dns_detail": "Windows の TUN のみ。システム自身の名前解決も内蔵リゾルバーが受け持ち、トンネル外の 53 番ポートは遮断します。LAN 内の機器名が引けなくなることがあります。エンジンの再起動後に有効です。",
   "mode": "モード",
   "mode_fake": "FakeIP モード",
   "mode_normal": "上流へ転送",

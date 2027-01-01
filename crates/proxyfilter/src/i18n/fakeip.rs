@@ -5,6 +5,8 @@ crate::i18n::catalog! {
     summary;
     enabled;
     enabled_detail;
+    takeover_dns;
+    takeover_dns_detail;
     mode;
     mode_fake;
     mode_normal;

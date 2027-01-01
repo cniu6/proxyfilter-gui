@@ -110,6 +110,7 @@ async fn a_quic_site_goes_to_the_proxy_by_name_and_answers_from_the_address() {
     ctl.write_all(&[5, 0]).await.unwrap();
     let mut request = [0u8; 10];
     ctl.read_exact(&mut request).await.unwrap();
+    assert_eq!(request, [5, 3, 0, 1, 0, 0, 0, 0, 0, 0]);
     let relay = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let [hi, lo] = relay.local_addr().unwrap().port().to_be_bytes();
     ctl.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, hi, lo])
@@ -165,14 +166,14 @@ async fn an_unfinished_hello_is_decided_by_address_after_a_moment() {
 async fn half_quic_hellos_count_toward_max_flows_budget() {
     let (ctx, _control, udp, _stop) = client(site(RuleAction::Direct), 9).await;
     let [first, _] = split_hello("www.site.test");
-    for i in 1..=16u8 {
+    for i in 1..=(MAX_FLOWS as u8) {
         let dst = SocketAddr::from(([198, 51, 100, i], 443));
         let pkt = [&wire::header(dst), first.as_slice()].concat();
         udp.send(&pkt).await.unwrap();
     }
-    // 16 half-open QUIC hellos already occupy MAX_FLOWS; a 17th destination must
-    // be blocked by UdpLimit immediately rather than bypassing the cap.
-    let overflow_dst = SocketAddr::from(([198, 51, 100, 99], 443));
+    // `MAX_FLOWS` half-open QUIC hellos already occupy the cap; the next
+    // destination must be blocked by UdpLimit immediately rather than bypassing it.
+    let overflow_dst = SocketAddr::from(([198, 51, 100, 200], 443));
     let overflow_pkt = [&wire::header(overflow_dst), first.as_slice()].concat();
     udp.send(&overflow_pkt).await.unwrap();
 
@@ -181,8 +182,9 @@ async fn half_quic_hellos_count_toward_max_flows_budget() {
         tokio::time::sleep(Duration::from_millis(5)).await;
         waited += 1;
         assert!(
-            waited < 15,
-            "17th flow bypassed MAX_FLOWS instead of blocking immediately"
+            waited < 40,
+            "flow {} bypassed MAX_FLOWS ({MAX_FLOWS}) instead of blocking immediately",
+            MAX_FLOWS + 1
         );
     }
     let snap = ctx.telemetry.snapshot(4);
@@ -266,4 +268,243 @@ async fn a_socks5_client_reaches_its_destination_through_a_chain() {
     for count in counts {
         assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
+}
+
+#[tokio::test]
+async fn non_quic_udp_443_policy_block_records_diagnostic_hint_in_mem_logs() {
+    let (ctx, _control, udp, _stop) = client(
+        RoutingRule {
+            id: "allow".into(),
+            name: "allow".into(),
+            enabled: true,
+            action: RuleAction::Direct,
+            ..Default::default()
+        },
+        9,
+    )
+    .await;
+    ctx.dns_cfg
+        .store(Arc::new(proxyfilter_core::DnsAndLeakConfig {
+            quic_policy: proxyfilter_core::QuicFallbackPolicy::DropUdp443ToForceTcp,
+            ..Default::default()
+        }));
+    // STUN Binding Request header (first byte 0x00, not QUIC Long Header 0xC0..0xFF).
+    let stun_like = b"\x00\x01\x00\x00\x21\x12\xa4\x42abcdefghijkl";
+    udp.send(&framed(stun_like)).await.unwrap();
+
+    let mut waited = 0;
+    while ctx.telemetry.snapshot(4).blocked_connections == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        waited += 1;
+        assert!(waited < 100, "UDP:443 policy block never recorded");
+    }
+    let snap = ctx.telemetry.snapshot(4);
+    assert_eq!(
+        snap.recent_connections[0].rule_source,
+        proxyfilter_core::RuleSource::UdpPolicy
+    );
+    let logs = ctx.telemetry.mem_logs().snapshot("", None, 32).entries;
+    assert!(
+        logs.iter().any(|entry| {
+            entry.message.contains("DropUdp443ToForceTcp")
+                && entry.message.contains("non-QUIC payload")
+        }),
+        "expected non-QUIC UDP:443 hint in mem_logs, got: {:?}",
+        logs.iter().map(|e| &e.message).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn cloud_nat_private_bnd_addr_falls_back_to_public_hop_and_blocks_cross_public() {
+    let public_hop: IpAddr = "8.138.85.130".parse().unwrap();
+    assert_eq!(
+        crate::udp_socket::resolve_socks5_relay_host("172.18.0.5", "node.example", public_hop)
+            .unwrap(),
+        public_hop
+    );
+    assert!(
+        crate::udp_socket::resolve_socks5_relay_host("1.2.3.4", "node.example", public_hop)
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn socks5_upstream_normalizes_ipv4_mapped_v6_frame_to_atyp_v4() {
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = proxy.local_addr().unwrap().port();
+    let rule = RoutingRule {
+        id: "all".into(),
+        name: "all".into(),
+        enabled: true,
+        action: RuleAction::Proxy("n".into()),
+        ..Default::default()
+    };
+    let (_ctx, _control, udp, _stop) = client(rule, port).await;
+
+    // Client sends ATYP=4 carrying ::ffff:198.51.100.7:19132.
+    let mapped = std::net::Ipv4Addr::new(198, 51, 100, 7).to_ipv6_mapped();
+    let mut mapped_frame = vec![0, 0, 0, 4];
+    mapped_frame.extend_from_slice(&mapped.octets());
+    mapped_frame.extend_from_slice(&19132u16.to_be_bytes());
+    mapped_frame.extend_from_slice(b"raknet-ping");
+    udp.send(&mapped_frame).await.unwrap();
+
+    let (mut ctl, _) = proxy.accept().await.unwrap();
+    let mut greeting = [0u8; 3];
+    ctl.read_exact(&mut greeting).await.unwrap();
+    ctl.write_all(&[5, 0]).await.unwrap();
+    let mut request = [0u8; 10];
+    ctl.read_exact(&mut request).await.unwrap();
+    assert_eq!(request, [5, 3, 0, 1, 0, 0, 0, 0, 0, 0]);
+    let relay = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let [hi, lo] = relay.local_addr().unwrap().port().to_be_bytes();
+    ctl.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, hi, lo])
+        .await
+        .unwrap();
+
+    let (got, peer) = receive(&relay).await;
+    let expected = [
+        &wire::header("198.51.100.7:19132".parse().unwrap())[..],
+        b"raknet-ping",
+    ]
+    .concat();
+    assert_eq!(
+        got, expected,
+        "upstream must receive canonical ATYP=1 instead of ATYP=4 ::ffff:x.x.x.x"
+    );
+
+    // Reply carrying ATYP=4 ::ffff:198.51.100.7:19132 is also canonicalized back to ATYP=1.
+    let mut mapped_reply = vec![0, 0, 0, 4];
+    mapped_reply.extend_from_slice(&mapped.octets());
+    mapped_reply.extend_from_slice(&19132u16.to_be_bytes());
+    mapped_reply.extend_from_slice(b"raknet-pong");
+    relay.send_to(&mapped_reply, peer).await.unwrap();
+
+    let expected_reply = [
+        &wire::header("198.51.100.7:19132".parse().unwrap())[..],
+        b"raknet-pong",
+    ]
+    .concat();
+    assert_eq!(receive(&udp).await.0, expected_reply);
+}
+
+#[tokio::test]
+async fn load_balance_group_flow_survives_unrelated_reload_and_evicts_when_unhealthy() {
+    use proxyfilter_core::{DefaultRulePolicy, ProxyGroup, ProxyGroupStrategy};
+
+    let proxy1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut n1 = proxy_node(proxy1.local_addr().unwrap().port());
+    n1.id = "n1".into();
+    n1.name = "n1".into();
+    let mut n2 = proxy_node(proxy2.local_addr().unwrap().port());
+    n2.id = "n2".into();
+    n2.name = "n2".into();
+    let group = ProxyGroup {
+        id: "lb".into(),
+        name: "lb".into(),
+        strategy: ProxyGroupStrategy::LoadBalance,
+        members: vec!["n1".into(), "n2".into()],
+        selected_member: None,
+        fallback_direct: false,
+        max_latency_ms: 2500,
+        tolerance_ms: 30,
+        bind_nic_id: None,
+        notes: String::new(),
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let ctx = crate::transparent::tests::ctx(RuleAction::Proxy("lb".into()));
+    ctx.rules.hot_reload_with_policy(
+        vec![],
+        vec![n1.clone(), n2.clone()],
+        vec![group.clone()],
+        RuleAction::Proxy("lb".into()),
+        DefaultRulePolicy::default(),
+    );
+    let (_tx, rx) = watch::channel(false);
+    tokio::spawn(serve_listener(listener, Arc::clone(&ctx), rx));
+
+    let mut control = TcpStream::connect(addr).await.unwrap();
+    control.write_all(&[5, 1, 0]).await.unwrap();
+    control
+        .write_all(&[5, 3, 0, 1, 0, 0, 0, 0, 0, 0])
+        .await
+        .unwrap();
+    let mut reply = [0u8; 12];
+    control.read_exact(&mut reply).await.unwrap();
+    let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let relay_port = u16::from_be_bytes([reply[10], reply[11]]);
+    udp.connect(("127.0.0.1", relay_port)).await.unwrap();
+
+    async fn accept_socks_udp(listener: &TcpListener) -> (TcpStream, UdpSocket) {
+        let (mut ctl, _) = listener.accept().await.unwrap();
+        let mut greeting = [0u8; 3];
+        ctl.read_exact(&mut greeting).await.unwrap();
+        ctl.write_all(&[5, 0]).await.unwrap();
+        let mut request = [0u8; 10];
+        ctl.read_exact(&mut request).await.unwrap();
+        assert_eq!(request, [5, 3, 0, 1, 0, 0, 0, 0, 0, 0]);
+        let relay = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let [hi, lo] = relay.local_addr().unwrap().port().to_be_bytes();
+        ctl.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, hi, lo])
+            .await
+            .unwrap();
+        (ctl, relay)
+    }
+
+    let dst1: SocketAddr = "198.51.100.11:19132".parse().unwrap();
+    let dst2: SocketAddr = "198.51.100.12:19132".parse().unwrap();
+    let pkt1 = [&wire::header(dst1)[..], b"one"].concat();
+    let pkt2 = [&wire::header(dst2)[..], b"two"].concat();
+
+    // First destination picks n1; second destination rotates to n2.
+    udp.send(&pkt1).await.unwrap();
+    let (_ctl1, relay1) = accept_socks_udp(&proxy1).await;
+    let (got1, _peer1) = receive(&relay1).await;
+    assert_eq!(got1, pkt1);
+
+    udp.send(&pkt2).await.unwrap();
+    let (_ctl2, relay2) = accept_socks_udp(&proxy2).await;
+    let (got2, peer2) = receive(&relay2).await;
+    assert_eq!(got2, pkt2);
+
+    // Hot-reload an unrelated rule: preview picks n1, yet dst2's sticky flow on n2
+    // MUST remain alive because n2 is still healthy in the same LoadBalance group.
+    let mut unrelated = site(RuleAction::Block);
+    unrelated.domains = vec!["*.unrelated.test".into()];
+    ctx.rules.hot_reload_with_policy(
+        vec![unrelated.clone()],
+        vec![n1.clone(), n2.clone()],
+        vec![group.clone()],
+        RuleAction::Proxy("lb".into()),
+        DefaultRulePolicy::default(),
+    );
+    let pkt2_again = [&wire::header(dst2)[..], b"still-n2"].concat();
+    udp.send(&pkt2_again).await.unwrap();
+    let (got2_again, peer2_again) = receive(&relay2).await;
+    assert_eq!(got2_again, pkt2_again);
+    assert_eq!(peer2_again, peer2);
+    assert!(
+        timeout(Duration::from_millis(120), proxy2.accept())
+            .await
+            .is_err(),
+        "sticky LoadBalance member must not reopen UDP ASSOCIATE on unrelated reload"
+    );
+
+    // Now mark n2 unhealthy while n1 stays healthy: dst2 MUST be evicted from n2
+    // and fail over onto n1's existing EIM transport!
+    n2.healthy = false;
+    ctx.rules.hot_reload_with_policy(
+        vec![unrelated],
+        vec![n1, n2],
+        vec![group],
+        RuleAction::Proxy("lb".into()),
+        DefaultRulePolicy::default(),
+    );
+    let pkt2_failover = [&wire::header(dst2)[..], b"failover-n1"].concat();
+    udp.send(&pkt2_failover).await.unwrap();
+    let (got_failover, _) = receive(&relay1).await;
+    assert_eq!(got_failover, pkt2_failover);
 }

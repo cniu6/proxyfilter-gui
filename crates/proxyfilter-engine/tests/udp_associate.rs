@@ -293,11 +293,7 @@ fn route_proxy(server: &Mixed, proxy: ProxyNode) {
     server.protect(UdpPolicy::ProxyUdpViaSocks5);
 }
 
-async fn upstream_association(
-    upstream: &TcpListener,
-    udp: &UdpSocket,
-    extra: &[u8],
-) -> (TcpStream, SocketAddr) {
+async fn upstream_association(upstream: &TcpListener, udp: &UdpSocket, extra: &[u8]) -> TcpStream {
     let (mut tcp, _) = upstream.accept().await.unwrap();
     let mut hello = [0; 3];
     tcp.read_exact(&mut hello).await.unwrap();
@@ -305,15 +301,13 @@ async fn upstream_association(
     tcp.write_all(&[5, 0]).await.unwrap();
     let mut cmd = [0; 10];
     tcp.read_exact(&mut cmd).await.unwrap();
-    assert_eq!(&cmd[..8], &[5, 3, 0, 1, 127, 0, 0, 1]);
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, u16::from_be_bytes([cmd[8], cmd[9]])));
-    assert_ne!(addr.port(), 0);
+    assert_eq!(cmd, [5, 3, 0, 1, 0, 0, 0, 0, 0, 0]);
     let port = udp.local_addr().unwrap().port();
     let mut reply = vec![5, 0, 0, 1, 0, 0, 0, 0];
     reply.extend_from_slice(&port.to_be_bytes());
     reply.extend_from_slice(extra);
     tcp.write_all(&reply).await.unwrap();
-    (tcp, addr)
+    tcp
 }
 
 #[tokio::test]
@@ -334,9 +328,10 @@ async fn udp_proxy_preserves_domain_and_revalidates_dns_each_time() {
         let len = request.len();
         request.extend_from_slice(b"\x12\x34\x01\0\0\x01\0\0\0\0\0\0\x07example\0\0\x01\0\x01");
         client.send_to(&request, relay).await.unwrap();
-        let (mut upstream_control, announced) = upstream_association(&upstream, &data, &[]).await;
+        let mut upstream_control = upstream_association(&upstream, &data, &[]).await;
         let peer = recv(&data, &request).await;
-        assert_eq!(peer, announced);
+        assert_eq!(peer.ip(), Ipv4Addr::LOCALHOST);
+        assert_ne!(peer.port(), 0);
         let mut bad = request.clone();
         bad[2] = 1;
         data.send_to(&bad, peer).await.unwrap();
@@ -425,7 +420,7 @@ async fn udp_rejects_control_bytes_coalesced_with_success_before_first_send() {
         let (_control, relay) = server.associate(None).await;
         let request = frame(echo.local_addr().unwrap(), b"hello");
         client.send_to(&request, relay).await.unwrap();
-        let (mut tcp, _) = upstream_association(&upstream, &data, b"#").await;
+        let mut tcp = upstream_association(&upstream, &data, b"#").await;
         assert_eq!(tcp.read(&mut [0]).await.unwrap(), 0);
         no_datagram(&data).await;
         let stats = server.ctx.telemetry.snapshot(2);
@@ -433,8 +428,9 @@ async fn udp_rejects_control_bytes_coalesced_with_success_before_first_send() {
         // A fresh request creates a fresh control. Closing the upstream must
         // also release cached state while the client control is still open.
         client.send_to(&request, relay).await.unwrap();
-        let (mut tcp, announced) = upstream_association(&upstream, &data, &[]).await;
-        assert_eq!(recv(&data, &request).await, announced);
+        let mut tcp = upstream_association(&upstream, &data, &[]).await;
+        let peer = recv(&data, &request).await;
+        assert_ne!(peer.port(), 0);
         tcp.shutdown().await.unwrap();
         assert_eq!(tcp.read(&mut [0]).await.unwrap(), 0);
         assert_eq!(server.ctx.telemetry.snapshot(2).active_connections, 0);
@@ -721,10 +717,302 @@ async fn udp_datagrams_sent_while_the_upstream_opens_are_delivered_in_order() {
             client.send_to(packet, relay).await.unwrap();
         }
         tokio::time::sleep(SILENCE).await;
-        let (mut upstream_control, _) = upstream_association(&upstream, &data, &[]).await;
+        let mut upstream_control = upstream_association(&upstream, &data, &[]).await;
         recv(&data, &first).await;
         recv(&data, &second).await;
         recv(&data, &third).await;
+        control.shutdown().await.unwrap();
+        assert_eq!(upstream_control.read(&mut [0]).await.unwrap(), 0);
+        server.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn udp_unrelated_rule_hot_reload_preserves_open_proxy_association_and_inflight_reply() {
+    timeout(DEADLINE, async {
+        let server = Mixed::start(30).await;
+        let upstream = TcpListener::bind(LOCAL).await.unwrap();
+        let data = server.target().await;
+        let client = UdpSocket::bind(LOCAL).await.unwrap();
+        let proxy = node(&upstream);
+        route_proxy(&server, proxy.clone());
+        let (mut control, relay) = server.associate(Some(&client)).await;
+
+        let target: SocketAddr = "198.51.100.10:19132".parse().unwrap();
+        let first = frame(target, b"ping-1");
+        client.send_to(&first, relay).await.unwrap();
+        let mut upstream_control = upstream_association(&upstream, &data, &[]).await;
+        let peer = recv(&data, &first).await;
+        let pong1 = frame(target, b"pong-1");
+        data.send_to(&pong1, peer).await.unwrap();
+        assert_eq!(recv(&client, &pong1).await, relay);
+
+        // Hot-reload an unrelated blocking rule AND change volatile latency/health
+        // on the same proxy node (simulating 30s health probe / unrelated rule edit).
+        let mut refreshed_proxy = proxy.clone();
+        refreshed_proxy.healthy = true;
+        refreshed_proxy.latency_ms = Some(42);
+        let mut unrelated = extended_rule("other", RuleAction::Block, None);
+        unrelated.domains = vec!["*.unrelated.example".into()];
+        unrelated.ports = vec!["9999".into()];
+        server.ctx.rules.hot_reload(
+            vec![unrelated],
+            vec![refreshed_proxy],
+            RuleAction::Proxy("up".into()),
+        );
+
+        // An in-flight reply arriving right after the unrelated reload MUST be
+        // delivered instead of dropped, and must not tear down the association.
+        let pong2 = frame(target, b"pong-2");
+        data.send_to(&pong2, peer).await.unwrap();
+        assert_eq!(recv(&client, &pong2).await, relay);
+
+        // Subsequent uplink reuses the exact same upstream UDP ASSOCIATE and port.
+        let second = frame(target, b"ping-2");
+        client.send_to(&second, relay).await.unwrap();
+        assert_eq!(recv(&data, &second).await, peer);
+        assert!(
+            timeout(SILENCE, upstream.accept()).await.is_err(),
+            "unrelated rule reload must not open a second upstream UDP ASSOCIATE"
+        );
+        assert_eq!(server.ctx.telemetry.snapshot(8).active_connections, 1);
+
+        control.shutdown().await.unwrap();
+        assert_eq!(upstream_control.read(&mut [0]).await.unwrap(), 0);
+        server.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn udp_socks5_rejects_cross_host_bnd_addr_and_accepts_loopback_container_fallback() {
+    timeout(DEADLINE, async {
+        let server = Mixed::start(30).await;
+        let upstream = TcpListener::bind(LOCAL).await.unwrap();
+        let data = server.target().await;
+        let client = UdpSocket::bind(LOCAL).await.unwrap();
+        route_proxy(&server, node(&upstream));
+        let (mut control, relay) = server.associate(Some(&client)).await;
+
+        let target: SocketAddr = "198.51.100.33:19132".parse().unwrap();
+        let req = frame(target, b"cross-host");
+        client.send_to(&req, relay).await.unwrap();
+
+        // Upstream attempts cross-host redirect to 198.51.100.9 -> MUST fail closed!
+        let (mut bad_ctl, _) = upstream.accept().await.unwrap();
+        bad_ctl.read_exact(&mut [0; 3]).await.unwrap();
+        bad_ctl.write_all(&[5, 0]).await.unwrap();
+        let mut cmd = [0; 10];
+        bad_ctl.read_exact(&mut cmd).await.unwrap();
+        assert_eq!(cmd, [5, 3, 0, 1, 0, 0, 0, 0, 0, 0]);
+        let port = data.local_addr().unwrap().port();
+        let mut bad_reply = vec![5, 0, 0, 1, 198, 51, 100, 9];
+        bad_reply.extend_from_slice(&port.to_be_bytes());
+        bad_ctl.write_all(&bad_reply).await.unwrap();
+        assert_eq!(bad_ctl.read(&mut [0]).await.unwrap(), 0);
+        no_datagram(&data).await;
+        assert_eq!(server.ctx.telemetry.snapshot(4).error_connections, 1);
+
+        // Next request with 127.0.0.1 BND.ADDR (or 0.0.0.0) succeeds cleanly.
+        let ok_req = frame(target, b"local-ok");
+        client.send_to(&ok_req, relay).await.unwrap();
+        let (mut ok_ctl, _) = upstream.accept().await.unwrap();
+        ok_ctl.read_exact(&mut [0; 3]).await.unwrap();
+        ok_ctl.write_all(&[5, 0]).await.unwrap();
+        ok_ctl.read_exact(&mut cmd).await.unwrap();
+        let mut ok_reply = vec![5, 0, 0, 1, 127, 0, 0, 1];
+        ok_reply.extend_from_slice(&port.to_be_bytes());
+        ok_ctl.write_all(&ok_reply).await.unwrap();
+        let peer = recv(&data, &ok_req).await;
+        let ok_pong = frame(target, b"pong-ok");
+        data.send_to(&ok_pong, peer).await.unwrap();
+        assert_eq!(recv(&client, &ok_pong).await, relay);
+
+        control.shutdown().await.unwrap();
+        assert_eq!(ok_ctl.read(&mut [0]).await.unwrap(), 0);
+        server.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn udp_proxied_full_cone_eim_reuses_single_associate_and_delivers_eif_third_peer() {
+    timeout(DEADLINE, async {
+        let server = Mixed::start(30).await;
+        let upstream = TcpListener::bind(LOCAL).await.unwrap();
+        let data = server.target().await;
+        let client = UdpSocket::bind(LOCAL).await.unwrap();
+
+        let blocked_peer: SocketAddr = "203.0.113.99:7777".parse().unwrap();
+        let mut block_rule = extended_rule("block-peer", RuleAction::Block, None);
+        block_rule.cidrs = vec!["203.0.113.99/32".into()];
+        server.ctx.rules.hot_reload(
+            vec![block_rule],
+            vec![node(&upstream)],
+            RuleAction::Proxy("up".into()),
+        );
+        server.protect(UdpPolicy::ProxyUdpViaSocks5);
+        let (mut control, relay) = server.associate(Some(&client)).await;
+
+        let target_a: SocketAddr = "198.51.100.10:19132".parse().unwrap();
+        let target_b: SocketAddr = "198.51.100.20:3478".parse().unwrap();
+        let third_peer: SocketAddr = "203.0.113.55:4444".parse().unwrap();
+
+        let pkt_a = frame(target_a, b"mcbe-a");
+        let pkt_b = frame(target_b, b"stun-b");
+        client.send_to(&pkt_a, relay).await.unwrap();
+        let mut upstream_control = upstream_association(&upstream, &data, &[]).await;
+        let peer_a = recv(&data, &pkt_a).await;
+
+        // Second destination hitting the same proxy node must reuse the SAME
+        // upstream UDP ASSOCIATE and emit from the exact same source port (EIM).
+        client.send_to(&pkt_b, relay).await.unwrap();
+        let peer_b = recv(&data, &pkt_b).await;
+        assert_eq!(
+            peer_b, peer_a,
+            "EIM must reuse the same upstream UDP socket"
+        );
+        assert!(
+            timeout(SILENCE, upstream.accept()).await.is_err(),
+            "second target on the same proxy node must not open a second UDP ASSOCIATE"
+        );
+
+        // An unsolicited reply from a blocked peer MUST be filtered out.
+        let blocked_reply = frame(blocked_peer, b"blocked-eif");
+        data.send_to(&blocked_reply, peer_a).await.unwrap();
+
+        // An unsolicited reply from an allowed third external peer MUST be
+        // delivered to the client with its true remote header (EIF).
+        let eif_reply = frame(third_peer, b"eif-hello");
+        data.send_to(&eif_reply, peer_a).await.unwrap();
+        assert_eq!(recv(&client, &eif_reply).await, relay);
+
+        // Direct replies to target B also continue working on the same transport.
+        let reply_b = frame(target_b, b"stun-ok");
+        data.send_to(&reply_b, peer_a).await.unwrap();
+        assert_eq!(recv(&client, &reply_b).await, relay);
+
+        let stats = server.ctx.telemetry.snapshot(8);
+        assert_eq!(stats.active_connections, 2);
+        assert_eq!(
+            stats.proxy_up_bytes,
+            (b"mcbe-a".len() + b"stun-b".len()) as u64
+        );
+        assert_eq!(
+            stats.proxy_down_bytes,
+            (b"eif-hello".len() + b"stun-ok".len()) as u64
+        );
+
+        control.shutdown().await.unwrap();
+        assert_eq!(upstream_control.read(&mut [0]).await.unwrap(), 0);
+        assert_eq!(server.ctx.telemetry.snapshot(8).active_connections, 0);
+        server.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn udp_ipv6_upstream_associate_sends_unspecified_zero_address() {
+    let Ok(upstream) = TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).await else {
+        return;
+    };
+    let Ok(data) = UdpSocket::bind((std::net::Ipv6Addr::LOCALHOST, 0)).await else {
+        return;
+    };
+    timeout(DEADLINE, async {
+        let server = Mixed::start(30).await;
+        let client = UdpSocket::bind(LOCAL).await.unwrap();
+        route_proxy(&server, node(&upstream));
+        let (mut control, relay) = server.associate(Some(&client)).await;
+
+        let target: SocketAddr = "198.51.100.44:19132".parse().unwrap();
+        let req = frame(target, b"v6-up");
+        client.send_to(&req, relay).await.unwrap();
+
+        let (mut tcp, _) = upstream.accept().await.unwrap();
+        let mut hello = [0; 3];
+        tcp.read_exact(&mut hello).await.unwrap();
+        assert_eq!(hello, [5, 1, 0]);
+        tcp.write_all(&[5, 0]).await.unwrap();
+        // IPv6 UDP ASSOCIATE request: VER=5 CMD=3 RSV=0 ATYP=4 [::] (16 zero bytes) PORT=0.
+        let mut cmd = [0u8; 22];
+        tcp.read_exact(&mut cmd).await.unwrap();
+        let mut expected_cmd = [0u8; 22];
+        expected_cmd[..4].copy_from_slice(&[5, 3, 0, 4]);
+        assert_eq!(cmd, expected_cmd);
+
+        let port = data.local_addr().unwrap().port();
+        let mut reply = vec![5, 0, 0, 4];
+        reply.extend_from_slice(&[0u8; 16]);
+        reply.extend_from_slice(&port.to_be_bytes());
+        tcp.write_all(&reply).await.unwrap();
+
+        let peer = recv(&data, &req).await;
+        let pong = frame(target, b"v6-ok");
+        data.send_to(&pong, peer).await.unwrap();
+        assert_eq!(recv(&client, &pong).await, relay);
+
+        control.shutdown().await.unwrap();
+        assert_eq!(tcp.read(&mut [0]).await.unwrap(), 0);
+        server.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn named_flow_fallback_still_enforces_eif_block_policy() {
+    let upstream = TcpListener::bind(LOCAL).await.unwrap();
+    let data = UdpSocket::bind(LOCAL).await.unwrap();
+    timeout(DEADLINE, async {
+        let server = Mixed::start(31).await;
+        let client = UdpSocket::bind(LOCAL).await.unwrap();
+        let blocked_peer: SocketAddr = "203.0.113.99:443".parse().unwrap();
+        let mut block_rule = extended_rule("block-peer-443", RuleAction::Block, None);
+        block_rule.cidrs = vec!["203.0.113.99/32".into()];
+        server.ctx.rules.hot_reload(
+            vec![block_rule],
+            vec![node(&upstream)],
+            RuleAction::Proxy("up".into()),
+        );
+        server.protect(UdpPolicy::ProxyUdpViaSocks5);
+        let (mut control, relay) = server.associate(Some(&client)).await;
+
+        let mut domain_pkt = vec![0, 0, 0, 3, b"allowed.example".len() as u8];
+        domain_pkt.extend_from_slice(b"allowed.example");
+        domain_pkt.extend_from_slice(&443u16.to_be_bytes());
+        domain_pkt.extend_from_slice(b"hello");
+        client.send_to(&domain_pkt, relay).await.unwrap();
+        let mut upstream_control = upstream_association(&upstream, &data, &[]).await;
+        let peer = recv(&data, &domain_pkt).await;
+
+        // A blocked IP replying on the same port 443 must NOT slip through the
+        // named-flow fallback and spoof `allowed.example:443`.
+        let blocked_reply = frame(blocked_peer, b"spoofed");
+        data.send_to(&blocked_reply, peer).await.unwrap();
+        assert!(
+            timeout(SILENCE, async {
+                let mut buf = [0u8; 256];
+                client.recv_from(&mut buf).await
+            })
+            .await
+            .is_err(),
+            "blocked IP on same port must not bypass permits_eif_reply via named fallback"
+        );
+
+        // An allowed IP reply on port 443 still reaches the client.
+        let allowed_reply = frame("198.51.100.44:443".parse().unwrap(), b"legit");
+        data.send_to(&allowed_reply, peer).await.unwrap();
+        let mut buf = [0u8; 256];
+        let (n, from) = client.recv_from(&mut buf).await.unwrap();
+        assert_eq!(from, relay);
+        assert!(buf[..n].ends_with(b"legit"));
+
         control.shutdown().await.unwrap();
         assert_eq!(upstream_control.read(&mut [0]).await.unwrap(), 0);
         server.stop().await;

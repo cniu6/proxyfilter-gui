@@ -37,6 +37,10 @@ impl PacketAddr for Link {
     fn set_impostor(&mut self, _impostor: bool) {}
 
     fn mark_checksums_valid(&mut self) {}
+
+    fn max_ip_mtu(&self) -> usize {
+        self.max_ip_mtu()
+    }
 }
 
 /// An adapter in tunnel mode and the event the driver signals for it.
@@ -223,14 +227,11 @@ impl PacketIo for NdisHandle {
                 while reader.take(index) {
                     let adapter = reader.adapters[index].handle;
                     let data = reader.buffer.get_data();
-                    if let Some((header, packet)) = frame::split(data) {
+                    if let Some((parsed_link, packet)) = frame::split_link(adapter.0 as usize, data)
+                    {
                         if let Some(out) = out.get_mut(..packet.len()) {
                             out.copy_from_slice(packet);
-                            *link = Link {
-                                adapter: adapter.0 as usize,
-                                header,
-                                outbound: true,
-                            };
+                            *link = parsed_link;
                             return Ok(packet.len());
                         }
                     }
