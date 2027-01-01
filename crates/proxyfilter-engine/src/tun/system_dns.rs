@@ -1,14 +1,25 @@
-//! 接管系统 DNS（可选，默认关闭）。Windows 会向每张网卡的 DNS 发查询，局域网
-//! 路由器这类直连地址不经过隧道，内置解析器和 FakeIP 看不到。打开后：
-//! TUN 网卡的 DNS 指向内置解析器；动态 WFP 会话拦掉隧道以外的 53 端口
-//! （放行本程序、本机代理核心和回环）。进程退出或崩溃时 Windows 自动删除
-//! 过滤器，网卡随之移除。做法参考 sing-tun 的 strict route，代码为独立实现。
+//! 接管系统 DNS（可选，默认关闭）。系统发给局域网路由器这类直连地址的查询
+//! 不经过隧道，内置解析器和 FakeIP 看不到。打开后：
+//!
+//! - Windows：TUN 网卡的 DNS 指向内置解析器；动态 WFP 会话拦掉隧道以外的
+//!   53 端口（放行本程序、本机代理核心和回环）。
+//! - Linux：用 `resolvectl` 把 systemd-resolved 的全部查询交给 TUN 网卡，
+//!   网卡移除后设置随之消失。没有 systemd-resolved 时不支持。
+//! - macOS：用 `scutil` 登记一个临时解析器，`scutil` 退出（包括本进程崩溃）
+//!   时系统自动删除。
+//!
+//! 做法参考 sing-tun，代码为独立实现。
 
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(
+    not(any(windows, target_os = "linux", target_os = "macos")),
+    allow(dead_code)
+)]
 
 use anyhow::Result;
 use proxyfilter_core::DnsServerConfig;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+#[cfg(any(windows, test))]
+use std::net::IpAddr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// The resolver's addresses inside the tunnel: the first host of each pool.
 pub(super) fn resolver_addresses(
@@ -23,7 +34,36 @@ pub(super) fn resolver_addresses(
     Ok((v4, v6))
 }
 
+/// `resolvectl` argument lists that send every lookup to the tunnel's link.
+#[cfg(any(target_os = "linux", test))]
+fn resolved_commands(name: &str, v4: Ipv4Addr, v6: Option<Ipv6Addr>) -> Vec<Vec<String>> {
+    let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    let mut servers = words(&["dns", name]);
+    servers.push(v4.to_string());
+    servers.extend(v6.map(|ip| ip.to_string()));
+    // `~.` routes every name to this link.
+    vec![
+        words(&["domain", name, "~."]),
+        words(&["default-route", name, "yes"]),
+        servers,
+    ]
+}
+
+/// What `scutil` is told. A temporary key goes away with the `scutil` session.
+#[cfg(any(target_os = "macos", test))]
+fn scutil_script(v4: Ipv4Addr, v6: Option<Ipv6Addr>) -> String {
+    let servers = std::iter::once(v4.to_string())
+        .chain(v6.map(|ip| ip.to_string()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "d.init\nd.add ServerAddresses * {servers}\nd.add SupplementalMatchDomains * \"\"\n\
+         add State:/Network/Service/ProxyFilterTUN/DNS temporary\n"
+    )
+}
+
 /// `netsh` argument lists that give the adapter `resolver` as its DNS server.
+#[cfg(any(windows, test))]
 fn set_commands(index: u32, resolver: IpAddr) -> Vec<Vec<String>> {
     let family = if resolver.is_ipv4() { "ipv4" } else { "ipv6" };
     let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
@@ -39,6 +79,7 @@ fn set_commands(index: u32, resolver: IpAddr) -> Vec<Vec<String>> {
 }
 
 /// Undo a DNS server an earlier run left stored for the adapter.
+#[cfg(any(windows, test))]
 fn reset_commands(index: u32) -> Vec<Vec<String>> {
     ["ipv4", "ipv6"]
         .into_iter()
@@ -159,11 +200,136 @@ mod imp {
     }
 }
 
-#[cfg(windows)]
-pub(crate) use imp::SystemDns;
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::*;
+    use anyhow::{bail, Context};
 
-#[cfg(not(windows))]
-pub(crate) struct SystemDns;
+    fn resolvectl(args: &[String]) -> Result<()> {
+        let out = crate::unix_command::system_tool("resolvectl", args, &[])
+            .context("接管系统 DNS 需要 systemd-resolved（无法运行 resolvectl）")?;
+        if !out.status.success() {
+            bail!(
+                "resolvectl {} 失败：{}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(())
+    }
+
+    fn flush() {
+        let _ = resolvectl(&["flush-caches".to_owned()]);
+    }
+
+    pub(crate) struct SystemDns {
+        name: String,
+    }
+
+    impl SystemDns {
+        pub(crate) fn apply(
+            name: &str,
+            v4: Ipv4Addr,
+            v6: Option<Ipv6Addr>,
+            _apps: &[String],
+        ) -> Result<Self> {
+            // Built first, so a failure below still reverts the link.
+            let this = Self {
+                name: name.to_owned(),
+            };
+            for args in resolved_commands(name, v4, v6) {
+                resolvectl(&args)?;
+            }
+            flush();
+            Ok(this)
+        }
+
+        /// The settings live on the link and go with it.
+        pub(crate) fn clear(_name: &str) {}
+    }
+
+    impl Drop for SystemDns {
+        fn drop(&mut self) {
+            let _ = resolvectl(&["revert".to_owned(), self.name.clone()]);
+            flush();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::*;
+    use anyhow::{ensure, Context};
+    use std::io::Write;
+    use std::process::{Child, Command, Stdio};
+
+    fn flush() {
+        let _ = crate::unix_command::system_tool("dscacheutil", ["-flushcache"], &[]);
+        let _ = crate::unix_command::system_tool("killall", ["-HUP", "mDNSResponder"], &[]);
+    }
+
+    /// The `scutil` session that owns the temporary resolver.
+    pub(crate) struct SystemDns {
+        scutil: Child,
+    }
+
+    impl SystemDns {
+        pub(crate) fn apply(
+            _name: &str,
+            v4: Ipv4Addr,
+            v6: Option<Ipv6Addr>,
+            _apps: &[String],
+        ) -> Result<Self> {
+            let scutil = Command::new("/usr/sbin/scutil")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .context("无法运行 scutil")?;
+            let mut this = Self { scutil };
+            let input = this.scutil.stdin.as_mut().context("scutil 没有输入管道")?;
+            input.write_all(scutil_script(v4, v6).as_bytes())?;
+            input.flush()?;
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            ensure!(this.scutil.try_wait()?.is_none(), "scutil 意外退出");
+            flush();
+            Ok(this)
+        }
+
+        /// A temporary key cannot outlive the session that added it.
+        pub(crate) fn clear(_name: &str) {}
+    }
+
+    impl Drop for SystemDns {
+        fn drop(&mut self) {
+            drop(self.scutil.stdin.take());
+            let _ = self.scutil.wait();
+            flush();
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+mod imp {
+    use super::*;
+
+    pub(crate) struct SystemDns;
+
+    impl SystemDns {
+        pub(crate) fn apply(
+            _name: &str,
+            _v4: Ipv4Addr,
+            _v6: Option<Ipv6Addr>,
+            _apps: &[String],
+        ) -> Result<Self> {
+            anyhow::bail!("此平台不支持接管系统 DNS")
+        }
+
+        pub(crate) fn clear(_name: &str) {}
+    }
+}
+
+pub(crate) use imp::SystemDns;
 
 #[cfg(test)]
 mod tests {
@@ -195,5 +361,30 @@ mod tests {
             reset[1].join(" "),
             "interface ipv6 set dnsservers name=7 source=dhcp"
         );
+    }
+
+    #[test]
+    fn linux_sends_every_name_to_the_tunnel_link() {
+        let v4 = Ipv4Addr::new(198, 18, 0, 1);
+        let lines: Vec<String> = resolved_commands("tun0", v4, None)
+            .iter()
+            .map(|c| c.join(" "))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "domain tun0 ~.",
+                "default-route tun0 yes",
+                "dns tun0 198.18.0.1"
+            ]
+        );
+    }
+
+    #[test]
+    fn macos_registers_a_temporary_catch_all_resolver() {
+        let script = scutil_script(Ipv4Addr::new(198, 18, 0, 1), None);
+        assert!(script.contains("d.add ServerAddresses * 198.18.0.1\n"));
+        assert!(script.contains("d.add SupplementalMatchDomains * \"\"\n"));
+        assert!(script.ends_with("/DNS temporary\n"));
     }
 }

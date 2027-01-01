@@ -4,7 +4,7 @@
   "enabled": "Enable built-in DNS",
   "enabled_detail": "Starts with the TUN or Mixed engine and applies after the engine restarts.",
   "takeover_dns": "Take over system DNS",
-  "takeover_dns_detail": "Windows TUN only. The system's own lookups go to the built-in resolver, and port 53 outside the tunnel is blocked. Local device names may stop resolving. Applies after the engine restarts.",
+  "takeover_dns_detail": "TUN only. The system's own lookups go to the built-in resolver. Windows also blocks port 53 outside the tunnel; Linux needs systemd-resolved. Local device names may stop resolving. Applies after the engine restarts.",
   "mode": "Mode",
   "mode_fake": "FakeIP",
   "mode_normal": "Forward to upstream",
