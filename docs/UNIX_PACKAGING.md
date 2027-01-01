@@ -120,7 +120,7 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist \
 | Windows（x64、ARM64、Windows 7） | `windows-latest`、`windows-11-arm`、`ubuntu-24.04` | `-windows-setup.exe`（所有 Windows 共用一个） | `.zip`、单文件 `.exe`（x64、ARM64、Windows 7 x64/x86） |
 | Linux x64 | `ubuntu-22.04` | `.deb`、`.rpm` | `.AppImage`、`.tar.gz`、原始文件 |
 | Linux ARM64 | `ubuntu-22.04-arm` | `.deb`、`.rpm` | `.AppImage`、`.tar.gz`、原始文件 |
-| macOS Intel | `macos-15`（交叉编译） | `.pkg`、`.dmg` | `.zip`、原始文件 |
+| macOS Intel | `macos-15-intel` | `.pkg`、`.dmg` | `.zip`、原始文件 |
 | macOS Apple Silicon | `macos-15` | `.pkg`、`.dmg` | `.zip`、原始文件 |
 
 Linux 两个目标另有 `.AppImage`；Windows 有一个通用安装包（含 [Windows 7 网页界面版](INSTALL.md#系统要求与旧电脑)，由 `installer/build-setup.sh` 把四个便携包合成），四个便携包的 ZIP 和单文件 `.exe` 也原样发布，另有两个 Windows 7 带浏览器的安装包，所以共 29 个文件。汇总步骤会核对文件清单，多一个或少一个都失败。

@@ -398,11 +398,8 @@ jobs:
             target: linux-arm64
           - os: macos-15
             target: macos-arm64
-          # Cross-compiled on Apple Silicon: the Intel runner takes more than
-          # twice as long. Intel is still checked natively above.
-          - os: macos-15
+          - os: macos-15-intel
             target: macos-x64
-            triple: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -438,19 +435,10 @@ jobs:
           CARGO_PROFILE_RELEASE_LTO: thin
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
           PF_WEB_BUNDLE: ${{ github.workspace }}/web-bundle
-          TRIPLE: ${{ matrix.triple }}
-          TARGET: ${{ matrix.target }}
         run: |
-          out=target/release
-          cross=()
-          if [ -n "$TRIPLE" ]; then
-            rustup target add "$TRIPLE" --toolchain stable
-            cross=(--target "$TRIPLE")
-            out=target/$TRIPLE/release
-          fi
-          cargo build --locked --release -p proxyfilter --bin proxyfilter ${cross[@]+"${cross[@]}"}
-          mkdir -p "bin/$TARGET"
-          cp "$out/proxyfilter" "bin/$TARGET/proxyfilter"
+          cargo build --locked --release -p proxyfilter --bin proxyfilter
+          mkdir -p bin/${{ matrix.target }}
+          cp target/release/proxyfilter bin/${{ matrix.target }}/proxyfilter
       # The program that ships: glibc floor or architecture, version, and
       # traffic through a loopback port.
       - name: Check the release binary
@@ -463,8 +451,7 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             python3 -I scripts/check-elf.py "$binary"
           else
-            case $TARGET in macos-x64) arch=x86_64 ;; *) arch=arm64 ;; esac
-            xcrun lipo "$binary" -verify_arch "$arch"
+            xcrun lipo "$binary" -verify_arch "$(uname -m)"
           fi
           python3 -I scripts/check-build-metadata.py --binary "$binary"
           python3 -I scripts/check-proxy-ports.py "$binary"
