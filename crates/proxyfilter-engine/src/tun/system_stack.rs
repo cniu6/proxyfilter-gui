@@ -630,8 +630,14 @@ async fn relay_tcp_connection(
     orig_dst: SocketAddr,
     guard: OutboundGuard,
 ) {
-    let owner =
-        crate::process::resolver::resolve((TransportProtocol::Tcp, orig_src, orig_dst)).await;
+    // Temporary: time the stages of a new connection.
+    let began = Instant::now();
+    let owner = if std::env::var_os("PF_NOOWNER").is_some() {
+        None
+    } else {
+        crate::process::resolver::resolve((TransportProtocol::Tcp, orig_src, orig_dst)).await
+    };
+    let owner_us = began.elapsed().as_micros();
     let announced = if known_only_by_address(orig_dst)
         && crate::sniff::wants_host(
             &ctx,
@@ -696,6 +702,10 @@ async fn relay_tcp_connection(
                     }
                 }
             };
+            if std::env::var_os("PF_STAGES").is_some() {
+                println!("PFMIX owner_us={owner_us}");
+                println!("PFMIX dial_us={}", start.elapsed().as_micros());
+            }
             req.flow
                 .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
             let dns = (req.dst.port() == 53).then(|| {

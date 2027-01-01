@@ -137,6 +137,52 @@ fn upload(p: Path, secs: u64) -> f64 {
     done as f64 / 1e6 / start.elapsed().as_secs_f64()
 }
 
+/// New connection per `block` bytes for `secs`: MB/s and the median ms spent
+/// connecting, writing and waiting for the acknowledgement.
+fn chunked(p: Path, block: u64, secs: u64) -> (f64, f64, f64, f64) {
+    let buf = vec![3u8; 256 * 1024];
+    let (mut opens, mut writes, mut acks) = (Vec::new(), Vec::new(), Vec::new());
+    let start = Instant::now();
+    let mut done = 0u64;
+    while start.elapsed() < Duration::from_secs(secs) {
+        let mut run = || -> std::io::Result<()> {
+            let t = Instant::now();
+            let mut s = connect(p)?;
+            opens.push(ms(t));
+            let t = Instant::now();
+            s.write_all(b"U")?;
+            s.write_all(&block.to_be_bytes())?;
+            let mut left = block;
+            while left > 0 {
+                let n = buf.len().min(left as usize);
+                s.write_all(&buf[..n])?;
+                left -= n as u64;
+            }
+            writes.push(ms(t));
+            let t = Instant::now();
+            let mut k = [0u8; 1];
+            s.read_exact(&mut k)?;
+            acks.push(ms(t));
+            let _ = s.read(&mut k);
+            Ok(())
+        };
+        if run().is_err() {
+            break;
+        }
+        done += block;
+    }
+    let rate = done as f64 / 1e6 / start.elapsed().as_secs_f64();
+    (rate, pct(opens, 0.5), pct(writes, 0.5), pct(acks, 0.5))
+}
+
+/// `streams` long uploads at once.
+fn upload_many(p: Path, streams: usize, secs: u64) -> f64 {
+    let workers: Vec<_> = (0..streams)
+        .map(|_| thread::spawn(move || upload_long(p, secs)))
+        .collect();
+    workers.into_iter().filter_map(|w| w.join().ok()).sum()
+}
+
 /// One connection, written for `secs`: what a single large upload gets.
 fn upload_long(p: Path, secs: u64) -> f64 {
     let buf = vec![3u8; 256 * 1024];
@@ -236,9 +282,9 @@ fn main() {
             let count = Arc::clone(&count);
             thread::spawn(move || {
                 let mut errors = 0;
-                while start.elapsed() < Duration::from_secs(5)
+                while start.elapsed() < Duration::from_secs(8)
                     && errors < 3
-                    && count.load(Ordering::Relaxed) < 2000
+                    && count.load(Ordering::Relaxed) < 6000
                 {
                     match once(p) {
                         Ok(_) => {
@@ -264,19 +310,24 @@ fn main() {
             rtts.push(ms(start));
         }
     }
-    let down1 = download(p, 1, 5);
-    let up1 = upload(p, 5);
+    let down1 = download(p, 1, 4);
+    let mut parts = Vec::new();
+    for (name, size) in [("c64k", 64 * 1024u64), ("c1m", 1 << 20), ("c16m", 16 << 20)] {
+        let (rate, open, write, ack) = chunked(p, size, 5);
+        parts.push(format!(
+            "{name}={rate:.0} {name}open={open:.2} {name}write={write:.2} {name}ack={ack:.2}"
+        ));
+    }
     let uplong = upload_long(p, 5);
-    let down8 = download(p, 8, 5);
-    let (udp50, udp95, lost) = udp(p);
+    let up8 = upload_many(p, 8, 5);
     println!(
-        "conn50={:.2} open50={:.2} open95={:.2} failed={failed} cps={:.0} rtt50={:.3} rtt95={:.3} \
-         down1={down1:.0} up1={up1:.0} uplong={uplong:.0} down8={down8:.0} udp50={udp50:.3} udp95={udp95:.3} udplost={lost}",
+        "conn50={:.2} open50={:.2} open95={:.2} failed={failed} cps={:.0} rtt50={:.3} \
+         down1={down1:.0} uplong={uplong:.0} up8={up8:.0} {}",
         pct(connects, 0.5),
         pct(opens.clone(), 0.5),
         pct(opens, 0.95),
         cps,
         pct(rtts.clone(), 0.5),
-        pct(rtts, 0.95),
+        parts.join(" "),
     );
 }

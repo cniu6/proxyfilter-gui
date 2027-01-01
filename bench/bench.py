@@ -154,7 +154,7 @@ def ours(label, exe, mode, cleanup=None, env=None, **kw):
             proc.kill()
         time.sleep(3)
 
-def mihomo(label, tun, chain=False):
+def mihomo(label, tun, chain=False, stack="mixed"):
     data = pathlib.Path(tempfile.mkdtemp())
     exit_node = "exit" if chain else "node"
     (data / "config.yaml").write_text(f'''mixed-port: 7890
@@ -163,7 +163,7 @@ log-level: warning
 ipv6: false
 tun:
   enable: {str(tun).lower()}
-  stack: mixed
+  stack: {stack}
   auto-route: true
   auto-detect-interface: true
 proxies:
@@ -186,17 +186,23 @@ rules:
 if __name__ == "__main__":
     server = subprocess.Popen([str(BIN / "split_server.exe")])
     time.sleep(1)
-    REPS = 1
-    steps = [lambda: load("ceiling", "socks=127.0.0.1:18080", 0)]
-    for rep in range(REPS):
-        off = {"PF_RCVBUF": "0"}
-        # ABBA, with the connection table drained in between, so that the order
-        # of the runs cannot pass for an effect of the buffer.
-        for name, env in (("old", off), ("1m", None), ("1m", None), ("old", off)):
-            steps += [
-                lambda: time.sleep(130),
-                lambda name=name, env=env: ours(f"mixed {name}", "fix.exe", "MixedInbound", env=env),
-            ]
+    MB4 = str(4 * 1024 * 1024)
+    variants = [
+        ("ours", lambda: ours("ours", "fix.exe", "Tun")),
+        ("mihomo", lambda: mihomo("mihomo", True)),
+        ("ours upbuf4m", lambda: ours("ours upbuf4m", "fix.exe", "Tun", env={"PF_UPSND": MB4, "PF_UPRCV": MB4})),
+        ("ours sndbuf1m", lambda: ours("ours sndbuf1m", "fix.exe", "Tun", env={"PF_SNDBUF": str(1 << 20)})),
+        ("ours rcvbuf4m", lambda: ours("ours rcvbuf4m", "fix.exe", "Tun", env={"PF_RCVBUF": MB4})),
+        ("ours pump256k", lambda: ours("ours pump256k", "fix.exe", "Tun", env={"PF_PUMP": str(256 * 1024)})),
+        ("ours noowner", lambda: ours("ours noowner", "fix.exe", "Tun", env={"PF_NOOWNER": "1"})),
+        ("mihomo system", lambda: mihomo("mihomo system", True, stack="system")),
+    ]
+    steps = [lambda: load("ceiling", "socks=127.0.0.1:18080", 0),
+             lambda: ours("ours stages", "fix.exe", "Tun", env={"PF_STAGES": "1"})]
+    for rep in range(3):
+        # Reversed every other round, so the order cannot pass for an effect.
+        for name, step in (variants if rep % 2 == 0 else list(reversed(variants))):
+            steps += [lambda: time.sleep(45), step]
     started = time.monotonic()
 
     def medians():
@@ -211,13 +217,18 @@ if __name__ == "__main__":
                     rows.setdefault(label.strip(), {}).setdefault(key, []).append(float(value))
                 except ValueError:
                     pass
-        keys = ("open50", "rtt50", "cps", "down1", "up1", "uplong", "down8", "udp50", "failed", "cpu_s")
-        return [f"{label:22} n={len(v.get('open50', []))} " + " ".join(
+        keys = ("open50", "cps", "c64k", "c1m", "c16m", "c16mopen", "c16mwrite", "c16mack",
+                "uplong", "up8", "down1", "failed", "cpu_s")
+        return [f"{label:16} n={len(v.get('open50', []))} " + " ".join(
             f"{k}={statistics.median(v[k]):g}" for k in keys if k in v) for label, v in rows.items()]
+
+    def report():
+        for title, lines in (("median", medians()), ("bench", results), ("cleanup", checks), ("stats", stats)):
+            print(f"::notice title={title}::" + "%0A".join(l.replace("%", "%25") for l in lines), flush=True)
 
     try:
         for step in steps:
-            if time.monotonic() - started > 80 * 60:
+            if time.monotonic() - started > 70 * 60:
                 results.append("out of time, remaining steps skipped")
                 break
             try:
@@ -226,5 +237,4 @@ if __name__ == "__main__":
                 results.append("step failed: " + traceback.format_exc()[-400:])
     finally:
         server.kill()
-        for title, lines in (("median", medians()), ("bench", results), ("cleanup", checks), ("stats", stats)):
-            print(f"::notice title={title}::" + "%0A".join(l.replace("%", "%25") for l in lines), flush=True)
+        report()

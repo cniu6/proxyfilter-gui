@@ -358,7 +358,9 @@ pub(crate) async fn pump(
     dns: DnsCheck<'_>,
 ) -> std::io::Result<()> {
     const MAX_RELAY_BUF: usize = 256 * 1024;
-    let mut buf = vec![0u8; 16 * 1024];
+    // Temporary: the benchmark picks the first read size.
+    let first = std::env::var("PF_PUMP").ok().and_then(|v| v.parse().ok());
+    let mut buf = vec![0u8; first.unwrap_or(16 * 1024)];
     let mut frames = crate::loop_guard::DnsFrames::default();
     let mut name = if upload {
         sniff::NameProbe::new(flow)
