@@ -484,7 +484,10 @@ impl TrafficEngine for TunEngine {
                     cfg.outbound_guard,
                     None,
                 ) {
-                    Ok(runtime) => Some(runtime),
+                    Ok(runtime) => {
+                        runtime.service().follow_rules(Arc::clone(&ctx.rules));
+                        Some(runtime)
+                    }
                     Err(err) => {
                         let _ = shutdown.send(true);
                         let _ = thread.join();

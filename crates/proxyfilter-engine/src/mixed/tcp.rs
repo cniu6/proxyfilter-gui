@@ -93,6 +93,11 @@ impl Session {
             dst_port: target.port,
             protocol: TransportProtocol::Tcp,
         };
+        // A `geoip:` rule needs the address behind a name.
+        // A port with its own fixed route does not ask the rules.
+        if self.port.as_ref().is_none_or(|p| p.config.follow_rules) {
+            crate::dns::learn_for(&self.rules, &query).await;
+        }
         let bypass = self
             .loop_guard
             .auto_bypass_kind(

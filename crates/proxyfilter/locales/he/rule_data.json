@@ -1,7 +1,7 @@
 {
   "section": "נתוני כללים",
   "geo_title": "GeoSite / GeoIP",
-  "geo_summary": "מאפשר לכללים להשתמש ביעדים כמו geosite:cn או geoip:cn. הנתונים מ-v2fly (‏MIT; ‏GeoIP ברישיון CC-BY-SA-4.0 וכולל נתוני DB-IP), ונמשכים רק לבקשתך.",
+  "geo_summary": "מאפשר לכללים להשתמש ביעדים כמו geosite:cn או geoip:cn. הנתונים מ-v2fly (‏MIT; ‏GeoIP ברישיון CC-BY-SA-4.0 וכולל נתוני DB-IP), ונמשכים רק לבקשתך. חיבורים שנושאים רק שם דומיין, כמו אלה שנשלחים לפתחת הפרוקסי המקומית, מותאמים לפי מדינה רק כשה־DNS המובנה או ה־DNS הגלובלי פעיל.",
   "not_downloaded": "עדיין לא הורד",
   "updated": "הורד ב-{time}",
   "download": "הורדה",

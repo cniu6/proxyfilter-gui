@@ -6,10 +6,11 @@ use super::transport;
 use super::wire::{self, Query};
 use crate::tun::device::OutboundGuard;
 use anyhow::{ensure, Context, Result};
-use proxyfilter_core::{DnsServerConfig, DnsServerMode, DnsUpstream};
+use proxyfilter_core::rulesets::resolved;
+use proxyfilter_core::{DnsServerConfig, DnsServerMode, DnsUpstream, RuleEngine};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// TTL placed on FakeIP answers. Short so clients re-ask and refresh the mapping.
@@ -64,6 +65,8 @@ pub struct DnsService {
     guard: Option<OutboundGuard>,
     timeout: Duration,
     counters: Counters,
+    /// The engine's rules, when FakeIP answers have to feed `geoip:` rules.
+    rules: OnceLock<Arc<RuleEngine>>,
     /// DoH connections kept between lookups.
     doh: Arc<transport::DohPool>,
 }
@@ -181,6 +184,7 @@ impl DnsService {
             guard: Some(guard),
             timeout: UPSTREAM_TIMEOUT,
             counters: Counters::default(),
+            rules: OnceLock::new(),
             doh: Arc::default(),
         })
     }
@@ -198,6 +202,40 @@ impl DnsService {
     }
 
     /// Whether ip lies inside a FakeIP pool (mapped or not).
+    /// A FakeIP answer hides the real address from the rules, so while one of
+    /// them asks for it the name is looked up before the answer goes out.
+    pub fn follow_rules(&self, rules: Arc<RuleEngine>) {
+        let _ = self.rules.set(rules);
+    }
+
+    fn fakes(&self, query: &Query) -> bool {
+        self.mode == DnsServerMode::FakeIp
+            && matches!(query.qtype, wire::TYPE_A | wire::TYPE_AAAA)
+            && public_name(&query.name)
+            && !skip_fake_ip(&query.name)
+    }
+
+    fn needs_lookup(&self, name: &str) -> bool {
+        self.rules
+            .get()
+            .is_some_and(|rules| rules.snapshot().uses_address_sets())
+            && !resolved::settled(name)
+    }
+
+    fn fake_answer(&self, query: &Query) -> Vec<u8> {
+        let v6 = query.qtype == wire::TYPE_AAAA;
+        if v6 && !self.pool.has_v6() {
+            return self.nodata(query);
+        }
+        match self.pool.map(&query.name, v6) {
+            Some(ip) => {
+                self.counters.fake_answers.fetch_add(1, Ordering::Relaxed);
+                self.answer(query, wire::RCODE_OK, &[ip])
+            }
+            None => self.answer(query, wire::RCODE_SERVFAIL, &[]),
+        }
+    }
+
     pub fn owns(&self, ip: IpAddr) -> bool {
         self.mode == DnsServerMode::FakeIp && self.pool.contains(ip)
     }
@@ -275,20 +313,12 @@ impl DnsService {
             255 if fake_mode => {
                 LocalDecision::Answered(Some(self.answer(&query, wire::RCODE_REFUSED, &[])))
             }
-            wire::TYPE_A | wire::TYPE_AAAA
-                if fake_mode && public_name(&query.name) && !skip_fake_ip(&query.name) =>
-            {
-                let v6 = query.qtype == wire::TYPE_AAAA;
-                if v6 && !self.pool.has_v6() {
-                    return LocalDecision::Answered(Some(self.nodata(&query)));
+            wire::TYPE_A | wire::TYPE_AAAA if self.fakes(&query) => {
+                if self.needs_lookup(&query.name) {
+                    LocalDecision::Forward(query)
+                } else {
+                    LocalDecision::Answered(Some(self.fake_answer(&query)))
                 }
-                LocalDecision::Answered(Some(match self.pool.map(&query.name, v6) {
-                    Some(ip) => {
-                        self.counters.fake_answers.fetch_add(1, Ordering::Relaxed);
-                        self.answer(&query, wire::RCODE_OK, &[ip])
-                    }
-                    None => self.answer(&query, wire::RCODE_SERVFAIL, &[]),
-                }))
             }
             wire::TYPE_PTR
                 if fake_mode
@@ -312,6 +342,11 @@ impl DnsService {
     }
 
     pub(super) async fn forward(&self, packet: &[u8], query: &Query) -> Vec<u8> {
+        // A FakeIP question only gets here to be looked up for the rules first.
+        if self.fakes(query) {
+            super::learn_address(self, &query.name).await;
+            return self.fake_answer(query);
+        }
         for resolver in &self.resolvers {
             if let Ok(resp) = self.exchange(resolver, packet).await {
                 self.counters.forwarded.fetch_add(1, Ordering::Relaxed);

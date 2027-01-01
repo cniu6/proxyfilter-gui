@@ -7,6 +7,7 @@
 
 mod dat;
 mod list;
+pub mod resolved;
 mod set;
 #[cfg(test)]
 mod tests;

@@ -459,6 +459,28 @@ impl CompiledRuleSnapshot {
         self.index.domain_matters(&self.rules, query, floor)
     }
 
+    /// Whether some rule asks about addresses through `geoip:` or a list.
+    pub fn uses_address_sets(&self) -> bool {
+        !self.invalid && self.index.uses_address_sets()
+    }
+
+    /// Whether looking up the name `query` carries could change the decision.
+    /// Engines that only get a name resolve it first, and only then; the answer
+    /// goes into [`crate::rulesets::resolved`].
+    pub fn wants_address(&self, query: &FlowQuery<'_>) -> bool {
+        let Some(name) = query.dst_domain else {
+            return false;
+        };
+        if self.invalid || query.dst_ip.is_some() || crate::rulesets::resolved::settled(name) {
+            return false;
+        }
+        let floor = self
+            .default_policy
+            .priority
+            .filter(|_| self.default_policy.enabled);
+        self.index.address_matters(&self.rules, query, floor)
+    }
+
     /// The route for a UDP DNS question whose proxy carries no UDP: the same
     /// rule, its action resolved for TCP, which resolvers answer too. `None`
     /// when the rules block or bypass the question themselves. For engines

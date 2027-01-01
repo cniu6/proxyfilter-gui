@@ -1,7 +1,7 @@
 {
   "section": "Données des règles",
   "geo_title": "GeoSite / GeoIP",
-  "geo_summary": "Les règles peuvent alors viser geosite:cn ou geoip:cn. Données de v2fly (MIT ; GeoIP sous CC-BY-SA-4.0, avec des données DB-IP), téléchargées seulement à votre demande.",
+  "geo_summary": "Les règles peuvent alors viser geosite:cn ou geoip:cn. Données de v2fly (MIT ; GeoIP sous CC-BY-SA-4.0, avec des données DB-IP), téléchargées seulement à votre demande. Les connexions qui ne portent qu’un nom de domaine, comme celles envoyées au port proxy local, ne correspondent par pays qu’avec le DNS intégré ou le DNS global activé.",
   "not_downloaded": "Pas encore téléchargé",
   "updated": "Téléchargé le {time}",
   "download": "Télécharger",

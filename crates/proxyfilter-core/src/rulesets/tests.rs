@@ -222,6 +222,22 @@ fn rules_match_through_downloaded_sets() {
             "{host:?} {ip:?} matched {id}"
         );
     }
+    // A connection that only has a name meets `geoip:` once it was looked up,
+    // and written prefixes never do.
+    let name = "looked-up.test";
+    let query = FlowQuery {
+        process_name: "curl",
+        process_path: "",
+        dst_domain: Some(name),
+        dst_ip: None,
+        dst_port: 443,
+        protocol: TransportProtocol::Tcp,
+    };
+    assert!(after.uses_address_sets() && after.wants_address(&query));
+    assert_ne!(hit(&after, Some(name), None), "ip");
+    super::resolved::remember(name, &["10.9.9.9".parse().unwrap()]);
+    assert!(!after.wants_address(&query));
+    assert_eq!(hit(&after, Some(name), None), "ip");
     // Rules compiled before the data arrived stay as they were, and are known
     // to be stale.
     assert_ne!(hit(&before, Some("a.tracker.io"), None), "site");

@@ -122,6 +122,11 @@ impl DestSet {
         self.entries == 0
     }
 
+    /// Whether any entry is an address range, so that a name alone may not do.
+    pub fn has_addresses(&self) -> bool {
+        !self.v4.is_empty() || !self.v6.is_empty()
+    }
+
     /// `host` is lower-case and without a trailing dot.
     pub fn matches_host(&self, host: &str) -> bool {
         if self.full.contains(host) {

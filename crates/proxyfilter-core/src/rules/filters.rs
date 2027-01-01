@@ -152,6 +152,14 @@ impl Domain {
     }
 }
 
+/// The address a set is asked about: the connection's own, or else the one
+/// looked up for its name. Written `cidrs` only ever see the connection's.
+fn set_address(query: &FlowQuery<'_>, norm: &Normalized<'_>) -> Option<IpAddr> {
+    query
+        .dst_ip
+        .or_else(|| norm.domain.as_deref().and_then(rulesets::resolved::address))
+}
+
 pub(super) fn normalized_path(value: &str) -> String {
     let mut path = value.to_lowercase();
     if path.contains('\\') {
@@ -546,15 +554,52 @@ impl Filters {
         });
         // The addresses a subscribed list holds count like its names.
         by_name
-            || query
-                .dst_ip
-                .is_some_and(|ip| self.domain_sets.iter().any(|s| s.matches_ip(ip)))
+            || (self.domain_sets.iter().any(|s| s.has_addresses())
+                && set_address(query, norm)
+                    .is_some_and(|ip| self.domain_sets.iter().any(|s| s.matches_ip(ip))))
     }
 
-    fn address_matches(&self, query: &FlowQuery<'_>) -> bool {
-        query.dst_ip.is_some_and(|ip| {
-            net_matches_ip(&self.networks, ip) || self.address_sets.iter().any(|s| s.matches_ip(ip))
-        })
+    fn address_matches(&self, query: &FlowQuery<'_>, norm: &Normalized<'_>) -> bool {
+        query
+            .dst_ip
+            .is_some_and(|ip| net_matches_ip(&self.networks, ip))
+            || (!self.address_sets.is_empty()
+                && set_address(query, norm)
+                    .is_some_and(|ip| self.address_sets.iter().any(|s| s.matches_ip(ip))))
+    }
+
+    /// Whether a set holds addresses, which a connection by name only meets
+    /// once the name has been looked up.
+    pub fn looks_up_names(&self) -> bool {
+        !self.address_sets.is_empty() || self.domain_sets.iter().any(|s| s.has_addresses())
+    }
+
+    /// Everything but the destination address holds, so the address decides.
+    pub fn matches_but_address(
+        &self,
+        rule: &RoutingRule,
+        query: &FlowQuery<'_>,
+        norm: &Normalized<'_>,
+    ) -> bool {
+        if !self.meets_transport(rule.protocol, query) {
+            return false;
+        }
+        if !rule.processes.is_empty() {
+            let known: Vec<String> = rule
+                .processes
+                .iter()
+                .map(|p| normalized_path(p.trim()))
+                .collect();
+            if !process_match(known.iter().map(String::as_str), norm) {
+                return false;
+            }
+        }
+        // With both kinds of host condition required, the name must match too,
+        // unless the address is what a list among the domains is waiting for.
+        self.any_host
+            || !self.has_domains()
+            || self.domain_sets.iter().any(|s| s.has_addresses())
+            || self.domain_matches(query, norm)
     }
 
     pub fn matches(
@@ -571,7 +616,7 @@ impl Filters {
             return false;
         }
         let domain_match = || self.domain_matches(query, norm);
-        let ip_match = || self.address_matches(query);
+        let ip_match = || self.address_matches(query, norm);
         if self.either_host() {
             return domain_match() || ip_match();
         }
@@ -603,7 +648,7 @@ impl Filters {
             }
         }
         // With both kinds of host condition required, the address must match too.
-        self.any_host || !self.has_addresses() || self.address_matches(query)
+        self.any_host || !self.has_addresses() || self.address_matches(query, norm)
     }
 
     fn meets_transport(&self, proto: TransportProtocol, query: &FlowQuery<'_>) -> bool {

@@ -131,6 +131,7 @@ fn start_dns(ctx: &EngineContext) -> Result<Option<crate::dns::DnsRuntime>> {
         crate::tun::device::OutboundGuard::None,
         listen,
     )?;
+    runtime.service().follow_rules(Arc::clone(&ctx.rules));
     ctx.telemetry.mem_logs().push(
         MemLogLevel::Info,
         MemLogCategory::Engine,
