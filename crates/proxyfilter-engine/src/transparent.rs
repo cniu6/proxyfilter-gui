@@ -13,6 +13,8 @@ pub(crate) mod linux_sock;
 pub(crate) mod runner;
 #[cfg(unix)]
 pub(crate) mod serve;
+#[cfg(target_os = "linux")]
+pub(crate) mod zero_copy;
 // Windows redirects TCP only, so the UDP return path is unused there.
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) mod udp;
@@ -289,6 +291,18 @@ pub(crate) async fn splice(
     dns: DnsCheck<'_>,
 ) {
     crate::udp_socket::configure_tcp_keepalive(client);
+    // Plain sockets can move bulk data without copying it through here.
+    #[cfg(target_os = "linux")]
+    if let Some(upstream) = upstream.tcp_ref().filter(|_| dns.is_none()) {
+        let result = tokio::select! {
+            biased;
+            _ = flow.aborted() => None,
+            res = zero_copy::relay(client, upstream, &flow, sniff::NameProbe::new(&flow)) => {
+                Some(res)
+            }
+        };
+        return settle(client, flow, result);
+    }
     let result = {
         let (client_in, client_out) = client.split();
         let (up_in, up_out) = upstream.into_split();
@@ -300,15 +314,20 @@ pub(crate) async fn splice(
                     pump(client_in, up_out, &flow, true, dns),
                     pump(up_in, client_out, &flow, false, None),
                 )
-            } => Some(res),
+            } => Some(res.map(|_| ())),
         }
     };
+    settle(client, flow, result);
+}
+
+/// Close a relayed flow the way it ended; `None` means it was disconnected.
+fn settle(client: &TcpStream, flow: FlowGuard, result: Option<std::io::Result<()>>) {
     match result {
         None => {
             reset(client);
             flow.close();
         }
-        Some(Ok(_)) => flow.close(),
+        Some(Ok(())) => flow.close(),
         Some(Err(err)) => {
             if cut_off(err.kind()) {
                 // A plain close would make a broken download look complete.
