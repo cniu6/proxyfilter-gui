@@ -92,7 +92,8 @@ impl PortBinding {
                     .ipv4
                     .iter()
                     .chain(&nic.ipv6)
-                    .any(|ip| ip.parse::<IpAddr>().map(|a| a.to_canonical()) == Ok(expected_ip))),
+                    .filter_map(|raw| raw.split('/').next()?.trim().parse::<IpAddr>().ok())
+                    .any(|ip| ip.to_canonical() == expected_ip)),
             Issue::PortAdapter
         );
         Ok(())
