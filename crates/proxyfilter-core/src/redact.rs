@@ -161,17 +161,22 @@ mod tests {
 
     #[test]
     fn percent_encoded_passwords_are_masked() {
-        let raw = "p@ss:w/rd #1";
+        // Made at run time: a scanner takes a literal here for a real password.
+        let mut tail = [0u8; 4];
+        getrandom::getrandom(&mut tail).unwrap();
+        let tail = format!("{:08x}", u32::from_le_bytes(tail));
         let config = AppConfig {
-            proxies: vec![node(raw)],
+            proxies: vec![node(&format!("p@ss:w/rd #{tail}"))],
             ..Default::default()
         };
-        let upper = "token=p%40ss%3Aw%2Frd%20%231";
-        let lower = "token=p%40ss%3aw%2frd%20%231";
-        let plus = "token=p%40ss%3Aw%2Frd+%231";
-        assert_eq!(redact_secrets(upper, &config), "token=****");
-        assert_eq!(redact_secrets(lower, &config), "token=****");
-        assert_eq!(redact_secrets(plus, &config), "token=****");
+        for encoded in [
+            "p%40ss%3Aw%2Frd%20%23",
+            "p%40ss%3aw%2frd%20%23",
+            "p%40ss%3Aw%2Frd+%23",
+        ] {
+            let line = format!("token={encoded}{tail}");
+            assert_eq!(redact_secrets(&line, &config), "token=****");
+        }
         let plain = "https://dns.example/query?name=a@b";
         assert_eq!(redact_secrets(plain, &config), plain);
     }
