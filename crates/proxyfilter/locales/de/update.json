@@ -36,5 +36,11 @@
   "integrity": "Die Datei ist unvollständig, stammt aus unerwarteter Quelle oder ihr SHA-256 fehlt oder ist ungültig. Update gestoppt. Siehe Release-Seite.",
   "storage": "Die Datei konnte nicht sicher geschrieben werden. Freien Speicherplatz und Schreibzugriff auf den App-Ordner prüfen.",
   "elevated": "Vor dem Installieren von Updates die App beenden und als Standardbenutzer neu öffnen.",
-  "launch": "Der Installer konnte nicht geöffnet werden. Das passende Paket von der Release-Seite laden."
+  "launch": "Der Installer konnte nicht geöffnet werden. Das passende Paket von der Release-Seite laden.",
+  "restart_install": "Installieren und neu starten",
+  "restart_warning": "Die App beendet sich, installiert das Update und öffnet sich von selbst wieder.",
+  "retry": "Erneut herunterladen",
+  "kept": "Bereits heruntergeladen und stimmt mit der veröffentlichten SHA-256 überein; kein erneuter Download nötig.",
+  "switched": "Eine langsame Route wurde verlassen. Jetzt wird über {route} geladen.",
+  "full_notes": "Vollständige Versionshinweise"
 }

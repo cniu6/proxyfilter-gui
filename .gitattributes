@@ -7,3 +7,4 @@ installer/drivers/**/*.dll binary
 installer/drivers/**/*.sys binary
 installer/drivers/**/*.msi binary
 installer/drivers/**/*.txt -text
+*.bmp binary

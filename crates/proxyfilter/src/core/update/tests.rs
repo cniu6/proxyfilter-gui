@@ -2,7 +2,11 @@ use super::*;
 use reqwest::Url;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{fs, sync::atomic::Ordering};
+use std::{
+    fs,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 const WIN: Target = Target {
     os: "windows",
@@ -385,11 +389,11 @@ async fn streamed_download_reports_bytes_and_rechecks_before_applying() {
             .send()
             .await
             .unwrap();
-        let progress = AtomicU64::new(0);
-        let result = transport::receive(response, asset(), &progress).await;
+        let progress = Transfer::default();
+        let result = transport::receive(response, asset(), &progress, None).await;
         if bytes == DATA {
             let download = result.unwrap();
-            assert_eq!(progress.load(Ordering::Relaxed), DATA.len() as u64);
+            assert_eq!(progress.received.load(Ordering::Relaxed), DATA.len() as u64);
             assert!(download.verify().is_ok());
             fs::write(download.path(), b"modified payload").unwrap();
             assert!(matches!(download.verify(), Err(Fault::InvalidAsset)));
@@ -832,4 +836,103 @@ fn ipv6_mirror_redirect_private_ranges_and_case_insensitive_windows_exe() {
             .len(),
         1
     );
+}
+
+#[tokio::test]
+async fn a_route_that_barely_delivers_is_dropped_only_when_another_is_left() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    for fallback in [true, false] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 2048]).await.unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nv")
+                .await
+                .unwrap();
+            // A stall longer than the window, then the rest.
+            tokio::time::sleep(Duration::from_millis(2300)).await;
+            let _ = stream.write_all(&DATA[1..]).await;
+        });
+        let response = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://{addr}/"))
+            .send()
+            .await
+            .unwrap();
+        let tripped = AtomicBool::new(false);
+        let floor = fallback.then(|| transport::SpeedFloor {
+            bytes: 8,
+            window: Duration::from_secs(1),
+            tripped: &tripped,
+        });
+        let progress = Transfer::default();
+        let result = transport::receive(response, asset(), &progress, floor).await;
+        if fallback {
+            assert!(matches!(result, Err(Fault::Network)));
+        } else {
+            assert!(result.is_ok());
+        }
+        assert_eq!(tripped.load(Ordering::Relaxed), fallback);
+    }
+}
+
+#[test]
+fn a_kept_package_is_reused_only_while_it_still_matches() {
+    let data = tempfile::tempdir().unwrap();
+    let asset = asset();
+    assert!(cache::reuse(data.path(), &asset).is_none());
+
+    let staged = Download::stage(asset.clone()).unwrap();
+    fs::write(staged.path(), DATA).unwrap();
+    cache::keep(data.path(), &staged).unwrap();
+    drop(staged);
+
+    let again = cache::reuse(data.path(), &asset).expect("kept");
+    assert!(again.verify().is_ok());
+    // It is installed from a directory of its own, not from the kept file.
+    let kept = data.path().join("updates").join(&asset.name);
+    assert_ne!(again.path(), kept);
+
+    // Same size, other bytes: removed, and downloaded again.
+    fs::write(&kept, b"modified payload").unwrap();
+    assert!(cache::reuse(data.path(), &asset).is_none());
+    assert!(!kept.exists());
+
+    // Clearing leaves files that are not packages alone.
+    fs::write(&kept, DATA).unwrap();
+    let other = data.path().join("updates").join("notes.txt");
+    fs::write(&other, b"mine").unwrap();
+    cache::clear(data.path());
+    assert!(!kept.exists() && other.exists());
+}
+
+#[test]
+fn the_next_copy_is_told_what_was_running() {
+    let restart = Restart {
+        engine_running: true,
+        data_dir: Some("C:\\My Data".into()),
+    };
+    assert_eq!(
+        restart.installer_flags(42, true),
+        "/UPDATE /WAITPID=42 /ADMIN /ENGINE /DATADIR=\"C:\\My Data\""
+    );
+    let args: Vec<_> = restart.arguments(42);
+    assert_eq!(
+        args,
+        [
+            "--after-update",
+            "42",
+            "--auto-activate",
+            "engine:start",
+            "--data-dir",
+            "C:\\My Data"
+        ]
+    );
+    let quiet = Restart::default();
+    assert_eq!(quiet.installer_flags(7, false), "/UPDATE /WAITPID=7");
+    assert_eq!(quiet.arguments(7), ["--after-update", "7"]);
 }

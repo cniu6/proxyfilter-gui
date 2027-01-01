@@ -1,25 +1,37 @@
 //! Review the release first and ask separately before replacing or opening anything.
 use super::{
-    view::{percentage, route_name, update_glow},
+    notes,
+    view::{percentage, route_name, transfer_view},
     Kind, Phase, ProxyFilterApp,
 };
 use crate::format::format_bytes;
-use crate::i18n::{common, update as tr};
+use crate::i18n::{common, update as tr, Locale};
+use crate::system::open_url;
 use crate::ui::widgets::prose::prose;
 use crate::ui::widgets::resizable::{self, Spec};
-use crate::ui::{components::hint, tokens::BODY, widgets::control::ControlExt};
+use crate::ui::{
+    components::hint,
+    tokens::{BODY, CARD_RADIUS},
+    widgets::control::ControlExt,
+};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
-    progress::Progress,
     scroll::ScrollableElement,
-    v_flex, Disableable, WindowExt,
+    text::TextView,
+    theme::ActiveTheme,
+    v_flex, Disableable, Icon, IconName, Sizable, WindowExt,
 };
 use gpui_kit::*;
 use std::sync::atomic::Ordering;
 
-const AVAILABLE: Spec = Spec::small("update", 480.);
-const DOWNLOADING: Spec = Spec::small("update_download", 480.);
+const AVAILABLE: Spec = Spec::small("update", 560.);
+const DOWNLOADING: Spec = Spec::small("update_download", 440.);
+
+/// The page of one release, where everything about it is written out.
+fn release_page(version: &str) -> String {
+    format!("{}/releases/tag/v{version}", env!("CARGO_PKG_REPOSITORY"))
+}
 
 impl ProxyFilterApp {
     /// GPUI's dialog handles Tab containment, Escape and restoring the opener's focus.
@@ -37,13 +49,16 @@ impl ProxyFilterApp {
         let request = self.updates.request;
         let weak = cx.weak_entity();
         let version = release.version.clone();
-        let notes = release.notes.clone();
+        let chinese = matches!(crate::i18n::current(), Locale::Zh | Locale::ZhTw);
+        let notes: SharedString = notes::readable(&release.notes, chinese).into();
         let asset = release.asset.clone();
+        let kept = self.updates.kept;
         let blocked = ready && self.install_blocked(cx);
         let route_text = self
             .updates
             .route
             .as_ref()
+            .filter(|_| !kept)
             .map(|r| tr::route_label(route_name(r)));
         let app = cx.weak_entity();
         window.open_dialog(cx, move |dialog, _, cx| {
@@ -67,6 +82,12 @@ impl ProxyFilterApp {
                 );
             if let Some(asset) = &asset {
                 let (kind, warning, action) = match asset.kind {
+                    // On Windows the program installs and opens again by itself.
+                    Kind::Installer if cfg!(windows) => (
+                        tr::installer(),
+                        tr::restart_warning(),
+                        tr::restart_install(),
+                    ),
                     Kind::Installer => (tr::installer(), tr::installer_warning(), tr::open_setup()),
                     Kind::Portable => (tr::portable(), tr::portable_warning(), tr::replace()),
                 };
@@ -77,9 +98,24 @@ impl ProxyFilterApp {
                 } else {
                     details.clone()
                 };
-                body = body.aria_description(description).child(details);
+                body = body.aria_description(description).child(hint(details, cx));
                 if ready {
-                    body = body.child(prose(tr::verified())).child(warning);
+                    let said = if kept { tr::kept() } else { tr::verified() };
+                    body = body
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Icon::new(IconName::CircleCheck)
+                                        .with_size(px(16.))
+                                        .text_color(cx.theme().success),
+                                )
+                                .child(div().flex_1().min_w_0().child(prose(said))),
+                        )
+                        .child(prose(warning));
                     if blocked {
                         body = body.child(hint(tr::save_drafts(), cx));
                     }
@@ -116,15 +152,39 @@ impl ProxyFilterApp {
                 body = body.child(
                     v_flex()
                         .id("update-notes")
-                        .role(Role::Label)
-                        .aria_value(notes.clone())
                         .w_full()
                         .min_w_0()
-                        .max_h(px(155.))
-                        .overflow_y_scrollbar()
-                        .child(prose(notes.clone())),
+                        .max_h(px(280.))
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .rounded(CARD_RADIUS)
+                        .overflow_hidden()
+                        .child(
+                            v_flex().w_full().min_w_0().overflow_y_scrollbar().child(
+                                div().w_full().min_w_0().px_3().py_2().child(
+                                    TextView::markdown("update-notes-text", notes.clone())
+                                        .selectable(true)
+                                        // The text has no links of its own;
+                                        // a bare address is not followed.
+                                        .on_link_click(|_, _, _, _| {}),
+                                ),
+                            ),
+                        ),
                 );
             }
+            let page = release_page(&version);
+            body = body.child(
+                h_flex().child(
+                    Button::new("update-full-notes")
+                        .link()
+                        .small()
+                        .text_label(tr::full_notes())
+                        .on_click(move |_, _, _| {
+                            // The releases page is also linked from About.
+                            let _ = open_url(&page);
+                        }),
+                ),
+            );
             let dialog = dialog
                 .centered()
                 .title(tr::available(&version))
@@ -138,10 +198,10 @@ impl ProxyFilterApp {
     /// Modal progress mirror for an in-flight download. The counter is read
     /// on each render; the download task notifies the window about every 150 ms.
     pub(super) fn show_downloading(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let Phase::Downloading(count) = &self.updates.phase else {
+        let Phase::Downloading(transfer) = &self.updates.phase else {
             return;
         };
-        let count = count.clone();
+        let transfer = transfer.clone();
         let version = self
             .updates
             .release
@@ -149,39 +209,28 @@ impl ProxyFilterApp {
             .map_or_else(String::new, |r| r.version.clone());
         let total = self.updates.size();
         let title = tr::downloading(&version);
-        let route_text = self
-            .updates
-            .route
-            .as_ref()
-            .map(|r| tr::route_label(route_name(r)));
         let weak = cx.weak_entity();
         let request = self.updates.request;
         window.open_dialog(cx, move |dialog, _, cx| {
-            let received = count.load(Ordering::Relaxed);
-            let status = tr::progress(
-                percentage(received, total),
-                format_bytes(received),
-                format_bytes(total),
-            );
-            let mut content = v_flex()
+            let received = transfer.received.load(Ordering::Relaxed);
+            let content = v_flex()
                 .id("update-downloading")
                 .role(Role::Group)
                 .aria_label(title.clone())
-                .aria_description(status.clone())
+                .aria_description(tr::progress(
+                    percentage(received, total),
+                    format_bytes(received),
+                    format_bytes(total),
+                ))
                 .w_full()
                 .min_w_0()
-                .gap_3()
                 .text_size(BODY)
-                .child(status.clone())
-                .child(
-                    Progress::new("update-download-progress")
-                        .color(crate::ui::palette::progress(cx))
-                        .value(percentage(received, total) as f32)
-                        .accessibility_label(status),
-                );
-            if let Some(route) = &route_text {
-                content = content.child(hint(route.clone(), cx));
-            }
+                .child(transfer_view(
+                    "update-download-progress",
+                    &transfer,
+                    total,
+                    cx,
+                ));
             // The dialog builder is `Fn`: it may re-run on layer rebuilds,
             // so each button gets its own weak handle.
             let footer = {
@@ -206,7 +255,7 @@ impl ProxyFilterApp {
                 .on_cancel(|_, _, _| false)
                 .overlay_closable(false)
                 .close_button(false)
-                .child(update_glow(content, cx));
+                .child(content);
             resizable::message(dialog, DOWNLOADING, &weak, footer, cx)
         });
     }

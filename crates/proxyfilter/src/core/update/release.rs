@@ -102,6 +102,8 @@ fn comparable(text: &str) -> Result<Version, Fault> {
     Version::parse(text).map_err(|_| Fault::Metadata)
 }
 
+const MAX_NOTES: usize = 64 * 1024;
+
 pub(super) fn parse(bytes: &[u8], current: &str, target: Target) -> Result<Check, Fault> {
     let meta: Metadata = serde_json::from_slice(bytes).map_err(|_| Fault::Metadata)?;
     let tag = &meta.tag_name;
@@ -122,7 +124,9 @@ pub(super) fn parse(bytes: &[u8], current: &str, target: Target) -> Result<Check
             if equal { current } else { version }.to_owned(),
         ));
     }
-    // Render release notes as bounded plain text, without executable links or markup.
+    // Bounded, without control or direction-override characters. The window keeps
+    // one language of it and strips links and markup. The limit is far above a
+    // release that carries two languages.
     let notes = meta
         .body
         .unwrap_or_default()
@@ -132,7 +136,7 @@ pub(super) fn parse(bytes: &[u8], current: &str, target: Target) -> Result<Check
                 || !(ch.is_control()
                     || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
         })
-        .take(1200)
+        .take(MAX_NOTES)
         .collect();
     Ok(Check::Available(Release {
         version: version.to_owned(),

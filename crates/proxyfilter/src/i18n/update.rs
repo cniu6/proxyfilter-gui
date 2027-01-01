@@ -38,4 +38,10 @@ crate::i18n::catalog! {
     storage;
     elevated;
     launch;
+    restart_install;
+    restart_warning;
+    retry;
+    kept;
+    switched(route);
+    full_notes;
 }

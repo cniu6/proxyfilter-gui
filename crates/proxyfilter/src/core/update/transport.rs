@@ -1,10 +1,10 @@
 //! End-to-end TLS for direct GitHub access, explicit CONNECT proxies, and HTTPS mirrors.
-use super::{release, Asset, Check, Download, Fault, Target, UpdateRoute};
+use super::{release, Asset, Check, Download, Fault, Target, Transfer, UpdateRoute};
 use reqwest::{header::HeaderMap, redirect, Client, Response, StatusCode, Url};
 use sha2::{Digest, Sha256};
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
 
@@ -74,6 +74,8 @@ impl Candidate {
 pub(super) struct AttemptTimeouts {
     connect: Duration,
     headers: Duration,
+    /// Another route comes after this one, so a slow one may be dropped.
+    fallback: bool,
 }
 
 impl AttemptTimeouts {
@@ -83,16 +85,19 @@ impl AttemptTimeouts {
                 Candidate::Direct => Self {
                     connect: Duration::from_millis(2500),
                     headers: Duration::from_millis(3500),
+                    fallback: true,
                 },
                 Candidate::Mirror(_) | Candidate::ForwardProxy(_) => Self {
                     connect: Duration::from_secs(4),
                     headers: Duration::from_secs(if is_download { 10 } else { 8 }),
+                    fallback: true,
                 },
             }
         } else {
             Self {
                 connect: Duration::from_secs(8),
                 headers: Duration::from_secs(if is_download { 300 } else { 15 }),
+                fallback: false,
             }
         }
     }
@@ -484,6 +489,7 @@ pub(super) fn client(proxy: &str) -> Result<Client, Fault> {
     let timeouts = AttemptTimeouts {
         connect: Duration::from_secs(8),
         headers: Duration::from_secs(15),
+        fallback: false,
     };
     match parse_route(proxy)? {
         UpdateRouteSpec::Auto | UpdateRouteSpec::Direct => {
@@ -619,42 +625,92 @@ pub(super) async fn latest(proxy: &str, target: Target) -> Result<(Check, Update
     .await
 }
 
+/// A route that brings less than this over [`SLOW_WINDOW`] is given up when
+/// another one is left to try.
+const SLOW_FLOOR: u64 = 20 * 1024;
+const SLOW_WINDOW: Duration = Duration::from_secs(15);
+/// How long one attempt may take. A stalled one ends sooner, by the read
+/// timeout or the speed floor.
+const DOWNLOAD_LIMIT: Duration = Duration::from_secs(3600);
+
 async fn fetch_download_via(
     candidate: Candidate,
     timeouts: AttemptTimeouts,
     asset: Asset,
-    count: &AtomicU64,
+    transfer: &Transfer,
+    slow: &AtomicBool,
 ) -> Result<Download, Fault> {
-    count.store(0, Ordering::Relaxed);
+    transfer.received.store(0, Ordering::Relaxed);
+    transfer.speed.store(0, Ordering::Relaxed);
+    *transfer.route.lock() = Some(candidate.route());
     let url = candidate.target_url(&asset.url).ok_or(Fault::Network)?;
     let client = build_candidate_client(&candidate, timeouts)?;
-    let req = client.get(&url).timeout(Duration::from_secs(300)).send();
+    let req = client.get(&url).timeout(DOWNLOAD_LIMIT).send();
     let response = tokio::time::timeout(timeouts.headers, req)
         .await
         .map_err(|_| Fault::Network)?
         .map_err(|_| Fault::Network)?;
-    receive(response, asset, count).await
+    let floor = timeouts.fallback.then(|| SpeedFloor {
+        bytes: SLOW_FLOOR * SLOW_WINDOW.as_secs(),
+        window: SLOW_WINDOW,
+        tripped: slow,
+    });
+    receive(response, asset, transfer, floor).await
 }
 
 pub(super) async fn download(
     proxy: &str,
     asset: Asset,
     preferred: Option<UpdateRoute>,
-    count: &AtomicU64,
+    transfer: &Transfer,
 ) -> Result<(Download, UpdateRoute), Fault> {
     let spec = parse_route(proxy)?;
     let candidates = candidates_for(&spec, &asset.url, preferred.as_ref());
-    try_candidates(candidates, true, |candidate, timeouts| {
+    // The first route given up for being slow still works, if nothing better does.
+    let slowest = parking_lot::Mutex::new(None);
+    let outcome = try_candidates(candidates, true, |candidate, timeouts| {
         let asset = asset.clone();
-        async move { fetch_download_via(candidate, timeouts, asset, count).await }
+        let slowest = &slowest;
+        async move {
+            let slow = AtomicBool::new(false);
+            let result =
+                fetch_download_via(candidate.clone(), timeouts, asset, transfer, &slow).await;
+            if slow.load(Ordering::Relaxed) {
+                transfer.left.fetch_add(1, Ordering::Relaxed);
+                slowest.lock().get_or_insert(candidate);
+            }
+            result
+        }
     })
-    .await
+    .await;
+    match (outcome, slowest.into_inner()) {
+        (Err(Fault::Network), Some(candidate)) => {
+            try_candidates(vec![candidate], true, |candidate, timeouts| {
+                let asset = asset.clone();
+                async move {
+                    let slow = AtomicBool::new(false);
+                    fetch_download_via(candidate, timeouts, asset, transfer, &slow).await
+                }
+            })
+            .await
+        }
+        (outcome, _) => outcome,
+    }
+}
+
+/// The least a route has to deliver in each window to be kept.
+pub(super) struct SpeedFloor<'a> {
+    pub(super) bytes: u64,
+    pub(super) window: Duration,
+    /// Set when the route was dropped for this.
+    pub(super) tripped: &'a AtomicBool,
 }
 
 pub(super) async fn receive(
     mut response: Response,
     asset: Asset,
-    count: &AtomicU64,
+    transfer: &Transfer,
+    floor: Option<SpeedFloor<'_>>,
 ) -> Result<Download, Fault> {
     check_status(&response)?;
     if response
@@ -663,30 +719,48 @@ pub(super) async fn receive(
     {
         return Err(Fault::InvalidAsset);
     }
-    let mut builder = tempfile::Builder::new();
-    builder.prefix("ProxyFilterGUI-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
-    let staged = Download {
-        dir: builder.tempdir().map_err(|_| Fault::Storage)?,
-        asset,
-    };
+    let staged = Download::stage(asset)?;
     let mut file = tokio::fs::File::create_new(staged.path())
         .await
         .map_err(|_| Fault::Storage)?;
     let mut hasher = Sha256::new();
     let mut received = 0;
-    while let Some(chunk) = response.chunk().await.map_err(|_| Fault::Network)? {
-        received += chunk.len() as u64;
-        if received > staged.asset.size {
-            return Err(Fault::InvalidAsset);
+    // The speed shown is measured over a second, the floor over its window.
+    let tick = Duration::from_secs(1);
+    let now = tokio::time::Instant::now();
+    let (mut second, mut second_bytes) = (now, 0);
+    let (mut window, mut window_bytes) = (now, 0);
+    loop {
+        // Wake at least once a second, so a stall shows and is acted on.
+        let chunk = tokio::time::timeout_at(second + tick, response.chunk()).await;
+        let now = tokio::time::Instant::now();
+        // An elapsed tick brought nothing; the speed below shows it.
+        if let Ok(chunk) = chunk {
+            let Some(chunk) = chunk.map_err(|_| Fault::Network)? else {
+                break;
+            };
+            received += chunk.len() as u64;
+            if received > staged.asset.size {
+                return Err(Fault::InvalidAsset);
+            }
+            file.write_all(&chunk).await.map_err(|_| Fault::Storage)?;
+            hasher.update(&chunk);
+            transfer.received.store(received, Ordering::Relaxed);
         }
-        file.write_all(&chunk).await.map_err(|_| Fault::Storage)?;
-        hasher.update(&chunk);
-        count.store(received, Ordering::Relaxed);
+        if now - second >= tick {
+            let rate = (received - second_bytes) as f64 / (now - second).as_secs_f64();
+            transfer.speed.store(rate as u64, Ordering::Relaxed);
+            (second, second_bytes) = (now, received);
+        }
+        if let Some(floor) = &floor {
+            if now - window >= floor.window {
+                if received - window_bytes < floor.bytes && received < staged.asset.size {
+                    floor.tripped.store(true, Ordering::Relaxed);
+                    return Err(Fault::Network);
+                }
+                (window, window_bytes) = (now, received);
+            }
+        }
     }
     if received != staged.asset.size || super::hex(&hasher.finalize()) != staged.asset.digest {
         return Err(Fault::InvalidAsset);

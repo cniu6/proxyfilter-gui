@@ -825,6 +825,18 @@ impl Fault {
     }
 }
 
+/// What a running download is doing, for the window to read while it runs.
+#[derive(Default)]
+pub(crate) struct Transfer {
+    pub(crate) received: std::sync::atomic::AtomicU64,
+    /// Bytes a second over the last second or so.
+    pub(crate) speed: std::sync::atomic::AtomicU64,
+    /// Routes left behind for being too slow.
+    pub(crate) left: std::sync::atomic::AtomicU32,
+    /// The route being tried now.
+    pub(crate) route: parking_lot::Mutex<Option<UpdateRoute>>,
+}
+
 /// The route that actually served an update check or download.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum UpdateRoute {
