@@ -183,7 +183,7 @@ pub(crate) struct RuleTestArgs {
 
 pub(crate) enum ProxiesAction {
     List,
-    Add(ProxyAddArgs),
+    Add(Box<ProxyAddArgs>),
     Remove(String),
     Test(String),
 }
@@ -875,7 +875,7 @@ fn parse_proxies(
                 UNKNOWN
             );
             ensure!(!(psk_env.is_some() && psk_file.is_some()), UNKNOWN);
-            Ok(ProxiesAction::Add(ProxyAddArgs {
+            Ok(ProxiesAction::Add(Box::new(ProxyAddArgs {
                 name: name.ok_or(UNKNOWN)?,
                 protocol: protocol.ok_or(UNKNOWN)?,
                 host: host.ok_or(UNKNOWN)?,
@@ -890,7 +890,7 @@ fn parse_proxies(
                 supports_udp,
                 bind_nic_id,
                 tags,
-            }))
+            })))
         }
         _ => bail!(UNKNOWN),
     }
