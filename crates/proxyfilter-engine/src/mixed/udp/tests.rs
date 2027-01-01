@@ -271,7 +271,7 @@ async fn a_socks5_client_reaches_its_destination_through_a_chain() {
 }
 
 #[tokio::test]
-async fn non_quic_udp_443_policy_block_records_diagnostic_hint_in_mem_logs() {
+async fn quic_443_policy_blocks_quic_and_allows_non_quic_payloads() {
     let (ctx, _control, udp, _stop) = client(
         RoutingRule {
             id: "allow".into(),
@@ -288,28 +288,51 @@ async fn non_quic_udp_443_policy_block_records_diagnostic_hint_in_mem_logs() {
             quic_policy: proxyfilter_core::QuicFallbackPolicy::DropUdp443ToForceTcp,
             ..Default::default()
         }));
-    // STUN Binding Request header (first byte 0x00, not QUIC Long Header 0xC0..0xFF).
+    // STUN Binding Request and DTLS ClientHello on distinct UDP:443 targets must not be blocked.
     let stun_like = b"\x00\x01\x00\x00\x21\x12\xa4\x42abcdefghijkl";
+    let dtls_like = b"\x16\xfe\xfd\x00\x00\x00\x00\x00";
+    let dtls_frame = [
+        &wire::header("198.51.100.8:443".parse().unwrap()),
+        &dtls_like[..],
+    ]
+    .concat();
     udp.send(&framed(stun_like)).await.unwrap();
+    udp.send(&dtls_frame).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(
+        ctx.telemetry.snapshot(4).blocked_connections,
+        0,
+        "non-QUIC STUN/DTLS on UDP:443 must pass through DropUdp443ToForceTcp"
+    );
+
+    // IETF QUIC Long Header on a fresh UDP:443 flow must be blocked with RuleSource::UdpPolicy.
+    let quic_like = b"\xc0\x00\x00\x00\x01\x08abcdefgh";
+    let quic_frame = [
+        &wire::header("198.51.100.9:443".parse().unwrap()),
+        &quic_like[..],
+    ]
+    .concat();
+    udp.send(&quic_frame).await.unwrap();
 
     let mut waited = 0;
     while ctx.telemetry.snapshot(4).blocked_connections == 0 {
         tokio::time::sleep(Duration::from_millis(5)).await;
         waited += 1;
-        assert!(waited < 100, "UDP:443 policy block never recorded");
+        assert!(waited < 100, "QUIC UDP:443 policy block never recorded");
     }
     let snap = ctx.telemetry.snapshot(4);
-    assert_eq!(
-        snap.recent_connections[0].rule_source,
-        proxyfilter_core::RuleSource::UdpPolicy
+    assert_eq!(snap.blocked_connections, 1);
+    assert!(
+        snap.recent_connections.iter().any(|c| {
+            c.dst_host == "198.51.100.9" && c.rule_source == proxyfilter_core::RuleSource::UdpPolicy
+        }),
+        "expected blocked QUIC UDP:443 flow attributed to RuleSource::UdpPolicy"
     );
     let logs = ctx.telemetry.mem_logs().snapshot("", None, 32).entries;
     assert!(
-        logs.iter().any(|entry| {
-            entry.message.contains("DropUdp443ToForceTcp")
-                && entry.message.contains("non-QUIC payload")
-        }),
-        "expected non-QUIC UDP:443 hint in mem_logs, got: {:?}",
+        logs.iter()
+            .any(|entry| entry.message.contains("DropUdp443ToForceTcp")),
+        "expected DropUdp443ToForceTcp in mem_logs, got: {:?}",
         logs.iter().map(|e| &e.message).collect::<Vec<_>>()
     );
 }

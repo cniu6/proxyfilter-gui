@@ -49,10 +49,10 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 | `BlockQuic443OnRuleMatch` | 拒绝 UDP 443，其他端口遵循规则 |
 | `BlockAllUdpOnRuleMatch` | 拒绝所有 UDP |
 
-`quic_policy` 对 UDP 443 生效，**与 `BlockQuic443OnRuleMatch` 一样均按端口 `443` 阻断而不解析 L7 QUIC 载荷**，默认同样为 `FollowRules`（跟随规则放行，不再默认阻止 QUIC）；可选切换为 `DirectUdp`（仅直连）、`ProxyOverSocks5Udp`（仅代理）或 `DropUdp443ToForceTcp`（丢弃 UDP:443 以诱导应用回退 TCP）。高级防护页使用统一样式下拉触发器切换这两项策略。
+`quic_policy` 对 UDP 443 生效，默认同样为 `FollowRules`（跟随规则放行，不再默认阻止 QUIC）；可选切换为 `DirectUdp`（仅直连）、`ProxyOverSocks5Udp`（仅代理）或 `DropUdp443ToForceTcp`（丢弃 UDP:443 上的 QUIC 流量以诱导应用回退 TCP）。高级防护页使用统一样式下拉触发器切换这两项策略。
 
 > [!NOTE]
-> 由于 `DropUdp443ToForceTcp` 和 `BlockQuic443OnRuleMatch` 不解析应用层 QUIC 协议特征，启用后会同时拦截走 UDP:443 的非 QUIC 流量（如 WebRTC TURN/STUN、DTLS 及 Minecraft Bedrock NetherNet / Realms）。游戏与实时音视频场景建议保持 `FollowRules`。各引擎对策略阻断已统一归因为 `RuleSource::UdpPolicy`，当被拦截的 UDP:443 首包非 QUIC 载荷（首字节高位为 0 或空包）时，内存诊断日志会附带 `(non-QUIC payload, e.g. STUN/DTLS/game)` 提示。
+> 数据面转发引擎（TUN、WinDivert、NDIS、Mixed 及 Transparent）现已检查 UDP:443 首包是否符合 QUIC 长包头（`(first & 0xC0) == 0xC0` 且长度 ≥ 5 字节），因此 `DropUdp443ToForceTcp` 与 `BlockQuic443OnRuleMatch` 仅拦截 QUIC，不再误杀同走 UDP:443 的非 QUIC 流量（如 WebRTC TURN/STUN、DTLS、QQ 及 Minecraft Bedrock NetherNet / Realms）；策略阻断统一归因为 `RuleSource::UdpPolicy`。独立 WFP 防火墙工作在 ALE 连接层、无法查看载荷，仍按端口 `443` 拦截。游戏与实时音视频场景仍建议保持 `FollowRules`。
 
 `dns_ip_leak_protection` 与 `BlockIpv6WhenProxyIsV4` 同时开启时，对已知 IPv6 目标经 IPv4 上游的请求作限制。远端解析域名所得地址可能不可见。`DualStack` 与 `DirectIpv6` 均不强制将代理请求改为直连。
 

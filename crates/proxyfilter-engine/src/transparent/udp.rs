@@ -3,7 +3,10 @@
 
 use super::{Intercepted, Relay};
 use crate::sniff;
-use crate::tun::stack::{build_record_for_target, preview_flow_target, udp_policy_block_reason};
+use crate::tun::stack::{
+    build_record_for_target, looks_like_quic_packet, preview_flow_target,
+    udp_policy_block_reason_for_payload,
+};
 use crate::tun::upstream::{self, UdpReply};
 use crate::EngineContext;
 use parking_lot::Mutex;
@@ -148,6 +151,7 @@ struct OpenSession {
     tx: mpsc::Sender<Vec<u8>>,
     flow: Intercepted,
     announced: Option<String>,
+    is_quic: bool,
     fingerprint: TransparentUdpFingerprint,
     policy_gen: u64,
 }
@@ -467,21 +471,6 @@ fn refused() -> Slot {
     })))
 }
 
-fn non_quic_443_hint(port: u16, payloads: &[Vec<u8>]) -> &'static str {
-    // QUIC Long Header packets set the Header Form bit (0x80). STUN/TURN, DTLS,
-    // and game protocols sharing UDP:443 leave that bit clear.
-    if port == 443
-        && payloads
-            .first()
-            .and_then(|p| p.first())
-            .is_some_and(|&first| (first & 0x80) == 0)
-    {
-        " (non-QUIC payload, e.g. STUN/DTLS/game)"
-    } else {
-        ""
-    }
-}
-
 fn ipv6_guard_active(
     protection: &AdvancedProtectionConfig,
     dns: &DnsAndLeakConfig,
@@ -730,6 +719,7 @@ fn lb_group_member_still_eligible(
     Some((eligible.route, effective_nic))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_fingerprint(
     snapshot: &CompiledRuleSnapshot,
     protection: &AdvancedProtectionConfig,
@@ -738,6 +728,7 @@ fn compute_fingerprint(
     announced: Option<&str>,
     outcome: &MatchOutcome,
     by_name: bool,
+    is_quic: Option<bool>,
 ) -> TransparentUdpFingerprint {
     let proxied = matches!(outcome.action, RuleAction::Proxy(_));
     let node = match &outcome.action {
@@ -758,7 +749,8 @@ fn compute_fingerprint(
     let unsupported_udp =
         proxied && flow.dst.port() != 53 && !node.as_ref().is_some_and(UpstreamRoute::carries_udp);
     let policy_blocked = outcome.rule_source != RuleSource::LoopGuard
-        && udp_policy_block_reason(protection, dns, flow.dst.port(), proxied).is_some();
+        && udp_policy_block_reason_for_payload(protection, dns, flow.dst.port(), proxied, is_quic)
+            .is_some();
     let blocked = missing_proxy
         || not_unicast
         || unsupported_udp
@@ -813,6 +805,7 @@ fn fingerprint_still_valid(
         session.announced.as_deref(),
         &outcome,
         by_name,
+        Some(session.is_quic),
     );
     if preview_fp.blocked {
         return false;
@@ -857,10 +850,8 @@ fn log_udp_policy_rejection(
     label: &str,
     flow: &Intercepted,
     shown_host: Option<&str>,
-    payloads: &[Vec<u8>],
     reason: &str,
 ) {
-    let hint = non_quic_443_hint(flow.dst.port(), payloads);
     let shown_dst = match shown_host {
         Some(host) => format!("{host}:{}", flow.dst.port()),
         None => format!("{}:{}", flow.dst.ip(), flow.dst.port()),
@@ -870,7 +861,7 @@ fn log_udp_policy_rejection(
         MemLogCategory::Bypass,
         label,
         format!(
-            "{} UDP policy rejected ({reason}) -> {shown_dst}{hint}",
+            "{} UDP policy rejected ({reason}) -> {shown_dst}",
             relay.mode.short_name(),
         ),
     );
@@ -939,10 +930,15 @@ fn open_session(
             preview.action,
             RuleAction::Block | RuleAction::AdaptiveGroup { .. }
         );
+    let is_quic = payloads.first().is_some_and(|p| looks_like_quic_packet(p));
     if preview_allowed_by_rules && preview.rule_source != RuleSource::LoopGuard {
-        if let Some(reason) =
-            udp_policy_block_reason(&protection, &dns, flow.dst.port(), preview_proxied)
-        {
+        if let Some(reason) = udp_policy_block_reason_for_payload(
+            &protection,
+            &dns,
+            flow.dst.port(),
+            preview_proxied,
+            Some(is_quic),
+        ) {
             let nic = match &preview.action {
                 RuleAction::DirectNic(id) => Some(id.clone()),
                 _ => preview.via_nic.clone().or_else(|| {
@@ -979,7 +975,7 @@ fn open_session(
                     protection.handle_direct_connections,
                 )
                 .block();
-            log_udp_policy_rejection(relay, ctx, label, &flow, shown_host, &payloads, reason);
+            log_udp_policy_rejection(relay, ctx, label, &flow, shown_host, reason);
             return None;
         }
     }
@@ -1008,19 +1004,15 @@ fn open_session(
     let live_protection = ctx.protection.load_full();
     let live_dns = ctx.dns_cfg.load_full();
     if decision.source != RuleSource::LoopGuard {
-        if let Some(reason) =
-            udp_policy_block_reason(&live_protection, &live_dns, flow.dst.port(), proxied)
-        {
+        if let Some(reason) = udp_policy_block_reason_for_payload(
+            &live_protection,
+            &live_dns,
+            flow.dst.port(),
+            proxied,
+            Some(is_quic),
+        ) {
             req.flow.block();
-            log_udp_policy_rejection(
-                relay,
-                ctx,
-                &decision.label,
-                &flow,
-                shown_host,
-                &payloads,
-                reason,
-            );
+            log_udp_policy_rejection(relay, ctx, &decision.label, &flow, shown_host, reason);
             return None;
         }
     }
@@ -1124,6 +1116,7 @@ fn open_session(
         tx,
         flow,
         announced,
+        is_quic,
         fingerprint,
         policy_gen,
     })

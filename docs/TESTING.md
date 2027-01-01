@@ -2,6 +2,24 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## UDP:443 QUIC 长包头区分、EIM 子流存活标记、代理出口切换重建与 Wintun 强主机修正（2027-01-02）
+
+分支 `fix/udp-nethernet-and-tun-egress`（基于 `main` `1de5f3be`），Windows 11 x64，rustc 1.100.1。针对实机日志中 `DropUdp443ToForceTcp` 误杀 STUN/DTLS/QQ/NetherNet 非 QUIC UDP:443 流量、物理出口切换后代理 EIM UDP 未重建、EIM 子流淘汰/首包丢弃导致的静默黑洞、Wintun 未启用 `WeakHostReceive` 以及既有旁路路由未纳入 `OWN_BYPASS_IPS` 等根因做四项修复：
+
+- **UDP:443 仅拦截 QUIC 长包头**：`tun/stack.rs` 提供 `looks_like_quic_packet`（`(first & 0xC0) == 0xC0` 且长度 ≥ 5）与 `udp_policy_block_reason_for_payload`，同步接入 `tun/eim.rs`、`mixed/udp/policy.rs`、`transparent/udp.rs`、`windivert_engine.rs`、`windivert_engine/verdict.rs` 与 `windivert_engine/nat.rs`，热重载按 `is_quic` 保留非 QUIC 会话、仅驱逐 QUIC 会话。
+- **消除 EIM 子流静默黑洞**：`tun/eim.rs` 新增 `SubflowAlive` / `SubflowAliveGuard` RAII 存活标记，在子流淘汰、中止、解析失败或工作线程退出时自动置 `false`；`tun/stack.rs` 与 `windivert_engine.rs` 在 `try_send` 首包遇到 `Closed` 时自动重建一次传输，仍失败时不写入死会话也不写入 10 秒拒绝缓存。
+- **代理 EIM 随物理出口切换重建与安全诊断**：`EimPeer::Socks5` / `Shadowsocks` / `Chain` 在无显式网卡绑定且目标非回环时跟踪 `egress_generation()`，并在 `10049` 或连续 3 次 `10051`/`10065` 后失效缓存并重建；`udp_open_tag` 输出固定事件标签（不泄露错误链或凭据），并新增代理 UDP 连续 ≥ 8 包且 ≥ 6 秒零回包的一次性告警。
+- **Wintun `WeakHostReceive` 与旁路记录修正**：`windows_wintun.rs` 仅在自身虚拟网卡设置 `WeakHostReceive = true`，在 `RouteGuard` 中填充 `InterfaceIndex` 并将 `ERROR_OBJECT_ALREADY_EXISTS` 的既有旁路路由纳入 `OWN_BYPASS_IPS`（退出时不删除非本进程创建的路由）；`tun.rs` 启动日志排除回环/未指定地址，准确统计实际安装的旁路路由数。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy -p proxyfilter-engine --lib --tests -- -D warnings` | 通过（0 告警） |
+| `cargo test -p proxyfilter-engine --lib` | 495 通过（含复跑通过的 `mixed::udp::tests::quic_443_policy_blocks_quic_and_allows_non_quic_payloads`），2 忽略，2 失败（均为既有测试 `a_server_on_a_connected_network_needs_no_bypass_route` 与 `own_bypass_ips_override_routed_around_tunnel_and_keep_outbound_guard_active`，因宿主机 `ProxyFiter-TUN` 正在运行、`best_route` 命中隧道 `172.31.255.253`） |
+| `cargo test -p proxyfilter-engine --test '*'` | 61 通过，0 失败，8 忽略 |
+
+- **未覆盖**：用本分支编译产物替换运行中的 `proxyfilter.exe` 并进入 CubeCraft Games（NetherNet）实机复测；上述 2 项依赖无运行中 TUN 的 `windows_wintun` 既有测试待在干净环境复跑；Linux/macOS 目标编译与测试未在本机执行。
+
 ## MCBE / UDP Full-Cone、SOCKS5、TUN 直连与全引擎深度修复（2027-01-01）
 
 分支 `fix/udp-mcbe-socks5-fullcone`（基于 `22e70277`），Windows 11，rustc 1.100.1。根治 MCBE（RakNet / NetherNet）与一般 UDP/WebRTC/游戏应用在 SOCKS5 代理与 TUN 直连下的全链路故障，并同步修复跨引擎共性缺陷：

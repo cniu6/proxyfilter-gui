@@ -11,12 +11,13 @@
 use super::device::{OutboundGuard, Waker};
 use super::stack::{
     build_frag_needed, build_record_for_target, build_udp_packet, dns_hijack_applies,
-    preview_flow_target, udp_policy_block_reason, unspecified_peer,
+    looks_like_quic_packet, preview_flow_target, udp_policy_block_reason_for_payload,
+    unspecified_peer,
 };
 use super::upstream::{
     bind_udp, canonical, dial_raw, direct_fake_candidate_allowed, direct_ip_allowed_for,
     ensure_ipv6_guard, ensure_no_upstream_loop, order_udp_hops, resolve_proxy_hops,
-    serves_the_node_for, strip_brackets, tunnel_to_route, CONNECT_TIMEOUT,
+    serves_the_node_for, strip_brackets, tunnel_to_route, udp_open_tag, CONNECT_TIMEOUT,
 };
 use crate::mixed::udp::wire;
 use crate::nic::resolve_interface;
@@ -35,6 +36,7 @@ use proxyfilter_core::{
 use std::collections::HashMap;
 use std::future::poll_fn;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::{Duration, Instant};
@@ -291,6 +293,7 @@ pub(crate) fn fingerprint_from_outcome(
     dst: SocketAddr,
     is_dns_gateway: bool,
     dns_hijack: bool,
+    is_quic: Option<bool>,
 ) -> UdpRouteFingerprint {
     let node = match &outcome.action {
         RuleAction::Proxy(id) => snapshot.lookup_route_for(id, TransportProtocol::Udp),
@@ -316,7 +319,14 @@ pub(crate) fn fingerprint_from_outcome(
         && !action_blocked
         && !proxy_unusable
         && outcome.rule_source != RuleSource::LoopGuard
-        && udp_policy_block_reason(protection, dns, dst.port(), node.is_some()).is_some();
+        && udp_policy_block_reason_for_payload(
+            protection,
+            dns,
+            dst.port(),
+            node.is_some(),
+            is_quic,
+        )
+        .is_some();
 
     let outbound_key = if dns_hijack || action_blocked || proxy_unusable || blocked_by_policy {
         None
@@ -371,6 +381,7 @@ pub(crate) fn compute_udp_fingerprint(
     domain: Option<&str>,
     announced: Option<&str>,
     dst: SocketAddr,
+    is_quic: Option<bool>,
 ) -> UdpRouteFingerprint {
     let dns_svc = crate::dns::current();
     let is_dns_gateway =
@@ -451,6 +462,7 @@ pub(crate) fn compute_udp_fingerprint(
         dst,
         is_dns_gateway,
         dns_hijack,
+        is_quic,
     )
 }
 
@@ -550,6 +562,32 @@ pub(crate) struct EimTransportKey {
     pub(crate) outbound: UdpOutboundKey,
 }
 
+/// Liveness handle shared between outer UDP session tables and an EIM worker's
+/// `SubflowEntry`. Dropping the worker-side guard automatically marks the
+/// subflow dead so outer tables re-open instead of silently blackholing packets.
+#[derive(Clone)]
+pub(crate) struct SubflowAlive(Arc<AtomicBool>);
+
+pub(crate) struct SubflowAliveGuard(Arc<AtomicBool>);
+
+impl SubflowAlive {
+    pub(crate) fn new() -> (Self, SubflowAliveGuard) {
+        let flag = Arc::new(AtomicBool::new(true));
+        (Self(Arc::clone(&flag)), SubflowAliveGuard(flag))
+    }
+
+    #[inline]
+    pub(crate) fn is_alive(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for SubflowAliveGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// A single outbound datagram routed through a shared [`EimTransportHandle`].
 pub(crate) struct EimOutboundPacket {
     pub(crate) orig_dst: SocketAddr,
@@ -559,6 +597,8 @@ pub(crate) struct EimOutboundPacket {
     pub(crate) payload: Vec<u8>,
     /// Provided when opening a new subflow; `None` on subsequent packets.
     pub(crate) flow: Option<FlowGuard>,
+    /// Worker-owned liveness guard paired with `flow`; dropped on eviction or failure.
+    pub(crate) alive: Option<SubflowAliveGuard>,
     pub(crate) effective_mtu: u16,
 }
 
@@ -665,6 +705,18 @@ pub(crate) struct EimTransportHandle {
 impl EimTransportHandle {
     pub(crate) fn is_closed(&self) -> bool {
         self.tx.is_closed()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn closed_for_test() -> Self {
+        let (tx, rx) = mpsc::channel(1);
+        drop(rx);
+        let (drop_tx, _drop_rx) = mpsc::unbounded_channel();
+        Self {
+            tx,
+            drop_tx,
+            last_active: Instant::now(),
+        }
     }
 
     #[allow(clippy::result_large_err)]
@@ -799,6 +851,66 @@ async fn bind_direct_bypass(cfg: &EimTransportConfig, dst: SocketAddr) -> Result
     .await
 }
 
+fn peer_proxy_hop(peer: &EimPeer) -> Option<SocketAddr> {
+    match peer {
+        EimPeer::Direct(_) => None,
+        EimPeer::Socks5 { hop, .. }
+        | EimPeer::Shadowsocks { hop, .. }
+        | EimPeer::Chain { hop, .. } => Some(*hop),
+    }
+}
+
+fn proxy_uses_dynamic_egress(cfg: &EimTransportConfig, hop: SocketAddr) -> bool {
+    cfg.nic.is_none()
+        && cfg.guard.egress_generation() != 0
+        && !hop.ip().is_loopback()
+        && !cfg.guard.routed_around_tunnel(hop.ip())
+}
+
+const NO_REPLY_WARN_MIN_PACKETS: u64 = 8;
+const NO_REPLY_WARN_AFTER: Duration = Duration::from_secs(6);
+
+fn should_warn_proxied_no_reply(
+    ever_replied: bool,
+    warned: bool,
+    sent_packets: u64,
+    first_send: Option<Instant>,
+) -> bool {
+    !ever_replied
+        && !warned
+        && sent_packets >= NO_REPLY_WARN_MIN_PACKETS
+        && first_send.is_some_and(|t| t.elapsed() >= NO_REPLY_WARN_AFTER)
+}
+
+async fn rebuild_proxied_eim(
+    cfg: &EimTransportConfig,
+    peer: &mut EimPeer,
+    ctl: &mut Option<TcpStream>,
+    proxy_egress_gen: &mut u64,
+    proxy_dynamic_egress: &mut bool,
+    proxy_unreach_streak: &mut u32,
+    invalidate_os: bool,
+) -> bool {
+    #[cfg(windows)]
+    if invalidate_os && matches!(cfg.guard, OutboundGuard::WindowsUnicastIf { .. }) {
+        super::windows_egress::invalidate();
+    }
+    #[cfg(not(windows))]
+    let _ = invalidate_os;
+    match open_eim_socket(cfg).await {
+        Ok((new_peer, new_ctl)) => {
+            *proxy_dynamic_egress =
+                peer_proxy_hop(&new_peer).is_some_and(|hop| proxy_uses_dynamic_egress(cfg, hop));
+            *peer = new_peer;
+            *ctl = new_ctl;
+            *proxy_egress_gen = cfg.guard.egress_generation();
+            *proxy_unreach_streak = 0;
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 async fn rebuild_direct_wan(
     cfg: &EimTransportConfig,
     direct: &mut DirectSockets,
@@ -850,11 +962,13 @@ enum EimPeer {
 
 struct SubflowEntry {
     flow: FlowGuard,
+    _alive: Option<SubflowAliveGuard>,
     name: NameProbe,
     last_active: Instant,
     target_domain: Option<String>,
     named: bool,
     is_fake_ip: bool,
+    is_quic: bool,
     direct_dst: Option<SocketAddr>,
     resolved_target: Option<wire::Target>,
     socks5_hdr: Option<Vec<u8>>,
@@ -1213,13 +1327,14 @@ async fn run_eim_transport(
         Ok(opened) => opened,
         Err(err) => {
             let reason = crate::failure::classify(&err, proxied);
+            let tag = udp_open_tag(&err, proxied);
             crate::failure::log_dial_failure(
                 cfg.ctx.telemetry.mem_logs(),
                 log_label,
                 cfg.initial_dst,
                 proxied,
                 format!(
-                    "TUN EIM UDP open failed -> {} ({reason:?})",
+                    "TUN EIM UDP open failed -> {} ({reason:?}, {tag})",
                     cfg.initial_dst
                 ),
             );
@@ -1252,6 +1367,13 @@ async fn run_eim_transport(
     let mut ever_replied = false;
     let mut had_subflow = false;
     let mut fatal_reason: Option<FailureReason> = None;
+    let mut proxy_dynamic_egress =
+        peer_proxy_hop(&peer).is_some_and(|hop| proxy_uses_dynamic_egress(&cfg, hop));
+    let mut proxy_egress_gen = cfg.guard.egress_generation();
+    let mut proxy_unreach_streak = 0u32;
+    let mut proxied_sent_packets = 0u64;
+    let mut first_proxied_send: Option<Instant> = None;
+    let mut warned_no_reply = false;
     let mut rbuf = vec![0u8; 65_535];
     let mut bypass_rbuf = if matches!(&peer, EimPeer::Direct(d) if d.bypass.is_some()) {
         vec![0u8; 65_535]
@@ -1392,11 +1514,13 @@ async fn run_eim_transport(
                         orig_dst,
                         SubflowEntry {
                             flow,
+                            _alive: pkt.alive,
                             name,
                             last_active: now,
                             target_domain: pkt.target_domain,
                             named: pkt.named,
                             is_fake_ip: pkt.is_fake_ip,
+                            is_quic: looks_like_quic_packet(&pkt.payload),
                             direct_dst: None,
                             resolved_target: None,
                             socks5_hdr: None,
@@ -1575,10 +1699,34 @@ async fn run_eim_transport(
                             }
                         }
                     }
-                    EimPeer::Socks5 { hop, .. }
-                    | EimPeer::Shadowsocks { hop, .. }
-                    | EimPeer::Chain { hop, .. } => {
-                        let hop = *hop;
+                    EimPeer::Socks5 { .. }
+                    | EimPeer::Shadowsocks { .. }
+                    | EimPeer::Chain { .. } => {
+                        if proxy_dynamic_egress && cfg.guard.egress_generation() != proxy_egress_gen
+                        {
+                            cfg.ctx.telemetry.mem_logs().push_sampled(
+                                MemLogLevel::Info,
+                                MemLogCategory::Engine,
+                                log_label,
+                                "TUN EIM rebuilding proxied UDP socket after physical egress switch",
+                            );
+                            if !rebuild_proxied_eim(
+                                &cfg,
+                                &mut peer,
+                                &mut ctl,
+                                &mut proxy_egress_gen,
+                                &mut proxy_dynamic_egress,
+                                &mut proxy_unreach_streak,
+                                false,
+                            )
+                            .await
+                            {
+                                break;
+                            }
+                        }
+                        let Some(hop) = peer_proxy_hop(&peer) else {
+                            unreachable!()
+                        };
                         let needs_init = subflows
                             .get(&orig_dst)
                             .is_some_and(|s| s.resolved_target.is_none());
@@ -1741,6 +1889,27 @@ async fn run_eim_transport(
 
                 match send_res {
                     Ok(_) => {
+                        if proxied {
+                            proxy_unreach_streak = 0;
+                            proxied_sent_packets = proxied_sent_packets.saturating_add(1);
+                            first_proxied_send.get_or_insert_with(Instant::now);
+                            if should_warn_proxied_no_reply(
+                                ever_replied,
+                                warned_no_reply,
+                                proxied_sent_packets,
+                                first_proxied_send,
+                            ) {
+                                warned_no_reply = true;
+                                cfg.ctx.telemetry.mem_logs().push(
+                                    MemLogLevel::Warn,
+                                    MemLogCategory::Engine,
+                                    log_label,
+                                    format!(
+                                        "TUN EIM proxied UDP received 0 replies after {proxied_sent_packets} packets (check node UDP relay / firewall / NAT)"
+                                    ),
+                                );
+                            }
+                        }
                         if let Some(sub) = subflows.get(&orig_dst) {
                             sub.flow.add_bytes(pkt.payload.len() as u64, 0);
                         }
@@ -1759,6 +1928,35 @@ async fn run_eim_transport(
                                 pkt.effective_mtu
                             ),
                         );
+                    }
+                    Err(err)
+                        if proxied
+                            && proxy_dynamic_egress
+                            && should_rebuild_direct_wan(&err, &mut proxy_unreach_streak) =>
+                    {
+                        cfg.ctx.telemetry.mem_logs().push_sampled(
+                            MemLogLevel::Warn,
+                            MemLogCategory::Engine,
+                            log_label,
+                            format!(
+                                "TUN EIM rebuilding proxied UDP socket after {:?} -> {orig_dst}",
+                                crate::failure::io_reason(err.kind())
+                            ),
+                        );
+                        if !rebuild_proxied_eim(
+                            &cfg,
+                            &mut peer,
+                            &mut ctl,
+                            &mut proxy_egress_gen,
+                            &mut proxy_dynamic_egress,
+                            &mut proxy_unreach_streak,
+                            true,
+                        )
+                        .await
+                        {
+                            fatal_reason = Some(crate::failure::io_reason(err.kind()));
+                            break;
+                        }
                     }
                     Err(err) if crate::udp_socket::is_transient_udp_error(&err) => {
                         cfg.ctx.telemetry.mem_logs().push_sampled(
@@ -1820,12 +2018,30 @@ async fn run_eim_transport(
                 let (n, direct_from, from_bypass) = match recv_res {
                     Ok((0, _, _)) => continue,
                     Ok(triple) => triple,
-                    Err((err, from_bypass)) if crate::udp_socket::is_transient_udp_error(&err) => {
+                    Err((err, from_bypass))
+                        if crate::udp_socket::is_transient_udp_error(&err)
+                            || is_addr_not_avail(&err) =>
+                    {
                         if !from_bypass {
                             if let EimPeer::Direct(direct) = &mut peer {
                                 if should_rebuild_direct_wan(&err, &mut direct.wan_unreach_streak) {
                                     let _ = rebuild_direct_wan(&cfg, direct, &mut subflows).await;
                                 }
+                            } else if proxy_dynamic_egress
+                                && should_rebuild_direct_wan(&err, &mut proxy_unreach_streak)
+                                && !rebuild_proxied_eim(
+                                    &cfg,
+                                    &mut peer,
+                                    &mut ctl,
+                                    &mut proxy_egress_gen,
+                                    &mut proxy_dynamic_egress,
+                                    &mut proxy_unreach_streak,
+                                    true,
+                                )
+                                .await
+                            {
+                                fatal_reason = Some(crate::failure::io_reason(err.kind()));
+                                break;
                             }
                         }
                         cfg.ctx.telemetry.mem_logs().push_sampled(
@@ -1854,6 +2070,9 @@ async fn run_eim_transport(
                 };
 
                 let now = Instant::now();
+                if proxied {
+                    proxy_unreach_streak = 0;
+                }
                 let owned_payload: Vec<u8>;
                 let (reply_src, payload): (SocketAddr, &[u8]) = match &peer {
                     EimPeer::Direct(_) => {
@@ -1944,7 +2163,7 @@ async fn run_eim_transport(
                     let blocked_eif: Vec<SocketAddr> = subflows
                         .iter()
                         .filter(|(_, s)| s.eif_created)
-                        .filter(|(&dst, _)| {
+                        .filter(|(&dst, s)| {
                             let outcome = preview_flow_target(
                                 &dns,
                                 &snapshot,
@@ -1958,8 +2177,14 @@ async fn run_eim_transport(
                                 outcome.action,
                                 RuleAction::Block | RuleAction::AdaptiveGroup { .. }
                             ) || (outcome.rule_source != RuleSource::LoopGuard
-                                && udp_policy_block_reason(&protection, &dns, dst.port(), proxied)
-                                    .is_some())
+                                && udp_policy_block_reason_for_payload(
+                                    &protection,
+                                    &dns,
+                                    dst.port(),
+                                    proxied,
+                                    Some(s.is_quic),
+                                )
+                                .is_some())
                         })
                         .map(|(&dst, _)| dst)
                         .collect();
@@ -2022,9 +2247,16 @@ async fn run_eim_transport(
                 ) {
                     continue;
                 }
+                let is_eif_quic = looks_like_quic_packet(payload);
                 if outcome.rule_source != RuleSource::LoopGuard
-                    && udp_policy_block_reason(&protection, &dns, reply_src.port(), proxied)
-                        .is_some()
+                    && udp_policy_block_reason_for_payload(
+                        &protection,
+                        &dns,
+                        reply_src.port(),
+                        proxied,
+                        Some(is_eif_quic),
+                    )
+                    .is_some()
                 {
                     continue;
                 }
@@ -2060,11 +2292,13 @@ async fn run_eim_transport(
                         reply_src,
                         SubflowEntry {
                             flow,
+                            _alive: None,
                             name,
                             last_active: now,
                             target_domain: None,
                             named: false,
                             is_fake_ip: false,
+                            is_quic: is_eif_quic,
                             direct_dst: None,
                             resolved_target: None,
                             socks5_hdr: None,
@@ -2166,6 +2400,7 @@ mod tests {
         let flow = ctx
             .telemetry
             .begin_flow(record, 0, &RuleAction::Proxy("ch".into()), false);
+        let (alive, alive_guard) = SubflowAlive::new();
         handle
             .try_send(EimOutboundPacket {
                 orig_dst: echo,
@@ -2174,10 +2409,12 @@ mod tests {
                 is_fake_ip: false,
                 payload: b"ping".to_vec(),
                 flow: Some(flow),
+                alive: Some(alive_guard),
                 effective_mtu: 1500,
             })
             .map_err(|_| "full")
             .expect("queued");
+        assert!(alive.is_alive());
         let reply = tokio::time::timeout(Duration::from_secs(5), replies.recv())
             .await
             .expect("an answer through the chain")
@@ -2267,7 +2504,7 @@ mod tests {
 
         // Simulate a session bound to `n2` (second member of the LoadBalance group).
         let mut bound_fp =
-            compute_udp_fingerprint(&ctx, &snap, &prot, &dns, (0, "", ""), None, None, dst);
+            compute_udp_fingerprint(&ctx, &snap, &prot, &dns, (0, "", ""), None, None, dst, None);
         assert_eq!(bound_fp.stored_group_id.as_deref(), Some("lb"));
         bound_fp.action = RuleAction::Proxy("n2".into());
         bound_fp.outbound_key = Some(UdpOutboundKey::Proxy {
@@ -2287,8 +2524,17 @@ mod tests {
             Default::default(),
         );
         let snap2 = ctx.rules.snapshot();
-        let new_fp =
-            compute_udp_fingerprint(&ctx, &snap2, &prot, &dns, (0, "", ""), None, None, dst);
+        let new_fp = compute_udp_fingerprint(
+            &ctx,
+            &snap2,
+            &prot,
+            &dns,
+            (0, "", ""),
+            None,
+            None,
+            dst,
+            None,
+        );
         assert!(fingerprint_still_valid(
             &bound_fp,
             &new_fp,
@@ -2306,8 +2552,17 @@ mod tests {
             Default::default(),
         );
         let snap3 = ctx.rules.snapshot();
-        let new_fp3 =
-            compute_udp_fingerprint(&ctx, &snap3, &prot, &dns, (0, "", ""), None, None, dst);
+        let new_fp3 = compute_udp_fingerprint(
+            &ctx,
+            &snap3,
+            &prot,
+            &dns,
+            (0, "", ""),
+            None,
+            None,
+            dst,
+            None,
+        );
         assert!(!fingerprint_still_valid(
             &bound_fp,
             &new_fp3,
@@ -2325,8 +2580,17 @@ mod tests {
             Default::default(),
         );
         let snap4 = ctx.rules.snapshot();
-        let new_fp4 =
-            compute_udp_fingerprint(&ctx, &snap4, &prot, &dns, (0, "", ""), None, None, dst);
+        let new_fp4 = compute_udp_fingerprint(
+            &ctx,
+            &snap4,
+            &prot,
+            &dns,
+            (0, "", ""),
+            None,
+            None,
+            dst,
+            None,
+        );
         assert!(!fingerprint_still_valid(
             &bound_fp,
             &new_fp4,
@@ -2480,5 +2744,253 @@ mod tests {
         assert_eq!(&buf[..n], b"ping-bypass");
         assert_eq!(from.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
         let _ = reply_rx.try_recv();
+    }
+
+    #[tokio::test]
+    async fn evicted_subflow_marks_alive_false_while_sibling_keeps_transport_open() {
+        let echo1 = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let echo2 = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let dst1 = echo1.local_addr().unwrap();
+        let dst2 = echo2.local_addr().unwrap();
+        let ctx = make_test_context(RuleAction::Direct, DnsAndLeakConfig::default(), false);
+        let (reply_tx, mut reply_rx) = mpsc::channel(8);
+        let mut handle = spawn_eim_transport(
+            &tokio::runtime::Handle::current(),
+            EimTransportConfig {
+                ctx: Arc::clone(&ctx),
+                app_src: "127.0.0.1:42000".parse().unwrap(),
+                outbound: UdpOutboundKey::Direct,
+                action: RuleAction::Direct,
+                node: None,
+                nic: None,
+                nic_missing_policy: NicMissingPolicy::Block,
+                guard: OutboundGuard::None,
+                pid: 0,
+                process_name: "test".into(),
+                process_path: String::new(),
+                idle_timeout: Duration::from_secs(10),
+                reply: EimReplySink::Datagram(reply_tx),
+                initial_dst: dst1,
+            },
+        );
+        let snap = ctx.rules.snapshot();
+        let prot = ctx.protection.load_full();
+        let dns = ctx.dns_cfg.load_full();
+        let mk_flow = |dst: SocketAddr| {
+            let outcome = preview_flow_target(
+                &dns,
+                &snap,
+                &ctx.loop_guard,
+                (0, "test", ""),
+                None,
+                dst,
+                TransportProtocol::Udp,
+            );
+            let rec = build_record_for_target(
+                EngineMode::Tun,
+                "tun-client",
+                0,
+                "test",
+                "",
+                TransportProtocol::Udp,
+                "127.0.0.1:42000".parse().unwrap(),
+                None,
+                dst,
+                &outcome,
+                None,
+            );
+            ctx.telemetry.begin_flow(rec, 0, &RuleAction::Direct, true)
+        };
+        let (alive1, guard1) = SubflowAlive::new();
+        let (alive2, guard2) = SubflowAlive::new();
+        handle
+            .try_send(EimOutboundPacket {
+                orig_dst: dst1,
+                target_domain: None,
+                named: false,
+                is_fake_ip: false,
+                payload: b"one".to_vec(),
+                flow: Some(mk_flow(dst1)),
+                alive: Some(guard1),
+                effective_mtu: 1500,
+            })
+            .map_err(|_| "send1")
+            .unwrap();
+        handle
+            .try_send(EimOutboundPacket {
+                orig_dst: dst2,
+                target_domain: None,
+                named: false,
+                is_fake_ip: false,
+                payload: b"two".to_vec(),
+                flow: Some(mk_flow(dst2)),
+                alive: Some(guard2),
+                effective_mtu: 1500,
+            })
+            .map_err(|_| "send2")
+            .unwrap();
+
+        let mut buf = [0u8; 32];
+        let (n, from1) = tokio::time::timeout(Duration::from_secs(2), echo1.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&buf[..n], b"one");
+        let (n, from2) = tokio::time::timeout(Duration::from_secs(2), echo2.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&buf[..n], b"two");
+        assert_eq!(from1, from2, "both subflows must share one EIM socket");
+
+        // Drop dst1 only; transport stays alive for dst2, but alive1 flips false.
+        handle.drop_flow(dst1);
+        for _ in 0..50 {
+            if !alive1.is_alive() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!alive1.is_alive(), "evicted subflow must flip alive=false");
+        assert!(alive2.is_alive(), "sibling subflow must remain alive");
+        assert!(!handle.is_closed(), "shared transport must stay open");
+
+        // Outer UdpSessionEntry must immediately report closed & return payload for reopen.
+        let fp = compute_udp_fingerprint(
+            &ctx,
+            &snap,
+            &prot,
+            &dns,
+            (0, "test", ""),
+            None,
+            None,
+            dst1,
+            Some(false),
+        );
+        let mut entry = crate::tun::stack::UdpSessionEntry {
+            channel: crate::tun::stack::UdpSessionChannel::Eim {
+                transport_key: EimTransportKey {
+                    app_src: "127.0.0.1:42000".parse().unwrap(),
+                    outbound: UdpOutboundKey::Direct,
+                },
+                tx: handle.tx.clone(),
+                alive: alive1.clone(),
+            },
+            owner: (0, "test".into(), String::new()),
+            domain: None,
+            announced: None,
+            fingerprint: fp,
+            effective_mtu: 1500,
+            is_dns_hijack: false,
+            is_quic: false,
+            last_active: Instant::now(),
+            idle_timeout: Duration::from_secs(10),
+        };
+        assert!(entry.is_closed());
+        assert_eq!(
+            entry.try_send(dst1, b"retry".to_vec()),
+            Err(b"retry".to_vec())
+        );
+
+        // Re-opening dst1 on the same shared transport succeeds cleanly.
+        let (reopen_alive, reopen_guard) = SubflowAlive::new();
+        handle
+            .try_send(EimOutboundPacket {
+                orig_dst: dst1,
+                target_domain: None,
+                named: false,
+                is_fake_ip: false,
+                payload: b"reopened".to_vec(),
+                flow: Some(mk_flow(dst1)),
+                alive: Some(reopen_guard),
+                effective_mtu: 1500,
+            })
+            .map_err(|_| "reopen")
+            .unwrap();
+        let (n, _) = tokio::time::timeout(Duration::from_secs(2), echo1.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&buf[..n], b"reopened");
+        assert!(reopen_alive.is_alive());
+        let _ = reply_rx.try_recv();
+    }
+
+    #[test]
+    fn proxied_egress_rebuild_tag_and_no_reply_warning_helpers() {
+        let ctx = make_test_context(RuleAction::Direct, DnsAndLeakConfig::default(), false);
+        let (reply_tx, _reply_rx) = mpsc::channel(4);
+        let base_cfg = |nic: Option<String>, guard: OutboundGuard| EimTransportConfig {
+            ctx: Arc::clone(&ctx),
+            app_src: "198.18.0.2:41234".parse().unwrap(),
+            outbound: UdpOutboundKey::Proxy {
+                node_id: "n1".into(),
+                via_nic: nic.clone(),
+                endpoint_sig: 1,
+            },
+            action: RuleAction::Proxy("n1".into()),
+            node: None,
+            nic,
+            nic_missing_policy: NicMissingPolicy::Block,
+            guard,
+            pid: 0,
+            process_name: "test".into(),
+            process_path: String::new(),
+            idle_timeout: Duration::from_secs(5),
+            reply: EimReplySink::Datagram(reply_tx.clone()),
+            initial_dst: "203.0.113.10:19132".parse().unwrap(),
+        };
+        let lo_hop: SocketAddr = "127.0.0.1:1080".parse().unwrap();
+        let pub_hop: SocketAddr = "203.0.113.50:10822".parse().unwrap();
+        assert!(!proxy_uses_dynamic_egress(
+            &base_cfg(None, OutboundGuard::None),
+            pub_hop
+        ));
+        #[cfg(windows)]
+        {
+            let guard = OutboundGuard::WindowsUnicastIf { v4: 1, v6: None };
+            assert!(!proxy_uses_dynamic_egress(&base_cfg(None, guard), lo_hop));
+            assert!(!proxy_uses_dynamic_egress(
+                &base_cfg(Some("{NIC}".into()), guard),
+                pub_hop
+            ));
+            assert!(proxy_uses_dynamic_egress(&base_cfg(None, guard), pub_hop));
+        }
+        #[cfg(not(windows))]
+        let _ = (lo_hop, pub_hop);
+
+        assert_eq!(
+            udp_open_tag(
+                &anyhow::anyhow!("SOCKS5 upstream refused the request (2)"),
+                true
+            ),
+            "socks5-udp-refused"
+        );
+        assert_eq!(
+            udp_open_tag(&anyhow::anyhow!("SOCKS5 UDP 中继不匹配"), true),
+            "socks5-relay-mismatch"
+        );
+        assert_eq!(
+            udp_open_tag(&anyhow::anyhow!("SOCKS5 UDP 中继端口无效"), true),
+            "socks5-invalid-port"
+        );
+        assert_eq!(
+            udp_open_tag(
+                &anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::ConnectionRefused)),
+                true
+            ),
+            "refused"
+        );
+        let old = Instant::now() - Duration::from_secs(7);
+        assert!(should_warn_proxied_no_reply(false, false, 8, Some(old)));
+        assert!(!should_warn_proxied_no_reply(true, false, 8, Some(old)));
+        assert!(!should_warn_proxied_no_reply(false, true, 8, Some(old)));
+        assert!(!should_warn_proxied_no_reply(false, false, 7, Some(old)));
+        assert!(!should_warn_proxied_no_reply(
+            false,
+            false,
+            8,
+            Some(Instant::now())
+        ));
     }
 }
