@@ -518,7 +518,7 @@ fn handle_packet(
                     }
                     return;
                 }
-                let limit = crate::limits::tun_tcp_limit(ctx);
+                let limit = crate::limits::system_tcp_limit(ctx);
                 let Some(port) =
                     nat.lookup_or_allocate_syn(meta.is_ipv6, meta.src, meta.dst, limit)
                 else {
