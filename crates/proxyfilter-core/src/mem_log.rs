@@ -147,8 +147,22 @@ impl MemoryLogRing {
                     return;
                 }
             }
-            if inner.samples.len() >= MAX_SAMPLE_GROUPS {
-                inner.samples.clear();
+            if !inner.samples.contains_key(target.as_ref())
+                && inner.samples.len() >= MAX_SAMPLE_GROUPS
+            {
+                inner
+                    .samples
+                    .retain(|_, (last, _)| now.saturating_sub(*last) < SAMPLE_WINDOW_MS);
+                if inner.samples.len() >= MAX_SAMPLE_GROUPS {
+                    if let Some(oldest) = inner
+                        .samples
+                        .iter()
+                        .min_by_key(|(_, (last, _))| *last)
+                        .map(|(k, _)| k.clone())
+                    {
+                        inner.samples.remove(&oldest);
+                    }
+                }
             }
             inner
                 .samples
@@ -242,7 +256,12 @@ impl MemoryLogRing {
         inner.used_bytes = delta.used_bytes;
         inner.auto_clear_count = delta.auto_clear_count;
         inner.total_recorded = delta.total_recorded;
+        let mut latest_seq = inner.entries.back().map_or(0, |entry| entry.seq);
         for entry in delta.entries.into_iter().rev() {
+            if entry.seq <= latest_seq {
+                continue;
+            }
+            latest_seq = entry.seq;
             inner.entries.push_back(entry);
         }
         while inner.entries.len() > max_kept {
@@ -259,6 +278,7 @@ impl MemoryLogRing {
         inner.entries.clear();
         inner.entries.shrink_to(64);
         inner.used_bytes = 0;
+        inner.auto_clear_count = inner.auto_clear_count.saturating_add(1);
         inner.samples.clear();
     }
 
@@ -534,7 +554,7 @@ mod tests {
         source.push(MemLogLevel::Info, MemLogCategory::Engine, "e", "five");
         assert!(source.delta_since(since, clears, used, 1).unwrap().is_err());
 
-        // Manual clear falls back to full snapshot.
+        // Manual clear falls back to full snapshot even after new writes surpass known_used.
         let since = source.latest_seq();
         let (_, clears, used) = source.version();
         source.clear();
@@ -542,5 +562,84 @@ mod tests {
             .delta_since(since, clears, used, 10)
             .unwrap()
             .is_err());
+        for i in 0..8 {
+            source.push(
+                MemLogLevel::Info,
+                MemLogCategory::Engine,
+                format!("after-{i}"),
+                "0123456789abcdef0123456789abcdef",
+            );
+        }
+        assert!(source.used_bytes() >= used);
+        assert!(source
+            .delta_since(since, clears, used, 10)
+            .unwrap()
+            .is_err());
+    }
+
+    #[test]
+    fn push_sampled_evicts_expired_or_oldest_instead_of_clearing_all() {
+        let ring = MemoryLogRing::default();
+        let (level, category) = (MemLogLevel::Error, MemLogCategory::Error);
+        let now = now_ms();
+        {
+            let mut inner = ring.inner.lock();
+            for i in 0..MAX_SAMPLE_GROUPS {
+                inner
+                    .samples
+                    .insert(format!("g-{i}"), (now.saturating_sub(1000) + i as u64, 5));
+            }
+            // Mark g-0 as expired and g-1 as active oldest.
+            inner
+                .samples
+                .insert("g-0".into(), (now.saturating_sub(SAMPLE_WINDOW_MS), 1));
+        }
+        ring.push_sampled(level, category, "new-expired-evict", "msg");
+        {
+            let inner = ring.inner.lock();
+            assert!(!inner.samples.contains_key("g-0"));
+            assert!(inner.samples.contains_key("g-1"));
+            assert_eq!(inner.samples.get("g-2").map(|v| v.1), Some(5));
+        }
+        // Now all groups are fresh: inserting one more evicts only the oldest (g-1).
+        ring.push_sampled(level, category, "new-oldest-evict", "msg");
+        {
+            let inner = ring.inner.lock();
+            assert!(!inner.samples.contains_key("g-1"));
+            assert!(inner.samples.contains_key("g-2"));
+            assert!(inner.samples.contains_key("new-oldest-evict"));
+        }
+    }
+
+    #[test]
+    fn apply_delta_skips_entries_not_newer_than_latest_seq() {
+        let mirror = MemoryLogRing::default();
+        mirror.push(MemLogLevel::Info, MemLogCategory::Engine, "a", "one");
+        mirror.push(MemLogLevel::Info, MemLogCategory::Engine, "b", "two");
+        let make = |seq, target: &str| MemoryLogEntry {
+            seq,
+            timestamp_ms: 0,
+            level: MemLogLevel::Info,
+            category: MemLogCategory::Engine,
+            target: target.into(),
+            message: target.into(),
+        };
+        mirror.apply_delta(
+            MemoryLogDelta {
+                used_bytes: 100,
+                max_bytes: MAX_MEM_LOG_BYTES,
+                auto_clear_count: 0,
+                total_recorded: 4,
+                entries: vec![make(3, "c-dup"), make(3, "c"), make(2, "b-dup")],
+            },
+            10,
+        );
+        let targets: Vec<_> = mirror
+            .snapshot("", None, 10)
+            .entries
+            .into_iter()
+            .map(|e| e.target)
+            .collect();
+        assert_eq!(targets, ["c", "b", "a"]);
     }
 }

@@ -89,12 +89,19 @@ pub(super) fn hop_nodes<'a>(
 ) -> Option<(Vec<&'a ProxyNode>, Option<String>)> {
     let none = HashMap::new();
     let mut nodes = Vec::with_capacity(chain.hops.len());
+    let mut used_ids = HashSet::with_capacity(chain.hops.len());
     let mut entry_nic = None;
     for (i, hop) in chain.hops.iter().enumerate() {
         let route = resolve_target(hop, proto, proxies, groups, &none, obs, None, 0)?;
         let RuleAction::Proxy(node_id) = route.action else {
             return None;
         };
+        // Two distinct groups (or a group and a node) resolving to the same
+        // concrete node would loop through it twice; fail closed without
+        // shortening the chain.
+        if !used_ids.insert(node_id.clone()) {
+            return None;
+        }
         if i == 0 {
             entry_nic = route.via_nic;
         }

@@ -23,19 +23,46 @@ pub fn redact_secrets(text: &str, config: &AppConfig) -> String {
         .iter()
         .chain(ports)
         .map(|auth| auth.password.as_str());
-    let mut secrets: Vec<&str> = nodes
+    let mut secrets: Vec<String> = Vec::new();
+    for secret in nodes
         .chain(listeners)
         .filter(|secret| secret.chars().count() >= MIN_SECRET_CHARS)
-        .collect();
+    {
+        secrets.push(secret.to_owned());
+        secrets.push(percent_encode(secret, true, false));
+        secrets.push(percent_encode(secret, false, false));
+        if secret.contains(' ') {
+            secrets.push(percent_encode(secret, true, true));
+            secrets.push(percent_encode(secret, false, true));
+        }
+    }
     // Longest first, so a password inside a longer one leaves no rest behind.
     secrets.sort_unstable_by_key(|secret| std::cmp::Reverse(secret.len()));
+    secrets.dedup();
     let mut out = text.to_owned();
-    for secret in secrets {
-        if out.contains(secret) {
-            out = out.replace(secret, MASK);
+    for secret in &secrets {
+        if out.contains(secret.as_str()) {
+            out = out.replace(secret.as_str(), MASK);
         }
     }
     mask_url_sign_in(&out)
+}
+
+fn percent_encode(secret: &str, uppercase: bool, space_as_plus: bool) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(secret.len());
+    for &b in secret.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else if space_as_plus && b == b' ' {
+            out.push('+');
+        } else if uppercase {
+            let _ = write!(out, "%{b:02X}");
+        } else {
+            let _ = write!(out, "%{b:02x}");
+        }
+    }
+    out
 }
 
 fn mask_url_sign_in(text: &str) -> String {
@@ -129,6 +156,23 @@ mod tests {
             "dial socks5://****@host:1080/x failed"
         );
         let plain = "https://dns.example/query?name=a@b and b@c";
+        assert_eq!(redact_secrets(plain, &config), plain);
+    }
+
+    #[test]
+    fn percent_encoded_passwords_are_masked() {
+        let raw = "p@ss:w/rd #1";
+        let config = AppConfig {
+            proxies: vec![node(raw)],
+            ..Default::default()
+        };
+        let upper = "token=p%40ss%3Aw%2Frd%20%231";
+        let lower = "token=p%40ss%3aw%2frd%20%231";
+        let plus = "token=p%40ss%3Aw%2Frd+%231";
+        assert_eq!(redact_secrets(upper, &config), "token=****");
+        assert_eq!(redact_secrets(lower, &config), "token=****");
+        assert_eq!(redact_secrets(plus, &config), "token=****");
+        let plain = "https://dns.example/query?name=a@b";
         assert_eq!(redact_secrets(plain, &config), plain);
     }
 }
