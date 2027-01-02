@@ -69,15 +69,18 @@ impl DivertedFlow {
             && !node.as_ref().is_some_and(UpstreamRoute::carries_udp)
         {
             flow.block();
-            ctx.telemetry.mem_logs().push(
+            let mode = relay.mode.short_name();
+            let key = format!("udp-proxy-rejected:{mode}:{}", self.process_name);
+            ctx.telemetry.mem_logs().push_sampled_within(
                 MemLogLevel::Warn,
                 MemLogCategory::Bypass,
+                key,
                 &self.process_name,
                 format!(
-                    "{} UDP proxy rejected -> {} (requires SOCKS5/Shadowsocks UDP)",
-                    relay.mode.short_name(),
+                    "{mode} UDP proxy rejected -> {} (requires SOCKS5/Shadowsocks UDP)",
                     self.orig_dst
                 ),
+                crate::failure::BURST_LOG_WINDOW_MS,
             );
             return None;
         }

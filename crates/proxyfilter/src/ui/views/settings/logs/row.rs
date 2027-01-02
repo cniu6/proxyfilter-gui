@@ -17,6 +17,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use proxyfilter_core::mem_log::analysis;
 use proxyfilter_core::{MemLogLevel, MemoryLogEntry};
 
 /// What every row of one paint of the list shares.
@@ -54,7 +55,11 @@ pub(super) fn render(
     };
     let seq = entry.seq;
     let weak = cx.weak_entity();
+    let meta = analysis::inspect(entry);
     let full_message = entry.message.clone();
+    let shown_message = meta.clean_message;
+    let route_tag = meta.route;
+    let folded = meta.folded;
     h_flex()
         .id(("mem-log", seq))
         .h(px(28.))
@@ -90,6 +95,19 @@ pub(super) fn render(
                 .small()
                 .child(category_label(entry.category)),
         )
+        .when_some(route_tag, |row, tag| {
+            row.child(
+                div()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded(px(4.))
+                    .bg(primary.opacity(0.12))
+                    .text_size(BADGE_TEXT)
+                    .text_color(primary)
+                    .flex_shrink_0()
+                    .child(tag),
+            )
+        })
         .child(
             div()
                 .max_w(px(150.))
@@ -117,8 +135,21 @@ pub(super) fn render(
                 .text_size(CAPTION)
                 .text_color(foreground)
                 .tooltip(move |window, cx| Tooltip::new(full_message.clone()).build(window, cx))
-                .child(entry.message.clone()),
+                .child(shown_message),
         )
+        .when(folded > 0, |row| {
+            row.child(
+                div()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded(px(4.))
+                    .bg(theme.warning.opacity(0.14))
+                    .text_size(BADGE_TEXT)
+                    .text_color(theme.warning)
+                    .flex_shrink_0()
+                    .child(tr::folded_badge(folded)),
+            )
+        })
         .child(
             icon_action(("mem-log-copy", seq), IconName::Copy, tr::copy_line()).on_click(
                 cx.listener(move |this, _, _, cx| {

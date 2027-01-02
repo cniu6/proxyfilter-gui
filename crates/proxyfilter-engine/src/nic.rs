@@ -31,6 +31,35 @@ impl std::fmt::Display for NicFamilyMismatch {
 
 impl std::error::Error for NicFamilyMismatch {}
 
+/// Whether an adapter carries at least one address that represents a real
+/// assigned identity (excluding unspecified, multicast, and link-local-only
+/// APIPA/SLAAC leftovers after DHCP loss). Loopback counts so loopback adapters
+/// still report `NicFamilyMismatch` for non-loopback targets.
+#[cfg(any(windows, unix, test))]
+pub(super) fn has_non_link_local_addr(ipv4: &[String], ipv6: &[String]) -> bool {
+    ipv4.iter()
+        .chain(ipv6)
+        .filter_map(|s| s.parse::<IpAddr>().ok())
+        .any(|addr| match addr.to_canonical() {
+            IpAddr::V4(v4) => !v4.is_unspecified() && !v4.is_multicast() && !v4.is_link_local(),
+            IpAddr::V6(v6) => {
+                !v6.is_unspecified() && !v6.is_multicast() && !v6.is_unicast_link_local()
+            }
+        })
+}
+
+/// Distinguish an UP adapter that lost all usable IP addresses (eligible for
+/// `NicMissingPolicy::FallbackDirect`) from one that carries usable addresses
+/// only in another family or scope (must stay `NicFamilyMismatch`).
+#[cfg(any(windows, unix, test))]
+pub(super) fn missing_source_error(has_any_usable_addr: bool) -> anyhow::Error {
+    if has_any_usable_addr {
+        NicFamilyMismatch("指定网卡无匹配的首选源地址").into()
+    } else {
+        NicMissingOrOffline("指定网卡暂无可用 IP 地址").into()
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod sets;
 #[cfg(unix)]

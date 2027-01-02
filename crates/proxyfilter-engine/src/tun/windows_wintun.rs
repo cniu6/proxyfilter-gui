@@ -1197,18 +1197,16 @@ impl TunDevice for WintunDevice {
                 }
                 if retarget_ok {
                     *self.last_egress.lock() = next_key;
-                    let src = snap
-                        .v4
-                        .source
-                        .map_or_else(|| "none".to_owned(), |ip| ip.to_string());
-                    let gw = snap
-                        .v4
-                        .next_hop
-                        .map_or_else(|| "none".to_owned(), |ip| ip.to_string());
-                    *self.egress_notice.lock() = Some(format!(
-                        "Windows TUN physical egress switched to ifIndex {} ({src}, gw {gw})",
-                        snap.v4.if_index
-                    ));
+                    if let Some(src) = snap.v4.source {
+                        let gw = snap
+                            .v4
+                            .next_hop
+                            .map_or_else(|| "none".to_owned(), |ip| ip.to_string());
+                        *self.egress_notice.lock() = Some(format!(
+                            "Windows TUN physical egress switched to ifIndex {} ({src}, gw {gw})",
+                            snap.v4.if_index
+                        ));
+                    }
                 }
             }
         }

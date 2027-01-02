@@ -160,7 +160,8 @@ impl Relay {
         let missing_proxy = matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
         let not_unicast = dns.bypass_lan_multicast
             && !dst.ip().is_unspecified()
-            && is_multicast_or_link_local(dst.ip());
+            && (is_multicast_or_link_local(dst.ip())
+                || crate::tun::broadcast::is_local_broadcast(dst.ip()));
         if missing_proxy
             || not_unicast
             || matches!(
@@ -257,14 +258,18 @@ impl Relay {
                         sniff::NameProbe::new(&req.flow).stream(&req.flow, &first[..n]);
                     }
                     let proxied = matches!(req.action, RuleAction::Proxy(_));
-                    req.flow.fail_with(crate::failure::classify(&err, proxied));
-                    crate::failure::log_dial_failure(
+                    let route = crate::failure::route_tag(&req.action);
+                    let reason = crate::failure::classify(&err, proxied);
+                    req.flow.fail_with(reason);
+                    crate::failure::log_dial_failure_with(
                         ctx.telemetry.mem_logs(),
                         &decision.label,
                         req.dst,
+                        route,
                         proxied,
+                        reason,
                         format!(
-                            "{} TCP dial failed -> {}: {err}",
+                            "{} TCP dial failed -> {} [{route}]: {err}",
                             self.mode.short_name(),
                             req.dst
                         ),

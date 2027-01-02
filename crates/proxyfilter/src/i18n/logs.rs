@@ -14,4 +14,24 @@ crate::i18n::catalog! {
     nothing;
     copy_text;
     text_copied;
+    view_stream;
+    view_grouped;
+    stat_total;
+    stat_errors;
+    stat_warns;
+    stat_info;
+    folded_badge(n);
+    folded_total(n);
+    timeline_title;
+    timeline_bucket(start, end, total, errors, warns, folded);
+    top_apps_title;
+    group_count(n);
+    filter_this;
+    clear_filters;
+    filter_app(app);
+    filter_group(name);
+    filter_level(level);
+    analysis_limit(n);
+    group_hint;
+    no_apps;
 }
