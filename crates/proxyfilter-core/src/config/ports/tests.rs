@@ -146,6 +146,7 @@ fn secondary_port_rejects_bracketed_loopback_proxy_self_loop() {
                 password: None,
                 cipher: None,
                 tls_skip_verify: false,
+                tls_fragment: false,
                 supports_udp: false,
                 bind_nic_id: None,
                 dns: Vec::new(),

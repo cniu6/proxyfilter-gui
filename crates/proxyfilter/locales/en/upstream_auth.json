@@ -19,5 +19,8 @@
   "auth_error": "Check the credentials: non-empty, up to 255 bytes, no control characters, password needs a username (no ':' for HTTP).",
   "cipher_error": "Shadowsocks requires a supported AEAD cipher and password, with no username.",
   "auth_badge": "Auth",
-  "insecure_tls_badge": "Unverified TLS"
+  "insecure_tls_badge": "Unverified TLS",
+  "tls_fragment": "Split initial TLS handshake",
+  "tls_fragment_hint": "Plaintext proxy nodes only: sends the first TLS ClientHello on each TCP flow in two writes to avoid middlebox resets on single-packet SNI. Off by default; not encryption.",
+  "tls_fragment_badge": "TLS split"
 }

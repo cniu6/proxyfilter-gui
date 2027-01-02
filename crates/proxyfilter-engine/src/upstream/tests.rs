@@ -44,6 +44,7 @@ fn node(addr: SocketAddr, protocol: ProxyProtocol) -> ProxyNode {
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         supports_udp: false,
         bind_nic_id: None,
         dns: Vec::new(),
@@ -810,6 +811,106 @@ async fn shadowsocks_coalesced_valid_and_tampered_frames_preserve_valid_prefix()
         assert!(client.read(&mut out).await.is_err());
         // Retrying after authentication failure must remain failed, never advancing nonces.
         assert!(client.read(&mut out).await.is_err());
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn socks5_connect_route_splits_client_hello_only_when_tls_fragment_enabled() {
+    timeout(LIMIT, async {
+        // Minimal TLS 1.2 ClientHello carrying an SNI extension.
+        let sni = b"frag.example.test";
+        let mut body = vec![0x01, 0, 0, 0, 0x03, 0x03];
+        body.extend_from_slice(&[0x11; 32]);
+        body.extend_from_slice(&[0, 0x00, 0x02, 0xc0, 0x2f, 0x01, 0x00]);
+        let sni_len = sni.len() as u16;
+        let list_len = sni_len + 3;
+        let ext_len = list_len + 2;
+        body.extend_from_slice(&(ext_len + 4).to_be_bytes());
+        body.extend_from_slice(&0u16.to_be_bytes());
+        body.extend_from_slice(&ext_len.to_be_bytes());
+        body.extend_from_slice(&list_len.to_be_bytes());
+        body.push(0x00);
+        body.extend_from_slice(&sni_len.to_be_bytes());
+        body.extend_from_slice(sni);
+        let hs_len = body.len() - 4;
+        body[1] = ((hs_len >> 16) & 0xff) as u8;
+        body[2] = ((hs_len >> 8) & 0xff) as u8;
+        body[3] = (hs_len & 0xff) as u8;
+        let mut client_hello = vec![0x16, 0x03, 0x01];
+        client_hello.extend_from_slice(&(body.len() as u16).to_be_bytes());
+        client_hello.extend_from_slice(&body);
+
+        for enabled in [false, true] {
+            let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let target_addr = target_listener.local_addr().unwrap();
+            let expected = client_hello.clone();
+            let target_task = tokio::spawn(async move {
+                let (mut sock, _) = target_listener.accept().await.unwrap();
+                let mut first = [0u8; 512];
+                let n1 = sock.read(&mut first).await.unwrap();
+                let mut received = first[..n1].to_vec();
+                while received.len() < expected.len() {
+                    let mut more = [0u8; 512];
+                    let n = sock.read(&mut more).await.unwrap();
+                    assert!(n > 0);
+                    received.extend_from_slice(&more[..n]);
+                }
+                assert_eq!(received, expected);
+                n1
+            });
+
+            let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let proxy_addr = proxy_listener.local_addr().unwrap();
+            let proxy_task = tokio::spawn(async move {
+                let (s, _) = proxy_listener.accept().await.unwrap();
+                let _ = s.set_nodelay(true);
+                let (mut s, host, port) = socks5_auth_accept(s, "", "", true).await.unwrap();
+                let mut next = TcpStream::connect((host.as_str(), port)).await.unwrap();
+                let _ = next.set_nodelay(true);
+                let _ = copy_bidirectional(&mut s, &mut next).await;
+            });
+
+            let mut proxy = node(proxy_addr, ProxyProtocol::Socks5);
+            proxy.tls_fragment = enabled;
+            let route = UpstreamRoute::direct(proxy);
+            chain::check_route(&route).unwrap();
+
+            let tcp = TcpStream::connect(proxy_addr).await.unwrap();
+            let _ = tcp.set_nodelay(true);
+            let mut stream = chain::connect_route(
+                UpstreamStream::new(tcp).unwrap(),
+                &route,
+                &target_addr.ip().to_string(),
+                target_addr.port(),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(
+                stream.tcp_ref().is_some(),
+                !enabled,
+                "plain TCP must stay unwrapped when tls_fragment=false"
+            );
+            stream.write_all(&client_hello).await.unwrap();
+            stream.flush().await.unwrap();
+            let first_chunk = target_task.await.unwrap();
+            if enabled {
+                assert_eq!(
+                    first_chunk, 5,
+                    "tls_fragment=true must split after 5-byte header"
+                );
+            } else {
+                assert_eq!(
+                    first_chunk,
+                    client_hello.len(),
+                    "tls_fragment=false must deliver ClientHello in one chunk"
+                );
+            }
+            drop(stream);
+            let _ = proxy_task.await;
+        }
     })
     .await
     .unwrap();

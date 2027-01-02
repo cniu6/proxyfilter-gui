@@ -19,5 +19,8 @@
   "auth_error": "Vérifiez les identifiants : non vides, 255 octets maximum, sans caractères de contrôle, mot de passe avec nom d’utilisateur (sans « : » en HTTP).",
   "cipher_error": "Shadowsocks exige un chiffrement AEAD pris en charge et un mot de passe, sans nom d’utilisateur.",
   "auth_badge": "Auth",
-  "insecure_tls_badge": "TLS non vérifié"
+  "insecure_tls_badge": "TLS non vérifié",
+  "tls_fragment": "Fractionner le premier handshake TLS",
+  "tls_fragment_hint": "Nœuds proxy en clair uniquement : envoie le premier TLS ClientHello de chaque flux TCP en deux écritures pour éviter les réinitialisations sur un SNI en un seul paquet. Désactivé par défaut ; ce n'est pas du chiffrement.",
+  "tls_fragment_badge": "TLS fractionné"
 }

@@ -19,5 +19,8 @@
   "auth_error": "Kimlik bilgilerini denetleyin: boş olmamalı, en fazla 255 bayt, denetim karaktersiz; parola için kullanıcı adı gerekir (HTTP'de ':' olmaz).",
   "cipher_error": "Shadowsocks için desteklenen bir AEAD şifreleme yöntemi ve parola gerekir, kullanıcı adı olmaz.",
   "auth_badge": "Kimlik",
-  "insecure_tls_badge": "Doğrulanmamış TLS"
+  "insecure_tls_badge": "Doğrulanmamış TLS",
+  "tls_fragment": "İlk TLS el sıkışmasını böl",
+  "tls_fragment_hint": "Yalnızca şifresiz proxy düğümleri içindir: tek paketlik SNI nedeniyle sıfırlamayı önlemek için her TCP akışındaki ilk TLS ClientHello iletisini iki yazmada gönderir. Varsayılan olarak kapalıdır; şifreleme değildir.",
+  "tls_fragment_badge": "TLS bölme"
 }

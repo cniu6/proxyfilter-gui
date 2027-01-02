@@ -359,6 +359,9 @@ impl Link {
         if let Some(exit) = current {
             stream = tunnel(stream, exit, host, port).await?;
         }
+        if crate::chain::route_uses_tls_fragment(route) {
+            stream = crate::chain::wrap_tls_fragment(stream);
+        }
         Ok(stream)
     }
 }

@@ -59,6 +59,7 @@ struct Endpoint {
     ipsec_psk: Option<String>,
     cipher: Option<ShadowsocksCipher>,
     tls_skip_verify: bool,
+    tls_fragment: bool,
     dns: Vec<String>,
 }
 
@@ -269,6 +270,7 @@ fn node_target(id: &str, cfg: &AppConfig) -> Result<Target> {
         ipsec_psk: node.ipsec_psk.clone(),
         cipher: node.cipher,
         tls_skip_verify: node.tls_skip_verify,
+        tls_fragment: node.tls_fragment,
         dns: node.dns.clone(),
     };
     Ok(Target::Node {
@@ -506,6 +508,7 @@ impl Probes {
                     && prev.ipsec_psk == node.ipsec_psk
                     && prev.cipher == node.cipher
                     && prev.tls_skip_verify == node.tls_skip_verify
+                    && prev.tls_fragment == node.tls_fragment
                     && prev.dns == node.dns
                     && prev.supports_udp == node.supports_udp
                     && same_probe
@@ -868,8 +871,12 @@ async fn measure_delay(
             return (false, elapsed, Observation::Failed(reason));
         }
     };
+    let _ = stream.set_nodelay(true);
     let result = match UpstreamStream::new(stream) {
-        Ok(stream) => through(stream, node, url).await,
+        Ok(stream) => {
+            let tls_fragment = node.protocol.supports_tls_fragment() && node.tls_fragment;
+            through(stream, node, tls_fragment, url).await
+        }
         Err(_) => Err(Problem::new(tr::socket, "PF1206")),
     };
     match result {
@@ -923,12 +930,18 @@ async fn measure_vpn(
 async fn through(
     stream: UpstreamStream,
     exit: &ProxyNode,
+    tls_fragment: bool,
     url: &LatencyTarget,
 ) -> Result<u32, Problem> {
     let attempt = async {
         let stream = tunnel(stream, exit, &url.host, url.port)
             .await
             .map_err(|_| Problem::new(tr::proxy_refused, "PF1214"))?;
+        let stream = if tls_fragment {
+            proxyfilter_engine::chain::wrap_tls_fragment(stream)
+        } else {
+            stream
+        };
         let delay = request_delay(stream, url)
             .await
             .map_err(|_| Problem::new(tr::site_failed, "PF1215"))?;

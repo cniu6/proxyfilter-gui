@@ -23,6 +23,7 @@ fn proxy_node(port: u16) -> ProxyNode {
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         bind_nic_id: None,
         dns: Vec::new(),
         latency_ms: None,

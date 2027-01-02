@@ -13,6 +13,7 @@ fn node(protocol: ProxyProtocol) -> ProxyNode {
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         supports_udp: false,
         bind_nic_id: None,
         dns: Vec::new(),
@@ -100,14 +101,64 @@ fn tls_verification_can_only_be_relaxed_on_https_nodes() {
 }
 
 #[test]
+fn tls_fragment_is_only_allowed_on_plaintext_tcp_proxies() {
+    for proto in [
+        ProxyProtocol::Socks5,
+        ProxyProtocol::Socks4a,
+        ProxyProtocol::Http,
+    ] {
+        let mut n = node(proto);
+        n.tls_fragment = true;
+        assert_eq!(n.auth_issue(), None, "{proto}");
+        let json = serde_json::to_string(&n).unwrap();
+        assert!(json.contains("\"tls_fragment\":true"), "{proto}");
+        let back: ProxyNode = serde_json::from_str(&json).unwrap();
+        assert!(back.tls_fragment, "{proto}");
+        let toml_text = toml::to_string(&n).unwrap();
+        assert!(toml_text.contains("tls_fragment = true"), "{proto}");
+        let back_toml: ProxyNode = toml::from_str(&toml_text).unwrap();
+        assert!(back_toml.tls_fragment, "{proto}");
+    }
+
+    let mut https = node(ProxyProtocol::Https);
+    https.tls_fragment = true;
+    assert_eq!(https.auth_issue(), Some(Issue::ProxyTls));
+
+    let mut ss = node(ProxyProtocol::Shadowsocks);
+    ss.cipher = Some(ShadowsocksCipher::Aes128Gcm);
+    ss.password = Some("key".into());
+    ss.tls_fragment = true;
+    assert_eq!(ss.auth_issue(), Some(Issue::ProxyTls));
+
+    for vpn in [ProxyProtocol::L2tp, ProxyProtocol::Pptp] {
+        let mut n = node(vpn);
+        n.username = Some("user".into());
+        n.password = Some("pass".into());
+        n.tls_fragment = true;
+        assert_eq!(n.auth_issue(), Some(Issue::ProxyTls), "{vpn}");
+    }
+
+    let plain = node(ProxyProtocol::Socks5);
+    assert!(!serde_json::to_string(&plain)
+        .unwrap()
+        .contains("tls_fragment"));
+    assert!(!toml::to_string(&plain).unwrap().contains("tls_fragment"));
+}
+
+#[test]
 fn old_configs_without_the_new_fields_load_with_safe_defaults() {
     let old = r#"{"id":"a","name":"A","protocol":"Socks5","host":"h","port":1,
         "username":null,"password":null,"supports_udp":false,"bind_nic_id":null}"#;
     let n: ProxyNode = serde_json::from_str(old).unwrap();
     assert_eq!(n.cipher, None);
     assert!(!n.tls_skip_verify);
+    assert!(!n.tls_fragment);
     let text = serde_json::to_string(&n).unwrap();
-    assert!(!text.contains("cipher") && !text.contains("tls_skip_verify"));
+    assert!(
+        !text.contains("cipher")
+            && !text.contains("tls_skip_verify")
+            && !text.contains("tls_fragment")
+    );
     let mut ss = node(ProxyProtocol::Shadowsocks);
     ss.cipher = Some(ShadowsocksCipher::Chacha20IetfPoly1305);
     assert!(serde_json::to_string(&ss)

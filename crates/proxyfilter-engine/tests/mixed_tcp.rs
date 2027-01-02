@@ -60,6 +60,7 @@ fn node(proxy: &TcpListener, protocol: ProxyProtocol) -> ProxyNode {
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         supports_udp: false,
         bind_nic_id: None,
         dns: Vec::new(),
