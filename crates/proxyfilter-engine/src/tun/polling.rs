@@ -1,22 +1,34 @@
-//! When the packet thread of the Windows System Stack may sleep.
+//! When the packet thread of the Windows System Stack may spin, yield, or sleep.
 
 use std::time::{Duration, Instant};
 
-/// While traffic is heavy the packet thread polls this long after a packet
-/// before it sleeps: on Windows waking it is slow enough that parallel uploads
-/// ran out of window.
-const POLL_LINGER: Duration = Duration::from_micros(200);
-/// Traffic is heavy when this many packets arrive within one [`POLL_WINDOW`].
-/// Below that the thread sleeps at once and costs no CPU.
-const POLL_PACKETS: usize = 32;
+/// Brief spin after any packet so an immediate kernel reply (Leg 2 SYN-ACK / ACK)
+/// is caught without paying a `WaitForMultipleObjects` wakeup.
+const INTERACTIVE_SPIN: Duration = Duration::from_micros(40);
+/// While traffic is heavy the packet thread spins briefly before yielding,
+/// then yields until `BULK_YIELD` before sleeping.
+const BULK_SPIN: Duration = Duration::from_micros(80);
+const BULK_YIELD: Duration = Duration::from_micros(250);
+/// Traffic is heavy when this many packets arrive within one [`POLL_WINDOW`]
+/// (~60–100 Mbps at MTU 9000). Below that the thread never yields.
+const POLL_PACKETS: usize = 8;
 const POLL_WINDOW: Duration = Duration::from_millis(5);
 
-/// Decides whether an empty adapter is polled again or waited for.
+/// Scheduling action for the packet thread after an empty drain turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PollAction {
+    Spin,
+    Yield,
+    Sleep,
+}
+
+/// Decides whether an empty adapter is spun, yielded, or slept on.
 pub(super) struct Polling {
     window_start: Instant,
     packets: usize,
     previous: usize,
     last_packet: Instant,
+    ever_saw: bool,
 }
 
 impl Polling {
@@ -26,6 +38,7 @@ impl Polling {
             packets: 0,
             previous: 0,
             last_packet: now,
+            ever_saw: false,
         }
     }
 
@@ -47,11 +60,28 @@ impl Polling {
         }
         self.packets += count;
         self.last_packet = now;
+        self.ever_saw = true;
     }
 
-    pub(super) fn keep_polling(&self, now: Instant) -> bool {
-        (self.packets >= POLL_PACKETS || self.previous >= POLL_PACKETS)
-            && now.saturating_duration_since(self.last_packet) < POLL_LINGER
+    pub(super) fn action(&self, now: Instant) -> PollAction {
+        if !self.ever_saw {
+            return PollAction::Sleep;
+        }
+        let quiet = now.saturating_duration_since(self.last_packet);
+        let busy = self.packets >= POLL_PACKETS || self.previous >= POLL_PACKETS;
+        if busy {
+            if quiet < BULK_SPIN {
+                PollAction::Spin
+            } else if quiet < BULK_YIELD {
+                PollAction::Yield
+            } else {
+                PollAction::Sleep
+            }
+        } else if quiet < INTERACTIVE_SPIN {
+            PollAction::Spin
+        } else {
+            PollAction::Sleep
+        }
     }
 }
 
@@ -60,24 +90,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_heavy_traffic_is_polled_for_and_only_briefly() {
+    fn idle_sleeps_single_packet_spins_briefly_and_burst_stages_spin_yield_sleep() {
         let start = Instant::now();
         let at = |micros: u64| start + Duration::from_micros(micros);
         let mut polling = Polling::new(start);
-        // A few packets a window, as an idle desktop sends: sleep at once.
+
+        // Before any traffic arrives, sleep immediately.
+        assert_eq!(polling.action(start), PollAction::Sleep);
+
+        // A single packet spins briefly (< 40 us) and then sleeps without yielding.
         for turn in 0..20 {
-            polling.saw(1, at(turn * 1_000));
-            assert!(!polling.keep_polling(at(turn * 1_000 + 1)));
+            let base = turn * 1_000;
+            polling.saw(1, at(base));
+            assert_eq!(polling.action(at(base + 1)), PollAction::Spin);
+            assert_eq!(polling.action(at(base + 39)), PollAction::Spin);
+            assert_eq!(polling.action(at(base + 40)), PollAction::Sleep);
         }
-        // A burst: poll, until the adapter has been quiet for the linger.
+
+        // A burst (>= POLL_PACKETS) spins (< 80 us), yields (80..250 us), then sleeps.
         polling.saw(POLL_PACKETS, at(30_000));
-        assert!(polling.keep_polling(at(30_000 + 100)));
-        assert!(!polling.keep_polling(at(30_000) + POLL_LINGER));
+        assert_eq!(polling.action(at(30_000 + 10)), PollAction::Spin);
+        assert_eq!(polling.action(at(30_000 + 79)), PollAction::Spin);
+        assert_eq!(polling.action(at(30_000 + 80)), PollAction::Yield);
+        assert_eq!(polling.action(at(30_000 + 249)), PollAction::Yield);
+        assert_eq!(polling.action(at(30_000 + 250)), PollAction::Sleep);
+
         // The next window starts knowing the traffic is heavy.
         polling.saw(1, at(36_000));
-        assert!(polling.keep_polling(at(36_000 + 100)));
-        // After a long quiet spell it does not.
+        assert_eq!(polling.action(at(36_000 + 100)), PollAction::Yield);
+        assert_eq!(polling.action(at(36_000 + 250)), PollAction::Sleep);
+
+        // After a long quiet spell it drops back to interactive spin only.
         polling.saw(1, at(100_000));
-        assert!(!polling.keep_polling(at(100_000 + 1)));
+        assert_eq!(polling.action(at(100_000 + 10)), PollAction::Spin);
+        assert_eq!(polling.action(at(100_000 + 40)), PollAction::Sleep);
     }
 }

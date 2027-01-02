@@ -101,7 +101,13 @@ impl PortForwardWorker {
         let tcp = if forward.protocol.accepts_tcp() {
             let sock = match held.as_ref().and_then(|s| s.tcp.as_ref()) {
                 Some(open) => open.try_clone(),
-                None => std::net::TcpListener::bind(listen),
+                None => {
+                    let bound = std::net::TcpListener::bind(listen);
+                    if let Ok(ref s) = bound {
+                        crate::widen_relay_window(s);
+                    }
+                    bound
+                }
             }
             .with_context(|| format!("无法监听 TCP 转发地址 {listen}"))?;
             sock.set_nonblocking(true)?;

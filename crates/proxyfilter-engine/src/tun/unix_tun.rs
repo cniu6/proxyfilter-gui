@@ -8,18 +8,20 @@
 
 use super::device::{OutboundGuard, TunConfig, TunDevice, WakeControl, Waker};
 use anyhow::{bail, ensure, Context, Result};
+#[cfg(target_os = "macos")]
+use parking_lot::Condvar;
 use parking_lot::Mutex;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
 mod linux_name;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_policy;
 use std::time::Duration;
-#[cfg(target_os = "macos")]
-use std::time::Instant;
 
 fn wake_pair() -> Result<(UnixStream, Arc<WakePipe>)> {
     let (rx, tx) = UnixStream::pair().context("创建 TUN 唤醒通道失败")?;
@@ -74,7 +76,6 @@ struct MacRouteState {
     scoped_v6_gateway: String,
     scoped_v6_index: Option<u32>,
     ipv6_enabled: bool,
-    last_check: Instant,
     notice: Option<String>,
     kill_guard: Option<crate::kill_guard::Guard>,
 }
@@ -94,7 +95,13 @@ pub struct UnixTunDevice {
     routes_installed: Vec<String>,
     /// Dynamic macOS `-ifscope` companions and active egress tracking (macOS 26+).
     #[cfg(target_os = "macos")]
-    mac_state: Mutex<MacRouteState>,
+    mac_state: Arc<Mutex<MacRouteState>>,
+    #[cfg(target_os = "macos")]
+    mac_notice_ready: Arc<AtomicBool>,
+    #[cfg(target_os = "macos")]
+    mac_monitor_stop: Arc<(Mutex<bool>, Condvar)>,
+    #[cfg(target_os = "macos")]
+    mac_monitor_thread: Option<std::thread::JoinHandle<()>>,
     guard: OutboundGuard,
     #[cfg(target_os = "linux")]
     policy: linux_policy::Policy,
@@ -349,7 +356,7 @@ impl UnixTunDevice {
             rx_buf: Mutex::new(vec![0u8; usize::from(cfg.mtu) + 64]),
             has_af_header: true,
             routes_installed: Vec::new(),
-            mac_state: Mutex::new(MacRouteState {
+            mac_state: Arc::new(Mutex::new(MacRouteState {
                 scoped_installed: Vec::new(),
                 scoped_iface: physical.clone(),
                 scoped_gateway: gateway.clone(),
@@ -365,10 +372,12 @@ impl UnixTunDevice {
                     .unwrap_or_default(),
                 scoped_v6_index: v6_target.as_ref().map(|(_, _, idx)| *idx),
                 ipv6_enabled: cfg.ipv6_enabled,
-                last_check: Instant::now(),
                 notice: None,
                 kill_guard: None,
-            }),
+            })),
+            mac_notice_ready: Arc::new(AtomicBool::new(false)),
+            mac_monitor_stop: Arc::new((Mutex::new(false), Condvar::new())),
+            mac_monitor_thread: None,
             guard: OutboundGuard::BoundInterface(physical_index),
         };
         // macOS 26 (Tahoe) validates `IP_BOUND_IF` connects against the
@@ -435,6 +444,25 @@ impl UnixTunDevice {
             );
         }
         dev.mac_state.lock().kill_guard = guard;
+        let m_state = Arc::clone(&dev.mac_state);
+        let m_notice = Arc::clone(&dev.mac_notice_ready);
+        let m_stop = Arc::clone(&dev.mac_monitor_stop);
+        dev.mac_monitor_thread = std::thread::Builder::new()
+            .name("tun-mac-egress-monitor".into())
+            .spawn(move || loop {
+                {
+                    let mut stopped = m_stop.0.lock();
+                    if *stopped {
+                        break;
+                    }
+                    let _ = m_stop.1.wait_for(&mut stopped, MAC_EGRESS_CHECK_INTERVAL);
+                    if *stopped {
+                        break;
+                    }
+                }
+                macos_refresh_egress(&m_state, &m_notice);
+            })
+            .ok();
         Ok(dev)
     }
 
@@ -622,6 +650,198 @@ fn run_ip(args: &[String]) -> Result<()> {
     run_cmd("ip", &refs)
 }
 
+#[cfg(target_os = "macos")]
+fn macos_refresh_egress(mac_state: &Mutex<MacRouteState>, notice_ready: &AtomicBool) {
+    let (old_v4_iface, old_v4_gw, old_v4_idx, old_v6_iface, old_v6_gw, old_v6_idx, ipv6_enabled) = {
+        let state = mac_state.lock();
+        (
+            state.scoped_iface.clone(),
+            state.scoped_gateway.clone(),
+            state.scoped_v4_index,
+            state.scoped_v6_iface.clone(),
+            state.scoped_v6_gateway.clone(),
+            state.scoped_v6_index,
+            state.ipv6_enabled,
+        )
+    };
+    let mut changed = false;
+    let mut new_v4_idx = old_v4_idx;
+    let mut new_v6_idx = old_v6_idx;
+    if let Ok((iface, gw)) = macos_default_route(false) {
+        if iface != old_v4_iface || gw != old_v4_gw {
+            if let Ok(c) = std::ffi::CString::new(iface.clone()) {
+                let idx = unsafe { libc::if_nametoindex(c.as_ptr()) };
+                if idx != 0 {
+                    for net in ["0.0.0.0/1", "128.0.0.0/1"] {
+                        if iface == old_v4_iface {
+                            if run_cmd(
+                                "route",
+                                &[
+                                    "-n", "change", "-inet", "-net", net, &gw, "-ifscope", &iface,
+                                ],
+                            )
+                            .is_err()
+                            {
+                                let _ = run_cmd(
+                                    "route",
+                                    &[
+                                        "-n",
+                                        "delete",
+                                        "-inet",
+                                        "-net",
+                                        net,
+                                        "-ifscope",
+                                        &old_v4_iface,
+                                    ],
+                                );
+                                let _ = run_cmd(
+                                    "route",
+                                    &["-n", "add", "-net", net, &gw, "-ifscope", &iface],
+                                );
+                            }
+                        } else {
+                            if run_cmd(
+                                "route",
+                                &["-n", "add", "-net", net, &gw, "-ifscope", &iface],
+                            )
+                            .is_err()
+                            {
+                                let _ = run_cmd(
+                                    "route",
+                                    &[
+                                        "-n", "change", "-inet", "-net", net, &gw, "-ifscope",
+                                        &iface,
+                                    ],
+                                );
+                            }
+                            let _ = run_cmd(
+                                "route",
+                                &[
+                                    "-n",
+                                    "delete",
+                                    "-inet",
+                                    "-net",
+                                    net,
+                                    "-ifscope",
+                                    &old_v4_iface,
+                                ],
+                            );
+                        }
+                    }
+                    let mut state = mac_state.lock();
+                    state.scoped_iface = iface.clone();
+                    state.scoped_gateway = gw.clone();
+                    state.scoped_v4_index = idx;
+                    state.notice = Some(format!(
+                        "macOS TUN physical egress switched to {iface} (gw {gw}, ifIndex {idx})"
+                    ));
+                    notice_ready.store(true, Ordering::Release);
+                    new_v4_idx = idx;
+                    changed = true;
+                }
+            }
+        }
+    }
+    if ipv6_enabled {
+        if let Ok((iface6, gw6)) = macos_default_route(true) {
+            if iface6 != old_v6_iface || gw6 != old_v6_gw {
+                if let Ok(c) = std::ffi::CString::new(iface6.clone()) {
+                    let idx6 = unsafe { libc::if_nametoindex(c.as_ptr()) };
+                    if idx6 != 0 {
+                        for net in ["::/1", "8000::/1"] {
+                            if iface6 == old_v6_iface {
+                                if run_cmd(
+                                    "route",
+                                    &[
+                                        "-n", "change", "-inet6", "-net", net, &gw6, "-ifscope",
+                                        &iface6,
+                                    ],
+                                )
+                                .is_err()
+                                {
+                                    let _ = run_cmd(
+                                        "route",
+                                        &[
+                                            "-n",
+                                            "delete",
+                                            "-inet6",
+                                            "-net",
+                                            net,
+                                            "-ifscope",
+                                            &old_v6_iface,
+                                        ],
+                                    );
+                                    let _ = run_cmd(
+                                        "route",
+                                        &[
+                                            "-n", "add", "-inet6", "-net", net, &gw6, "-ifscope",
+                                            &iface6,
+                                        ],
+                                    );
+                                }
+                            } else {
+                                if run_cmd(
+                                    "route",
+                                    &[
+                                        "-n", "add", "-inet6", "-net", net, &gw6, "-ifscope",
+                                        &iface6,
+                                    ],
+                                )
+                                .is_err()
+                                {
+                                    let _ = run_cmd(
+                                        "route",
+                                        &[
+                                            "-n", "change", "-inet6", "-net", net, &gw6,
+                                            "-ifscope", &iface6,
+                                        ],
+                                    );
+                                }
+                                if !old_v6_iface.is_empty() {
+                                    let _ = run_cmd(
+                                        "route",
+                                        &[
+                                            "-n",
+                                            "delete",
+                                            "-inet6",
+                                            "-net",
+                                            net,
+                                            "-ifscope",
+                                            &old_v6_iface,
+                                        ],
+                                    );
+                                }
+                            }
+                        }
+                        let mut state = mac_state.lock();
+                        state.scoped_v6_iface = iface6;
+                        state.scoped_v6_gateway = gw6;
+                        state.scoped_v6_index = Some(idx6);
+                        new_v6_idx = Some(idx6);
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    if changed {
+        *MAC_EGRESS_ACTIVE.write() = Some((new_v4_idx, new_v6_idx));
+        MAC_EGRESS_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let rollback_cmds = {
+            let state = mac_state.lock();
+            macos_scoped_kill_guard_commands(&state)
+        };
+        let next_guard = macos_arm_scoped_kill_guard(&rollback_cmds);
+        let prev_guard = {
+            let mut state = mac_state.lock();
+            std::mem::replace(&mut state.kill_guard, next_guard)
+        };
+        if let Some(prev) = prev_guard {
+            prev.disarm();
+        }
+    }
+}
+
 impl Drop for UnixTunDevice {
     fn drop(&mut self) {
         #[cfg(target_os = "linux")]
@@ -634,6 +854,16 @@ impl Drop for UnixTunDevice {
         }
         #[cfg(target_os = "macos")]
         {
+            // Stop and join the egress monitor before removing routes or
+            // resetting global state so no background `route` call races teardown.
+            {
+                let mut stopped = self.mac_monitor_stop.0.lock();
+                *stopped = true;
+                self.mac_monitor_stop.1.notify_all();
+            }
+            if let Some(handle) = self.mac_monitor_thread.take() {
+                let _ = handle.join();
+            }
             *MAC_EGRESS_ACTIVE.write() = None;
             MAC_EGRESS_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             for cmd in macos_installed_route_rollback(&self.routes_installed, &self.name) {
@@ -678,252 +908,30 @@ impl TunDevice for UnixTunDevice {
     }
 
     fn displaced(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            let (
-                should_check,
-                old_v4_iface,
-                old_v4_gw,
-                old_v4_idx,
-                old_v6_iface,
-                old_v6_gw,
-                old_v6_idx,
-                ipv6_enabled,
-            ) = {
-                let mut state = self.mac_state.lock();
-                if state.last_check.elapsed() < MAC_EGRESS_CHECK_INTERVAL {
-                    return false;
-                }
-                state.last_check = Instant::now();
-                (
-                    true,
-                    state.scoped_iface.clone(),
-                    state.scoped_gateway.clone(),
-                    state.scoped_v4_index,
-                    state.scoped_v6_iface.clone(),
-                    state.scoped_v6_gateway.clone(),
-                    state.scoped_v6_index,
-                    state.ipv6_enabled,
-                )
-            };
-            if should_check {
-                let mut changed = false;
-                let mut new_v4_idx = old_v4_idx;
-                let mut new_v6_idx = old_v6_idx;
-                if let Ok((iface, gw)) = macos_default_route(false) {
-                    if iface != old_v4_iface || gw != old_v4_gw {
-                        if let Ok(c) = std::ffi::CString::new(iface.clone()) {
-                            let idx = unsafe { libc::if_nametoindex(c.as_ptr()) };
-                            if idx != 0 {
-                                for net in ["0.0.0.0/1", "128.0.0.0/1"] {
-                                    if iface == old_v4_iface {
-                                        if run_cmd(
-                                            "route",
-                                            &[
-                                                "-n", "change", "-inet", "-net", net, &gw,
-                                                "-ifscope", &iface,
-                                            ],
-                                        )
-                                        .is_err()
-                                        {
-                                            let _ = run_cmd(
-                                                "route",
-                                                &[
-                                                    "-n",
-                                                    "delete",
-                                                    "-inet",
-                                                    "-net",
-                                                    net,
-                                                    "-ifscope",
-                                                    &old_v4_iface,
-                                                ],
-                                            );
-                                            let _ = run_cmd(
-                                                "route",
-                                                &[
-                                                    "-n", "add", "-net", net, &gw, "-ifscope",
-                                                    &iface,
-                                                ],
-                                            );
-                                        }
-                                    } else {
-                                        if run_cmd(
-                                            "route",
-                                            &["-n", "add", "-net", net, &gw, "-ifscope", &iface],
-                                        )
-                                        .is_err()
-                                        {
-                                            let _ = run_cmd(
-                                                "route",
-                                                &[
-                                                    "-n", "change", "-inet", "-net", net, &gw,
-                                                    "-ifscope", &iface,
-                                                ],
-                                            );
-                                        }
-                                        let _ = run_cmd(
-                                            "route",
-                                            &[
-                                                "-n",
-                                                "delete",
-                                                "-inet",
-                                                "-net",
-                                                net,
-                                                "-ifscope",
-                                                &old_v4_iface,
-                                            ],
-                                        );
-                                    }
-                                }
-                                let mut state = self.mac_state.lock();
-                                state.scoped_iface = iface.clone();
-                                state.scoped_gateway = gw.clone();
-                                state.scoped_v4_index = idx;
-                                state.notice = Some(format!(
-                                    "macOS TUN physical egress switched to {iface} (gw {gw}, ifIndex {idx})"
-                                ));
-                                new_v4_idx = idx;
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-                if ipv6_enabled {
-                    if let Ok((iface6, gw6)) = macos_default_route(true) {
-                        if iface6 != old_v6_iface || gw6 != old_v6_gw {
-                            if let Ok(c) = std::ffi::CString::new(iface6.clone()) {
-                                let idx6 = unsafe { libc::if_nametoindex(c.as_ptr()) };
-                                if idx6 != 0 {
-                                    for net in ["::/1", "8000::/1"] {
-                                        if iface6 == old_v6_iface {
-                                            if run_cmd(
-                                                "route",
-                                                &[
-                                                    "-n", "change", "-inet6", "-net", net, &gw6,
-                                                    "-ifscope", &iface6,
-                                                ],
-                                            )
-                                            .is_err()
-                                            {
-                                                let _ = run_cmd(
-                                                    "route",
-                                                    &[
-                                                        "-n",
-                                                        "delete",
-                                                        "-inet6",
-                                                        "-net",
-                                                        net,
-                                                        "-ifscope",
-                                                        &old_v6_iface,
-                                                    ],
-                                                );
-                                                let _ = run_cmd(
-                                                    "route",
-                                                    &[
-                                                        "-n", "add", "-inet6", "-net", net, &gw6,
-                                                        "-ifscope", &iface6,
-                                                    ],
-                                                );
-                                            }
-                                        } else {
-                                            if run_cmd(
-                                                "route",
-                                                &[
-                                                    "-n", "add", "-inet6", "-net", net, &gw6,
-                                                    "-ifscope", &iface6,
-                                                ],
-                                            )
-                                            .is_err()
-                                            {
-                                                let _ = run_cmd(
-                                                    "route",
-                                                    &[
-                                                        "-n", "change", "-inet6", "-net", net,
-                                                        &gw6, "-ifscope", &iface6,
-                                                    ],
-                                                );
-                                            }
-                                            if !old_v6_iface.is_empty() {
-                                                let _ = run_cmd(
-                                                    "route",
-                                                    &[
-                                                        "-n",
-                                                        "delete",
-                                                        "-inet6",
-                                                        "-net",
-                                                        net,
-                                                        "-ifscope",
-                                                        &old_v6_iface,
-                                                    ],
-                                                );
-                                            }
-                                        }
-                                    }
-                                    let mut state = self.mac_state.lock();
-                                    state.scoped_v6_iface = iface6;
-                                    state.scoped_v6_gateway = gw6;
-                                    state.scoped_v6_index = Some(idx6);
-                                    new_v6_idx = Some(idx6);
-                                    changed = true;
-                                }
-                            }
-                        }
-                    }
-                }
-                if changed {
-                    *MAC_EGRESS_ACTIVE.write() = Some((new_v4_idx, new_v6_idx));
-                    MAC_EGRESS_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                    let rollback_cmds = {
-                        let state = self.mac_state.lock();
-                        macos_scoped_kill_guard_commands(&state)
-                    };
-                    let next_guard = macos_arm_scoped_kill_guard(&rollback_cmds);
-                    let prev_guard = {
-                        let mut state = self.mac_state.lock();
-                        std::mem::replace(&mut state.kill_guard, next_guard)
-                    };
-                    if let Some(prev) = prev_guard {
-                        prev.disarm();
-                    }
-                }
-            }
-        }
+        // Egress refresh runs on `tun-mac-egress-monitor` so the packet thread
+        // never forks `route` commands on its hot path.
         false
     }
 
     fn take_egress_notice(&self) -> Option<String> {
         #[cfg(target_os = "macos")]
         {
-            self.mac_state.lock().notice.take()
+            if !self.mac_notice_ready.load(Ordering::Acquire) {
+                return None;
+            }
+            let mut state = self.mac_state.lock();
+            let msg = state.notice.take();
+            self.mac_notice_ready.store(false, Ordering::Release);
+            msg
         }
         #[cfg(not(target_os = "macos"))]
         None
     }
 
     fn try_recv(&self) -> Result<Option<Vec<u8>>> {
-        // Not zeroed first: this runs for every packet, at up to the jumbo MTU.
-        let mut buf = Vec::<u8>::with_capacity(self.mtu + 64);
-        let n = unsafe { libc::read(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.capacity()) };
-        if n < 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == std::io::ErrorKind::WouldBlock {
-                return Ok(None);
-            }
-            return Err(err.into());
-        }
-        if n == 0 {
-            return Ok(None);
-        }
-        // SAFETY: the kernel wrote the first `n` bytes of the spare capacity.
-        unsafe { buf.set_len(n as usize) };
-        #[cfg(target_os = "macos")]
-        if self.has_af_header {
-            if buf.len() <= 4 {
-                return Ok(None);
-            }
-            buf.drain(..4);
-        }
-        Ok(Some(buf))
+        let mut out = None;
+        self.try_recv_with(&mut |pkt| out = Some(pkt.to_vec()))?;
+        Ok(out)
     }
 
     fn try_recv_with(&self, f: &mut dyn FnMut(&[u8])) -> Result<bool> {
@@ -987,30 +995,27 @@ impl TunDevice for UnixTunDevice {
 
     fn send(&self, packet: &[u8]) -> Result<()> {
         #[cfg(target_os = "macos")]
-        let framed: Vec<u8>;
-        let slice: &[u8] = {
-            #[cfg(target_os = "macos")]
-            if self.has_af_header {
-                let af: u32 = match packet.first().map(|b| b >> 4) {
-                    Some(6) => (libc::AF_INET6 as u32).to_be(),
-                    _ => (libc::AF_INET as u32).to_be(),
-                };
-                let mut v = Vec::with_capacity(4 + packet.len());
-                v.extend_from_slice(&af.to_ne_bytes());
-                v.extend_from_slice(packet);
-                framed = v;
-                &framed
-            } else {
-                packet
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                packet
-            }
-        };
+        if self.has_af_header {
+            let af: [u8; 4] = match packet.first().map(|b| b >> 4) {
+                Some(6) => (libc::AF_INET6 as u32).to_be_bytes(),
+                _ => (libc::AF_INET as u32).to_be_bytes(),
+            };
+            let iov = [
+                libc::iovec {
+                    iov_base: af.as_ptr().cast_mut().cast(),
+                    iov_len: af.len(),
+                },
+                libc::iovec {
+                    iov_base: packet.as_ptr().cast_mut().cast(),
+                    iov_len: packet.len(),
+                },
+            ];
+            let written = unsafe { libc::writev(self.fd.as_raw_fd(), iov.as_ptr(), 2) };
+            return checked_write(written, 4 + packet.len()).context("写入 TUN 设备失败");
+        }
         let written =
-            unsafe { libc::write(self.fd.as_raw_fd(), slice.as_ptr().cast(), slice.len()) };
-        checked_write(written, slice.len()).context("写入 TUN 设备失败")
+            unsafe { libc::write(self.fd.as_raw_fd(), packet.as_ptr().cast(), packet.len()) };
+        checked_write(written, packet.len()).context("写入 TUN 设备失败")
     }
 }
 

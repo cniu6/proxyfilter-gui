@@ -283,24 +283,45 @@ pub trait TrafficEngine: Send + Sync {
     }
 }
 
-/// Give the sockets a relay listener accepts a receive window wide enough for
-/// an upload. Windows grows a window only as far as the measured
-/// bandwidth-delay product suggests, which between two programs on one machine
-/// stays near 64 KiB and holds the sender back. Accepted sockets inherit the
-/// listener's buffer. Elsewhere the system's own tuning is left alone: setting
-/// a size would switch it off.
+/// Give the sockets a relay listener accepts send and receive windows wide
+/// enough for high-throughput local transfers. Windows grows a window only as
+/// far as the measured bandwidth-delay product suggests, which between two
+/// programs on one machine stays near 64 KiB and holds the sender back.
+/// Accepted sockets inherit the listener's buffers. Elsewhere the system's own
+/// tuning is left alone: setting a size would switch it off.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn widen_relay_window(listener: &std::net::TcpListener) {
     #[cfg(windows)]
     {
-        let _ = socket2::SockRef::from(listener).set_recv_buffer_size(RELAY_RECV_BUFFER);
+        let sock_ref = socket2::SockRef::from(listener);
+        let _ = sock_ref.set_recv_buffer_size(RELAY_BUF_SIZE);
+        let _ = sock_ref.set_send_buffer_size(RELAY_BUF_SIZE);
     }
     #[cfg(not(windows))]
     let _ = listener;
 }
 
+/// Widen Windows outbound TCP buffers when dialing loopback or LAN targets
+/// (such as local proxy cores or LAN speedtest/intranet servers), where
+/// Windows TCP auto-tuning otherwise stalls near 64 KiB. Public WAN targets
+/// stay on OS TCP Auto-Tuning and Dynamic Send Buffering so high-BDP links
+/// can still scale above 2 MiB.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn widen_outbound_window(socket: &tokio::net::TcpSocket, target: std::net::SocketAddr) {
+    #[cfg(windows)]
+    {
+        if crate::udp_socket::is_non_global_unicast(target.ip()) {
+            let sock_ref = socket2::SockRef::from(socket);
+            let _ = sock_ref.set_recv_buffer_size(RELAY_BUF_SIZE);
+            let _ = sock_ref.set_send_buffer_size(RELAY_BUF_SIZE);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (socket, target);
+}
+
 #[cfg(windows)]
-const RELAY_RECV_BUFFER: usize = 1024 * 1024;
+const RELAY_BUF_SIZE: usize = 2 * 1024 * 1024;
 
 #[cfg(all(test, windows))]
 mod relay_window_tests {
@@ -310,9 +331,37 @@ mod relay_window_tests {
         super::widen_relay_window(&listener);
         let _client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (accepted, _) = listener.accept().unwrap();
-        let size = socket2::SockRef::from(&accepted)
-            .recv_buffer_size()
-            .unwrap();
-        assert!(size >= super::RELAY_RECV_BUFFER, "{size}");
+        let sock_ref = socket2::SockRef::from(&accepted);
+        let recv_size = sock_ref.recv_buffer_size().unwrap();
+        let send_size = sock_ref.send_buffer_size().unwrap();
+        assert!(recv_size >= super::RELAY_BUF_SIZE, "recv={recv_size}");
+        assert!(send_size >= super::RELAY_BUF_SIZE, "send={send_size}");
+    }
+
+    #[test]
+    fn outbound_window_widens_local_and_lan_sockets_only() {
+        for addr in ["127.0.0.1:10808", "192.168.10.10:8080"] {
+            let target: std::net::SocketAddr = addr.parse().unwrap();
+            let sock = tokio::net::TcpSocket::new_v4().unwrap();
+            super::widen_outbound_window(&sock, target);
+            let sock_ref = socket2::SockRef::from(&sock);
+            assert!(
+                sock_ref.recv_buffer_size().unwrap() >= super::RELAY_BUF_SIZE,
+                "{addr} recv"
+            );
+            assert!(
+                sock_ref.send_buffer_size().unwrap() >= super::RELAY_BUF_SIZE,
+                "{addr} send"
+            );
+        }
+
+        let wan_target: std::net::SocketAddr = "1.1.1.1:443".parse().unwrap();
+        let wan_sock = tokio::net::TcpSocket::new_v4().unwrap();
+        let wan_ref = socket2::SockRef::from(&wan_sock);
+        let default_recv = wan_ref.recv_buffer_size().unwrap();
+        let default_send = wan_ref.send_buffer_size().unwrap();
+        super::widen_outbound_window(&wan_sock, wan_target);
+        assert_eq!(wan_ref.recv_buffer_size().unwrap(), default_recv);
+        assert_eq!(wan_ref.send_buffer_size().unwrap(), default_send);
     }
 }

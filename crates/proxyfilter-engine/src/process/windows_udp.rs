@@ -2,6 +2,7 @@
 use super::windows_peer::{query_pid, rows, MAX_RETAINED_TABLE_WORDS};
 use super::RunningProcessInfo;
 use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::mem::{offset_of, size_of};
 use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
 use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
@@ -88,6 +89,17 @@ impl PidMatch {
             Self::Unique(existing) if existing == pid => Self::Unique(existing),
             Self::Unique(_) | Self::Ambiguous => Self::Ambiguous,
         };
+    }
+
+    fn merge(mut self, other: Self) -> Self {
+        match other {
+            Self::None => self,
+            Self::Unique(pid) => {
+                self.record(pid);
+                self
+            }
+            Self::Ambiguous => Self::Ambiguous,
+        }
     }
 
     fn into_option(self) -> Option<u32> {
@@ -206,21 +218,139 @@ fn find_v4_mapped_exact_in_v6(
     exact.into_option()
 }
 
+type UdpIndex<const N: usize> = (HashMap<([u8; N], u16), PidMatch>, HashMap<u16, PidMatch>);
+
+fn index_v4_udp(rows: &[MIB_UDPROW_OWNER_PID]) -> UdpIndex<4> {
+    let mut exact = HashMap::with_capacity(rows.len().min(512));
+    let mut wild = HashMap::with_capacity(64);
+    for row in rows {
+        let port = u16::from_be(row.dwLocalPort as u16);
+        let addr = row.dwLocalAddr.to_ne_bytes();
+        if addr == [0, 0, 0, 0] {
+            wild.entry(port)
+                .or_insert(PidMatch::None)
+                .record(row.dwOwningPid);
+        } else {
+            exact
+                .entry((addr, port))
+                .or_insert(PidMatch::None)
+                .record(row.dwOwningPid);
+        }
+    }
+    (exact, wild)
+}
+
+fn index_v6_udp(rows: &[MIB_UDP6ROW_OWNER_PID]) -> UdpIndex<16> {
+    let mut exact = HashMap::with_capacity(rows.len().min(512));
+    let mut wild = HashMap::with_capacity(64);
+    for row in rows {
+        let port = u16::from_be(row.dwLocalPort as u16);
+        if row.ucLocalAddr == [0; 16] {
+            wild.entry(port)
+                .or_insert(PidMatch::None)
+                .record(row.dwOwningPid);
+        } else {
+            exact
+                .entry((row.ucLocalAddr, port))
+                .or_insert(PidMatch::None)
+                .record(row.dwOwningPid);
+        }
+    }
+    (exact, wild)
+}
+
 fn resolve_udp_batch_pids(
     locals: &[SocketAddr],
     v4_rows: Option<&[MIB_UDPROW_OWNER_PID]>,
     v6_rows: Option<&[MIB_UDP6ROW_OWNER_PID]>,
 ) -> Vec<Option<u32>> {
+    if locals.len() < 4 {
+        return locals
+            .iter()
+            .map(|&local| match local {
+                SocketAddr::V4(v4) => match (v4_rows, v6_rows) {
+                    (Some(v4_tbl), Some(v6_tbl)) => find_v4_with_dual_stack(v4_tbl, v6_tbl, v4),
+                    (Some(v4_tbl), None) => find_v4_pid(v4_tbl, v4),
+                    (None, Some(v6_tbl)) => find_v4_mapped_exact_in_v6(v6_tbl, v4),
+                    (None, None) => None,
+                },
+                SocketAddr::V6(v6) => v6_rows.and_then(|v6_tbl| find_v6_pid(v6_tbl, v6)),
+            })
+            .collect();
+    }
+    let v4_idx = v4_rows.map(index_v4_udp);
+    let v6_idx = v6_rows.map(index_v6_udp);
     locals
         .iter()
         .map(|&local| match local {
-            SocketAddr::V4(v4) => match (v4_rows, v6_rows) {
-                (Some(v4_tbl), Some(v6_tbl)) => find_v4_with_dual_stack(v4_tbl, v6_tbl, v4),
-                (Some(v4_tbl), None) => find_v4_pid(v4_tbl, v4),
-                (None, Some(v6_tbl)) => find_v4_mapped_exact_in_v6(v6_tbl, v4),
-                (None, None) => None,
-            },
-            SocketAddr::V6(v6) => v6_rows.and_then(|v6_tbl| find_v6_pid(v6_tbl, v6)),
+            SocketAddr::V4(v4) => {
+                let port = v4.port();
+                match (&v4_idx, &v6_idx) {
+                    (Some((v4_exact, v4_wild)), Some((v6_exact, v6_wild))) => {
+                        let e4 = v4_exact
+                            .get(&(v4.ip().octets(), port))
+                            .copied()
+                            .unwrap_or_default();
+                        let e6 = v6_exact
+                            .get(&(v4.ip().to_ipv6_mapped().octets(), port))
+                            .copied()
+                            .unwrap_or_default();
+                        match e4.merge(e6) {
+                            PidMatch::Unique(pid) => Some(pid),
+                            PidMatch::Ambiguous => None,
+                            PidMatch::None => {
+                                match v4_wild.get(&port).copied().unwrap_or_default() {
+                                    PidMatch::Unique(pid) => Some(pid),
+                                    PidMatch::Ambiguous => None,
+                                    PidMatch::None => v6_wild
+                                        .get(&port)
+                                        .copied()
+                                        .unwrap_or_default()
+                                        .into_option(),
+                                }
+                            }
+                        }
+                    }
+                    (Some((v4_exact, v4_wild)), None) => {
+                        match v4_exact
+                            .get(&(v4.ip().octets(), port))
+                            .copied()
+                            .unwrap_or_default()
+                        {
+                            PidMatch::Unique(pid) => Some(pid),
+                            PidMatch::Ambiguous => None,
+                            PidMatch::None => v4_wild
+                                .get(&port)
+                                .copied()
+                                .unwrap_or_default()
+                                .into_option(),
+                        }
+                    }
+                    (None, Some((v6_exact, _))) => v6_exact
+                        .get(&(v4.ip().to_ipv6_mapped().octets(), port))
+                        .copied()
+                        .unwrap_or_default()
+                        .into_option(),
+                    (None, None) => None,
+                }
+            }
+            SocketAddr::V6(v6) => {
+                let (v6_exact, v6_wild) = v6_idx.as_ref()?;
+                let port = v6.port();
+                match v6_exact
+                    .get(&(v6.ip().octets(), port))
+                    .copied()
+                    .unwrap_or_default()
+                {
+                    PidMatch::Unique(pid) => Some(pid),
+                    PidMatch::Ambiguous => None,
+                    PidMatch::None => v6_wild
+                        .get(&port)
+                        .copied()
+                        .unwrap_or_default()
+                        .into_option(),
+                }
+            }
         })
         .collect()
 }
@@ -405,6 +535,46 @@ mod tests {
             resolve_udp_batch_pids(&locals, None, None),
             vec![None, None, None, None]
         );
+    }
+
+    #[test]
+    fn indexed_udp_batch_matches_linear_scan_with_ambiguity_and_wildcards() {
+        let locals: [SocketAddr; 6] = [
+            "198.18.0.1:5300".parse().unwrap(),
+            "198.18.0.2:5301".parse().unwrap(),
+            "198.18.0.3:5302".parse().unwrap(),
+            "198.18.0.4:5304".parse().unwrap(),
+            "198.18.0.5:5305".parse().unwrap(),
+            "[2001:db8::2]:5303".parse().unwrap(),
+        ];
+        let v4_rows = [
+            v4_row(Ipv4Addr::new(198, 18, 0, 1), 5300, 100),
+            v4_row(Ipv4Addr::UNSPECIFIED, 5300, 999),
+            v4_row(Ipv4Addr::UNSPECIFIED, 5302, 300),
+            v4_row(Ipv4Addr::new(198, 18, 0, 4), 5304, 401),
+            v4_row(Ipv4Addr::new(198, 18, 0, 4), 5304, 402),
+            v4_row(Ipv4Addr::UNSPECIFIED, 5305, 501),
+            v4_row(Ipv4Addr::UNSPECIFIED, 5305, 502),
+        ];
+        let v6_rows = [
+            v6_row(Ipv4Addr::new(198, 18, 0, 2).to_ipv6_mapped(), 5301, 200),
+            v6_row(Ipv6Addr::UNSPECIFIED, 5302, 888),
+            v6_row("2001:db8::2".parse().unwrap(), 5303, 400),
+        ];
+        let expected = vec![Some(100), Some(200), Some(300), None, None, Some(400)];
+        assert_eq!(
+            resolve_udp_batch_pids(&locals, Some(&v4_rows), Some(&v6_rows)),
+            expected
+        );
+        // Compare each query against single-item linear scan.
+        let linear: Vec<Option<u32>> = locals
+            .iter()
+            .map(|&l| match l {
+                SocketAddr::V4(v4) => find_v4_with_dual_stack(&v4_rows, &v6_rows, v4),
+                SocketAddr::V6(v6) => find_v6_pid(&v6_rows, v6),
+            })
+            .collect();
+        assert_eq!(linear, expected);
     }
 
     #[test]

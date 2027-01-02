@@ -6,6 +6,7 @@
 //! declared from XNU's `sys/proc_info.h`. Parsing is kept platform-neutral so
 //! it is unit tested everywhere; only the system calls are macOS-only.
 
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// `SOCKINFO_IN` and `SOCKINFO_TCP` in `socket_info.soi_kind`.
@@ -319,11 +320,113 @@ pub(crate) fn shared_owner(
         .find(|pid| parent(*pid).is_none_or(|parent| !pids.contains(&parent)))
 }
 
+/// Match a batch of owner queries against one socket snapshot, indexing
+/// non-listening sockets by local port so concurrent lookups scan the host once.
+pub(crate) fn match_batch_from_sockets(
+    sockets: &[(u32, InetSocket)],
+    queries: &[(SockProto, SocketAddr, SocketAddr)],
+) -> Vec<Vec<u32>> {
+    if queries.is_empty() {
+        return Vec::new();
+    }
+    let wanted_ports: HashSet<u16> = queries.iter().map(|(_, local, _)| local.port()).collect();
+    let mut by_port: HashMap<u16, Vec<usize>> = HashMap::new();
+    for (idx, (_, sock)) in sockets.iter().enumerate() {
+        if !sock.listening && wanted_ports.contains(&sock.local.port()) {
+            by_port.entry(sock.local.port()).or_default().push(idx);
+        }
+    }
+    queries
+        .iter()
+        .map(|&(proto, local, remote)| {
+            let Some(indices) = by_port.get(&local.port()) else {
+                return Vec::new();
+            };
+            best_pids(indices.iter().filter_map(|&idx| {
+                let (pid, sock) = &sockets[idx];
+                rank(sock, proto, local, remote).map(|score| (score, *pid))
+            }))
+        })
+        .collect()
+}
+
+/// Resolve a batch of queries from one socket snapshot, memoizing executable
+/// paths and parents across the batch while retrying ambiguous multi-PID ties.
+pub(crate) fn resolve_batch_with<FP, FPar, FR>(
+    sockets: &[(u32, InetSocket)],
+    queries: &[(SockProto, SocketAddr, SocketAddr)],
+    mut path_of: FP,
+    mut parent_of: FPar,
+    mut rescan_pids: FR,
+) -> Vec<Option<(u32, String)>>
+where
+    FP: FnMut(u32) -> Option<String>,
+    FPar: FnMut(u32) -> Option<u32>,
+    FR: FnMut(&[u32], SockProto, SocketAddr, SocketAddr) -> Vec<u32>,
+{
+    let matched = match_batch_from_sockets(sockets, queries);
+    let mut path_cache: HashMap<u32, Option<String>> = HashMap::new();
+    let mut parent_cache: HashMap<u32, Option<u32>> = HashMap::new();
+    let mut out = Vec::with_capacity(queries.len());
+    for (pids, &(proto, local, remote)) in matched.into_iter().zip(queries.iter()) {
+        if pids.is_empty() {
+            out.push(None);
+            continue;
+        }
+        if pids.len() > 1 {
+            for &pid in &pids {
+                path_cache.entry(pid).or_insert_with(|| path_of(pid));
+                parent_cache.entry(pid).or_insert_with(|| parent_of(pid));
+            }
+        }
+        if let Some(owner_pid) = shared_owner(
+            &pids,
+            |p| path_cache.get(&p).cloned().flatten(),
+            |p| parent_cache.get(&p).copied().flatten(),
+        ) {
+            let path = path_cache
+                .entry(owner_pid)
+                .or_insert_with(|| path_of(owner_pid))
+                .clone();
+            out.push(path.map(|p| (owner_pid, p)));
+            continue;
+        }
+        if pids.len() > 1 {
+            // A child may have finished exec since the snapshot: refresh only
+            // those candidate PIDs and bypass the cached pre-exec metadata.
+            let retried = rescan_pids(&pids, proto, local, remote);
+            let mut retry_paths: HashMap<u32, Option<String>> = HashMap::new();
+            let mut retry_parents: HashMap<u32, Option<u32>> = HashMap::new();
+            if retried.len() > 1 {
+                for &pid in &retried {
+                    retry_paths.entry(pid).or_insert_with(|| path_of(pid));
+                    retry_parents.entry(pid).or_insert_with(|| parent_of(pid));
+                }
+            }
+            let resolved = shared_owner(
+                &retried,
+                |p| retry_paths.get(&p).cloned().flatten(),
+                |p| retry_parents.get(&p).copied().flatten(),
+            )
+            .and_then(|owner_pid| {
+                let path = retry_paths
+                    .remove(&owner_pid)
+                    .unwrap_or_else(|| path_of(owner_pid))?;
+                Some((owner_pid, path))
+            });
+            out.push(resolved);
+        } else {
+            out.push(None);
+        }
+    }
+    out
+}
+
 #[cfg(target_os = "macos")]
 mod sys {
     use super::{best_pids, decode, rank, shared_owner, InetSocket, SockProto, SocketFdinfo};
     use crate::process::{process_info, RunningProcessInfo};
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::mem::size_of;
     use std::net::SocketAddr;
 
@@ -525,6 +628,47 @@ mod sys {
             .collect()
     }
 
+    /// Every non-listening inet socket whose local port is in `wanted_ports`.
+    fn sockets_for_ports(wanted_ports: &HashSet<u16>) -> Vec<(u32, InetSocket)> {
+        let mut out = Vec::new();
+        for pid in all_pids() {
+            for fd in fds(pid) {
+                if fd.proc_fdtype != libc::PROX_FDTYPE_SOCKET as u32 {
+                    continue;
+                }
+                let Some(sock) = socket(pid, fd.proc_fd) else {
+                    continue;
+                };
+                if !sock.listening && wanted_ports.contains(&sock.local.port()) {
+                    out.push((pid as u32, sock));
+                }
+            }
+        }
+        out
+    }
+
+    pub(super) fn owners_batch(
+        queries: &[(SockProto, SocketAddr, SocketAddr)],
+    ) -> Vec<Option<RunningProcessInfo>> {
+        if queries.is_empty() {
+            return Vec::new();
+        }
+        let wanted_ports: HashSet<u16> = queries.iter().map(|(_, local, _)| local.port()).collect();
+        let snapshot = sockets_for_ports(&wanted_ports);
+        super::resolve_batch_with(
+            &snapshot,
+            queries,
+            |pid| path(pid as i32),
+            |pid| parent(pid as i32),
+            |pids, proto, local, remote| {
+                holders(pids.iter().map(|&p| p as i32), proto, local, remote)
+            },
+        )
+        .into_iter()
+        .map(|entry| entry.and_then(|(pid, p)| process_info(pid, p)))
+        .collect()
+    }
+
     /// Every inet socket of every inspectable process, with its owner's PID.
     pub(super) fn sockets() -> Vec<(u32, InetSocket)> {
         let mut out = Vec::new();
@@ -567,6 +711,14 @@ pub(crate) fn udp_owner(
     remote: SocketAddr,
 ) -> Option<super::RunningProcessInfo> {
     sys::owner(SockProto::Udp, local, remote)
+}
+
+/// Resolve a batch of TCP/UDP owner queries with one `libproc` process scan.
+#[cfg(target_os = "macos")]
+pub(crate) fn owners_batch(
+    queries: &[(SockProto, SocketAddr, SocketAddr)],
+) -> Vec<Option<super::RunningProcessInfo>> {
+    sys::owners_batch(queries)
 }
 
 /// Every inet socket with the PID that holds it (duplicates for shared fds).
@@ -815,5 +967,257 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn batch_resolution_matches_single_rank_memoizes_and_handles_exec_retry() {
+        let tcp4_l: SocketAddr = "198.18.0.1:50001".parse().unwrap();
+        let tcp4_r: SocketAddr = "93.184.216.34:443".parse().unwrap();
+        let tcp6_l: SocketAddr = "[2001:db8::2]:50002".parse().unwrap();
+        let tcp6_r: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+        let mapped_l: SocketAddr = "[::ffff:198.18.0.1]:50003".parse().unwrap();
+        let mapped_r: SocketAddr = "[::ffff:1.1.1.1]:443".parse().unwrap();
+        let udp_l: SocketAddr = "198.18.0.1:50004".parse().unwrap();
+        let udp_r: SocketAddr = "1.1.1.1:53".parse().unwrap();
+        let udp_wild_l: SocketAddr = "0.0.0.0:50005".parse().unwrap();
+        let udp_any: SocketAddr = "0.0.0.0:0".parse().unwrap();
+        let udp_tie_l: SocketAddr = "198.18.0.1:50006".parse().unwrap();
+        let udp_family_l: SocketAddr = "198.18.0.1:50007".parse().unwrap();
+        let udp_exec_l: SocketAddr = "198.18.0.1:50008".parse().unwrap();
+
+        let sockets = vec![
+            (
+                10,
+                InetSocket {
+                    proto: SockProto::Tcp,
+                    local: tcp4_l,
+                    remote: tcp4_r,
+                    listening: false,
+                    tcp_state: Some(4),
+                },
+            ),
+            (
+                10,
+                InetSocket {
+                    proto: SockProto::Tcp,
+                    local: tcp6_l,
+                    remote: tcp6_r,
+                    listening: false,
+                    tcp_state: Some(4),
+                },
+            ),
+            (
+                10,
+                InetSocket {
+                    proto: SockProto::Tcp,
+                    local: mapped_l,
+                    remote: mapped_r,
+                    listening: false,
+                    tcp_state: Some(4),
+                },
+            ),
+            // Exact connected UDP outranks wildcard bind for port 50004.
+            (
+                20,
+                InetSocket {
+                    proto: SockProto::Udp,
+                    local: SocketAddr::from((Ipv4Addr::UNSPECIFIED, 50004)),
+                    remote: udp_any,
+                    listening: false,
+                    tcp_state: None,
+                },
+            ),
+            (
+                10,
+                InetSocket {
+                    proto: SockProto::Udp,
+                    local: udp_l,
+                    remote: udp_r,
+                    listening: false,
+                    tcp_state: None,
+                },
+            ),
+            // Exact-bind unconnected UDP outranks wildcard bind for port 50005.
+            (
+                30,
+                InetSocket {
+                    proto: SockProto::Udp,
+                    local: SocketAddr::from((Ipv4Addr::new(198, 18, 0, 1), 50005)),
+                    remote: udp_any,
+                    listening: false,
+                    tcp_state: None,
+                },
+            ),
+            (
+                40,
+                InetSocket {
+                    proto: SockProto::Udp,
+                    local: udp_wild_l,
+                    remote: udp_any,
+                    listening: false,
+                    tcp_state: None,
+                },
+            ),
+            // Two unrelated apps tying on port 50006 -> None.
+            (
+                20,
+                InetSocket {
+                    proto: SockProto::Udp,
+                    local: udp_tie_l,
+                    remote: udp_r,
+                    listening: false,
+                    tcp_state: None,
+                },
+            ),
+            (
+                30,
+                InetSocket {
+                    proto: SockProto::Udp,
+                    local: udp_tie_l,
+                    remote: udp_r,
+                    listening: false,
+                    tcp_state: None,
+                },
+            ),
+            // Parent (10) + pre-exec child (11) running same binary -> picks parent 10.
+            (
+                10,
+                InetSocket {
+                    proto: SockProto::Udp,
+                    local: udp_family_l,
+                    remote: udp_r,
+                    listening: false,
+                    tcp_state: None,
+                },
+            ),
+            (
+                11,
+                InetSocket {
+                    proto: SockProto::Udp,
+                    local: udp_family_l,
+                    remote: udp_r,
+                    listening: false,
+                    tcp_state: None,
+                },
+            ),
+            // Exec race: parent (10) + child (12) initially show different paths;
+            // rescan drops 12 so retry resolves to parent (10).
+            (
+                10,
+                InetSocket {
+                    proto: SockProto::Udp,
+                    local: udp_exec_l,
+                    remote: udp_r,
+                    listening: false,
+                    tcp_state: None,
+                },
+            ),
+            (
+                12,
+                InetSocket {
+                    proto: SockProto::Udp,
+                    local: udp_exec_l,
+                    remote: udp_r,
+                    listening: false,
+                    tcp_state: None,
+                },
+            ),
+            // Listening socket must be ignored even if port matches.
+            (
+                99,
+                InetSocket {
+                    proto: SockProto::Tcp,
+                    local: tcp4_l,
+                    remote: tcp4_r,
+                    listening: true,
+                    tcp_state: Some(TSI_S_LISTEN),
+                },
+            ),
+        ];
+
+        let queries = vec![
+            (SockProto::Tcp, tcp4_l, tcp4_r),
+            (SockProto::Tcp, tcp6_l, tcp6_r),
+            (
+                SockProto::Tcp,
+                "198.18.0.1:50003".parse().unwrap(),
+                "1.1.1.1:443".parse().unwrap(),
+            ),
+            (SockProto::Udp, udp_l, udp_r),
+            (
+                SockProto::Udp,
+                "198.18.0.1:50005".parse().unwrap(),
+                "8.8.8.8:53".parse().unwrap(),
+            ),
+            (
+                SockProto::Udp,
+                "10.0.0.2:50005".parse().unwrap(),
+                "8.8.8.8:53".parse().unwrap(),
+            ),
+            // Cross-family rejection: v4 wildcard must never match native v6 query.
+            (
+                SockProto::Udp,
+                "[2001:db8::2]:50005".parse().unwrap(),
+                "[2001:db8::1]:53".parse().unwrap(),
+            ),
+            (SockProto::Udp, udp_tie_l, udp_r),
+            (SockProto::Udp, udp_family_l, udp_r),
+            (SockProto::Udp, udp_exec_l, udp_r),
+            (
+                SockProto::Udp,
+                "10.0.0.3:50005".parse().unwrap(),
+                "1.1.1.1:53".parse().unwrap(),
+            ),
+        ];
+
+        let mut path_calls = HashMap::<u32, usize>::new();
+        let mut rescan_calls = 0usize;
+        let resolved = resolve_batch_with(
+            &sockets,
+            &queries,
+            |pid| {
+                *path_calls.entry(pid).or_default() += 1;
+                match pid {
+                    10 | 11 => Some("/Applications/App.app/Contents/MacOS/App".to_owned()),
+                    12 => Some("/usr/bin/env".to_owned()),
+                    20 => Some("/usr/bin/curl".to_owned()),
+                    30 => Some("/usr/bin/dig".to_owned()),
+                    40 => Some("/usr/bin/nc".to_owned()),
+                    _ => None,
+                }
+            },
+            |pid| match pid {
+                11 | 12 => Some(10),
+                _ => Some(1),
+            },
+            |pids, _proto, local, _remote| {
+                rescan_calls += 1;
+                if local == udp_exec_l {
+                    vec![10]
+                } else {
+                    pids.to_vec()
+                }
+            },
+        );
+
+        let app = Some((10, "/Applications/App.app/Contents/MacOS/App".to_owned()));
+        assert_eq!(resolved[0], app);
+        assert_eq!(resolved[1], app);
+        assert_eq!(resolved[2], app);
+        assert_eq!(resolved[3], app);
+        assert_eq!(resolved[4], Some((30, "/usr/bin/dig".to_owned())));
+        assert_eq!(resolved[5], Some((40, "/usr/bin/nc".to_owned())));
+        assert_eq!(resolved[6], None);
+        assert_eq!(resolved[7], None);
+        assert_eq!(resolved[8], app);
+        assert_eq!(resolved[9], app);
+        assert_eq!(resolved[10], Some((40, "/usr/bin/nc".to_owned())));
+        // Non-retry queries reuse a single cached path lookup (queries 5 and 10).
+        assert_eq!(path_calls.get(&40), Some(&1));
+        // 1 memoized lookup shared across queries 0, 1, 2, 3, 8, 9, plus 1 fresh
+        // uncached lookup during query 9's exec-race retry.
+        assert_eq!(path_calls.get(&10), Some(&2));
+        // Only the two ambiguous ties (port 50006 and exec race port 50008) trigger rescan.
+        assert_eq!(rescan_calls, 2);
     }
 }
