@@ -161,15 +161,36 @@ pub(crate) fn open_url(url: &str) -> io::Result<()> {
     new_tab(url)
 }
 
+fn valid_entry(entry: &str) -> bool {
+    !entry.is_empty()
+        && entry
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// Load the console's page under its new entry path.
 pub(crate) fn go_to_entry(entry: &str) {
+    if !valid_entry(entry) {
+        return;
+    }
     if let Some(window) = web_sys::window() {
         let _ = window.location().replace(&format!("/{entry}/"));
     }
 }
 
 pub(crate) fn open_local_url(url: &str) -> io::Result<()> {
-    if !url.starts_with("http://127.0.0.1:") {
+    let rest = url
+        .strip_prefix("http://127.0.0.1:")
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let port_ends = rest.find('/').unwrap_or(rest.len());
+    let port = &rest[..port_ends];
+    if port.is_empty()
+        || !port.bytes().all(|b| b.is_ascii_digit())
+        || !port.parse::<u16>().is_ok_and(|p| p != 0)
+        || !url
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/:.#=-_".contains(&b))
+    {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     new_tab(url)

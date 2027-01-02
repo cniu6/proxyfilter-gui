@@ -22,7 +22,7 @@ pub(crate) mod passphrase;
 mod policy;
 pub(crate) mod ports;
 mod preferences;
-mod private_file;
+pub(crate) mod private_file;
 pub(crate) use private_file::write_private;
 mod probes;
 mod profiles;

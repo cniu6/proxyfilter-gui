@@ -227,16 +227,24 @@ pub(crate) fn execute(data_dir: &Path, action: WebAction) -> Result<Value> {
         }
         WebAction::Entry(change) => {
             let mut settings = load(data_dir)?;
+            let mut dirty = false;
             match change {
                 Entry::Show => {}
-                Entry::New => settings.entry.clear(),
+                Entry::New => {
+                    settings.entry.clear();
+                    dirty = true;
+                }
                 Entry::Set(text) => {
                     settings.entry = settings::parse_entry(&text)
                         .map_err(|_| Problem::new(tr::invalid_entry, "PF1109"))?;
+                    dirty = true;
                 }
             }
-            settings::complete(&mut settings).context(Problem::new(tr::save_failed, "PF1110"))?;
-            save(data_dir, &settings)?;
+            let completed = settings::complete(&mut settings)
+                .context(Problem::new(tr::save_failed, "PF1110"))?;
+            if dirty || completed {
+                save(data_dir, &settings)?;
+            }
             json!({ "ok": true, "entry": settings.entry, "address": address(&settings)? })
         }
         WebAction::Password(source) => change_sign_in(data_dir, source)?,
@@ -245,8 +253,11 @@ pub(crate) fn execute(data_dir: &Path, action: WebAction) -> Result<Value> {
             if renew {
                 settings.token.clear();
             }
-            settings::complete(&mut settings).context(Problem::new(tr::save_failed, "PF1110"))?;
-            save(data_dir, &settings)?;
+            let completed = settings::complete(&mut settings)
+                .context(Problem::new(tr::save_failed, "PF1110"))?;
+            if renew || completed {
+                save(data_dir, &settings)?;
+            }
             json!({ "ok": true, "token": settings.token })
         }
         WebAction::Cards => {
@@ -356,5 +367,36 @@ mod tests {
         assert_eq!(off["enabled"], json!(false));
         assert_eq!(load(&dir).unwrap().token, token.as_str().unwrap());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn read_only_entry_and_token_do_not_rewrite_complete_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing_token = "a".repeat(64);
+        let sentinel = json!({
+            "enabled": false,
+            "ports": "8815",
+            "addresses": "",
+            "adapters": [],
+            "token": existing_token,
+            "entry": "existing-entry01",
+            "password": "",
+            "_untouched": true
+        });
+        let path = dir.path().join("web.json");
+        std::fs::write(&path, serde_json::to_vec(&sentinel).unwrap()).unwrap();
+
+        let entry = execute(dir.path(), WebAction::Entry(Entry::Show)).unwrap();
+        assert_eq!(entry["entry"], json!("existing-entry01"));
+        let token = execute(dir.path(), WebAction::Token { renew: false }).unwrap();
+        assert_eq!(token["token"], json!(existing_token));
+        // Neither read-only command should have rewritten web.json.
+        let after_read = std::fs::read_to_string(&path).unwrap();
+        assert!(after_read.contains("\"_untouched\":true"), "{after_read}");
+
+        // Mutating commands must still persist.
+        execute(dir.path(), WebAction::Token { renew: true }).unwrap();
+        let after_renew = std::fs::read_to_string(&path).unwrap();
+        assert!(!after_renew.contains("_untouched"), "{after_renew}");
     }
 }

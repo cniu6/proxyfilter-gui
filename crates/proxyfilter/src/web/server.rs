@@ -22,7 +22,7 @@ use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::{watch, OnceCell};
+use tokio::sync::{watch, Semaphore};
 
 /// Only gzip API JSON replies large enough to offset header/compression work.
 const GZIP_API_MIN_BYTES: usize = 1024;
@@ -51,31 +51,23 @@ struct Shared {
     relayed: origin::Relayed,
 }
 
+/// Bound concurrent socket-table probes for freshly accepted loopback peers.
+const MAX_LOOPBACK_PROBES: usize = 64;
+
 /// One accepted connection.
 struct Caller {
-    peer: SocketAddr,
-    here: SocketAddr,
-    /// Looked up when a request first depends on it.
-    origin: OnceCell<IpAddr>,
+    /// Resolved connection origin (`0.0.0.0` for loopback peers relayed by a local proxy).
+    origin: IpAddr,
 }
 
 impl Caller {
     /// Who is asking, as `Sessions` counts and trusts them: a loopback address
     /// only for a program on this computer that asks for itself.
-    async fn origin(&self, shared: &Shared, request_relayed: bool) -> IpAddr {
+    fn origin(&self, request_relayed: bool) -> IpAddr {
         if request_relayed {
-            return origin::of(self.peer.ip(), || true);
+            return origin::of(self.origin, || true);
         }
-        let (peer, here, relayed) = (self.peer, self.here, shared.relayed);
-        *self
-            .origin
-            .get_or_init(|| async move {
-                // The socket table is read from the system, which may block.
-                tokio::task::spawn_blocking(move || origin::of(peer.ip(), || relayed(peer, here)))
-                    .await
-                    .unwrap_or_else(|_| origin::of(peer.ip(), || true))
-            })
-            .await
+        self.origin
     }
 }
 
@@ -171,12 +163,14 @@ async fn serve(
     mut stopped: watch::Receiver<bool>,
 ) {
     let slots = Arc::new(Slots::default());
+    let probes = Arc::new(Semaphore::new(MAX_LOOPBACK_PROBES));
     for socket in sockets {
         let Ok(socket) = tokio::net::TcpListener::from_std(socket) else {
             continue;
         };
         let shared = shared.clone();
         let slots = slots.clone();
+        let probes = probes.clone();
         tokio::spawn(async move {
             loop {
                 let Ok((stream, peer)) = socket.accept().await else {
@@ -189,31 +183,56 @@ async fn serve(
                 };
                 // Avoid 40ms Nagle + delayed-ACK stalls on small keep-alive RPCs.
                 let _ = stream.set_nodelay(true);
-                let Some(slot) = slots.take(peer.ip()) else {
+                let peer_ip = peer.ip().to_canonical();
+                if !peer_ip.is_loopback() {
+                    let Some(slot) = slots.take(peer_ip, false) else {
+                        continue;
+                    };
+                    let shared = shared.clone();
+                    let caller = Arc::new(Caller { origin: peer_ip });
+                    tokio::spawn(async move {
+                        serve_connection(stream, shared, caller).await;
+                        drop(slot);
+                    });
+                    continue;
+                }
+                let Ok(permit) = probes.clone().try_acquire_owned() else {
                     continue;
                 };
                 let shared = shared.clone();
-                let caller = Arc::new(Caller {
-                    peer,
-                    here,
-                    origin: OnceCell::new(),
-                });
+                let slots = slots.clone();
                 tokio::spawn(async move {
-                    let service = service_fn(move |request| {
-                        let (shared, caller) = (shared.clone(), caller.clone());
-                        async move { respond(&shared, &caller, request).await.ok_or(Unanswered) }
+                    let relayed = shared.relayed;
+                    // The socket table is read from the system, which may block.
+                    let is_relayed = tokio::task::spawn_blocking(move || relayed(peer, here))
+                        .await
+                        .unwrap_or(true);
+                    drop(permit);
+                    let Some(slot) = slots.take(peer_ip, is_relayed) else {
+                        return;
+                    };
+                    let caller = Arc::new(Caller {
+                        origin: origin::of(peer_ip, || is_relayed),
                     });
-                    let _ = hyper::server::conn::http1::Builder::new()
-                        .timer(TokioTimer::new())
-                        .header_read_timeout(HEADER_TIMEOUT)
-                        .serve_connection(TokioIo::new(stream), service)
-                        .await;
+                    serve_connection(stream, shared, caller).await;
                     drop(slot);
                 });
             }
         });
     }
     let _ = stopped.wait_for(|stop| *stop).await;
+}
+
+async fn serve_connection(stream: tokio::net::TcpStream, shared: Arc<Shared>, caller: Arc<Caller>) {
+    let service = service_fn(move |request| {
+        let (shared, caller) = (shared.clone(), caller.clone());
+        async move { respond(&shared, &caller, request).await.ok_or(Unanswered) }
+    });
+    let _ = hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_TIMEOUT)
+        .serve_connection(TokioIo::new(stream), service)
+        .await;
 }
 
 /// Makes the connection close without a byte sent back.
@@ -452,7 +471,7 @@ async fn serve_path(
     let relayed = origin::names_a_relay(request.headers());
     if request.method() == Method::GET {
         if path == "/api/session" {
-            let local = ours(caller.origin(shared, relayed).await);
+            let local = ours(caller.origin(relayed));
             return reply(
                 StatusCode::OK,
                 &json!({
@@ -508,7 +527,7 @@ async fn serve_path(
     let Ok(body) = serde_json::from_slice::<Value>(&body.to_bytes()) else {
         return refuse(StatusCode::BAD_REQUEST, "json");
     };
-    let peer = caller.origin(shared, relayed).await;
+    let peer = caller.origin(relayed);
     match path.as_str() {
         "/api/login" => {
             let secret = body["secret"].as_str().unwrap_or_default().to_owned();
@@ -887,5 +906,33 @@ mod tests {
                 .contains("content-encoding: gzip"),
             "{compressed}"
         );
+    }
+
+    #[test]
+    fn relayed_loopback_connections_cap_at_remote_limit() {
+        let server = start_seeing(|_, _| true);
+        let addr = server.listening[0];
+        let mut held = Vec::new();
+        for _ in 0..24 {
+            held.push(std::net::TcpStream::connect(addr).unwrap());
+        }
+        let mut rejected = false;
+        for _ in 0..40 {
+            let text = exchange(
+                addr,
+                &format!("GET /{ENTRY}/api/session HTTP/1.1\r\nHost: {addr}"),
+                "",
+            );
+            if text.is_empty() {
+                rejected = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            rejected,
+            "25th relayed loopback connection should be refused"
+        );
+        drop(held);
     }
 }

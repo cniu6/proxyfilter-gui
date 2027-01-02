@@ -13,6 +13,8 @@ use std::path::Path;
 /// More sockets than this is a typo, not a setup.
 const MAX_LISTENERS: usize = 32;
 const FILE: &str = "web.json";
+/// Hard upper bound for `web.json` to prevent OOM from oversized files or special nodes.
+const MAX_WEB_SETTINGS_BYTES: usize = 64 * 1024;
 
 /// Sockets to open, and saved adapters that have no usable address right now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -205,34 +207,108 @@ pub(crate) fn plan(settings: &WebSettings, nics: &[NetworkInterfaceInfo]) -> Res
 }
 
 pub(crate) fn load(data_dir: &Path) -> std::io::Result<WebSettings> {
-    match std::fs::read(data_dir.join(FILE)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(WebSettings::default()),
-        Err(error) => Err(error),
+    use std::io::Read;
+
+    let path = data_dir.join(FILE);
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = match options.open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(WebSettings::default());
+        }
+        Err(error) => return Err(error),
+    };
+    crate::core::private_file::reject_symlink_handle(&file)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "web.json must be a regular file",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take((MAX_WEB_SETTINGS_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_WEB_SETTINGS_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "web.json exceeds maximum size",
+        ));
+    }
+    serde_json::from_slice(&bytes).map_err(std::io::Error::other)
 }
 
 /// Replace the file in one step, readable by its owner alone.
 ///
-/// The staged file is always a new one: the boot service writes into a folder
-/// its user owns, where a link left under that name must not be followed.
+/// The staged file is always a new one with a unique name: the boot service
+/// writes into a folder its user owns, where a link left under a fixed name
+/// must not be followed.
 pub(crate) fn save(data_dir: &Path, settings: &WebSettings) -> std::io::Result<()> {
     use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let bytes = serde_json::to_vec_pretty(settings).map_err(std::io::Error::other)?;
-    let staged = data_dir.join("web.json.tmp");
-    let _ = std::fs::remove_file(&staged);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&staged)?;
-    file.write_all(&bytes)?;
-    proxyfilter_core::config::give_to_folder_owner(&file, data_dir);
+    let (staged, mut file) = {
+        let mut created = None;
+        for _ in 0..64 {
+            let candidate = data_dir.join(format!(
+                ".{FILE}.{}-{}.tmp",
+                std::process::id(),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                const GENERIC_WRITE_WITH_DAC: u32 = 0x4000_0000 | 0x0004_0000;
+                const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+                options
+                    .access_mode(GENERIC_WRITE_WITH_DAC)
+                    .share_mode(0)
+                    .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            }
+            match options.open(&candidate) {
+                Ok(file) => {
+                    created = Some((candidate, file));
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        created.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists))?
+    };
+    let written = crate::core::private_file::reject_symlink_handle(&file)
+        .and_then(|()| crate::core::private_file::restrict_file_owner_only(&file))
+        .and_then(|()| file.write_all(&bytes))
+        .and_then(|()| {
+            proxyfilter_core::config::give_to_folder_owner(&file, data_dir);
+            file.sync_all()
+        });
     drop(file);
-    std::fs::rename(staged, data_dir.join(FILE))
+    let result = written.and_then(|()| std::fs::rename(&staged, data_dir.join(FILE)));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -424,5 +500,109 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn load_rejects_oversized_web_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let huge = vec![b' '; MAX_WEB_SETTINGS_BYTES + 1];
+        std::fs::write(dir.path().join(FILE), huge).unwrap();
+        let err = load(dir.path()).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_rejects_symlink_and_fifo() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("real.json");
+        std::fs::write(&target, "{}").unwrap();
+        let link = dir.path().join(FILE);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(load(dir.path()).is_err());
+        std::fs::remove_file(&link).unwrap();
+
+        let c_path = CString::new(link.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `c_path` is NUL-terminated and creates a temporary FIFO inside tempdir.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        let err = load(dir.path()).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saved_web_settings_have_owner_only_protected_dacl_on_windows() {
+        use std::os::windows::ffi::OsStrExt;
+        use std::ptr::null_mut;
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW,
+            SDDL_REVISION_1, SE_FILE_OBJECT,
+        };
+        use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut wanted = settings("9001", "127.0.0.1", &[]);
+        wanted.enabled = true;
+        wanted.token = "secret".into();
+        save(dir.path(), &wanted).unwrap();
+
+        let path = dir.path().join(FILE);
+        let path_w: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let sddl = unsafe {
+            let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+            let status = GetNamedSecurityInfoW(
+                path_w.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                &mut sd,
+            );
+            assert_eq!(status, 0);
+            let mut str_ptr: *mut u16 = null_mut();
+            let mut str_len = 0u32;
+            let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                sd,
+                SDDL_REVISION_1,
+                DACL_SECURITY_INFORMATION,
+                &mut str_ptr,
+                &mut str_len,
+            );
+            LocalFree(sd.cast());
+            assert_ne!(ok, 0);
+            let mut len = 0usize;
+            while *str_ptr.add(len) != 0 {
+                len += 1;
+            }
+            let out = String::from_utf16_lossy(std::slice::from_raw_parts(str_ptr, len));
+            LocalFree(str_ptr.cast());
+            out
+        };
+        assert!(
+            sddl.starts_with("D:P"),
+            "expected protected DACL on web.json, got {sddl}"
+        );
+        for forbidden in [";WD)", ";BU)", ";AU)"] {
+            assert!(
+                !sddl.contains(forbidden),
+                "web.json DACL exposed {forbidden}: {sddl}"
+            );
+        }
+        let leftover: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover.is_empty(), "leftover tmp files: {leftover:?}");
     }
 }

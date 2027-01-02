@@ -52,6 +52,7 @@ fn bad(msg: &str) -> io::Error {
 fn valid_host(host: &str) -> bool {
     !host.is_empty()
         && host.len() <= 255
+        && !host.contains('%')
         && !host.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
@@ -60,7 +61,7 @@ pub(super) fn valid_address(addr: &SocketAddr) -> bool {
     addr.port() != 0
         && !ip.is_unspecified()
         && !ip.is_multicast()
-        && !matches!(ip, IpAddr::V4(ip) if ip.is_broadcast())
+        && !matches!(ip, IpAddr::V4(v4) if v4.octets()[0] == 0 || v4.is_broadcast())
 }
 
 fn valid_destination(ep: &Endpoint) -> bool {
@@ -266,12 +267,29 @@ mod tests {
             (header.pid, header.path.as_str(), header.dst),
             (42, "app", peer)
         );
-        for host in ["0.0.0.0", "::", "::ffff:224.0.0.1", "255.255.255.255"] {
+        for host in [
+            "0.0.0.0",
+            "0.1.2.3",
+            "::ffff:0.1.2.3",
+            "[::ffff:0.1.2.3]",
+            "::",
+            "::ffff:224.0.0.1",
+            "255.255.255.255",
+            "fe80::1%en0",
+            "bad%host",
+        ] {
             assert!(
                 frame(&Endpoint::Host(host.into(), 443), b"ab").is_err(),
                 "{host}"
             );
         }
+        for addr in ["0.0.0.0:443", "0.1.2.3:443", "[::ffff:0.1.2.3]:443"] {
+            let parsed: SocketAddr = addr.parse().unwrap();
+            assert!(!valid_address(&parsed), "{addr}");
+            assert!(frame(&Endpoint::Addr(parsed), b"ab").is_err(), "{addr}");
+        }
+        let mut pct_host = [3, 3, b'a', b'%', b'b', 0, 80].as_slice();
+        assert!(read_endpoint(&mut pct_host).await.is_err());
     }
 
     #[tokio::test]
