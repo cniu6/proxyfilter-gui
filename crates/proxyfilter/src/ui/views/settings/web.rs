@@ -2,6 +2,7 @@
 
 mod access;
 
+use super::rail::Row;
 use crate::i18n::{settings as settings_tr, web as tr};
 use crate::ui::components::{setting_icon_row, setting_icon_switch_row};
 use crate::ui::fields::{choice, Field};
@@ -67,39 +68,25 @@ fn list_cards(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
 
 /// Look up the network cards off the UI thread.
 fn read_cards(cx: &mut Context<ProxyFilterApp>) {
+    // The browser has no background threads; its lookup is a call to the server.
     #[cfg(target_arch = "wasm32")]
-    {
-        cx.spawn(async move |weak, cx| {
-            let result = proxyfilter_engine::try_list_system_interfaces_async().await;
-            let _ = weak.update(cx, |app, cx| {
-                app.web_form.listing = false;
-                match result {
-                    Ok(cards) => app.web_form.cards = Some(cards),
-                    Err(error) => app.problem(&error),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
+    let task = proxyfilter_engine::try_list_system_interfaces_async();
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        let task = cx
-            .background_executor()
-            .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await;
-            let _ = weak.update(cx, |app, cx| {
-                app.web_form.listing = false;
-                match result {
-                    Ok(cards) => app.web_form.cards = Some(cards),
-                    Err(error) => app.problem(&error),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
+    let task = cx
+        .background_executor()
+        .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
+    cx.spawn(async move |weak, cx| {
+        let result = task.await;
+        let _ = weak.update(cx, |app, cx| {
+            app.web_form.listing = false;
+            match result {
+                Ok(cards) => app.web_form.cards = Some(cards),
+                Err(error) => app.problem(&error),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// What [`apply`] replaces with a new random value.
@@ -227,7 +214,36 @@ fn state_lines(enabled: bool, password_set: bool, status: &WebStatus) -> Vec<Str
     lines
 }
 
-pub(super) fn switch_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+pub(super) fn rows(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Row> {
+    use crate::i18n::web as web_tr;
+    vec![
+        Row::new(web_tr::title(), web_tr::summary(), switch_row(app, cx)),
+        Row::new(web_tr::ports(), web_tr::ports_summary(), ports_row(app, cx)),
+        Row::new(
+            web_tr::addresses(),
+            web_tr::addresses_summary(),
+            addresses_row(app, cx),
+        ),
+        Row::new(
+            web_tr::adapters(),
+            web_tr::adapters_summary(),
+            adapters_row(app, cx),
+        ),
+        Row::new(web_tr::entry(), web_tr::entry_summary(), entry_row(app, cx)),
+        Row::new(
+            web_tr::password(),
+            web_tr::password_summary(),
+            password_row(app, cx),
+        ),
+        Row::new(
+            web_tr::token(),
+            web_tr::token_summary(),
+            actions_row(app, cx),
+        ),
+    ]
+}
+
+fn switch_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let saved = app.core.web_settings();
     let password_set = !saved.password.is_empty();
     let mut lines = state_lines(saved.enabled, password_set, &app.core.web_status());
@@ -243,7 +259,7 @@ pub(super) fn switch_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
     )
 }
 
-pub(super) fn ports_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+fn ports_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     setting_icon_row(
         AssetIcon::EthernetPort,
         tr::ports(),
@@ -255,7 +271,7 @@ pub(super) fn ports_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) 
     )
 }
 
-pub(super) fn addresses_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+fn addresses_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     setting_icon_row(
         AssetIcon::Network,
         tr::addresses(),
@@ -271,7 +287,7 @@ fn loopback_only(card: &NetworkInterfaceInfo) -> bool {
     !card.ipv4.is_empty() && card.ipv4.iter().all(|ip| ip.starts_with("127."))
 }
 
-pub(super) fn adapters_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+fn adapters_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let chosen = &app.web_form.adapters;
     let cards = app.web_form.cards.as_deref().unwrap_or_default();
     // A chosen card that is gone stays in sight so it can be removed.
@@ -384,7 +400,7 @@ fn open_button(_: &mut Context<ProxyFilterApp>) -> Option<Button> {
     None
 }
 
-pub(super) fn actions_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+fn actions_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let saved = app.core.web_settings();
     let status = app.core.web_status();
     let cards = app.web_form.cards.as_deref().unwrap_or_default();
@@ -455,4 +471,4 @@ pub(super) fn actions_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
     )
 }
 
-pub(super) use access::{entry_row, password_row};
+use access::{entry_row, password_row};
