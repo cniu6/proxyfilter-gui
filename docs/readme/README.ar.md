@@ -66,7 +66,7 @@
 
 ### 1. البناء
 
-**الإصدار 0.02** متاح: [صفحة الإصدار `v0.02`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.02). يختار معظم المستخدمين [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-windows-setup.exe) (Windows) أو [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-arm64.dmg) (Apple Silicon؛ [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-x64.dmg)) أو [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-linux-x64.deb) (Debian / Ubuntu x64). المثبّتات غير موقّعة. يعرض [التنزيل والتثبيت](../INSTALL.md) كل الملفات وطريقة التحقق، ويمكنك أيضًا البناء من المصدر:
+**الإصدار 0.03** متاح: [صفحة الإصدار `v0.03`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.03). يختار معظم المستخدمين [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-windows-setup.exe) (Windows) أو [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-arm64.dmg) (Apple Silicon؛ [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-x64.dmg)) أو [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-linux-x64.deb) (Debian / Ubuntu x64). المثبّتات غير موقّعة. يعرض [التنزيل والتثبيت](../INSTALL.md) كل الملفات وطريقة التحقق، ويمكنك أيضًا البناء من المصدر:
 
 ثبّت أحدث إصدار stable من Rust ‏(`rustup update stable`). يحتاج Windows أدوات MSVC ويحتاج macOS برنامج Xcode.
 
@@ -217,7 +217,7 @@ proxyfilter --headless
 
 ## الحالة
 
-الإصدار 0.02 قيد التطوير. لم يُتحقق على أجهزة حقيقية من اعتراض WinDivert وامتداد نظام macOS ودعم تعدد البطاقات. الترجمات غير الصينية والإنجليزية واليابانية آلية ولم تُراجع.
+الإصدار 0.03 قيد التطوير. لم يُتحقق على أجهزة حقيقية من اعتراض WinDivert وامتداد نظام macOS ودعم تعدد البطاقات. الترجمات غير الصينية والإنجليزية واليابانية آلية ولم تُراجع.
 
 ## الوثائق
 

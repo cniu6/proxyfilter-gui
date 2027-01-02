@@ -64,7 +64,7 @@
 
 ### 1. ビルドする
 
-**バージョン 0.02** を公開しました：[`v0.02` リリースページ](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.02)。通常は [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-windows-setup.exe)（Windows）、[macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-arm64.dmg)（Apple Silicon、[Intel 版](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-x64.dmg)）、[linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-linux-x64.deb)（Debian / Ubuntu x64）を選びます。インストーラーは未署名です。全ファイルと SHA-256 の確認方法は [ダウンロードとインストール](../INSTALL.md) を参照してください。ソースからもビルドできます：
+**バージョン 0.03** を公開しました：[`v0.03` リリースページ](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.03)。通常は [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-windows-setup.exe)（Windows）、[macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-arm64.dmg)（Apple Silicon、[Intel 版](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-x64.dmg)）、[linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-linux-x64.deb)（Debian / Ubuntu x64）を選びます。インストーラーは未署名です。全ファイルと SHA-256 の確認方法は [ダウンロードとインストール](../INSTALL.md) を参照してください。ソースからもビルドできます：
 
 最新の stable Rust を用意します（`rustup update stable`）。Windows は MSVC ビルドツール、macOS は Xcode が必要です。
 
@@ -199,7 +199,7 @@ proxyfilter --headless
 
 ## 現在の状況
 
-バージョン 0.02、開発中です。WinDivert の実機遮断、macOS システム拡張、複数 NIC は実機で未検証です。簡体字・繁体字中国語、英語、日本語以外の訳は機械翻訳で、母語話者の確認はしていません。
+バージョン 0.03、開発中です。WinDivert の実機遮断、macOS システム拡張、複数 NIC は実機で未検証です。簡体字・繁体字中国語、英語、日本語以外の訳は機械翻訳で、母語話者の確認はしていません。
 
 ## ドキュメント
 

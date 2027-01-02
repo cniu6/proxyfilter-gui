@@ -64,7 +64,7 @@
 
 ### 1. 建置程式
 
-**0.02 正式版**已發布：[`v0.02` 發布頁](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.02)。一般下載 [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-windows-setup.exe)（Windows）、[macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-arm64.dmg)（Apple 晶片；[Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-x64.dmg)）或 [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-linux-x64.deb)（Debian / Ubuntu x64）。安裝包未簽名。中國大陸可使用 `gh-proxy.com`、`gh-proxy.org`、`ghproxy.net`、`ghfast.top`、`gitclone.com` 等 GitHub 代理鏡像加速下載，並務必核對 `SHA256SUMS.txt`。全部檔案與驗證方式見 [下載與安裝](../INSTALL.md)。也可以從原始碼建置：
+**0.03 正式版**已發布：[`v0.03` 發布頁](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.03)。一般下載 [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-windows-setup.exe)（Windows）、[macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-arm64.dmg)（Apple 晶片；[Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-x64.dmg)）或 [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-linux-x64.deb)（Debian / Ubuntu x64）。安裝包未簽名。中國大陸可使用 `gh-proxy.com`、`gh-proxy.org`、`ghproxy.net`、`ghfast.top`、`gitclone.com` 等 GitHub 代理鏡像加速下載，並務必核對 `SHA256SUMS.txt`。全部檔案與驗證方式見 [下載與安裝](../INSTALL.md)。也可以從原始碼建置：
 
 先安裝最新的 stable Rust（`rustup update stable`）。Windows 需要 MSVC 建置工具，macOS 需要 Xcode。
 
@@ -199,7 +199,7 @@ proxyfilter --headless
 
 ## 目前狀態
 
-版本 0.02，仍在開發中。WinDivert 實機攔截、macOS 系統延伸功能和多網卡功能還沒有在實機上驗證。簡體中文、繁體中文、English、日本語以外的譯文為機器產生，未經母語者校對。
+版本 0.03，仍在開發中。WinDivert 實機攔截、macOS 系統延伸功能和多網卡功能還沒有在實機上驗證。簡體中文、繁體中文、English、日本語以外的譯文為機器產生，未經母語者校對。
 
 ## 文件
 

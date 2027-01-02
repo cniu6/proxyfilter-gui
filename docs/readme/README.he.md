@@ -66,7 +66,7 @@
 
 ### 1. בנייה
 
-**גרסה 0.02** זמינה: [דף הגרסה `v0.02`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.02). בדרך כלל מורידים את [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-windows-setup.exe) (Windows), את [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-x64.dmg)) או את [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-linux-x64.deb) (Debian / Ubuntu x64). קובצי ההתקנה לא חתומים. כל הקבצים ואופן האימות מפורטים ב[הורדה והתקנה](../INSTALL.md). אפשר גם לבנות מקוד המקור:
+**גרסה 0.03** זמינה: [דף הגרסה `v0.03`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.03). בדרך כלל מורידים את [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-windows-setup.exe) (Windows), את [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-x64.dmg)) או את [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-linux-x64.deb) (Debian / Ubuntu x64). קובצי ההתקנה לא חתומים. כל הקבצים ואופן האימות מפורטים ב[הורדה והתקנה](../INSTALL.md). אפשר גם לבנות מקוד המקור:
 
 התקינו Rust stable עדכני (`rustup update stable`). ב-Windows נדרשים כלי MSVC, ב-macOS נדרש Xcode.
 
@@ -217,7 +217,7 @@ proxyfilter --headless
 
 ## מצב הפרויקט
 
-גרסה 0.02, בפיתוח. יירוט WinDivert, הרחבת המערכת ל-macOS ותמיכה בכמה כרטיסי רשת לא אומתו על חומרה אמיתית. תרגומים מלבד סינית, אנגלית ויפנית נוצרו במכונה ולא הוגהו.
+גרסה 0.03, בפיתוח. יירוט WinDivert, הרחבת המערכת ל-macOS ותמיכה בכמה כרטיסי רשת לא אומתו על חומרה אמיתית. תרגומים מלבד סינית, אנגלית ויפנית נוצרו במכונה ולא הוגהו.
 
 ## תיעוד
 
