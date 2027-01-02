@@ -565,8 +565,9 @@ async fn udp_hop(protocol: ProxyProtocol) -> (ProxyNode, Arc<AtomicUsize>) {
         return (udp_fixtures::node(addr, protocol), forwarded);
     }
     // The port was picked for TCP. Windows reserves some ranges for UDP alone
-    // and refuses the bind there, so take another server then.
-    for _ in 0..16 {
+    // and refuses the bind there, so take another server then. It hands ports
+    // out in order and reserves them by the hundred, so try well past one range.
+    for _ in 0..256 {
         let mut node = server(protocol, ShadowsocksCipher::Aes256Gcm).await.node;
         let Ok(socket) = UdpSocket::bind(("127.0.0.1", node.port)).await else {
             continue;
