@@ -1641,15 +1641,16 @@ mod win_worker {
             .then(|| verdicts.get(&(meta.src, meta.dst), pid, idle))
             .flatten();
         let repeated = known.is_some();
-        let first_payload = (meta.proto == 17)
-            .then(|| packets.front().and_then(udp_payload))
-            .flatten();
-        let packet_is_quic = first_payload.as_deref().is_some_and(looks_like_quic_packet);
+        let packet_is_quic = (meta.proto == 17)
+            && packets
+                .iter()
+                .filter_map(udp_payload)
+                .any(|p| looks_like_quic_packet(&p));
         let UdpDecision {
             mut outcome,
             host,
             named,
-            is_quic,
+            mut is_quic,
         } = known.unwrap_or_else(|| {
             let host = (meta.proto == 17
                 && sniff::wants_host(ctx, &snapshot, app, meta.dst, transport))
@@ -1690,6 +1691,38 @@ mod win_worker {
             }
             decision
         });
+        if meta.proto == 17 && !is_quic && packet_is_quic {
+            is_quic = true;
+            let updated = UdpDecision {
+                named,
+                outcome: outcome.clone(),
+                host: host.clone(),
+                is_quic: true,
+            };
+            let by_name = named && matches!(outcome.action, RuleAction::Proxy(_));
+            let fp = eim::fingerprint_from_outcome(
+                &snapshot,
+                &protection,
+                &dns,
+                &outcome,
+                by_name,
+                None,
+                host.as_deref(),
+                meta.dst,
+                false,
+                false,
+                Some(true),
+            );
+            verdicts.put(
+                (meta.src, meta.dst),
+                pid,
+                proc_name.clone(),
+                proc_path.clone(),
+                updated,
+                Some(fp),
+                idle,
+            );
+        }
         let decided = outcome.clone();
         // The same UDP and QUIC policy as TUN and the redirect relays.
         let policy_block_reason = if transport == TransportProtocol::Udp

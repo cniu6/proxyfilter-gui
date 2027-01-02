@@ -210,11 +210,12 @@ pub(crate) fn matches_dns_reply(pkt: &[u8], txid: u16) -> bool {
     pkt.len() >= 12 && u16::from_be_bytes([pkt[0], pkt[1]]) == txid && (pkt[2] & 0x80) != 0
 }
 
-fn random_bytes<const N: usize>() -> [u8; N] {
+fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     let mut out = [0u8; N];
     let rng = SystemRandom::new();
-    let _ = rng.fill(&mut out);
-    out
+    rng.fill(&mut out)
+        .map_err(|_| anyhow!("CSPRNG failed to generate probe transaction id"))?;
+    Ok(out)
 }
 
 async fn connect_tcp_to_hop(
@@ -369,16 +370,6 @@ async fn open_relay(
                 .await
                 .map_err(|_| UdpProbeOutcome::Failed)?;
             configure_tcp_keepalive(&ctl);
-            let sock = open_udp_socket_for_hop(
-                hop,
-                ctl.local_addr()
-                    .map(|a| a.ip().to_canonical())
-                    .unwrap_or_else(|_| any_ip_for(hop)),
-                node.bind_nic_id.as_deref(),
-                guard,
-            )
-            .await
-            .map_err(|_| UdpProbeOutcome::Failed)?;
             let assoc_host = socks5_udp_associate_zero(hop);
             let assoc = timeout(
                 CONNECT_TIMEOUT,
@@ -408,6 +399,16 @@ async fn open_relay(
             {
                 return Err(UdpProbeOutcome::Failed);
             }
+            let bind_ip = ctl
+                .local_addr()
+                .ok()
+                .map(|a| a.ip().to_canonical())
+                .filter(|ip| ip.is_ipv4() == relay_addr.ip().to_canonical().is_ipv4())
+                .unwrap_or_else(|| any_ip_for(relay_addr));
+            let sock =
+                open_udp_socket_for_hop(relay_addr, bind_ip, node.bind_nic_id.as_deref(), guard)
+                    .await
+                    .map_err(|_| UdpProbeOutcome::Failed)?;
             if let Ok(local_udp) = sock.local_addr() {
                 if SocketAddr::new(local_udp.ip().to_canonical(), local_udp.port()) == relay_addr {
                     return Err(UdpProbeOutcome::Failed);
@@ -439,25 +440,25 @@ async fn send_stun_once(
     target: SocketAddr,
     wait: Duration,
     buf: &mut [u8],
-) -> Option<(SocketAddr, u32)> {
-    let txid = random_bytes::<12>();
+) -> Result<Option<(SocketAddr, u32)>> {
+    let txid = random_bytes::<12>()?;
     let req = build_stun_binding_request(txid);
     let sent_at = Instant::now();
     if relay.send_to(target, &req).await.is_err() {
-        return None;
+        return Ok(None);
     }
     let deadline = sent_at + wait;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return None;
+            return Ok(None);
         }
         let Ok(Ok(payload)) = timeout(remaining, relay.recv_payload(buf)).await else {
-            return None;
+            return Ok(None);
         };
         if let Some(mapped) = parse_stun_mapped_address(&payload, &txid) {
             let ms = sent_at.elapsed().as_millis().min(u32::MAX as u128) as u32;
-            return Some((mapped, ms));
+            return Ok(Some((mapped, ms)));
         }
     }
 }
@@ -478,18 +479,29 @@ async fn run_stun_probe(
                 break;
             }
             let wait = remaining.min(STUN_ATTEMPT_TIMEOUT);
-            if let Some(hit) = send_stun_once(relay, primary, wait, &mut buf).await {
-                first = Some(hit);
-                break;
+            match send_stun_once(relay, primary, wait, &mut buf).await {
+                Ok(Some(hit)) => {
+                    first = Some(hit);
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => return UdpProbeOutcome::Failed,
             }
         }
     }
 
     if let Some((mapped1, latency_ms)) = first {
         let full_cone = if let Some(&secondary) = stun_targets.get(1) {
-            send_stun_once(relay, secondary, STUN_ATTEMPT_TIMEOUT, &mut buf)
-                .await
-                .map(|(mapped2, _)| mapped1 == mapped2)
+            let remaining = overall_deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                None
+            } else {
+                let wait = remaining.min(STUN_ATTEMPT_TIMEOUT);
+                match send_stun_once(relay, secondary, wait, &mut buf).await {
+                    Ok(hit) => hit.map(|(mapped2, _)| mapped1 == mapped2),
+                    Err(_) => return UdpProbeOutcome::Failed,
+                }
+            }
         } else {
             None
         };
@@ -506,16 +518,23 @@ async fn run_stun_probe(
         } else {
             remaining.min(STUN_ATTEMPT_TIMEOUT)
         };
-        if let Some((_, latency_ms)) = send_stun_once(relay, secondary, wait, &mut buf).await {
-            return UdpProbeOutcome::Supported {
-                latency_ms,
-                full_cone: None,
-            };
+        match send_stun_once(relay, secondary, wait, &mut buf).await {
+            Ok(Some((_, latency_ms))) => {
+                return UdpProbeOutcome::Supported {
+                    latency_ms,
+                    full_cone: None,
+                };
+            }
+            Ok(None) => {}
+            Err(_) => return UdpProbeOutcome::Failed,
         }
     }
 
     if let Some(dns_addr) = dns_fallback {
-        let txid = u16::from_be_bytes(random_bytes::<2>());
+        let Ok(txid_bytes) = random_bytes::<2>() else {
+            return UdpProbeOutcome::Failed;
+        };
+        let txid = u16::from_be_bytes(txid_bytes);
         let query = build_dns_fallback_query(txid);
         let sent_at = Instant::now();
         if relay.send_to(dns_addr, &query).await.is_ok() {

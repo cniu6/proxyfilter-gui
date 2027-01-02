@@ -509,13 +509,20 @@ pub(crate) fn effective_udp_mtu_with_physical(
     base.saturating_sub(overhead).max(min_mtu)
 }
 
-///Return `true` when the first UDP:443 datagram starts with an IETF QUIC
-/// Long Header (Form bit = 1, Fixed bit = 1 per RFC 9000 §17.2) carrying a
-/// 4-byte version field. Non-QUIC protocols sharing UDP:443 (STUN/TURN, DTLS,
-/// SRTP, QQ, RakNet/NetherNet) leave `(first & 0xC0) != 0xC0` and are not
-/// blocked by QUIC fallback/block policies.
+/// Return `true` when a UDP:443 datagram starts with an IETF QUIC Long Header
+/// (Form bit = 1, Fixed bit = 1 per RFC 9000 §17.2) carrying a valid QUIC
+/// version field (v1, v2, draft-29/32 range `0xFF00_00xx`, or RFC 9000 GREASE
+/// pattern `0x?A?A?A?A`). Non-QUIC protocols sharing UDP:443 (STUN/TURN, DTLS,
+/// SRTP, QQ, RakNet/NetherNet) fail this check and are not blocked by QUIC
+/// fallback/block policies.
 pub(crate) fn looks_like_quic_packet(payload: &[u8]) -> bool {
-    payload.len() >= 5 && (payload[0] & 0xC0) == 0xC0
+    if payload.len() < 5 || (payload[0] & 0xC0) != 0xC0 {
+        return false;
+    }
+    let version = u32::from_be_bytes([payload[1], payload[2], payload[3], payload[4]]);
+    matches!(version, 0x0000_0001 | 0x6B33_43CF)
+        || (version & 0xFFFF_FF00) == 0xFF00_0000
+        || (version & 0x0F0F_0F0F) == 0x0A0A_0A0A
 }
 
 /// Captured inbound UDP datagram along with DF flag and minimal IP prefix for
@@ -1787,9 +1794,7 @@ fn start_udp_flow_with_dns(
         && !node
             .as_ref()
             .is_some_and(|route| dst.port() == 53 || route.carries_udp());
-    let is_quic = datagrams
-        .first()
-        .is_some_and(|d| looks_like_quic_packet(&d.payload));
+    let is_quic = datagrams.iter().any(|d| looks_like_quic_packet(&d.payload));
     let policy_block_reason = if hijack.is_none()
         && !action_blocked
         && !proxy_unusable

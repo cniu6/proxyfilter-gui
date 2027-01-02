@@ -932,7 +932,7 @@ fn open_session(
             preview.action,
             RuleAction::Block | RuleAction::AdaptiveGroup { .. }
         );
-    let is_quic = payloads.first().is_some_and(|p| looks_like_quic_packet(p));
+    let is_quic = payloads.iter().any(|p| looks_like_quic_packet(p));
     if preview_allowed_by_rules && preview.rule_source != RuleSource::LoopGuard {
         if let Some(reason) = udp_policy_block_reason_for_payload(
             &protection,
