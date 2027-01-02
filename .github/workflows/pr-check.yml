@@ -41,6 +41,8 @@ jobs:
           if [ "$EVENT" != "pull_request" ]; then
             {
               echo "rust=true"
+              echo "engine=true"
+              echo "notices=true"
               echo "meta=true"
               echo "site=true"
               echo "unix_check=true"
@@ -50,6 +52,8 @@ jobs:
           if [ -z "$BASE" ] || ! git fetch --no-tags --depth=1 origin "$BASE"; then
             {
               echo "rust=true"
+              echo "engine=true"
+              echo "notices=true"
               echo "meta=true"
               echo "site=true"
               echo "unix_check=true"
@@ -60,6 +64,8 @@ jobs:
           if [ -z "$changed" ]; then
             {
               echo "rust=true"
+              echo "engine=true"
+              echo "notices=true"
               echo "meta=true"
               echo "site=true"
               echo "unix_check=true"
@@ -71,6 +77,10 @@ jobs:
           site=$([ -n "$site_hit" ] && echo true || echo false)
           unix_hit=$(printf '%s\n' "$changed" | grep -E '^(Cargo\.toml$|installer/|macos/NetworkExtension/|scripts/(check-macos-ne\.sh|check-unix-desktop\.sh|check-build-metadata\.py|render-icons\.py)$|\.github/workflows/pr-check\.yml$)' || true)
           unix_check=$([ -n "$unix_hit" ] && echo true || echo false)
+          engine_hit=$(printf '%s\n' "$changed" | grep -E '^(Cargo\.(toml|lock)$|crates/proxyfilter-(core|engine)/|\.github/workflows/pr-check\.yml$)' || true)
+          engine=$([ -n "$engine_hit" ] && echo true || echo false)
+          notices_hit=$(printf '%s\n' "$changed" | grep -E '^(Cargo\.(toml|lock)$|crates/.*/Cargo\.toml$|third-party/|THIRD-PARTY-NOTICES\.txt$|scripts/gen-third-party-notices\.py$|\.github/workflows/pr-check\.yml$)' || true)
+          notices=$([ -n "$notices_hit" ] && echo true || echo false)
 
           # Keep allowlists conservative so unknown paths always run full quick checks.
           # Never ignore media inside crates/ (embedded icons/logo.svg must trigger Rust & metadata checks).
@@ -78,6 +88,8 @@ jobs:
           if [ -z "$non_doc" ]; then
             {
               echo "rust=false"
+              echo "engine=false"
+              echo "notices=false"
               echo "meta=false"
               echo "site=$site"
               echo "unix_check=$unix_check"
@@ -90,6 +102,8 @@ jobs:
           if [ -n "$dist_guard" ]; then
             {
               echo "rust=true"
+              echo "engine=$engine"
+              echo "notices=$notices"
               echo "meta=true"
               echo "site=$site"
               echo "unix_check=$unix_check"
@@ -101,6 +115,8 @@ jobs:
           if [ -z "$non_ci" ]; then
             {
               echo "rust=false"
+              echo "engine=false"
+              echo "notices=false"
               echo "meta=false"
               echo "site=$site"
               echo "unix_check=$unix_check"
@@ -118,6 +134,8 @@ jobs:
           fi
           {
             echo "rust=$rust"
+            echo "engine=$engine"
+            echo "notices=$notices"
             echo "meta=true"
             echo "site=$site"
             echo "unix_check=$unix_check"
@@ -141,13 +159,13 @@ jobs:
         run: cargo +stable fmt --all -- --check
       - if: steps.changes.outputs.rust == 'true'
         run: cargo +stable nextest run --locked --workspace --no-default-features
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.engine == 'true'
         run: cargo +stable test --doc --locked --workspace --no-default-features
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.engine == 'true'
         run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.engine == 'true'
         run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.notices == 'true'
         name: Check the third-party notices match the locked dependencies
         env:
           RUSTUP_TOOLCHAIN: stable
