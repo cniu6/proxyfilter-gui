@@ -32,6 +32,7 @@
   "all_confirm_tun_ipv6": "TUN IPv6 yakalama etkin.",
   "all_confirm_listen": "{listen} adresini dinler, ayrıca {ports} proxy bağlantı noktası.",
   "all_confirm_nonloopback": "Uyarı: {count} dinleyici loopback dışında bağlanıyor.",
+  "all_confirm_forwards": "Port yönlendirme: {count} etkin, {exposed} tanesi loopback dışında dinliyor.",
   "all_confirm_on": "etkin",
   "all_confirm_off": "devre dışı",
   "all_confirm_auth": "Ana dinleyici kimlik doğrulaması: {state}.",

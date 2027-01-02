@@ -18,7 +18,6 @@ use proxyfilter_core::ipc::{
 use proxyfilter_engine::ipc::{call, ClientError, Endpoint, Handler, IpcServer};
 use proxyfilter_engine::EngineStatus;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -78,14 +77,8 @@ fn try_serve(
 ) -> std::io::Result<IpcServer> {
     let started = Instant::now();
     let weak: Weak<UnifiedCore> = Arc::downgrade(core);
-    let shutting_down = Arc::new(AtomicBool::new(false));
     let handler: Handler = Arc::new(move |request| match weak.upgrade() {
-        Some(core) => {
-            if matches!(request, Request::Shutdown) && shutting_down.swap(true, Ordering::AcqRel) {
-                return Response::ok(Reply::Ack);
-            }
-            handle(&core, started, mode, &shutdown, request)
-        }
+        Some(core) => handle(&core, started, mode, &shutdown, request),
         None => Response::error(codes::COMMAND_FAILED, ErrorKind::Failed),
     });
     // The boot service has full rights; the user whose data it serves still

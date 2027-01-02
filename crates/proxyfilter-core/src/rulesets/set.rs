@@ -81,6 +81,10 @@ impl Builder {
     }
 }
 
+/// The most sets one destination set compiles, which bounds what a huge list of
+/// expressions can cost in memory and in matching time.
+const MAX_REGEX_SETS: usize = 16;
+
 /// Compile `patterns` into one or more bounded `RegexSet`s instead of dropping
 /// the whole group when their combined size exceeds the per-set limit.
 fn compile_chunks(
@@ -90,6 +94,10 @@ fn compile_chunks(
     unusable: &mut usize,
 ) {
     if patterns.is_empty() {
+        return;
+    }
+    if out.len() >= MAX_REGEX_SETS {
+        *unusable += patterns.len();
         return;
     }
     if let Some(compiled) = matcher(patterns) {

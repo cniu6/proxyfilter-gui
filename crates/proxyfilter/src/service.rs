@@ -1118,9 +1118,10 @@ mod imp {
             Err(err) => return Err(err),
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while matches!(
+        // An unknown state may still be running, so only these two end the wait.
+        while !matches!(
             query_status(),
-            ServiceState::Running | ServiceState::Pending
+            ServiceState::Stopped | ServiceState::NotInstalled
         ) {
             if std::time::Instant::now() >= deadline {
                 return Err(ServiceError::Io(io::Error::new(

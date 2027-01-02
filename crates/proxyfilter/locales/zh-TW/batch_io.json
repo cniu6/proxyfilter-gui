@@ -32,6 +32,7 @@
   "all_confirm_tun_ipv6": "已啟用 TUN IPv6 接管。",
   "all_confirm_listen": "監聽位址 {listen}，另有 {ports} 個代理埠。",
   "all_confirm_nonloopback": "注意：{count} 個監聽綁定在非回環位址上。",
+  "all_confirm_forwards": "連接埠轉送：啟用 {count} 條，其中 {exposed} 條監聽在非回環位址上。",
   "all_confirm_on": "已開啟",
   "all_confirm_off": "未開啟",
   "all_confirm_auth": "主監聽驗證：{state}。",

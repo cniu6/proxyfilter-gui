@@ -1042,7 +1042,9 @@ fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opti
                 canonical_folder.is_dir() && canonical_folder.starts_with(&canonical_data_dir),
                 "folder"
             );
-            result(system::open_folder(&canonical_folder))
+            // Explorer cannot open the `\\?\` form that canonicalize returns on
+            // Windows, so hand it the path as asked.
+            result(system::open_folder(&folder))
         }),
         "reveal_file" => require_local(local)
             .and_then(|()| result(system::reveal::reveal_file(&arg::<PathBuf>(params, 0)?))),

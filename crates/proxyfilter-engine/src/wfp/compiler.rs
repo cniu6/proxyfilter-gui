@@ -24,9 +24,6 @@ const LEAK_WEIGHT: u8 = 13;
 const RULE_WEIGHT: u8 = 12;
 /// Weight class of the default action, below every rule.
 const DEFAULT_WEIGHT: u8 = 11;
-/// Upper bound on leak-guard filters (QUIC V4/V6 + IPv6 leak guard).
-#[allow(dead_code)]
-const LEAK_MAX_FILTERS: usize = 3;
 /// Upper bound on default-block filters (2 DHCP + 10 local + 4 catch-all block).
 const DEFAULT_BLOCK_MAX_FILTERS: usize = 16;
 /// Filters kept free for what is added after the rules (covers LEAK + DEFAULT_BLOCK + exempts).
@@ -340,16 +337,11 @@ pub fn compile_wfp_specs(
     }
 
     // 4. What the other engines leave alone before asking the rules.
-    let mut exempt_truncated = false;
     if report.specs.iter().any(|s| s.action == WfpAction::Block) || default_block {
-        exempt_truncated = push_exempt_programs(dns, programs, &mut report);
+        push_exempt_programs(dns, programs, &mut report);
     }
     if default_block {
-        if exempt_truncated {
-            report.truncated = true;
-        } else {
-            push_default_block(dns, &mut report);
-        }
+        push_default_block(dns, &mut report);
     }
 
     report
@@ -357,13 +349,11 @@ pub fn compile_wfp_specs(
 
 /// Running proxy cores, and the system resolver's own queries, keep their way
 /// out: cutting them off would cut off everything that goes through them.
-/// Returns `true` if any exempt filter was dropped due to budget exhaustion.
 fn push_exempt_programs(
     dns: &DnsAndLeakConfig,
     programs: &[Program],
     report: &mut WfpCompileReport,
-) -> bool {
-    let mut truncated = false;
+) {
     report.follows_programs |= dns.auto_exempt_proxy_cores || dns.prevent_dnscache_loop;
     for program in programs {
         let port = match dns.check_auto_bypass(&program.name, &program.path, 53) {
@@ -372,7 +362,6 @@ fn push_exempt_programs(
             _ => continue,
         };
         for layer in [WfpLayer::AleAuthConnectV4, WfpLayer::AleAuthConnectV6] {
-            let before = report.specs.len();
             push_bounded(
                 report,
                 WfpFilterSpec {
@@ -387,12 +376,8 @@ fn push_exempt_programs(
                     protocol: None,
                 },
             );
-            if report.specs.len() == before {
-                truncated = true;
-            }
         }
     }
-    truncated
 }
 
 /// The default action "block". Like the other engines it covers TCP and UDP;

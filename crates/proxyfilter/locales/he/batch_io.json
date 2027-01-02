@@ -32,6 +32,7 @@
   "all_confirm_tun_ipv6": "לכידת IPv6 ב-TUN מופעלת.",
   "all_confirm_listen": "מאזין ב-{listen}, ועוד {ports} יציאות proxy.",
   "all_confirm_nonloopback": "אזהרה: {count} מאזינים נקשרים מעבר ל-loopback.",
+  "all_confirm_forwards": "הפניות פורטים: {count} פעילות, מתוכן {exposed} מאזינות מעבר ל-loopback.",
   "all_confirm_on": "מופעל",
   "all_confirm_off": "מושבת",
   "all_confirm_auth": "אימות במאזין הראשי: {state}.",

@@ -106,6 +106,7 @@ impl Relay {
         let dns = ctx.dns_cfg.load_full();
         let snapshot = ctx.rules.snapshot();
         let shown_host = flow.domain.as_deref().or(announced);
+        // An IPv4 address seen through an IPv6 socket must still meet IPv4 rules.
         let dst = SocketAddr::new(flow.dst.ip().to_canonical(), flow.dst.port());
         let (outcome, by_name) = sniff::evaluate_named(
             ctx,
@@ -115,24 +116,16 @@ impl Relay {
             dst,
             protocol,
         );
-        let not_unicast = dns.bypass_lan_multicast
-            && !dst.ip().is_unspecified()
-            && is_multicast_or_link_local(dst.ip());
-        let (action, node, nic) = if not_unicast {
-            (RuleAction::Direct, None, None)
-        } else {
-            let node = match &outcome.action {
-                RuleAction::Proxy(id) => snapshot.lookup_route_for(id, protocol),
-                _ => None,
-            };
-            let nic = match &outcome.action {
-                RuleAction::DirectNic(id) => Some(id.clone()),
-                _ => outcome
-                    .via_nic
-                    .clone()
-                    .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
-            };
-            (outcome.action.clone(), node, nic)
+        let node = match &outcome.action {
+            RuleAction::Proxy(id) => snapshot.lookup_route_for(id, protocol),
+            _ => None,
+        };
+        let nic = match &outcome.action {
+            RuleAction::DirectNic(id) => Some(id.clone()),
+            _ => outcome
+                .via_nic
+                .clone()
+                .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
         let mut record = build_record_for_target(
             self.mode,
@@ -155,7 +148,7 @@ impl Relay {
         let guard: FlowGuard = ctx.telemetry.begin_flow(
             record,
             outcome.eval_ns,
-            &action,
+            &outcome.action,
             protection.handle_direct_connections,
         );
         let process_name = name.clone();
@@ -164,8 +157,17 @@ impl Relay {
         } else {
             name
         };
-        let missing_proxy = matches!(action, RuleAction::Proxy(_)) && node.is_none();
-        if missing_proxy || matches!(action, RuleAction::Block | RuleAction::AdaptiveGroup { .. }) {
+        let missing_proxy = matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
+        let not_unicast = dns.bypass_lan_multicast
+            && !dst.ip().is_unspecified()
+            && is_multicast_or_link_local(dst.ip());
+        if missing_proxy
+            || not_unicast
+            || matches!(
+                outcome.action,
+                RuleAction::Block | RuleAction::AdaptiveGroup { .. }
+            )
+        {
             if !guard.block() {
                 // A resent SYN or datagram of an attempt already logged and
                 // counted: keep the rule's hit count at one per attempt.
@@ -191,7 +193,8 @@ impl Relay {
         }
         let source = outcome.rule_source;
         // A direct flow keeps the address the app chose.
-        let named = by_name && flow.domain.is_none() && matches!(action, RuleAction::Proxy(_));
+        let named =
+            by_name && flow.domain.is_none() && matches!(outcome.action, RuleAction::Proxy(_));
         let domain = flow
             .domain
             .clone()
@@ -206,7 +209,7 @@ impl Relay {
                 pid,
                 process_name,
                 process_path: path,
-                action,
+                action: outcome.action,
                 node,
                 nic,
                 nic_missing_policy: outcome.nic_missing_policy,
@@ -281,33 +284,6 @@ impl Relay {
     }
 }
 
-/// Maximum time to keep draining the opposite direction after one side half-closes.
-const HALF_CLOSE_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
-async fn relay_with_drain_timeout(
-    upload: impl std::future::Future<Output = std::io::Result<()>>,
-    download: impl std::future::Future<Output = std::io::Result<()>>,
-) -> std::io::Result<()> {
-    tokio::pin!(upload);
-    tokio::pin!(download);
-    tokio::select! {
-        res = &mut upload => {
-            res?;
-            match tokio::time::timeout(HALF_CLOSE_DRAIN_TIMEOUT, &mut download).await {
-                Ok(res) => res,
-                Err(_) => Ok(()),
-            }
-        }
-        res = &mut download => {
-            res?;
-            match tokio::time::timeout(HALF_CLOSE_DRAIN_TIMEOUT, &mut upload).await {
-                Ok(res) => res,
-                Err(_) => Ok(()),
-            }
-        }
-    }
-}
-
 /// Move bytes both ways between a connected client and its upstream until either
 /// side ends or the user disconnects the flow, then record how it ended.
 pub(crate) async fn splice(
@@ -317,8 +293,8 @@ pub(crate) async fn splice(
     dns: DnsCheck<'_>,
 ) {
     crate::udp_socket::configure_tcp_keepalive(client);
-    if let Some(upstream_tcp) = upstream.tcp_ref() {
-        crate::udp_socket::configure_tcp_keepalive(upstream_tcp);
+    if let Some(upstream) = upstream.tcp_ref() {
+        crate::udp_socket::configure_tcp_keepalive(upstream);
     }
     // Plain sockets can move bulk data without copying it through here.
     #[cfg(target_os = "linux")]
@@ -338,10 +314,12 @@ pub(crate) async fn splice(
         tokio::select! {
             biased;
             _ = flow.aborted() => None,
-            res = relay_with_drain_timeout(
-                pump(client_in, up_out, &flow, true, dns),
-                pump(up_in, client_out, &flow, false, None),
-            ) => Some(res),
+            res = async {
+                tokio::try_join!(
+                    pump(client_in, up_out, &flow, true, dns),
+                    pump(up_in, client_out, &flow, false, None),
+                )
+            } => Some(res.map(|_| ())),
         }
     };
     settle(client, flow, result);
