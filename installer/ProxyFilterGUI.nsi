@@ -1038,7 +1038,18 @@ Function RelaunchAfterUpdate
     StrCpy $0 "--auto-activate engine:start"
   ${EndIf}
   ${If} $UpdateDataDir != ""
-    StrCpy $0 '$0 --data-dir "$UpdateDataDir"'
+    ; Trailing backslashes are doubled, or the last would escape the quote.
+    StrCpy $1 $UpdateDataDir
+    StrCpy $2 ""
+    ${Do}
+      StrCpy $3 $1 1 -1
+      ${If} $3 != "\"
+        ${ExitDo}
+      ${EndIf}
+      StrCpy $2 "$2\\"
+      StrCpy $1 $1 -1
+    ${Loop}
+    StrCpy $0 '$0 --data-dir "$1$2"'
   ${EndIf}
   ${If} $UpdateAdmin == 1
     ClearErrors
