@@ -1,7 +1,7 @@
 {
   "section": "ルールデータ",
   "geo_title": "GeoSite / GeoIP",
-  "geo_summary": "ダウンロードすると、ルールの宛先に geosite:cn や geoip:cn などを書けます。データは v2fly 提供（MIT。GeoIP は CC-BY-SA-4.0 で DB-IP のデータを含む）。要求したときだけ取得します。ドメイン名しか持たない接続（ローカルのプロキシポート宛てなど）は、内蔵 DNS かグローバル DNS を有効にすると国別に照合されます。",
+  "geo_summary": "ダウンロードすると、ルールの宛先に geosite:cn や geoip:cn などを書けます。データは v2fly 提供（MIT。GeoIP は CC-BY-SA-4.0 で DB-IP のデータを含む）。要求したときだけ取得します。ドメイン名しか持たない接続（ローカルのプロキシポート宛てなど）は、IP を調べてから国別に照合します。内蔵 DNS とグローバル DNS がどちらも無効の場合はシステム DNS で調べ、システム DNS にドメイン名が見えます。",
   "not_downloaded": "未ダウンロード",
   "updated": "{time} にダウンロード",
   "download": "ダウンロード",

@@ -1,7 +1,7 @@
 {
   "section": "规则数据",
   "geo_title": "GeoSite / GeoIP",
-  "geo_summary": "下载后，规则的目标里可以写 geosite:cn、geoip:cn 等。数据来自 v2fly（MIT；GeoIP 为 CC-BY-SA-4.0，含 DB-IP 数据），只在你点下载时获取。只给域名的连接（如发到本机代理端口的），要打开内置 DNS 或全局 DNS 才能按地区匹配。",
+  "geo_summary": "下载后，规则的目标里可以写 geosite:cn、geoip:cn 等。数据来自 v2fly（MIT；GeoIP 为 CC-BY-SA-4.0，含 DB-IP 数据），只在你点下载时获取。只给域名的连接（如发到本机代理端口的）会先查 IP 再按地区匹配；内置 DNS 和全局 DNS 都没开时用系统 DNS 查，系统 DNS 能看到这些域名。",
   "not_downloaded": "尚未下载",
   "updated": "下载于 {time}",
   "download": "下载",
