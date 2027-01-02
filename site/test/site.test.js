@@ -103,3 +103,10 @@ test('表格数值排序解析器不会把 IPv4:端口 当成 NaN，焦点恢复
   const demoSrc = fs.readFileSync(path.join(siteDir, 'js', 'demo.js'), 'utf8');
   assert.match(demoSrc, /key\.replace\(\/\["\\\\\]\/g/);
 });
+
+test('README、各语言 README 和安装文档里的下载表与官网版本、文件清单一致', () => {
+  const { spawnSync } = require('node:child_process');
+  const py = process.platform === 'win32' ? 'python' : 'python3';
+  const run = spawnSync(py, ['-I', path.join(siteDir, 'tools', 'download-tables.py'), '--check'], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr || String(run.error));
+});

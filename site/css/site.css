@@ -144,3 +144,6 @@
 @media (max-width: 480px) {
   .recipes { grid-template-columns: 1fr; }
 }
+.dl-table { margin: 4px 0 12px; }
+.dl-table a { color: var(--accent-text); }
+.dl-table a:hover { text-decoration: underline; }
