@@ -120,7 +120,7 @@ async fn one_way(
     upload: bool,
     mut name: NameProbe,
 ) -> io::Result<()> {
-    let mut buf = vec![0u8; 16 * 1024];
+    let mut buf = vec![0u8; 32 * 1024];
     let mut copied = 0u64;
     let pipe = loop {
         let n = read(from, &mut buf).await?;
@@ -129,8 +129,8 @@ async fn one_way(
         }
         name.stream(flow, &buf[..n]);
         write_all(to, &buf[..n], flow, upload).await?;
-        if n == buf.len() && buf.len() < 256 * 1024 {
-            buf.resize(buf.len() * 2, 0);
+        if n * 4 >= buf.len() * 3 && buf.len() < 256 * 1024 {
+            buf.resize((buf.len() * 2).min(256 * 1024), 0);
         }
         copied += n as u64;
         if copied >= SPLICE_AFTER {

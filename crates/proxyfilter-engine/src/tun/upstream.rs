@@ -265,7 +265,7 @@ pub(super) async fn run_tcp(
                     batch.reserve(65_536.max(chunk.len() + second.len()));
                     batch.extend_from_slice(&chunk);
                     batch.extend_from_slice(&second);
-                    while batch.len() < 65_536 {
+                    while batch.len() < 131_072 {
                         let Ok(more) = to_upstream.try_recv() else {
                             break;
                         };
@@ -282,7 +282,7 @@ pub(super) async fn run_tcp(
         let _ = writer.shutdown().await;
     };
     let down = async {
-        let mut buf = vec![0u8; 16_384];
+        let mut buf = vec![0u8; 32_768];
         loop {
             let n = tokio::select! {
                 biased;
@@ -296,14 +296,14 @@ pub(super) async fn run_tcp(
                     Ok(n) => n,
                 },
             };
-            let was_full = n == buf.len();
+            let should_grow = n * 4 >= buf.len() * 3 && buf.len() < 262_144;
             if from_upstream.send(buf[..n].to_vec()).await.is_err() {
                 break;
             }
             wake();
             flow.add_bytes(0, n as u64);
-            if was_full && buf.len() < 65_536 {
-                buf.resize((buf.len() * 2).min(65_536), 0);
+            if should_grow {
+                buf.resize((buf.len() * 2).min(262_144), 0);
             }
         }
         drop(from_upstream);
@@ -722,6 +722,7 @@ pub(crate) async fn dial_guarded(
         if should_apply_guard(guard, bound_to_nic) {
             guard.protect(sock, target).context("TUN 出站防回环失败")?;
         }
+        crate::widen_outbound_window(sock, target);
         Ok(())
     };
     let connect = async {

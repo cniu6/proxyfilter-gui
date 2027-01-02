@@ -381,8 +381,9 @@ pub(crate) async fn pump(
     upload: bool,
     dns: DnsCheck<'_>,
 ) -> std::io::Result<()> {
+    const MIN_RELAY_BUF: usize = 32 * 1024;
     const MAX_RELAY_BUF: usize = 256 * 1024;
-    let mut buf = vec![0u8; 16 * 1024];
+    let mut buf = vec![0u8; MIN_RELAY_BUF];
     let mut frames = crate::loop_guard::DnsFrames::default();
     let mut name = if upload {
         sniff::NameProbe::new(flow)
@@ -395,7 +396,8 @@ pub(crate) async fn pump(
             break;
         }
         name.stream(flow, &buf[..n]);
-        let was_full = dns.is_none() && n == buf.len();
+        // Grow at 75% fill so MSS-aligned reads (1460 B / 8960 B) ramp smoothly.
+        let grow = dns.is_none() && n * 4 >= buf.len() * 3;
         let ready;
         let out = match dns {
             Some((guard, protection, proxied)) => {
@@ -413,7 +415,7 @@ pub(crate) async fn pump(
         } else {
             flow.add_bytes(0, out.len() as u64);
         }
-        if was_full && buf.len() < MAX_RELAY_BUF {
+        if grow && buf.len() < MAX_RELAY_BUF {
             buf.resize((buf.len() * 2).min(MAX_RELAY_BUF), 0);
         }
     }

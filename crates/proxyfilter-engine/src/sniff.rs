@@ -245,13 +245,21 @@ pub(crate) async fn peek_host(client: &TcpStream, port: u16) -> Option<String> {
     let first = tokio::time::timeout(wait, client.peek(&mut buf)).await;
     let mut seen = first.ok()?.ok()?;
     let deadline = Instant::now() + REST_WAIT;
+    let mut delay_ms = 0u64;
     loop {
         match tcp_host(&buf[..seen]) {
             Found::More if seen > 0 && seen < buf.len() && Instant::now() < deadline => {}
             done => return done.host(),
         }
-        // `peek` returns at once while unread bytes are queued, so poll for growth.
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        // `peek` returns at once while unread bytes are queued; yield once before
+        // stepping up (1 -> 2 -> 5 ms) to avoid an unnecessary 15.6 ms timer stall.
+        if delay_ms == 0 {
+            tokio::task::yield_now().await;
+            delay_ms = 1;
+        } else {
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            delay_ms = (delay_ms * 2).min(5);
+        }
         let now = client.peek(&mut buf).await.ok()?;
         if now == 0 {
             return None;
