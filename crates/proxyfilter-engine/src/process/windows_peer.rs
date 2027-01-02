@@ -487,8 +487,164 @@ pub(super) fn lookup_owner(local: SocketAddr, remote: SocketAddr) -> Option<Runn
     query_pid(find_pid(local, remote, true)?)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct TcpKey<const N: usize> {
+    local: [u8; N],
+    local_port: u16,
+    remote: [u8; N],
+    remote_port: u16,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct StatePids {
+    estab: Option<u32>,
+    any: Option<u32>,
+}
+
+impl StatePids {
+    fn record(&mut self, state: u32, pid: u32) {
+        let estab = state == MIB_TCP_STATE_ESTAB.0 as u32;
+        if self.any.is_none() {
+            self.any = Some(pid);
+        }
+        if estab && self.estab.is_none() {
+            self.estab = Some(pid);
+        }
+    }
+
+    fn pid(self, allow_syn_sent: bool) -> Option<u32> {
+        if allow_syn_sent {
+            self.any
+        } else {
+            self.estab
+        }
+    }
+}
+
+type TcpIndex<const N: usize> = HashMap<TcpKey<N>, StatePids>;
+
+fn index_v4_active(rows: &[MIB_TCPROW_OWNER_PID]) -> TcpIndex<4> {
+    let mut index: TcpIndex<4> = HashMap::with_capacity(rows.len().min(512));
+    for row in rows {
+        if !tcp_state_matches(row.dwState, true) {
+            continue;
+        }
+        let key = TcpKey {
+            local: row.dwLocalAddr.to_ne_bytes(),
+            local_port: u16::from_be(row.dwLocalPort as u16),
+            remote: row.dwRemoteAddr.to_ne_bytes(),
+            remote_port: u16::from_be(row.dwRemotePort as u16),
+        };
+        index
+            .entry(key)
+            .or_default()
+            .record(row.dwState, row.dwOwningPid);
+    }
+    index
+}
+
+fn index_v6_active(rows: &[MIB_TCP6ROW_OWNER_PID]) -> TcpIndex<16> {
+    let mut index: TcpIndex<16> = HashMap::with_capacity(rows.len().min(512));
+    for row in rows {
+        if !tcp_state_matches(row.dwState, true) {
+            continue;
+        }
+        let key = TcpKey {
+            local: row.ucLocalAddr,
+            local_port: u16::from_be(row.dwLocalPort as u16),
+            remote: row.ucRemoteAddr,
+            remote_port: u16::from_be(row.dwRemotePort as u16),
+        };
+        index
+            .entry(key)
+            .or_default()
+            .record(row.dwState, row.dwOwningPid);
+    }
+    index
+}
+
+fn resolve_v4_tcp_batch(
+    queries: &[(SocketAddr, SocketAddr, bool)],
+    rows: &[MIB_TCPROW_OWNER_PID],
+    pids: &mut [Option<u32>],
+) {
+    if queries.len() < 4 {
+        for (slot, &(local, remote, allow_syn)) in pids.iter_mut().zip(queries) {
+            if let (SocketAddr::V4(c), SocketAddr::V4(s)) = (local, remote) {
+                *slot = rows
+                    .iter()
+                    .find(|row| matches_v4(row, c, s, allow_syn))
+                    .map(|row| row.dwOwningPid);
+            }
+        }
+        return;
+    }
+    let index = index_v4_active(rows);
+    for (slot, &(local, remote, allow_syn)) in pids.iter_mut().zip(queries) {
+        if let (SocketAddr::V4(c), SocketAddr::V4(s)) = (local, remote) {
+            let key = TcpKey {
+                local: c.ip().octets(),
+                local_port: c.port(),
+                remote: s.ip().octets(),
+                remote_port: s.port(),
+            };
+            *slot = index.get(&key).and_then(|s| s.pid(allow_syn));
+        }
+    }
+}
+
+fn resolve_v6_tcp_batch(
+    queries: &[(SocketAddr, SocketAddr, bool)],
+    rows: &[MIB_TCP6ROW_OWNER_PID],
+    pids: &mut [Option<u32>],
+) {
+    if queries.len() < 4 {
+        for (slot, &(local, remote, allow_syn)) in pids.iter_mut().zip(queries) {
+            match (local, remote) {
+                (SocketAddr::V6(c), SocketAddr::V6(s)) => {
+                    *slot = rows
+                        .iter()
+                        .find(|row| matches_v6(row, c, s, allow_syn))
+                        .map(|row| row.dwOwningPid);
+                }
+                (SocketAddr::V4(c), SocketAddr::V4(s)) if slot.is_none() => {
+                    *slot = matches_v4_mapped_in_v6(rows, c, s, allow_syn);
+                }
+                _ => {}
+            }
+        }
+        return;
+    }
+    let index = index_v6_active(rows);
+    for (slot, &(local, remote, allow_syn)) in pids.iter_mut().zip(queries) {
+        match (local, remote) {
+            (SocketAddr::V6(c), SocketAddr::V6(s)) => {
+                let key = TcpKey {
+                    local: c.ip().octets(),
+                    local_port: c.port(),
+                    remote: s.ip().octets(),
+                    remote_port: s.port(),
+                };
+                *slot = index.get(&key).and_then(|s| s.pid(allow_syn));
+            }
+            (SocketAddr::V4(c), SocketAddr::V4(s)) if slot.is_none() => {
+                let key = TcpKey {
+                    local: c.ip().to_ipv6_mapped().octets(),
+                    local_port: c.port(),
+                    remote: s.ip().to_ipv6_mapped().octets(),
+                    remote_port: s.port(),
+                };
+                *slot = index.get(&key).and_then(|s| s.pid(allow_syn));
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Answer a batch of `(local, remote, allow_syn_sent)` TCP lookups using at most
 /// one IPv4 and one IPv6 `GetExtendedTcpTable` kernel snapshot for the whole batch.
+/// For batches of 4 or more queries, active (`ESTAB` / `SYN_SENT`) rows are indexed
+/// once so `TIME_WAIT`-heavy tables avoid O(queries × rows) linear scans.
 pub(crate) fn lookup_tcp_batch(
     queries: &[(SocketAddr, SocketAddr, bool)],
 ) -> Vec<Option<RunningProcessInfo>> {
@@ -504,14 +660,7 @@ pub(crate) fn lookup_tcp_batch(
             let rows = unsafe {
                 rows::<MIB_TCPROW_OWNER_PID>(data, offset_of!(MIB_TCPTABLE_OWNER_PID, table))?
             };
-            for (slot, &(local, remote, allow_syn)) in pids.iter_mut().zip(queries) {
-                if let (SocketAddr::V4(c), SocketAddr::V4(s)) = (local, remote) {
-                    *slot = rows
-                        .iter()
-                        .find(|row| matches_v4(row, c, s, allow_syn))
-                        .map(|row| row.dwOwningPid);
-                }
-            }
+            resolve_v4_tcp_batch(queries, rows, &mut pids);
             Some(())
         });
     }
@@ -523,20 +672,7 @@ pub(crate) fn lookup_tcp_batch(
             let rows = unsafe {
                 rows::<MIB_TCP6ROW_OWNER_PID>(data, offset_of!(MIB_TCP6TABLE_OWNER_PID, table))?
             };
-            for (slot, &(local, remote, allow_syn)) in pids.iter_mut().zip(queries) {
-                match (local, remote) {
-                    (SocketAddr::V6(c), SocketAddr::V6(s)) => {
-                        *slot = rows
-                            .iter()
-                            .find(|row| matches_v6(row, c, s, allow_syn))
-                            .map(|row| row.dwOwningPid);
-                    }
-                    (SocketAddr::V4(c), SocketAddr::V4(s)) if slot.is_none() => {
-                        *slot = matches_v4_mapped_in_v6(rows, c, s, allow_syn);
-                    }
-                    _ => {}
-                }
-            }
+            resolve_v6_tcp_batch(queries, rows, &mut pids);
             Some(())
         });
     }
@@ -769,5 +905,136 @@ mod tests {
             std::fs::canonicalize(win32).unwrap(),
             current.canonicalize().unwrap()
         );
+    }
+
+    #[test]
+    fn indexed_batch_matches_linear_scan_for_v4_and_v6() {
+        let v4_row = |local: &str, remote: &str, state: u32, pid: u32| {
+            let l: SocketAddrV4 = local.parse().unwrap();
+            let r: SocketAddrV4 = remote.parse().unwrap();
+            MIB_TCPROW_OWNER_PID {
+                dwState: state,
+                dwLocalAddr: u32::from_ne_bytes(l.ip().octets()),
+                dwLocalPort: u32::from(l.port().to_be()),
+                dwRemoteAddr: u32::from_ne_bytes(r.ip().octets()),
+                dwRemotePort: u32::from(r.port().to_be()),
+                dwOwningPid: pid,
+            }
+        };
+        let v6_row = |local: &str, remote: &str, state: u32, pid: u32| {
+            let l: SocketAddrV6 = local.parse().unwrap();
+            let r: SocketAddrV6 = remote.parse().unwrap();
+            MIB_TCP6ROW_OWNER_PID {
+                ucLocalAddr: l.ip().octets(),
+                dwLocalScopeId: 0,
+                dwLocalPort: u32::from(l.port().to_be()),
+                ucRemoteAddr: r.ip().octets(),
+                dwRemoteScopeId: 0,
+                dwRemotePort: u32::from(r.port().to_be()),
+                dwState: state,
+                dwOwningPid: pid,
+            }
+        };
+        let estab = MIB_TCP_STATE_ESTAB.0 as u32;
+        let syn_sent = MIB_TCP_STATE_SYN_SENT.0 as u32;
+        let time_wait = MIB_TCP_STATE_TIME_WAIT.0 as u32;
+
+        let v4_rows = [
+            v4_row("172.31.255.253:50001", "198.51.100.1:443", time_wait, 999),
+            v4_row("172.31.255.253:50001", "198.51.100.1:443", syn_sent, 101),
+            v4_row("172.31.255.253:50001", "198.51.100.1:443", estab, 102),
+            v4_row("172.31.255.253:50002", "198.51.100.2:443", time_wait, 888),
+        ];
+        let v6_rows = [
+            v6_row("[2001:db8::1]:51001", "[2606:4700::1]:443", time_wait, 777),
+            v6_row("[2001:db8::1]:51001", "[2606:4700::1]:443", estab, 201),
+            v6_row(
+                "[::ffff:127.0.0.1]:52001",
+                "[::ffff:127.0.0.1]:8765",
+                estab,
+                301,
+            ),
+            v6_row(
+                "[::ffff:127.0.0.1]:52002",
+                "[::ffff:127.0.0.1]:8765",
+                syn_sent,
+                302,
+            ),
+        ];
+        let queries: Vec<(SocketAddr, SocketAddr, bool)> = vec![
+            (
+                "172.31.255.253:50001".parse().unwrap(),
+                "198.51.100.1:443".parse().unwrap(),
+                true,
+            ),
+            (
+                "172.31.255.253:50001".parse().unwrap(),
+                "198.51.100.1:443".parse().unwrap(),
+                false,
+            ),
+            (
+                "172.31.255.253:50002".parse().unwrap(),
+                "198.51.100.2:443".parse().unwrap(),
+                true,
+            ),
+            (
+                "[2001:db8::1]:51001".parse().unwrap(),
+                "[2606:4700::1]:443".parse().unwrap(),
+                false,
+            ),
+            (
+                "127.0.0.1:52001".parse().unwrap(),
+                "127.0.0.1:8765".parse().unwrap(),
+                false,
+            ),
+            (
+                "127.0.0.1:52002".parse().unwrap(),
+                "127.0.0.1:8765".parse().unwrap(),
+                false,
+            ),
+            (
+                "127.0.0.1:52002".parse().unwrap(),
+                "127.0.0.1:8765".parse().unwrap(),
+                true,
+            ),
+        ];
+        assert!(queries.len() >= 4);
+
+        let mut indexed = vec![None; queries.len()];
+        resolve_v4_tcp_batch(&queries, &v4_rows, &mut indexed);
+        resolve_v6_tcp_batch(&queries, &v6_rows, &mut indexed);
+
+        let mut linear = vec![None; queries.len()];
+        for (slot, &(local, remote, allow_syn)) in linear.iter_mut().zip(&queries) {
+            match (local, remote) {
+                (SocketAddr::V4(c), SocketAddr::V4(s)) => {
+                    *slot = v4_rows
+                        .iter()
+                        .find(|row| matches_v4(row, c, s, allow_syn))
+                        .map(|row| row.dwOwningPid)
+                        .or_else(|| matches_v4_mapped_in_v6(&v6_rows, c, s, allow_syn));
+                }
+                (SocketAddr::V6(c), SocketAddr::V6(s)) => {
+                    *slot = v6_rows
+                        .iter()
+                        .find(|row| matches_v6(row, c, s, allow_syn))
+                        .map(|row| row.dwOwningPid);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            indexed,
+            vec![
+                Some(101),
+                Some(102),
+                None,
+                Some(201),
+                Some(301),
+                None,
+                Some(302)
+            ]
+        );
+        assert_eq!(indexed, linear);
     }
 }

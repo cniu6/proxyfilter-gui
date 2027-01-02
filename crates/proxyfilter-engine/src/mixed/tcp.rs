@@ -14,7 +14,7 @@ use proxyfilter_core::{
 };
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::io::{split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
@@ -375,8 +375,8 @@ impl Session {
                 transfer.map(drop),
             );
         }
-        let (client_in, client_out) = split(client);
-        let (upstream_in, upstream_out) = split(upstream);
+        let (client_in, client_out) = client.into_split();
+        let (upstream_in, upstream_out) = upstream.into_split();
         let dns_arg = check_dns.then_some((&*self.loop_guard, &*self.protection, node.is_some()));
         let transfer = tokio::select! {
             biased;
@@ -499,8 +499,8 @@ async fn write_early_payload(
     Ok(())
 }
 
-const MIN_PUMP_BUF: usize = 16 * 1024;
-const MAX_PUMP_BUF: usize = 128 * 1024;
+const MIN_PUMP_BUF: usize = 32 * 1024;
+const MAX_PUMP_BUF: usize = 256 * 1024;
 
 async fn pump(
     mut input: impl AsyncRead + Unpin,
@@ -537,7 +537,8 @@ async fn pump(
             break;
         }
         name.stream(flow, &buf[..n]);
-        let was_full = dns.is_none() && n == buf.len();
+        // Grow at 75% fill so MSS-aligned reads (1460 B / 8960 B) ramp smoothly.
+        let grow = dns.is_none() && n * 4 >= buf.len() * 3;
         let mut pending = &buf[..n];
         let mut chunk_written = 0u64;
         while !pending.is_empty() {
@@ -573,9 +574,9 @@ async fn pump(
         } else {
             flow.add_bytes(0, chunk_written);
         }
-        // Zero-delay adaptive upsizing: idle/chatty streams stay at 16 KiB,
-        // while saturated streams immediately double up to 128 KiB.
-        if was_full && buf.len() < MAX_PUMP_BUF {
+        // Zero-delay adaptive upsizing: idle/chatty streams stay at 32 KiB,
+        // while saturated streams immediately double up to 256 KiB.
+        if grow && buf.len() < MAX_PUMP_BUF {
             buf.resize((buf.len() * 2).min(MAX_PUMP_BUF), 0);
         }
     }

@@ -722,6 +722,7 @@ pub(crate) async fn dial_guarded(
         if should_apply_guard(guard, bound_to_nic) {
             guard.protect(sock, target).context("TUN 出站防回环失败")?;
         }
+        crate::widen_outbound_window(sock, target);
         Ok(())
     };
     let connect = async {

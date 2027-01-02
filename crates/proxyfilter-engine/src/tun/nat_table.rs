@@ -8,8 +8,10 @@
 //! `tun_ip:relay_port` with full kernel windowing, CUBIC, and SACK. Leg 2
 //! rewrites replies back to `src = orig_dst, dst = tun_ip:app_port`.
 
-use crate::windivert_engine::nat::{csum_update_bytes, csum_update_u16, inspect_packet};
-use parking_lot::RwLock;
+use crate::windivert_engine::nat::{
+    csum_update_bytes, csum_update_u16, inspect_packet, PacketMeta,
+};
+use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -38,6 +40,8 @@ pub(crate) fn peer_ipv6(tun: Ipv6Addr) -> Ipv6Addr {
     Ipv6Addr::from(octets)
 }
 
+type PrefetchedOwnerRx = tokio::sync::oneshot::Receiver<Option<crate::process::RunningProcessInfo>>;
+
 /// Metadata retained for one NAT'd TCP connection.
 pub(crate) struct NatSlot {
     pub orig_src: SocketAddr,
@@ -50,6 +54,8 @@ pub(crate) struct NatSlot {
     accepted: AtomicBool,
     /// The table's count of connections not yet closed.
     open: Arc<AtomicUsize>,
+    /// Owner lookup started speculatively at SYN arrival so accept reuses it.
+    prefetched_owner: Mutex<Option<PrefetchedOwnerRx>>,
 }
 
 impl NatSlot {
@@ -73,16 +79,26 @@ impl NatSlot {
     pub(crate) fn is_closed(&self) -> bool {
         self.closed_at_ms.load(Ordering::Acquire) != 0
     }
+
+    pub(crate) fn set_prefetched_owner(&self, rx: PrefetchedOwnerRx) {
+        *self.prefetched_owner.lock() = Some(rx);
+    }
+
+    pub(crate) fn take_prefetched_owner(&self) -> Option<PrefetchedOwnerRx> {
+        self.prefetched_owner.lock().take()
+    }
 }
 
 /// Shared listener-side map from `(is_ipv6, nat_port)` to the NAT slot.
 pub(crate) type SharedNatMap = Arc<RwLock<HashMap<(bool, u16), Arc<NatSlot>>>>;
 
-/// Packet-thread-owned NAT table with O(1) lock-free reverse lookup arrays and
-/// a small shared map consulted only when the TCP listener accepts a connection.
+/// Packet-thread-owned NAT table with O(1) lock-free reverse lookup arrays, a
+/// single-entry MRU forward cache, and O(allocated) slot reaping.
 pub(crate) struct SystemNatTable {
     epoch: Instant,
     fwd: HashMap<(bool, u16, SocketAddr), u16>,
+    last_fwd: Option<((bool, u16, SocketAddr), u16)>,
+    allocated: Vec<(bool, u16)>,
     rev_v4: Box<[Option<Arc<NatSlot>>]>,
     rev_v6: Box<[Option<Arc<NatSlot>>]>,
     shared: SharedNatMap,
@@ -98,6 +114,8 @@ impl SystemNatTable {
         Self {
             epoch: Instant::now(),
             fwd: HashMap::with_capacity(256),
+            last_fwd: None,
+            allocated: Vec::with_capacity(256),
             rev_v4: vec![None; 65_536].into_boxed_slice(),
             rev_v6: vec![None; 65_536].into_boxed_slice(),
             shared: Arc::new(RwLock::new(HashMap::with_capacity(256))),
@@ -116,8 +134,21 @@ impl SystemNatTable {
 
     /// Look up the synthetic NAT port assigned to an existing outbound flow.
     #[inline]
-    pub(crate) fn lookup_fwd(&self, is_ipv6: bool, app_port: u16, dst: SocketAddr) -> Option<u16> {
-        self.fwd.get(&(is_ipv6, app_port, dst)).copied()
+    pub(crate) fn lookup_fwd(
+        &mut self,
+        is_ipv6: bool,
+        app_port: u16,
+        dst: SocketAddr,
+    ) -> Option<u16> {
+        let key = (is_ipv6, app_port, dst);
+        if let Some((cached_key, port)) = self.last_fwd {
+            if cached_key == key {
+                return Some(port);
+            }
+        }
+        let port = self.fwd.get(&key).copied()?;
+        self.last_fwd = Some((key, port));
+        Some(port)
     }
 
     /// O(1) lock-free reverse lookup used for every Leg 2 reply packet.
@@ -133,6 +164,7 @@ impl SystemNatTable {
 
     /// Allocate a fresh monotonically rotating NAT port for a SYN packet, or
     /// reuse the existing open mapping when the client retransmits its SYN.
+    #[cfg(test)]
     pub(crate) fn lookup_or_allocate_syn(
         &mut self,
         is_ipv6: bool,
@@ -140,16 +172,33 @@ impl SystemNatTable {
         dst: SocketAddr,
         limit: usize,
     ) -> Option<u16> {
+        self.lookup_or_allocate_syn_with_status(is_ipv6, src, dst, limit)
+            .map(|(port, _)| port)
+    }
+
+    /// Like [`Self::lookup_or_allocate_syn`], also returning `true` only when a
+    /// brand-new [`NatSlot`] was created so callers can prefetch ownership once.
+    pub(crate) fn lookup_or_allocate_syn_with_status(
+        &mut self,
+        is_ipv6: bool,
+        src: SocketAddr,
+        dst: SocketAddr,
+        limit: usize,
+    ) -> Option<(u16, bool)> {
         let fwd_key = (is_ipv6, src.port(), dst);
         if let Some(&existing) = self.fwd.get(&fwd_key) {
             if let Some(slot) = self.lookup_rev(is_ipv6, existing) {
                 if !slot.is_closed() && slot.orig_src == src && slot.orig_dst == dst {
-                    return Some(existing);
+                    self.last_fwd = Some((fwd_key, existing));
+                    return Some((existing, false));
                 }
             }
             // Previous connection on the same tuple has closed: allocate a fresh
             // NAT port so the OS never confuses the new SYN with TIME_WAIT state.
             self.fwd.remove(&fwd_key);
+            if self.last_fwd.is_some_and(|(k, _)| k == fwd_key) {
+                self.last_fwd = None;
+            }
         }
         if self.open.load(Ordering::Acquire) >= limit {
             return None;
@@ -181,12 +230,15 @@ impl SystemNatTable {
             created_at_ms: self.epoch.elapsed().as_millis().min(u64::MAX as u128) as u64,
             accepted: AtomicBool::new(false),
             open: Arc::clone(&self.open),
+            prefetched_owner: Mutex::new(None),
         });
         rev[usize::from(nat_port)] = Some(Arc::clone(&slot));
+        self.allocated.push((is_ipv6, nat_port));
         self.fwd.insert(fwd_key, nat_port);
+        self.last_fwd = Some((fwd_key, nat_port));
         self.shared.write().insert((is_ipv6, nat_port), slot);
         self.open.fetch_add(1, Ordering::AcqRel);
-        Some(nat_port)
+        Some((nat_port, true))
     }
 
     /// Reap slots that have remained closed longer than `grace`, and those the
@@ -196,35 +248,40 @@ impl SystemNatTable {
         let grace_ms = grace.as_millis().min(u64::MAX as u128) as u64;
         let unaccepted_ms = unaccepted.as_millis().min(u64::MAX as u128) as u64;
         let mut expired = Vec::new();
-        for is_ipv6 in [false, true] {
-            let rev = if is_ipv6 {
-                &mut self.rev_v6
-            } else {
-                &mut self.rev_v4
-            };
-            for port in NAT_PORT_MIN..=NAT_PORT_MAX {
-                let drop_it = rev[usize::from(port)].as_ref().is_some_and(|slot| {
-                    let closed = slot.closed_at_ms.load(Ordering::Acquire);
-                    if closed != 0 {
-                        now_ms.saturating_sub(closed) >= grace_ms
-                    } else {
-                        !slot.accepted.load(Ordering::Acquire)
-                            && now_ms.saturating_sub(slot.created_at_ms) >= unaccepted_ms
-                    }
-                });
-                if drop_it {
-                    if let Some(slot) = rev[usize::from(port)].take() {
-                        let key = (is_ipv6, slot.orig_src.port(), slot.orig_dst);
-                        if self.fwd.get(&key) == Some(&port) {
-                            self.fwd.remove(&key);
-                        }
-                        // An unaccepted one was never closed.
-                        slot.mark_closed(self.epoch);
-                        expired.push((is_ipv6, port));
-                    }
+        let rev_v4 = &mut self.rev_v4;
+        let rev_v6 = &mut self.rev_v6;
+        let fwd = &mut self.fwd;
+        let last_fwd = &mut self.last_fwd;
+        let epoch = self.epoch;
+        self.allocated.retain(|&(is_ipv6, port)| {
+            let rev = if is_ipv6 { &mut *rev_v6 } else { &mut *rev_v4 };
+            let drop_it = rev[usize::from(port)].as_ref().is_some_and(|slot| {
+                let closed = slot.closed_at_ms.load(Ordering::Acquire);
+                if closed != 0 {
+                    now_ms.saturating_sub(closed) >= grace_ms
+                } else {
+                    !slot.accepted.load(Ordering::Acquire)
+                        && now_ms.saturating_sub(slot.created_at_ms) >= unaccepted_ms
                 }
+            });
+            if drop_it {
+                if let Some(slot) = rev[usize::from(port)].take() {
+                    let key = (is_ipv6, slot.orig_src.port(), slot.orig_dst);
+                    if fwd.get(&key) == Some(&port) {
+                        fwd.remove(&key);
+                        if last_fwd.is_some_and(|(k, p)| k == key && p == port) {
+                            *last_fwd = None;
+                        }
+                    }
+                    // An unaccepted one was never closed.
+                    slot.mark_closed(epoch);
+                    expired.push((is_ipv6, port));
+                }
+                false
+            } else {
+                rev[usize::from(port)].is_some()
             }
-        }
+        });
         if !expired.is_empty() {
             let mut shared = self.shared.write();
             for key in expired {
@@ -234,18 +291,16 @@ impl SystemNatTable {
     }
 }
 
-/// Rewrite a Leg 1 TCP packet (`tun_ip:app_port -> orig_dst`) in-place into
-/// (`peer_ip:nat_port -> tun_ip:relay_port`) using O(1) RFC 1624 checksum updates.
-pub(crate) fn rewrite_tcp_leg1(
+/// Rewrite a Leg 1 TCP packet in-place using pre-parsed header metadata and
+/// O(1) RFC 1624 checksum updates.
+pub(crate) fn rewrite_tcp_leg1_with_meta(
     pkt: &mut [u8],
+    meta: &PacketMeta,
     peer_ip: IpAddr,
     tun_ip: IpAddr,
     nat_port: u16,
     relay_port: u16,
 ) -> bool {
-    let Some(meta) = inspect_packet(pkt) else {
-        return false;
-    };
     if meta.proto != 6 {
         return false;
     }
@@ -300,17 +355,31 @@ pub(crate) fn rewrite_tcp_leg1(
     }
 }
 
-/// Rewrite a Leg 2 TCP reply (`tun_ip:relay_port -> peer_ip:nat_port`) in-place
-/// back into (`orig_dst -> tun_ip:app_port`) using O(1) RFC 1624 checksum updates.
-pub(crate) fn rewrite_tcp_leg2(
+/// Rewrite a Leg 1 TCP packet (`tun_ip:app_port -> orig_dst`) in-place into
+/// (`peer_ip:nat_port -> tun_ip:relay_port`) using O(1) RFC 1624 checksum updates.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn rewrite_tcp_leg1(
     pkt: &mut [u8],
-    orig_dst: SocketAddr,
+    peer_ip: IpAddr,
     tun_ip: IpAddr,
-    app_port: u16,
+    nat_port: u16,
+    relay_port: u16,
 ) -> bool {
     let Some(meta) = inspect_packet(pkt) else {
         return false;
     };
+    rewrite_tcp_leg1_with_meta(pkt, &meta, peer_ip, tun_ip, nat_port, relay_port)
+}
+
+/// Rewrite a Leg 2 TCP reply in-place using pre-parsed header metadata and
+/// O(1) RFC 1624 checksum updates.
+pub(crate) fn rewrite_tcp_leg2_with_meta(
+    pkt: &mut [u8],
+    meta: &PacketMeta,
+    orig_dst: SocketAddr,
+    tun_ip: IpAddr,
+    app_port: u16,
+) -> bool {
     if meta.proto != 6 {
         return false;
     }
@@ -364,6 +433,21 @@ pub(crate) fn rewrite_tcp_leg2(
         }
         _ => false,
     }
+}
+
+/// Rewrite a Leg 2 TCP reply (`tun_ip:relay_port -> peer_ip:nat_port`) in-place
+/// back into (`orig_dst -> tun_ip:app_port`) using O(1) RFC 1624 checksum updates.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn rewrite_tcp_leg2(
+    pkt: &mut [u8],
+    orig_dst: SocketAddr,
+    tun_ip: IpAddr,
+    app_port: u16,
+) -> bool {
+    let Some(meta) = inspect_packet(pkt) else {
+        return false;
+    };
+    rewrite_tcp_leg2_with_meta(pkt, &meta, orig_dst, tun_ip, app_port)
 }
 
 #[cfg(test)]
@@ -542,5 +626,136 @@ mod tests {
         let mut rep6_full = rep6.clone();
         assert!(recalc_checksums(&mut rep6_full));
         assert_eq!(rep6, rep6_full, "v6 leg2");
+    }
+
+    #[test]
+    fn with_meta_rewrites_match_full_checksums_for_v4_and_v6() {
+        let tun4 = Ipv4Addr::new(172, 31, 255, 253);
+        let peer4 = peer_ipv4(tun4);
+        let dst4 = Ipv4Addr::new(198, 51, 100, 9);
+        let mut pkt4 = vec![0u8; 56];
+        pkt4[0] = 0x45;
+        pkt4[2..4].copy_from_slice(&56u16.to_be_bytes());
+        pkt4[8] = 64;
+        pkt4[9] = 6;
+        pkt4[12..16].copy_from_slice(&tun4.octets());
+        pkt4[16..20].copy_from_slice(&dst4.octets());
+        pkt4[20..22].copy_from_slice(&51235u16.to_be_bytes());
+        pkt4[22..24].copy_from_slice(&8080u16.to_be_bytes());
+        pkt4[32] = 0x50;
+        pkt4[33] = 0x18;
+        pkt4[40..].copy_from_slice(b"0123456789abcdef");
+        assert!(recalc_checksums(&mut pkt4));
+
+        let meta4 = inspect_packet(&pkt4).unwrap();
+        let mut inc4 = pkt4.clone();
+        assert!(rewrite_tcp_leg1_with_meta(
+            &mut inc4,
+            &meta4,
+            peer4.into(),
+            tun4.into(),
+            10011,
+            45001,
+        ));
+        let mut full4 = inc4.clone();
+        assert!(recalc_checksums(&mut full4));
+        assert_eq!(inc4, full4);
+
+        let reply_meta4 = inspect_packet(&inc4).unwrap();
+        let mut rep4 = inc4.clone();
+        assert!(rewrite_tcp_leg2_with_meta(
+            &mut rep4,
+            &reply_meta4,
+            SocketAddr::new(dst4.into(), 8080),
+            tun4.into(),
+            51235,
+        ));
+        let mut rep_full4 = rep4.clone();
+        assert!(recalc_checksums(&mut rep_full4));
+        assert_eq!(rep4, rep_full4);
+
+        let tun6 = Ipv6Addr::new(0xfd00, 0x0198, 0x0018, 0, 0, 0, 0, 1);
+        let peer6 = peer_ipv6(tun6);
+        let dst6 = Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111);
+        let mut pkt6 = vec![0u8; 64];
+        pkt6[0] = 0x60;
+        pkt6[4..6].copy_from_slice(&24u16.to_be_bytes());
+        pkt6[6] = 6;
+        pkt6[7] = 64;
+        pkt6[8..24].copy_from_slice(&tun6.octets());
+        pkt6[24..40].copy_from_slice(&dst6.octets());
+        pkt6[40..42].copy_from_slice(&52001u16.to_be_bytes());
+        pkt6[42..44].copy_from_slice(&443u16.to_be_bytes());
+        pkt6[52] = 0x50;
+        pkt6[60..].copy_from_slice(b"test");
+        assert!(recalc_checksums(&mut pkt6));
+
+        let meta6 = inspect_packet(&pkt6).unwrap();
+        let mut inc6 = pkt6.clone();
+        assert!(rewrite_tcp_leg1_with_meta(
+            &mut inc6,
+            &meta6,
+            peer6.into(),
+            tun6.into(),
+            10012,
+            46001,
+        ));
+        let mut full6 = inc6.clone();
+        assert!(recalc_checksums(&mut full6));
+        assert_eq!(inc6, full6);
+
+        let reply_meta6 = inspect_packet(&inc6).unwrap();
+        let mut rep6 = inc6.clone();
+        assert!(rewrite_tcp_leg2_with_meta(
+            &mut rep6,
+            &reply_meta6,
+            SocketAddr::new(dst6.into(), 443),
+            tun6.into(),
+            52001,
+        ));
+        let mut rep_full6 = rep6.clone();
+        assert!(recalc_checksums(&mut rep_full6));
+        assert_eq!(rep6, rep_full6);
+    }
+
+    #[test]
+    fn mru_cache_allocated_tracking_and_syn_status_stay_consistent() {
+        let mut nat = SystemNatTable::new();
+        let src: SocketAddr = "172.31.255.253:51000".parse().unwrap();
+        let dst: SocketAddr = "198.51.100.10:8080".parse().unwrap();
+
+        let (p1, is_new) = nat
+            .lookup_or_allocate_syn_with_status(false, src, dst, 16)
+            .unwrap();
+        assert!(is_new);
+        assert_eq!(nat.allocated.len(), 1);
+        assert_eq!(nat.last_fwd, Some(((false, src.port(), dst), p1)));
+
+        // Retransmitted SYN reports is_new = false and keeps MRU cache.
+        let (p1_retry, is_new_retry) = nat
+            .lookup_or_allocate_syn_with_status(false, src, dst, 16)
+            .unwrap();
+        assert_eq!(p1_retry, p1);
+        assert!(!is_new_retry);
+        assert_eq!(nat.lookup_fwd(false, src.port(), dst), Some(p1));
+        assert_eq!(nat.allocated.len(), 1);
+
+        // Close and re-allocate on the same 4-tuple: invalidates stale MRU and creates new slot.
+        nat.lookup_rev(false, p1).unwrap().mark_closed(nat.epoch());
+        let (p2, is_new_2) = nat
+            .lookup_or_allocate_syn_with_status(false, src, dst, 16)
+            .unwrap();
+        assert!(is_new_2);
+        assert_ne!(p2, p1);
+        assert_eq!(nat.lookup_fwd(false, src.port(), dst), Some(p2));
+        assert_eq!(nat.allocated.len(), 2);
+
+        // Close second slot and prune all: allocated list shrinks to 0 and MRU clears.
+        nat.lookup_rev(false, p2).unwrap().mark_closed(nat.epoch());
+        nat.prune_closed(Duration::ZERO, Duration::from_secs(60));
+        assert!(nat.allocated.is_empty());
+        assert!(nat.last_fwd.is_none());
+        assert_eq!(nat.lookup_fwd(false, src.port(), dst), None);
+        assert!(nat.shared().read().is_empty());
     }
 }

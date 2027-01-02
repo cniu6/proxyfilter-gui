@@ -13,9 +13,10 @@ use super::device::{OutboundGuard, TunConfig, TunDevice, Waker};
 use super::eim::{EimTransportHandle, EimTransportKey};
 use super::fragments::{self, Reassembler};
 use super::nat_table::{
-    peer_ipv4, peer_ipv6, rewrite_tcp_leg1, rewrite_tcp_leg2, NatSlot, SharedNatMap, SystemNatTable,
+    peer_ipv4, peer_ipv6, rewrite_tcp_leg1_with_meta, rewrite_tcp_leg2_with_meta, NatSlot,
+    SharedNatMap, SystemNatTable,
 };
-use super::polling::Polling;
+use super::polling::{PollAction, Polling};
 use super::stack::{
     build_frag_needed, build_port_unreachable, build_tcp_reset, decide_tcp, hello_cut_short,
     is_valid_tcp_syn, known_only_by_address, parse_ip_packet, reap_udp_sessions,
@@ -25,7 +26,7 @@ use super::stack::{
 use super::upstream;
 use crate::transparent;
 use crate::wfp::windows_wfp::WfpSession;
-use crate::windivert_engine::nat::inspect_packet;
+use crate::windivert_engine::nat::{inspect_packet, PacketMeta};
 use crate::{EngineContext, LoopGuard};
 use anyhow::{Context, Result};
 use arc_swap::ArcSwap;
@@ -48,7 +49,9 @@ const NAT_PRUNE_INTERVAL: Duration = Duration::from_secs(2);
 const NAT_CLOSE_GRACE: Duration = Duration::from_secs(10);
 /// Time for a rewritten handshake to reach the local listener.
 const NAT_ACCEPT_LIMIT: Duration = Duration::from_secs(60);
-const MAX_PACKETS_PER_TURN: usize = 256;
+const MAX_PACKETS_PER_TURN: usize = 512;
+const UDP_REAP_INTERVAL: Duration = Duration::from_millis(250);
+const POLICY_REFRESH_INTERVAL: Duration = Duration::from_millis(50);
 
 struct ListenerGuard {
     registered: Vec<SocketAddr>,
@@ -377,7 +380,7 @@ impl SystemUdpState {
         }
     }
 
-    fn flush_and_reap(&mut self, device: &dyn TunDevice) {
+    fn flush_replies(&mut self, device: &dyn TunDevice) {
         let mtu = device.mtu();
         while let Ok(pkt) = self.reply_rx.try_recv() {
             if let Some(reply) = parse_ip_packet(&pkt) {
@@ -390,6 +393,9 @@ impl SystemUdpState {
                 let _ = device.send(&part);
             }
         }
+    }
+
+    fn reap(&mut self) {
         reap_udp_sessions(
             &mut self.sessions,
             &mut self.eim_transports,
@@ -412,9 +418,11 @@ pub(super) fn is_ip_fragment(pkt: &[u8]) -> bool {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn send_rewritten_leg1(
     device: &dyn TunDevice,
     pkt: &[u8],
+    meta: &PacketMeta,
     peer_ip: IpAddr,
     tun_ip: IpAddr,
     nat_port: u16,
@@ -422,19 +430,20 @@ fn send_rewritten_leg1(
 ) {
     let _ = device.send_with(pkt.len(), &mut |dst| {
         dst.copy_from_slice(pkt);
-        let _ = rewrite_tcp_leg1(dst, peer_ip, tun_ip, nat_port, relay_port);
+        let _ = rewrite_tcp_leg1_with_meta(dst, meta, peer_ip, tun_ip, nat_port, relay_port);
     });
 }
 
 fn send_rewritten_leg2(
     device: &dyn TunDevice,
     pkt: &[u8],
+    meta: &PacketMeta,
     orig_dst: SocketAddr,
     orig_src: SocketAddr,
 ) {
     let _ = device.send_with(pkt.len(), &mut |dst| {
         dst.copy_from_slice(pkt);
-        let _ = rewrite_tcp_leg2(dst, orig_dst, orig_src.ip(), orig_src.port());
+        let _ = rewrite_tcp_leg2_with_meta(dst, meta, orig_dst, orig_src.ip(), orig_src.port());
     });
 }
 
@@ -485,7 +494,7 @@ fn handle_packet(
                 if let Some(slot) = nat.lookup_rev(meta.is_ipv6, meta.dst.port()) {
                     let orig_dst = slot.orig_dst;
                     let orig_src = slot.orig_src;
-                    send_rewritten_leg2(device, pkt, orig_dst, orig_src);
+                    send_rewritten_leg2(device, pkt, &meta, orig_dst, orig_src);
                 }
                 return;
             }
@@ -520,8 +529,8 @@ fn handle_packet(
                     return;
                 }
                 let limit = crate::limits::system_tcp_limit(ctx);
-                let Some(port) =
-                    nat.lookup_or_allocate_syn(meta.is_ipv6, meta.src, meta.dst, limit)
+                let Some((port, is_new)) =
+                    nat.lookup_or_allocate_syn_with_status(meta.is_ipv6, meta.src, meta.dst, limit)
                 else {
                     crate::limits::note_limit_reached(ctx, "TUN", limit);
                     if let Some(rst) = build_tcp_reset(pkt) {
@@ -529,6 +538,22 @@ fn handle_packet(
                     }
                     return;
                 };
+                // Speculatively look up the owning process while the local 3-way
+                // handshake completes so accept reuses the result immediately.
+                if is_new {
+                    if let Some(slot) = nat.lookup_rev(meta.is_ipv6, port) {
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        slot.set_prefetched_owner(rx);
+                        let src = meta.src;
+                        let dst = meta.dst;
+                        crate::process::resolver::resolve_with(
+                            (TransportProtocol::Tcp, src, dst),
+                            move |owner| {
+                                let _ = tx.send(owner);
+                            },
+                        );
+                    }
+                }
                 port
             } else {
                 match nat.lookup_fwd(meta.is_ipv6, meta.src.port(), meta.dst) {
@@ -543,16 +568,66 @@ fn handle_packet(
                     }
                 }
             };
-            send_rewritten_leg1(device, pkt, peer_ip, tun_ip, nat_port, relay_port);
+            send_rewritten_leg1(device, pkt, &meta, peer_ip, tun_ip, nat_port, relay_port);
         }
         17 => {
             if let Some(parsed) = parse_ip_packet(pkt) {
+                let fresh_dns = udp.refresh_policy(ctx);
                 let dgram = InboundUdpDatagram::from_packet(pkt, parsed.payload);
-                udp.handle_datagram(parsed.src, parsed.dst, dgram, dns_cfg, ctx, wake, device);
+                udp.handle_datagram(parsed.src, parsed.dst, dgram, &fresh_dns, ctx, wake, device);
             }
         }
         _ => {}
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_raw(
+    raw: &[u8],
+    fragments: &mut Reassembler,
+    pinger: &super::icmp::Pinger,
+    cfg: &TunConfig,
+    relay_port_v4: u16,
+    relay_port_v6: Option<u16>,
+    peer_v4: Ipv4Addr,
+    peer_v6: Option<Ipv6Addr>,
+    nat: &mut SystemNatTable,
+    udp: &mut SystemUdpState,
+    dns_cfg: &DnsAndLeakConfig,
+    ctx: &Arc<EngineContext>,
+    rt: &tokio::runtime::Handle,
+    wake: &Waker,
+    device: &dyn TunDevice,
+) {
+    let full;
+    let pkt = if is_ip_fragment(raw) {
+        match fragments.accept(raw.to_vec()) {
+            Some(whole) => {
+                full = whole;
+                &full[..]
+            }
+            None => return,
+        }
+    } else {
+        raw
+    };
+    if pinger.take(pkt, ctx, rt, &udp.reply_tx, wake) {
+        return;
+    }
+    handle_packet(
+        pkt,
+        cfg,
+        relay_port_v4,
+        relay_port_v6,
+        peer_v4,
+        peer_v6,
+        nat,
+        udp,
+        dns_cfg,
+        ctx,
+        wake,
+        device,
+    );
 }
 
 struct AcceptContext {
@@ -596,6 +671,7 @@ fn spawn_accept_loop(
                 continue;
             };
             slot.mark_accepted();
+            let prefetched_owner = slot.take_prefetched_owner();
             let _ = client.set_nodelay(true);
             crate::udp_socket::configure_tcp_keepalive(&client);
             let ctx = accept.ctx_swap.load_full();
@@ -613,7 +689,8 @@ fn spawn_accept_loop(
                 }
                 let orig_src = slot.orig_src;
                 let orig_dst = slot.orig_dst;
-                let relay = relay_tcp_connection(ctx, client, orig_src, orig_dst, guard);
+                let relay =
+                    relay_tcp_connection(ctx, client, orig_src, orig_dst, guard, prefetched_owner);
                 tokio::select! {
                     biased;
                     _ = conn_shutdown.changed() => {}
@@ -630,9 +707,22 @@ async fn relay_tcp_connection(
     orig_src: SocketAddr,
     orig_dst: SocketAddr,
     guard: OutboundGuard,
+    prefetched_owner: Option<
+        tokio::sync::oneshot::Receiver<Option<crate::process::RunningProcessInfo>>,
+    >,
 ) {
-    let owner =
-        crate::process::resolver::resolve((TransportProtocol::Tcp, orig_src, orig_dst)).await;
+    let owner = match prefetched_owner {
+        Some(rx) => match rx.await {
+            Ok(Some(info)) => Some(info),
+            _ => {
+                crate::process::resolver::resolve((TransportProtocol::Tcp, orig_src, orig_dst))
+                    .await
+            }
+        },
+        None => {
+            crate::process::resolver::resolve((TransportProtocol::Tcp, orig_src, orig_dst)).await
+        }
+    };
     let announced = if known_only_by_address(orig_dst)
         && crate::sniff::wants_host(
             &ctx,
@@ -773,13 +863,30 @@ pub(super) fn run_system_loop(
         );
     }
 
+    // Keep the virtual NIC packet thread responsive when user apps saturate CPU.
+    unsafe {
+        let _ = windows::Win32::System::Threading::SetThreadPriority(
+            windows::Win32::System::Threading::GetCurrentThread(),
+            windows::Win32::System::Threading::THREAD_PRIORITY_HIGHEST,
+        );
+    }
+
     let mut last_prune = Instant::now();
+    let mut last_udp_reap = last_prune;
+    let mut last_policy_check = last_prune;
+    let mut cached_ctx = ctx_swap.load_full();
+    let mut dns_cfg = udp.refresh_policy(&cached_ctx);
     let mut polling = Polling::new(last_prune);
     let mut fault = None;
     while !*shutdown.borrow_and_update() {
-        let ctx = ctx_swap.load_full();
+        let ctx_guard = ctx_swap.load();
+        let ctx_changed = !Arc::ptr_eq(&cached_ctx, &ctx_guard);
+        if ctx_changed {
+            cached_ctx = Arc::clone(&ctx_guard);
+        }
+        drop(ctx_guard);
         if device.displaced() {
-            ctx.telemetry.mem_logs().push(
+            cached_ctx.telemetry.mem_logs().push(
                 MemLogLevel::Error,
                 MemLogCategory::Error,
                 "tun",
@@ -789,33 +896,27 @@ pub(super) fn run_system_loop(
             break;
         }
         if let Some(notice) = device.take_egress_notice() {
-            ctx.telemetry
-                .mem_logs()
-                .push(MemLogLevel::Info, MemLogCategory::Engine, "tun", notice);
+            cached_ctx.telemetry.mem_logs().push(
+                MemLogLevel::Info,
+                MemLogCategory::Engine,
+                "tun",
+                notice,
+            );
         }
-        let dns_cfg = udp.refresh_policy(&ctx);
-        let mut processed = udp.take_owners(&ctx, &rt, cfg.outbound_guard, &wake, device.as_ref());
+        if ctx_changed || last_policy_check.elapsed() >= POLICY_REFRESH_INTERVAL {
+            dns_cfg = udp.refresh_policy(&cached_ctx);
+            last_policy_check = Instant::now();
+        }
+        let mut processed =
+            udp.take_owners(&cached_ctx, &rt, cfg.outbound_guard, &wake, device.as_ref());
         for _ in 0..MAX_PACKETS_PER_TURN {
             let mut got = false;
             let res = device.try_recv_with(&mut |raw| {
                 got = true;
-                let full;
-                let pkt = if is_ip_fragment(raw) {
-                    match fragments.accept(raw.to_vec()) {
-                        Some(whole) => {
-                            full = whole;
-                            &full[..]
-                        }
-                        None => return,
-                    }
-                } else {
-                    raw
-                };
-                if pinger.take(pkt, &ctx, &rt, &udp.reply_tx, &wake) {
-                    return;
-                }
-                handle_packet(
-                    pkt,
+                dispatch_raw(
+                    raw,
+                    &mut fragments,
+                    &pinger,
                     &cfg,
                     relay_port_v4,
                     relay_port_v6,
@@ -824,7 +925,8 @@ pub(super) fn run_system_loop(
                     &mut nat,
                     &mut udp,
                     &dns_cfg,
-                    &ctx,
+                    &cached_ctx,
+                    &rt,
                     &wake,
                     device.as_ref(),
                 );
@@ -836,23 +938,84 @@ pub(super) fn run_system_loop(
         }
 
         if !udp.half_hello.is_empty() {
-            udp.take_hellos(&ctx, &rt, cfg.outbound_guard, &wake, device.as_ref());
+            udp.take_hellos(&cached_ctx, &rt, cfg.outbound_guard, &wake, device.as_ref());
         }
-        udp.flush_and_reap(device.as_ref());
-
-        if last_prune.elapsed() >= NAT_PRUNE_INTERVAL {
-            nat.prune_closed(NAT_CLOSE_GRACE, NAT_ACCEPT_LIMIT);
-            last_prune = Instant::now();
-        }
+        udp.flush_replies(device.as_ref());
 
         let now = Instant::now();
+        if now.saturating_duration_since(last_udp_reap) >= UDP_REAP_INTERVAL {
+            udp.reap();
+            last_udp_reap = now;
+        }
+        if now.saturating_duration_since(last_prune) >= NAT_PRUNE_INTERVAL {
+            nat.prune_closed(NAT_CLOSE_GRACE, NAT_ACCEPT_LIMIT);
+            last_prune = now;
+        }
+
         polling.saw(processed, now);
         if processed == 0 {
-            if polling.keep_polling(now) {
-                std::thread::yield_now();
-            } else {
-                let wait = if udp.has_pending() { 1 } else { 5 };
-                device.wait_readable(Duration::from_millis(wait));
+            match polling.action(now) {
+                PollAction::Spin => {
+                    let mut got_packet = false;
+                    while polling.action(Instant::now()) == PollAction::Spin {
+                        if shutdown.has_changed().unwrap_or(true)
+                            || udp.has_pending()
+                            || !udp.reply_rx.is_empty()
+                        {
+                            break;
+                        }
+                        for _ in 0..16 {
+                            std::hint::spin_loop();
+                        }
+                        let mut got = false;
+                        let res = device.try_recv_with(&mut |raw| {
+                            got = true;
+                            dispatch_raw(
+                                raw,
+                                &mut fragments,
+                                &pinger,
+                                &cfg,
+                                relay_port_v4,
+                                relay_port_v6,
+                                peer_v4,
+                                peer_v6,
+                                &mut nat,
+                                &mut udp,
+                                &dns_cfg,
+                                &cached_ctx,
+                                &rt,
+                                &wake,
+                                device.as_ref(),
+                            );
+                        });
+                        if got {
+                            polling.saw(1, Instant::now());
+                            got_packet = true;
+                            break;
+                        }
+                        if res.is_err() {
+                            break;
+                        }
+                    }
+                    if got_packet {
+                        continue;
+                    }
+                    match polling.action(Instant::now()) {
+                        PollAction::Yield => std::thread::yield_now(),
+                        PollAction::Sleep => {
+                            let wait = if udp.has_pending() { 1 } else { 5 };
+                            device.wait_readable(Duration::from_millis(wait));
+                        }
+                        PollAction::Spin => {}
+                    }
+                }
+                PollAction::Yield => {
+                    std::thread::yield_now();
+                }
+                PollAction::Sleep => {
+                    let wait = if udp.has_pending() { 1 } else { 5 };
+                    device.wait_readable(Duration::from_millis(wait));
+                }
             }
         }
     }
