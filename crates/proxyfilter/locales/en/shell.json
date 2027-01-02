@@ -56,5 +56,12 @@
   "caption_maximize": "Maximize or restore window",
   "caption_restore": "Restore window",
   "caption_close": "Close window",
-  "navigation": "Main navigation"
+  "navigation": "Main navigation",
+  "tray_restart_gui": "Restart GUI",
+  "tray_gui_hung_tip": "ProxyFilterGUI · Window unresponsive (core running)",
+  "tray_gui_crashed_title": "Window closed unexpectedly",
+  "tray_gui_crashed_body": "Proxy core is still running in the background. Click the tray icon to reopen.",
+  "tray_gui_hung_title": "Window not responding",
+  "tray_gui_hung_body": "Proxy core is still running in the background. Click the tray icon or choose Restart GUI to recover.",
+  "tray_gui_recovered_notice": "Window restarted while the proxy core kept running uninterrupted."
 }

@@ -231,6 +231,8 @@ pub(crate) fn save(data_dir: &Path, settings: &WebSettings) -> std::io::Result<(
     let mut file = options.open(&staged)?;
     file.write_all(&bytes)?;
     proxyfilter_core::config::give_to_folder_owner(&file, data_dir);
+    // On disk before it replaces the old file, which holds the password.
+    file.sync_all()?;
     drop(file);
     std::fs::rename(staged, data_dir.join(FILE))
 }

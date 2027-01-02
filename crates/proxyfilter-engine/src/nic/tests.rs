@@ -268,3 +268,35 @@ async fn a_set_connects_by_the_adapter_that_gets_through() {
     );
     assert!(fallback.await.unwrap().is_ok());
 }
+
+#[test]
+fn link_local_only_adapter_is_offline_while_other_family_stays_mismatch() {
+    assert!(!has_non_link_local_addr(&[], &[]));
+    assert!(!has_non_link_local_addr(
+        &["169.254.12.34".into()],
+        &["fe80::1".into()]
+    ));
+    assert!(has_non_link_local_addr(&["127.0.0.1".into()], &[]));
+    assert!(has_non_link_local_addr(&[], &["2001:db8::1".into()]));
+
+    let dropped_ip = missing_source_error(false);
+    assert!(dropped_ip.is::<NicMissingOrOffline>());
+    assert!(may_fall_back(
+        "nic-a",
+        NicMissingPolicy::FallbackDirect,
+        &dropped_ip
+    ));
+    assert!(!may_fall_back(
+        "nic-a",
+        NicMissingPolicy::Block,
+        &dropped_ip
+    ));
+
+    let v6_only = missing_source_error(true);
+    assert!(v6_only.is::<NicFamilyMismatch>());
+    assert!(!may_fall_back(
+        "nic-a",
+        NicMissingPolicy::FallbackDirect,
+        &v6_only
+    ));
+}

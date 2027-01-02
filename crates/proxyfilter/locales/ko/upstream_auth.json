@@ -19,5 +19,8 @@
   "auth_error": "자격 증명을 확인하세요. 비어 있지 않고 255바이트 이하이며 제어 문자가 없어야 하고, 비밀번호에는 사용자 이름이 필요합니다(HTTP는 ':' 사용 불가).",
   "cipher_error": "Shadowsocks에는 지원되는 AEAD 암호화 방식과 비밀번호가 필요하며 사용자 이름은 쓸 수 없습니다.",
   "auth_badge": "인증",
-  "insecure_tls_badge": "TLS 미검증"
+  "insecure_tls_badge": "TLS 미검증",
+  "tls_fragment": "초기 TLS 핸드셰이크 분할",
+  "tls_fragment_hint": "평문 프록시 노드에서만 적용됩니다. 각 TCP 연결의 첫 TLS ClientHello를 두 번에 나누어 보내 단일 패킷 SNI 차단을 피합니다. 기본값은 끔이며 암호화가 아닙니다.",
+  "tls_fragment_badge": "TLS 분할"
 }

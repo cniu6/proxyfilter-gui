@@ -5,7 +5,7 @@
 //! carries `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a process that got there first
 //! makes the server fail loudly instead of being talked to.
 
-use super::{busy_response, serve_connection, ClientError, Endpoint, Handler, Limits, WorkerSlot};
+use super::{busy_response, serve_connection, ClientError, Dispatch, Endpoint, Limits, WorkerSlot};
 use parking_lot::{Condvar, Mutex};
 use proxyfilter_core::ipc::{self as proto, ProtocolError};
 use std::cmp::Ordering as CmpOrdering;
@@ -552,7 +552,7 @@ fn wait_for_client(pipe: &File) -> io::Result<()> {
 pub(super) fn spawn_server(
     endpoint: &Endpoint,
     stop: Arc<AtomicBool>,
-    handler: Handler,
+    handler: Dispatch,
     limits: Limits,
     owner: Option<Owner>,
 ) -> io::Result<JoinHandle<()>> {
@@ -624,14 +624,17 @@ pub(super) fn spawn_server(
                     st.queue.push_back((conn, slot));
                     if st.idle > 0 {
                         cvar.notify_one();
-                    } else if st.live < limits.max_workers {
+                    }
+                    // A woken worker is still counted as idle until it takes its
+                    // job, so compare the queue with the idle count.
+                    if st.queue.len() > st.idle && st.live < limits.max_workers {
                         st.live += 1;
                         need_worker = true;
                     }
                 }
                 if need_worker {
                     let pool_ref = Arc::clone(&pool);
-                    let handler = Arc::clone(&handler);
+                    let handler = handler.clone();
                     if std::thread::Builder::new()
                         .name("proxyfilter-ipc-conn".into())
                         .spawn(move || {
@@ -770,7 +773,7 @@ pub(super) fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<Conn, Cl
 #[cfg(test)]
 mod tests {
     use super::super::tests::test_endpoint;
-    use super::super::{is_reachable, IpcServer};
+    use super::super::{is_reachable, Handler, IpcServer};
     use super::*;
     use proxyfilter_core::ipc::{Reply, Response};
     use windows_sys::Win32::Security::Authorization::{

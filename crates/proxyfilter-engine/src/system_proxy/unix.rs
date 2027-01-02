@@ -107,12 +107,23 @@ pub(crate) fn bypass_hosts(bypass: &str) -> Vec<String> {
     hosts
 }
 
+/// The entries written to GNOME `ignore-hosts`, without the characters a
+/// GVariant literal would need escaped.
+#[cfg(target_os = "linux")]
+pub(crate) fn gnome_ignore_entries(bypass: &str) -> Vec<String> {
+    bypass_hosts(bypass)
+        .iter()
+        .map(|host| host.replace(['\\', '\''], ""))
+        .filter(|host| !host.is_empty())
+        .collect()
+}
+
 /// A GVariant string list for GNOME `ignore-hosts`.
 #[cfg(target_os = "linux")]
 pub(crate) fn gnome_ignore_hosts(bypass: &str) -> String {
-    let quoted: Vec<String> = bypass_hosts(bypass)
+    let quoted: Vec<String> = gnome_ignore_entries(bypass)
         .iter()
-        .map(|host| format!("'{}'", host.replace(['\\', '\''], "")))
+        .map(|host| format!("'{host}'"))
         .collect();
     format!("[{}]", quoted.join(", "))
 }
@@ -262,7 +273,7 @@ fn format_server_str(host: &str, port: &str) -> String {
     }
 }
 
-fn host_equal(left: &str, right: &str) -> bool {
+pub(super) fn host_equal(left: &str, right: &str) -> bool {
     match (
         left.trim().parse::<Ipv6Addr>(),
         right.trim().parse::<Ipv6Addr>(),
@@ -272,7 +283,7 @@ fn host_equal(left: &str, right: &str) -> bool {
     }
 }
 
-fn port_equal(left: &str, right: &str) -> bool {
+pub(super) fn port_equal(left: &str, right: &str) -> bool {
     match (left.trim().parse::<u16>(), right.trim().parse::<u16>()) {
         (Ok(left), Ok(right)) => left == right,
         _ => left.trim() == right.trim(),

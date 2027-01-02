@@ -5,6 +5,7 @@
 //! at boot when the master switch is on AND the app is registered to start with
 //! the system (boot service or desktop sign-in autostart).
 
+use super::private_file::restrict_file_owner_only;
 pub(crate) use super::shared::{
     clamp_script, validate_config, validate_script, ScriptRunResult, ScriptShell, StartupScript,
     StartupScriptsConfig, DEFAULT_TIMEOUT_SECS, MAX_DELAY_SECS, MAX_SCRIPTS,
@@ -124,8 +125,10 @@ pub(crate) fn save_config(data_dir: &Path, cfg: &StartupScriptsConfig) -> Result
     fs::create_dir_all(data_dir)
         .with_context(|| format!("failed to create {}", data_dir.display()))?;
     let target = config_path(data_dir);
-    let (tmp_path, mut tmp_file) = create_unique_private_file(data_dir, "pf-scripts-", ".tmp")?;
+    let (tmp_path, mut tmp_file) =
+        create_unique_private_file(data_dir, "pf-scripts-", ".tmp", restrict_file_owner_only)?;
     let _cleanup = TempGuard::new(tmp_path.clone());
+    proxyfilter_core::config::give_to_folder_owner(&tmp_file, data_dir);
     tmp_file
         .write_all(encoded.as_bytes())
         .context("failed to write startup scripts temp file")?;
@@ -283,7 +286,15 @@ impl Drop for TempGuard {
     }
 }
 
-fn create_unique_private_file(dir: &Path, prefix: &str, ext: &str) -> Result<(PathBuf, File)> {
+/// Narrows who may use a new file before anything is written to it.
+type Restrict = fn(&File) -> std::io::Result<()>;
+
+fn create_unique_private_file(
+    dir: &Path,
+    prefix: &str,
+    ext: &str,
+    restrict: Restrict,
+) -> Result<(PathBuf, File)> {
     let pid = std::process::id();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -308,13 +319,12 @@ fn create_unique_private_file(dir: &Path, prefix: &str, ext: &str) -> Result<(Pa
         }
         match opts.open(&path) {
             Ok(file) => {
-                if let Err(err) = super::private_file::restrict_file_owner_only(&file) {
+                if let Err(err) = restrict(&file) {
                     drop(file);
                     let _ = fs::remove_file(&path);
                     return Err(err)
                         .with_context(|| format!("failed to secure {}", path.display()));
                 }
-                proxyfilter_core::config::give_to_folder_owner(&file, dir);
                 return Ok((path, file));
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -544,13 +554,48 @@ fn spawn_capped_reader<R: Read + Send + 'static>(mut reader: R) -> CappedOutput 
     CappedOutput { kept, done }
 }
 
-/// Run one startup script synchronously using a unique owner-only temp file
-/// and direct interpreter invocation (never shell-concatenating script content).
-pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
-    run_script_in_dir(script, &std::env::temp_dir())
+/// Whether the scripts this process starts get administrator or root rights.
+/// Linux capabilities do not pass to a script, so only root counts on Unix.
+fn runs_as_administrator() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: `geteuid` takes no arguments and cannot fail.
+        unsafe { libc::geteuid() == 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        proxyfilter_engine::is_process_elevated()
+    }
 }
 
-fn run_script_in_dir(script: &StartupScript, temp_root: &Path) -> ScriptRunResult {
+/// The folder for the file a script is run from, and how that file is locked.
+/// A run with administrator rights must not execute a file that an ordinary
+/// program can replace, so it uses the protected service folder instead of the
+/// temporary folder, which the signed-in user can write.
+fn script_temp_dir(admin: bool) -> Result<(PathBuf, Restrict)> {
+    if !admin {
+        return Ok((std::env::temp_dir(), restrict_file_owner_only));
+    }
+    let dir = crate::service::prepare_protected_dir().map_err(|err| {
+        anyhow::anyhow!("无法准备受保护的脚本目录 / cannot prepare the protected folder: {err:?}")
+    })?;
+    Ok((dir, super::private_file::restrict_file_admin_only))
+}
+
+/// Run one startup script synchronously using a unique private temp file and
+/// direct interpreter invocation (never shell-concatenating script content).
+pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
+    match script_temp_dir(runs_as_administrator()) {
+        Ok((dir, restrict)) => run_script_in_dir(script, &dir, restrict),
+        Err(err) => error_result(&script.id, Instant::now(), err.to_string()),
+    }
+}
+
+fn run_script_in_dir(
+    script: &StartupScript,
+    temp_root: &Path,
+    restrict: Restrict,
+) -> ScriptRunResult {
     let start = Instant::now();
     let timeout_secs = script
         .timeout_secs
@@ -564,7 +609,7 @@ fn run_script_in_dir(script: &StartupScript, temp_root: &Path) -> ScriptRunResul
     }
     let effective = script.shell.effective();
     let (tmp_path, mut tmp_file) =
-        match create_unique_private_file(temp_root, "pf-run-", effective.extension()) {
+        match create_unique_private_file(temp_root, "pf-run-", effective.extension(), restrict) {
             Ok(pair) => pair,
             Err(err) => return error_result(&script.id, start, err.to_string()),
         };
@@ -1066,6 +1111,18 @@ fn decode_toml(input: &str) -> Result<StartupScriptsConfig> {
 mod tests {
     use super::*;
 
+    /// Runs as an ordinary launch does, also where tests have full rights.
+    fn run_unprivileged(script: &StartupScript) -> ScriptRunResult {
+        run_script_in_dir(script, &std::env::temp_dir(), restrict_file_owner_only)
+    }
+
+    // The elevated branch writes to a system folder, which tests must not do.
+    #[test]
+    fn a_run_without_full_rights_uses_the_temporary_folder() {
+        let (dir, _) = script_temp_dir(false).unwrap();
+        assert_eq!(dir, std::env::temp_dir());
+    }
+
     #[test]
     fn default_config_is_enabled_and_empty() {
         let cfg = StartupScriptsConfig::default();
@@ -1154,7 +1211,7 @@ timeout_secs = 0
             ..StartupScript::new_draft("background".into())
         };
         let start = Instant::now();
-        let res = run_script_blocking(&script);
+        let res = run_unprivileged(&script);
         assert!(start.elapsed() < Duration::from_secs(10), "{res:?}");
         assert!(!res.timed_out);
         assert_eq!(res.exit_code, Some(0));
@@ -1201,7 +1258,7 @@ timeout_secs = 0
                 timeout_secs: 10,
             }
         };
-        let res = run_script_blocking(&ok_script);
+        let res = run_unprivileged(&ok_script);
         assert!(!res.timed_out);
         assert!(res.error.is_none(), "{res:?}");
         assert_eq!(res.exit_code, Some(0));
@@ -1216,7 +1273,7 @@ timeout_secs = 0
             },
             ..ok_script.clone()
         };
-        let fail_res = run_script_blocking(&fail_script);
+        let fail_res = run_unprivileged(&fail_script);
         assert!(!fail_res.timed_out);
         assert_eq!(fail_res.exit_code, Some(7));
 
@@ -1230,7 +1287,7 @@ timeout_secs = 0
             },
             ..ok_script
         };
-        let slow_res = run_script_blocking(&slow_script);
+        let slow_res = run_unprivileged(&slow_script);
         assert!(slow_res.timed_out);
         assert!(slow_res.exit_code.is_none());
     }
@@ -1238,7 +1295,9 @@ timeout_secs = 0
     #[test]
     fn temp_guard_removes_file_on_drop() {
         let dir = tempfile::tempdir().unwrap();
-        let (path, file) = create_unique_private_file(dir.path(), "pf-guard-", ".sh").unwrap();
+        let (path, file) =
+            create_unique_private_file(dir.path(), "pf-guard-", ".sh", restrict_file_owner_only)
+                .unwrap();
         assert!(path.exists());
         drop(file);
         {
@@ -1308,7 +1367,7 @@ echo "line2"""" # trailing comment
             delay_secs: 0,
             timeout_secs: 10,
         };
-        let res = run_script_in_dir(&script, &tricky);
+        let res = run_script_in_dir(&script, &tricky, restrict_file_owner_only);
         assert!(!res.timed_out);
         assert!(res.error.is_none(), "{res:?}");
         assert_eq!(res.exit_code, Some(0));

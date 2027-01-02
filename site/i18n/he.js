@@ -491,7 +491,11 @@
 "Download version 0.04:": "הורדת גרסה 0.04:",
 "Version 0.04 is available (installers are unsigned). Verify files with SHA256SUMS.txt, or build from source with stable Rust.": "גרסה 0.04 זמינה (קובצי ההתקנה לא חתומים). אמתו את הקבצים מול SHA256SUMS.txt, או בנו מקוד המקור עם Rust יציב.",
 "Yes, version 0.04 is on GitHub Releases (unsigned). You can also build from source.": "כן, גרסה 0.04 נמצאת ב-GitHub Releases (לא חתומה). אפשר גם לבנות מקוד המקור.",
-"Most people only need the first installer.": "לרוב המשתמשים מספיק קובץ ההתקנה הראשון.",
-"Apple Silicon: take the first file. Intel: the second.": "Apple Silicon: הקובץ הראשון. Intel: השני.",
-"Debian and Ubuntu: take the first file. Other distributions: the .rpm or .AppImage.": "Debian ו-Ubuntu: הקובץ הראשון. הפצות אחרות: ‎.rpm או ‎.AppImage."
+"Most people take this": "בדרך כלל מורידים",
+"Other formats (portable and more)": "פורמטים אחרים (ניידים ועוד)",
+"Windows 10 / 11 (x64, ARM64); Win7–8.1 get the web version": "Windows 10 / 11 (x64, ARM64); ב-Win7–8.1 מותקנת גרסת הווב",
+"Windows 7 64-bit (installer includes a browser)": "Windows 7 64 סיביות (ההתקנה כוללת דפדפן)",
+"Windows 7 32-bit (installer includes a browser)": "Windows 7 32 סיביות (ההתקנה כוללת דפדפן)",
+"macOS Apple Silicon": "macOS Apple Silicon",
+"single binary": "קובץ הרצה יחיד"
 };

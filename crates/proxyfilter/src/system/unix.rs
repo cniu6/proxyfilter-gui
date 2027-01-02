@@ -86,7 +86,12 @@ pub(crate) fn set_autostart(enabled: bool, data_dir: &Path) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(&path, text)?;
+    if is_elevated() {
+        // A link planted in the user's folder must not choose what root writes.
+        proxyfilter_core::config::atomic_write(&path, text.as_bytes()).map_err(io::Error::other)?;
+    } else {
+        std::fs::write(&path, text)?;
+    }
     Ok(())
 }
 

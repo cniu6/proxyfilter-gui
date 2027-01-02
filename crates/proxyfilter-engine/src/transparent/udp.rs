@@ -747,7 +747,8 @@ fn compute_fingerprint(
     let missing_proxy = proxied && node.is_none();
     let not_unicast = dns.bypass_lan_multicast
         && !flow.dst.ip().is_unspecified()
-        && is_multicast_or_link_local(flow.dst.ip());
+        && (is_multicast_or_link_local(flow.dst.ip())
+            || crate::tun::broadcast::is_local_broadcast(flow.dst.ip()));
     let unsupported_udp =
         proxied && flow.dst.port() != 53 && !node.as_ref().is_some_and(UpstreamRoute::carries_udp);
     let policy_blocked = outcome.rule_source != RuleSource::LoopGuard
@@ -919,7 +920,8 @@ fn open_session(
     let preview_missing_proxy = preview_proxied && preview_node.is_none();
     let preview_not_unicast = dns.bypass_lan_multicast
         && !flow.dst.ip().is_unspecified()
-        && is_multicast_or_link_local(flow.dst.ip());
+        && (is_multicast_or_link_local(flow.dst.ip())
+            || crate::tun::broadcast::is_local_broadcast(flow.dst.ip()));
     let preview_unsupported_udp = preview_proxied
         && flow.dst.port() != 53
         && !preview_node
@@ -991,15 +993,18 @@ fn open_session(
         && !req.node.as_ref().is_some_and(UpstreamRoute::carries_udp)
     {
         req.flow.block();
-        ctx.telemetry.mem_logs().push(
+        let mode = relay.mode.short_name();
+        let key = format!("udp-proxy-rejected:{mode}:{}", decision.label);
+        ctx.telemetry.mem_logs().push_sampled_within(
             MemLogLevel::Warn,
             MemLogCategory::Bypass,
+            key,
             &decision.label,
             format!(
-                "{} UDP proxy rejected -> {} (requires SOCKS5/Shadowsocks UDP)",
-                relay.mode.short_name(),
+                "{mode} UDP proxy rejected -> {} (requires SOCKS5/Shadowsocks UDP)",
                 flow.dst
             ),
+            crate::failure::BURST_LOG_WINDOW_MS,
         );
         return None;
     }
@@ -1021,16 +1026,17 @@ fn open_session(
     let mut sink = match path.open(&flow) {
         Ok(sink) => sink,
         Err(err) => {
-            req.flow.fail_with(crate::failure::io_reason(err.kind()));
-            ctx.telemetry.mem_logs().push(
+            let reason = crate::failure::io_reason(err.kind());
+            req.flow.fail_with(reason);
+            let mode = relay.mode.short_name();
+            let key = format!("udp-return-failed:{mode}:{}:{reason:?}", decision.label);
+            ctx.telemetry.mem_logs().push_sampled_within(
                 MemLogLevel::Error,
                 MemLogCategory::Error,
+                key,
                 &decision.label,
-                format!(
-                    "{} UDP return path failed -> {}: {err}",
-                    relay.mode.short_name(),
-                    flow.dst
-                ),
+                format!("{mode} UDP return path failed -> {}: {err}", flow.dst),
+                crate::failure::BURST_LOG_WINDOW_MS,
             );
             return None;
         }

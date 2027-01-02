@@ -56,5 +56,12 @@
   "caption_maximize": "最大化或还原窗口",
   "caption_restore": "还原窗口",
   "caption_close": "关闭窗口",
-  "navigation": "主导航"
+  "navigation": "主导航",
+  "tray_restart_gui": "重启界面",
+  "tray_gui_hung_tip": "ProxyFilterGUI · 界面无响应（内核运行中）",
+  "tray_gui_crashed_title": "界面意外关闭",
+  "tray_gui_crashed_body": "代理内核仍在后台运行。点击托盘图标可重新打开界面。",
+  "tray_gui_hung_title": "界面无响应",
+  "tray_gui_hung_body": "代理内核仍在后台运行。点击托盘图标或选择“重启界面”可立即恢复。",
+  "tray_gui_recovered_notice": "界面已重新启动，代理内核期间保持运行未中断。"
 }

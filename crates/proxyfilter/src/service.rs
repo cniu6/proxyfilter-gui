@@ -17,7 +17,9 @@ use zeroize::Zeroizing;
 mod protected;
 #[cfg(feature = "console")]
 pub(crate) use protected::pending as pending_changes;
-pub(crate) use protected::{admin_only, dir as protected_dir};
+pub(crate) use protected::{
+    admin_only, dir as protected_dir, prepare_dir as prepare_protected_dir,
+};
 
 /// The hidden commands behind the copied administrator command lines, and what
 /// the elevated copy of the program is started with to change the service.

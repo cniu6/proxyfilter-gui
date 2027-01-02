@@ -5,6 +5,7 @@ use crate::i18n::{desk, logs as tr};
 use crate::ui::ProxyFilterApp;
 use chrono::Local;
 use gpui_kit::*;
+use proxyfilter_core::mem_log::analysis::ExtraFilters;
 use proxyfilter_core::{redact_secrets, MemoryLogEntry};
 
 /// Which lines an action means.
@@ -26,15 +27,32 @@ pub(super) fn held(app: &ProxyFilterApp) -> Option<u64> {
     (!left.entries.is_empty()).then_some(upto)
 }
 
+/// The active secondary filters layered on top of search and category.
+pub(super) fn extra_filters(app: &ProxyFilterApp) -> ExtraFilters<'_> {
+    ExtraFilters {
+        level: app.mem_log_level,
+        group_key: app.mem_log_group_key.as_deref(),
+        app: app.mem_log_app_filter.as_deref(),
+    }
+}
+
 /// The numbers of the matching lines, newest first, up to `upto`.
 fn numbers(app: &ProxyFilterApp, limit: usize, upto: Option<u64>, cx: &App) -> Vec<u64> {
     let query = app.mem_log_search.text(cx);
+    let filters = extra_filters(app);
+    let fetch = if filters.is_empty() {
+        limit
+    } else {
+        usize::MAX
+    };
     app.core
         .telemetry
         .mem_logs()
-        .snapshot_upto(&query, app.mem_log_category, limit, upto)
+        .snapshot_upto(&query, app.mem_log_category, fetch, upto)
         .entries
-        .iter()
+        .into_iter()
+        .filter(|entry| filters.matches(entry))
+        .take(limit)
         .map(|entry| entry.seq)
         .collect()
 }
@@ -43,12 +61,16 @@ fn numbers(app: &ProxyFilterApp, limit: usize, upto: Option<u64>, cx: &App) -> V
 fn entries(app: &ProxyFilterApp, which: Which, cx: &App) -> Vec<MemoryLogEntry> {
     let upto = held(app);
     let query = app.mem_log_search.text(cx);
+    let filters = extra_filters(app);
     let mut entries = app
         .core
         .telemetry
         .mem_logs()
         .snapshot_upto(&query, app.mem_log_category, usize::MAX, upto)
         .entries;
+    if !filters.is_empty() {
+        entries.retain(|e| filters.matches(e));
+    }
     match which {
         Which::Picked => entries.retain(|e| upto.is_some() && app.log_pick.holds(e.seq)),
         Which::One(seq) => entries.retain(|e| e.seq == seq),

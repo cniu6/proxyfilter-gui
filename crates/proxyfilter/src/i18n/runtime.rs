@@ -36,6 +36,8 @@ crate::i18n::catalog! {
     unsupported;
     listener_stopped;
     signal_error;
+    gui_crashed;
+    gui_hung;
     profile_sync;
     profile_active;
     profile_backup;

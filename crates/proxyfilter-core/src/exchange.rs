@@ -278,6 +278,7 @@ fn node(
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         bind_nic_id: None,
         dns: Vec::new(),
         tags: Vec::new(),

@@ -66,6 +66,7 @@ pub async fn route_tunnel(
         let Ok(stream) = connected else {
             continue;
         };
+        let _ = stream.set_nodelay(true);
         let stream = chain::connect_route(
             UpstreamStream::new(stream)?,
             route,
@@ -139,6 +140,7 @@ mod tests {
             password: None,
             cipher: None,
             tls_skip_verify: false,
+            tls_fragment: false,
             supports_udp: false,
             tags: vec![],
             healthy: false,
@@ -202,6 +204,7 @@ mod tests {
             password: None,
             cipher: None,
             tls_skip_verify: false,
+            tls_fragment: false,
             supports_udp: false,
             tags: vec![],
             healthy: false,

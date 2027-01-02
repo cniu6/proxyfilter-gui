@@ -12,6 +12,7 @@ use super::eim::{
     EimTransportKey, UdpRouteFingerprint, EIM_CHANNEL_CAPACITY,
 };
 use super::fragments::{self, Reassembler};
+use super::polling::{PollAction, Polling};
 use super::upstream::{self, UpstreamTarget};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
@@ -40,7 +41,11 @@ use tokio::sync::mpsc;
 const RX_SCRATCH_MAX: usize = 65_536;
 #[cfg(test)]
 const TCP_BUF_SIZE: usize = 65_536;
-const MAX_RX_CHUNKS_PER_STEP: usize = 8;
+const MAX_RX_CHUNKS_PER_STEP: usize = 32;
+const MAX_INBOUND_PER_STEP: usize = 512;
+const QUEUE_PHY_POOL_CAP: usize = 256;
+const UDP_REAP_INTERVAL: Duration = Duration::from_millis(250);
+const POLICY_REFRESH_INTERVAL: Duration = Duration::from_millis(50);
 const TCP_SOCKET_TIMEOUT: SmolDuration = SmolDuration::from_secs(60);
 const TCP_KEEP_ALIVE: SmolDuration = SmolDuration::from_secs(30);
 const TCP_CLOSE_GRACE: Duration = Duration::from_secs(15);
@@ -566,6 +571,8 @@ struct QueuePhy {
     mtu: usize,
     rx_queue: VecDeque<Vec<u8>>,
     tx_queue: VecDeque<Vec<u8>>,
+    rx_current: Vec<u8>,
+    pool: Vec<Vec<u8>>,
 }
 
 impl QueuePhy {
@@ -574,36 +581,72 @@ impl QueuePhy {
             mtu,
             rx_queue: VecDeque::with_capacity(64),
             tx_queue: VecDeque::with_capacity(64),
+            rx_current: Vec::new(),
+            pool: Vec::new(),
         }
+    }
+
+    fn copy_from_slice(&mut self, data: &[u8]) -> Vec<u8> {
+        let mut buf = self
+            .pool
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(self.mtu.max(data.len())));
+        buf.clear();
+        buf.extend_from_slice(data);
+        buf
+    }
+
+    fn recycle(&mut self, mut buf: Vec<u8>) {
+        if self.pool.len() < QUEUE_PHY_POOL_CAP
+            && buf.capacity() > 0
+            && buf.capacity() <= self.mtu.saturating_add(128)
+        {
+            buf.clear();
+            self.pool.push(buf);
+        }
+    }
+
+    fn clear_idle_pool(&mut self) {
+        self.pool.clear();
+        self.rx_current = Vec::new();
     }
 }
 
-struct QueueRxToken(Vec<u8>);
-impl RxToken for QueueRxToken {
+struct QueueRxToken<'a>(&'a [u8]);
+impl RxToken for QueueRxToken<'_> {
     fn consume<R, F>(self, f: F) -> R
     where
         F: FnOnce(&[u8]) -> R,
     {
-        f(&self.0)
+        f(self.0)
     }
 }
 
-struct QueueTxToken<'a>(&'a mut VecDeque<Vec<u8>>);
+struct QueueTxToken<'a> {
+    tx_queue: &'a mut VecDeque<Vec<u8>>,
+    pool: &'a mut Vec<Vec<u8>>,
+    mtu: usize,
+}
 impl TxToken for QueueTxToken<'_> {
     fn consume<R, F>(self, len: usize, f: F) -> R
     where
         F: FnOnce(&mut [u8]) -> R,
     {
-        let mut buf = vec![0u8; len];
+        let mut buf = self
+            .pool
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(self.mtu.max(len)));
+        buf.clear();
+        buf.resize(len, 0);
         let res = f(&mut buf);
-        self.0.push_back(buf);
+        self.tx_queue.push_back(buf);
         res
     }
 }
 
 impl Device for QueuePhy {
     type RxToken<'a>
-        = QueueRxToken
+        = QueueRxToken<'a>
     where
         Self: 'a;
     type TxToken<'a>
@@ -616,11 +659,26 @@ impl Device for QueuePhy {
         _timestamp: SmolInstant,
     ) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
         let pkt = self.rx_queue.pop_front()?;
-        Some((QueueRxToken(pkt), QueueTxToken(&mut self.tx_queue)))
+        let prev = std::mem::replace(&mut self.rx_current, pkt);
+        if prev.capacity() > 0 {
+            self.recycle(prev);
+        }
+        Some((
+            QueueRxToken(&self.rx_current),
+            QueueTxToken {
+                tx_queue: &mut self.tx_queue,
+                pool: &mut self.pool,
+                mtu: self.mtu,
+            },
+        ))
     }
 
     fn transmit(&mut self, _timestamp: SmolInstant) -> Option<Self::TxToken<'_>> {
-        Some(QueueTxToken(&mut self.tx_queue))
+        Some(QueueTxToken {
+            tx_queue: &mut self.tx_queue,
+            pool: &mut self.pool,
+            mtu: self.mtu,
+        })
     }
 
     fn capabilities(&self) -> DeviceCapabilities {
@@ -836,6 +894,8 @@ pub(super) fn reap_udp_sessions(
 /// Complete user-space TCP/UDP TUN packet processor backed by `smoltcp 0.14`.
 pub struct TunStack {
     started: Instant,
+    ipv4_addr: Ipv4Addr,
+    ipv4_prefix: u8,
     /// Explicit opt-in: without it the stack must ignore IPv6 packets even
     /// though smoltcp is technically dual-stack, so an old configuration
     /// never silently expands its interception scope.
@@ -909,6 +969,8 @@ impl TunStack {
         let (owners_tx, owners_rx) = std::sync::mpsc::channel();
         Self {
             started,
+            ipv4_addr: cfg.ipv4_addr,
+            ipv4_prefix: cfg.ipv4_prefix,
             ipv6_enabled: cfg.ipv6_enabled,
             phy,
             iface,
@@ -1054,23 +1116,40 @@ impl TunStack {
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) -> usize {
-        self.buffer_cfg = ResolvedTunBuffer::from(&ctx.protection.load().tun_buffer);
-        refresh_udp_policy(
-            ctx,
-            &mut self.udp_policy,
-            &mut self.udp_sessions,
-            &mut self.eim_transports,
-            &mut self.udp_refused,
-        );
+        self.step_inner(device, ctx, rt, true, true)
+    }
+
+    fn step_inner(
+        &mut self,
+        device: &dyn TunDevice,
+        ctx: &Arc<EngineContext>,
+        rt: &tokio::runtime::Handle,
+        refresh_policy: bool,
+        reap_udp: bool,
+    ) -> usize {
+        if refresh_policy {
+            self.buffer_cfg = ResolvedTunBuffer::from(&ctx.protection.load().tun_buffer);
+            refresh_udp_policy(
+                ctx,
+                &mut self.udp_policy,
+                &mut self.udp_sessions,
+                &mut self.eim_transports,
+                &mut self.udp_refused,
+            );
+        }
         let mut processed = self.take_owner_answers(ctx, rt);
-        // 1. Pull up to 256 inbound IP packets from the TUN device so large windows drain in one step.
-        for _ in 0..256 {
-            match device.try_recv() {
-                Ok(Some(pkt)) => {
-                    self.handle_inbound(pkt, ctx, rt);
-                    processed += 1;
-                }
-                _ => break,
+        // 1. Pull up to MAX_INBOUND_PER_STEP packets via borrowed slices so steady-state
+        //    RX avoids per-packet heap allocation.
+        for _ in 0..MAX_INBOUND_PER_STEP {
+            let mut got = false;
+            let _ = device.try_recv_with(&mut |raw| {
+                got = true;
+                self.handle_inbound_slice(raw, ctx, rt);
+            });
+            if got {
+                processed += 1;
+            } else {
+                break;
             }
         }
 
@@ -1080,32 +1159,35 @@ impl TunStack {
 
         // 2. Drain ingress first, then pump TCP bridges to free receive buffers
         //    before polling egress so updated windows and staged TX leave immediately.
-        let now = self.smol_now();
-        self.iface.poll_maintenance(now);
-        while !matches!(
-            self.iface
-                .poll_ingress_single(now, &mut self.phy, &mut self.sockets),
-            smoltcp::iface::PollIngressSingleResult::None
-        ) {}
-        for _ in 0..3 {
-            let moved = self.pump_tcp_bridges();
-            if moved {
-                processed += 1;
-            }
+        if processed > 0 || !self.tcp_sessions.is_empty() || !self.phy.rx_queue.is_empty() {
             let now = self.smol_now();
-            while self
-                .iface
-                .poll_egress(now, &mut self.phy, &mut self.sockets)
-                != smoltcp::iface::PollResult::None
-            {}
-            if !moved {
-                break;
+            self.iface.poll_maintenance(now);
+            while !matches!(
+                self.iface
+                    .poll_ingress_single(now, &mut self.phy, &mut self.sockets),
+                smoltcp::iface::PollIngressSingleResult::None
+            ) {}
+            for _ in 0..3 {
+                let moved = self.pump_tcp_bridges();
+                if moved {
+                    processed += 1;
+                }
+                let now = self.smol_now();
+                while self
+                    .iface
+                    .poll_egress(now, &mut self.phy, &mut self.sockets)
+                    != smoltcp::iface::PollResult::None
+                {}
+                if !moved {
+                    break;
+                }
             }
         }
 
         // 5. Flush smoltcp TX packets + UDP reply packets back into the TUN device.
         while let Some(pkt) = self.phy.tx_queue.pop_front() {
             let _ = device.send(&pkt);
+            self.phy.recycle(pkt);
         }
         while let Ok(pkt) = self.udp_reply_rx.try_recv() {
             if let Some(reply) = parse_ip_packet(&pkt) {
@@ -1117,34 +1199,56 @@ impl TunStack {
             for part in fragments::split(pkt, self.phy.mtu, self.next_fragment_id) {
                 let _ = device.send(&part);
             }
+            processed += 1;
         }
 
-        // 6. Reap closed or idle UDP sessions periodically.
-        reap_udp_sessions(
-            &mut self.udp_sessions,
-            &mut self.eim_transports,
-            &mut self.udp_refused,
-        );
+        // 6. Reap closed or idle UDP sessions and shrink idle buffer pools periodically.
+        if reap_udp {
+            reap_udp_sessions(
+                &mut self.udp_sessions,
+                &mut self.eim_transports,
+                &mut self.udp_refused,
+            );
+            if self.tcp_sessions.is_empty()
+                && self.phy.rx_queue.is_empty()
+                && self.phy.tx_queue.is_empty()
+            {
+                self.phy.clear_idle_pool();
+            }
+        }
 
         processed
     }
 
-    fn handle_inbound(
+    fn handle_inbound_slice(
         &mut self,
-        pkt: Vec<u8>,
+        raw: &[u8],
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) {
-        let Some(pkt) = self.fragments.accept(pkt) else {
+        if fragments::is_fragment(raw) {
+            let Some(whole) = self.fragments.accept(raw.to_vec()) else {
+                return;
+            };
+            self.handle_whole_packet(&whole, ctx, rt);
             return;
-        };
+        }
+        self.handle_whole_packet(raw, ctx, rt);
+    }
+
+    fn handle_whole_packet(
+        &mut self,
+        pkt: &[u8],
+        ctx: &Arc<EngineContext>,
+        rt: &tokio::runtime::Handle,
+    ) {
         if self
             .pinger
-            .take(&pkt, ctx, rt, &self.udp_reply_tx, &self.wake)
+            .take(pkt, ctx, rt, &self.udp_reply_tx, &self.wake)
         {
             return;
         }
-        let Some(parsed) = parse_ip_packet(&pkt) else {
+        let Some(parsed) = parse_ip_packet(pkt) else {
             return;
         };
         let dst_ip = parsed.dst.ip().to_canonical();
@@ -1154,14 +1258,18 @@ impl TunStack {
         if dst_ip.is_ipv6() && !self.ipv6_enabled {
             return;
         }
-        // Never intercept multicast/broadcast/unspecified noise.
-        if dst_ip.is_multicast() || dst_ip.is_unspecified() {
+        // Never intercept multicast/broadcast/unspecified noise or the
+        // tunnel subnet's own directed broadcast address.
+        if dst_ip.is_multicast()
+            || dst_ip.is_unspecified()
+            || super::broadcast::is_tun_broadcast(dst_ip, self.ipv4_addr, self.ipv4_prefix)
+        {
             return;
         }
         match parsed.proto {
             6 => self.handle_tcp_packet(parsed.src, parsed.dst, parsed.tcp_flags, pkt, ctx, rt),
             17 => {
-                let dgram = InboundUdpDatagram::from_packet(&pkt, parsed.payload);
+                let dgram = InboundUdpDatagram::from_packet(pkt, parsed.payload);
                 self.handle_udp_packet(parsed.src, parsed.dst, dgram, ctx, rt);
             }
             _ => {}
@@ -1173,21 +1281,24 @@ impl TunStack {
         src: SocketAddr,
         dst: SocketAddr,
         flags: u8,
-        pkt: Vec<u8>,
+        pkt: &[u8],
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) {
         let key = (src, dst);
-        let is_syn = is_valid_tcp_syn(flags, &pkt);
+        let is_syn = is_valid_tcp_syn(flags, pkt);
         if let Some(waiting) = self.pending_tcp.get_mut(&key) {
             if waiting.len() < PENDING_PACKETS {
-                waiting.push(pkt);
+                waiting.push(pkt.to_vec());
             }
             return;
         }
         if is_syn && !self.tcp_sessions.contains_key(&key) {
             let dns = ctx.dns_cfg.load_full();
-            if dns.bypass_lan_multicast && is_multicast_or_link_local(dst.ip()) {
+            if dns.bypass_lan_multicast
+                && (is_multicast_or_link_local(dst.ip())
+                    || super::broadcast::is_local_broadcast(dst.ip()))
+            {
                 return;
             }
             let limit = crate::limits::tun_tcp_limit(ctx);
@@ -1196,19 +1307,20 @@ impl TunStack {
                 return;
             }
             if !self.inline_owner_lookup {
-                self.pending_tcp.insert(key, vec![pkt]);
+                self.pending_tcp.insert(key, vec![pkt.to_vec()]);
                 self.queue_owner_lookup(TransportProtocol::Tcp, key);
                 return;
             }
             let owner = crate::process::lookup_tcp_owner(src, dst);
             if !self.open_tcp(key, owner, ctx, rt) {
-                self.refuse(&pkt);
+                self.refuse(pkt);
                 return;
             }
         }
 
         if self.tcp_sessions.contains_key(&key) {
-            self.phy.rx_queue.push_back(pkt);
+            let pooled = self.phy.copy_from_slice(pkt);
+            self.phy.rx_queue.push_back(pooled);
         }
     }
 
@@ -1523,13 +1635,6 @@ impl TunStack {
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) {
-        let dns_cfg = refresh_udp_policy(
-            ctx,
-            &mut self.udp_policy,
-            &mut self.udp_sessions,
-            &mut self.eim_transports,
-            &mut self.udp_refused,
-        );
         let key = (src, dst);
         let dgram = if let Some(existing) = self.udp_sessions.get_mut(&key) {
             if !existing.is_dns_hijack
@@ -1562,6 +1667,13 @@ impl TunStack {
         } else {
             dgram
         };
+        let dns_cfg = refresh_udp_policy(
+            ctx,
+            &mut self.udp_policy,
+            &mut self.udp_sessions,
+            &mut self.eim_transports,
+            &mut self.udp_refused,
+        );
         if let Some(waiting) = self.pending_udp.get_mut(&key) {
             if waiting.len() < PENDING_PACKETS {
                 waiting.push(dgram);
@@ -1582,7 +1694,10 @@ impl TunStack {
             return;
         }
 
-        if dns_cfg.bypass_lan_multicast && is_multicast_or_link_local(dst.ip()) {
+        if dns_cfg.bypass_lan_multicast
+            && (is_multicast_or_link_local(dst.ip())
+                || super::broadcast::is_local_broadcast(dst.ip()))
+        {
             return;
         }
         if !self.inline_owner_lookup {
@@ -1665,6 +1780,7 @@ impl TunStack {
         {}
         while let Some(pkt) = self.phy.tx_queue.pop_front() {
             let _ = device.send(&pkt);
+            self.phy.recycle(pkt);
         }
     }
 }
@@ -2124,6 +2240,7 @@ fn start_udp_flow_with_dns(
     }
     let reply_tx = reply_tx.clone();
     let req = UpstreamTarget {
+        forwarded: None,
         ctx: Arc::clone(ctx),
         dst,
         domain: target_domain,
@@ -2333,6 +2450,7 @@ pub(super) fn decide_tcp(
     let named = by_name && domain.is_none() && matches!(outcome.action, RuleAction::Proxy(_));
     let domain = domain.or_else(|| announced.filter(|_| named).map(str::to_owned));
     Some(TcpRoute::Relay(Box::new(UpstreamTarget {
+        forwarded: None,
         ctx: Arc::clone(ctx),
         dst,
         domain,
@@ -2755,11 +2873,20 @@ pub fn run_stack_loop(
 ) -> Option<proxyfilter_core::issue::Issue> {
     let mut stack = TunStack::new(&cfg);
     stack.wake = device.waker();
+    let mut cached_ctx = ctx_swap.load_full();
+    let mut last_policy_check = Instant::now();
+    let mut last_udp_reap = last_policy_check;
+    let mut polling = Polling::new(last_policy_check);
     let mut fault = None;
     while !*shutdown.borrow_and_update() {
-        let ctx = ctx_swap.load_full();
+        let current = ctx_swap.load();
+        let ctx_changed = !Arc::ptr_eq(&current, &cached_ctx);
+        if ctx_changed {
+            cached_ctx = Arc::clone(&current);
+        }
+        drop(current);
         if device.displaced() {
-            ctx.telemetry.mem_logs().push(
+            cached_ctx.telemetry.mem_logs().push(
                 MemLogLevel::Error,
                 MemLogCategory::Error,
                 "tun",
@@ -2769,18 +2896,69 @@ pub fn run_stack_loop(
             break;
         }
         if let Some(notice) = device.take_egress_notice() {
-            ctx.telemetry
-                .mem_logs()
-                .push(MemLogLevel::Info, MemLogCategory::Engine, "tun", notice);
+            cached_ctx.telemetry.mem_logs().push(
+                MemLogLevel::Info,
+                MemLogCategory::Engine,
+                "tun",
+                notice,
+            );
         }
-        let count = stack.step(device.as_ref(), &ctx, &rt);
+        let now = Instant::now();
+        let refresh_policy = ctx_changed
+            || now.saturating_duration_since(last_policy_check) >= POLICY_REFRESH_INTERVAL;
+        let reap_udp = now.saturating_duration_since(last_udp_reap) >= UDP_REAP_INTERVAL;
+        if refresh_policy {
+            last_policy_check = now;
+        }
+        if reap_udp {
+            last_udp_reap = now;
+        }
+        let count = stack.step_inner(device.as_ref(), &cached_ctx, &rt, refresh_policy, reap_udp);
+        let after = Instant::now();
+        polling.saw(count, after);
         if count == 0 {
             let wait = if stack.has_pending() || stack.has_active_tcp() {
                 1
             } else {
                 5
             };
-            device.wait_readable(Duration::from_millis(wait));
+            match polling.action(after) {
+                PollAction::Spin => {
+                    let mut got_work = false;
+                    while polling.action(Instant::now()) == PollAction::Spin {
+                        if shutdown.has_changed().unwrap_or(true) {
+                            break;
+                        }
+                        for _ in 0..16 {
+                            std::hint::spin_loop();
+                        }
+                        let got = stack.step_inner(device.as_ref(), &cached_ctx, &rt, false, false);
+                        if got > 0 {
+                            polling.saw(got, Instant::now());
+                            got_work = true;
+                            break;
+                        }
+                    }
+                    if got_work {
+                        continue;
+                    }
+                    if !shutdown.has_changed().unwrap_or(true) {
+                        match polling.action(Instant::now()) {
+                            PollAction::Yield => std::thread::yield_now(),
+                            PollAction::Sleep => {
+                                device.wait_readable(Duration::from_millis(wait));
+                            }
+                            PollAction::Spin => {}
+                        }
+                    }
+                }
+                PollAction::Yield => {
+                    std::thread::yield_now();
+                }
+                PollAction::Sleep => {
+                    device.wait_readable(Duration::from_millis(wait));
+                }
+            }
         }
     }
     stack.abort_all_tcp(device.as_ref());
@@ -2974,6 +3152,7 @@ mod tests {
             password: None,
             cipher: None,
             tls_skip_verify: false,
+            tls_fragment: false,
             supports_udp,
             bind_nic_id: None,
             dns: Vec::new(),
@@ -4314,6 +4493,7 @@ mod tests {
         let (from_up_tx, from_up_rx) = mpsc::channel::<Vec<u8>>(4);
 
         let req = UpstreamTarget {
+            forwarded: None,
             ctx: Arc::clone(&ctx),
             dst: peer_addr,
             domain: None,
@@ -5218,5 +5398,47 @@ mod tests {
         too_many[40 + 9 * 8..].copy_from_slice(udp_slice);
         assert!(skip_ipv6_ext_headers(too_many[6], &too_many[40..]).is_none());
         assert!(parse_ip_packet(&too_many).is_none());
+    }
+
+    #[test]
+    fn queue_phy_recycles_buffers_and_releases_when_idle() {
+        let mut phy = QueuePhy::new(1500);
+        let sample = vec![0x45u8; 64];
+
+        // Queue and receive a packet, then recycle the previous rx_current on the next turn.
+        let pkt1 = phy.copy_from_slice(&sample);
+        let ptr1 = pkt1.as_ptr();
+        phy.rx_queue.push_back(pkt1);
+        let (rx, tx) = phy.receive(SmolInstant::from_millis(0)).unwrap();
+        rx.consume(|bytes| assert_eq!(bytes, sample.as_slice()));
+        tx.consume(48, |buf| buf.fill(0xAA));
+
+        let pkt2 = phy.copy_from_slice(&sample);
+        phy.rx_queue.push_back(pkt2);
+        let (rx, _tx) = phy.receive(SmolInstant::from_millis(1)).unwrap();
+        rx.consume(|bytes| assert_eq!(bytes, sample.as_slice()));
+        // pkt1 moved back into the pool after pkt2 replaced rx_current.
+        assert_eq!(phy.pool.len(), 1);
+        let reused = phy.copy_from_slice(&sample);
+        assert_eq!(reused.as_ptr(), ptr1);
+        phy.recycle(reused);
+
+        // TX recycle reuses buffers and respects QUEUE_PHY_POOL_CAP.
+        let out = phy.tx_queue.pop_front().unwrap();
+        phy.recycle(out);
+        assert!(phy.pool.len() <= QUEUE_PHY_POOL_CAP);
+        for _ in 0..QUEUE_PHY_POOL_CAP + 16 {
+            phy.recycle(vec![0u8; 64]);
+        }
+        assert_eq!(phy.pool.len(), QUEUE_PHY_POOL_CAP);
+
+        // Oversized buffers are dropped instead of pinned in the pool.
+        phy.recycle(vec![0u8; 1500 + 256]);
+        assert_eq!(phy.pool.len(), QUEUE_PHY_POOL_CAP);
+
+        // Idle cleanup releases both the pool and rx_current.
+        phy.clear_idle_pool();
+        assert!(phy.pool.is_empty());
+        assert_eq!(phy.rx_current.capacity(), 0);
     }
 }

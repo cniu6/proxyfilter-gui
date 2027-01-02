@@ -37,6 +37,18 @@ const MAX_SOCKET_PATH: usize = 100;
 /// Runs one decoded request. Must not block for unbounded time.
 pub type Handler = Arc<dyn Fn(Request) -> Response + Send + Sync>;
 
+/// Runs one raw length-prefixed request frame and returns the response frame.
+pub type RawHandler = Arc<dyn Fn(&[u8]) -> Vec<u8> + Send + Sync>;
+
+#[derive(Clone)]
+pub(super) enum Dispatch {
+    Protocol(Handler),
+    Raw {
+        handler: RawHandler,
+        max_frame: usize,
+    },
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     /// Time a client has to deliver its request.
@@ -156,7 +168,36 @@ impl IpcServer {
     /// Binds synchronously, so a squatted or unsafe endpoint is reported here.
     pub fn start_with(endpoint: Endpoint, handler: Handler, limits: Limits) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
-        let thread = imp::spawn_server(&endpoint, Arc::clone(&stop), handler, limits, None)?;
+        let thread = imp::spawn_server(
+            &endpoint,
+            Arc::clone(&stop),
+            Dispatch::Protocol(handler),
+            limits,
+            None,
+        )?;
+        Ok(Self {
+            endpoint,
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    /// Starts an owner-only raw framed server reusing the same hardened Named
+    /// Pipe (SDDL + first-instance) or Unix socket (0600 + peer UID) transport.
+    pub fn start_raw(
+        endpoint: Endpoint,
+        handler: RawHandler,
+        max_frame: usize,
+        limits: Limits,
+    ) -> io::Result<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = imp::spawn_server(
+            &endpoint,
+            Arc::clone(&stop),
+            Dispatch::Raw { handler, max_frame },
+            limits,
+            None,
+        )?;
         Ok(Self {
             endpoint,
             stop,
@@ -176,7 +217,7 @@ impl IpcServer {
         let thread = imp::spawn_server(
             &endpoint,
             Arc::clone(&stop),
-            handler,
+            Dispatch::Protocol(handler),
             Limits::default(),
             owner,
         )?;
@@ -225,6 +266,19 @@ pub fn call_raw(
     exchange(&mut conn, payload)
 }
 
+/// Sends a raw length-prefixed frame and returns the raw response frame.
+pub fn call_raw_bytes(
+    endpoint: &Endpoint,
+    payload: &[u8],
+    max_frame: usize,
+    timeout: Duration,
+) -> Result<Vec<u8>, ClientError> {
+    let mut conn = imp::connect(endpoint, timeout)?;
+    conn.arm(timeout);
+    proto::write_frame(&mut conn, payload, max_frame)?;
+    Ok(proto::read_frame(&mut conn, max_frame)?)
+}
+
 fn exchange(conn: &mut imp::Conn, payload: &[u8]) -> Result<Response, ClientError> {
     proto::write_frame(conn, payload, proto::MAX_REQUEST_BYTES)?;
     let bytes = proto::read_frame(conn, proto::MAX_RESPONSE_BYTES)?;
@@ -263,26 +317,52 @@ impl Drop for WorkerSlot {
     }
 }
 
-fn serve_connection(conn: &mut imp::Conn, handler: &Handler, limits: Limits) {
-    conn.arm(limits.read);
-    let response = match proto::read_frame(conn, proto::MAX_REQUEST_BYTES)
-        .and_then(|bytes| proto::decode_request(&bytes))
-    {
-        Ok(request) => {
-            conn.disarm();
-            catch_unwind(AssertUnwindSafe(|| handler(request)))
-                .unwrap_or_else(|_| Response::error(codes::COMMAND_FAILED, ErrorKind::Failed))
+fn serve_connection(conn: &mut imp::Conn, dispatch: &Dispatch, limits: Limits) {
+    match dispatch {
+        Dispatch::Protocol(handler) => {
+            conn.arm(limits.read);
+            let response = match proto::read_frame(conn, proto::MAX_REQUEST_BYTES)
+                .and_then(|bytes| proto::decode_request(&bytes))
+            {
+                Ok(request) => {
+                    conn.disarm();
+                    catch_unwind(AssertUnwindSafe(|| handler(request))).unwrap_or_else(|_| {
+                        Response::error(codes::COMMAND_FAILED, ErrorKind::Failed)
+                    })
+                }
+                Err(ProtocolError::Closed) => return,
+                Err(error) => error.to_response(),
+            };
+            let mut bytes = proto::encode_response(&response);
+            if bytes.len() > proto::MAX_RESPONSE_BYTES {
+                bytes = proto::encode_response(&Response::error(
+                    codes::COMMAND_FAILED,
+                    ErrorKind::Failed,
+                ));
+            }
+            conn.arm(limits.write);
+            let _ = proto::write_frame(conn, &bytes, proto::MAX_RESPONSE_BYTES);
+            conn.finish();
         }
-        Err(ProtocolError::Closed) => return,
-        Err(error) => error.to_response(),
-    };
-    let mut bytes = proto::encode_response(&response);
-    if bytes.len() > proto::MAX_RESPONSE_BYTES {
-        bytes = proto::encode_response(&Response::error(codes::COMMAND_FAILED, ErrorKind::Failed));
+        Dispatch::Raw { handler, max_frame } => {
+            let max_frame = *max_frame;
+            conn.arm(limits.read);
+            let bytes = match proto::read_frame(conn, max_frame) {
+                Ok(req) => {
+                    conn.disarm();
+                    catch_unwind(AssertUnwindSafe(|| handler(&req))).unwrap_or_default()
+                }
+                Err(_) => return,
+            };
+            if bytes.is_empty() || bytes.len() > max_frame {
+                conn.finish();
+                return;
+            }
+            conn.arm(limits.write);
+            let _ = proto::write_frame(conn, &bytes, max_frame);
+            conn.finish();
+        }
     }
-    conn.arm(limits.write);
-    let _ = proto::write_frame(conn, &bytes, proto::MAX_RESPONSE_BYTES);
-    conn.finish();
 }
 
 fn busy_response() -> Vec<u8> {

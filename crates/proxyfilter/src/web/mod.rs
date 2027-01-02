@@ -4,7 +4,7 @@
 //! a network card. The process that owns the profile serves it.
 
 #[cfg(feature = "console")]
-mod api;
+pub(crate) mod api;
 mod assets;
 mod auth;
 pub(crate) mod cli;
@@ -183,7 +183,10 @@ impl WebControl {
         settings.entry = settings::parse_entry(&settings.entry).map_err(WebError::Invalid)?;
         // The page never sees the password's hash: only `set_password` changes
         // it. Nor does every page see the token, which can only be renewed.
-        let saved = settings::load(data_dir).unwrap_or_else(|_| self.settings());
+        // Locked from reading to saving, so that a password set in between is
+        // not overwritten with the old one.
+        let mut state = self.state.lock();
+        let saved = settings::load(data_dir).unwrap_or_else(|_| state.settings.clone());
         settings.password = saved.password;
         if !settings.token.is_empty() {
             settings.token = saved.token;
@@ -193,7 +196,6 @@ impl WebControl {
             settings::complete(&mut settings)
                 .map_err(|error| WebError::Start(error.to_string()))?;
         }
-        let mut state = self.state.lock();
         settings::save(data_dir, &settings).map_err(|error| WebError::Save(error.to_string()))?;
         state.settings = settings;
         state.open(plan, &self.sessions, &self.closed, api)?;

@@ -62,5 +62,7 @@
   "chain_unusable": "Bu zincirdeki bir atlama şu anda kullanılamıyor.",
   "chain_hop_failed": "Zincirdeki bir proxy bağlantıyı reddetti veya kesti.",
   "leftovers_cleared": "Son çalıştırma düzgün durmadı. Geride kalan ağ kuralları kaldırıldı ve ağ yeniden çalışıyor.",
-  "system_proxy_recovered": "Son çalıştırmadaki sistem proxy'si geri alınmamıştı. Önceki proxy ayarlarınız geri yüklendi."
+  "system_proxy_recovered": "Son çalıştırmadaki sistem proxy'si geri alınmamıştı. Önceki proxy ayarlarınız geri yüklendi.",
+  "gui_crashed": "Pencere işlemi beklenmedik şekilde sonlandı; proxy çekirdeği çalışmaya devam etti.",
+  "gui_hung": "Pencere yanıt vermeyi bıraktı ve proxy çekirdeği durdurulmadan tepsiden yeniden başlatıldı."
 }

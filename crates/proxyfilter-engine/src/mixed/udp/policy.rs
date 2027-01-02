@@ -237,6 +237,7 @@ impl Policy {
         None
     }
 
+    #[cfg(test)]
     fn rejects(&self, port: u16, proxied: bool) -> bool {
         self.reject_detail_for(port, proxied, None).is_some()
     }
@@ -246,7 +247,9 @@ impl Policy {
         ip.is_unspecified()
             || ip.is_multicast()
             || ip == Ipv4Addr::BROADCAST
-            || (self.dns.bypass_lan_multicast && is_multicast_or_link_local(ip))
+            || (self.dns.bypass_lan_multicast
+                && (is_multicast_or_link_local(ip)
+                    || crate::tun::broadcast::is_local_broadcast(ip)))
     }
 
     /// A `geoip:` rule needs the address behind a name before matching.
@@ -657,7 +660,7 @@ impl Policy {
         source: &Target,
         upstream_ip: IpAddr,
     ) -> bool {
-        self.permits_proxy_reply(session, source, upstream_ip, true)
+        self.permits_proxy_reply(session, source, upstream_ip, true, None)
     }
 
     /// Safety gate for a domain-to-IP fallback match on a single named flow:
@@ -669,8 +672,10 @@ impl Policy {
         session: &Session,
         source: &Target,
         upstream_ip: IpAddr,
+        is_quic: bool,
     ) -> bool {
-        self.permits_proxy_reply(session, source, upstream_ip, false)
+        // The flow is known, so a port-443 reply is judged by what it carries.
+        self.permits_proxy_reply(session, source, upstream_ip, false, Some(is_quic))
     }
 
     fn permits_proxy_reply(
@@ -679,6 +684,7 @@ impl Policy {
         source: &Target,
         upstream_ip: IpAddr,
         block_on_default: bool,
+        is_quic: Option<bool>,
     ) -> bool {
         let Some(ip) = source.ip() else {
             return false;
@@ -706,7 +712,7 @@ impl Policy {
         {
             return false;
         }
-        !self.rejects(source.port, true)
+        self.reject_detail_for(source.port, true, is_quic).is_none()
     }
 }
 
@@ -793,13 +799,20 @@ impl Policy {
     }
 }
 
+/// Outcome of selecting a route for a new Mixed UDP destination.
+pub(super) enum RouteDecision {
+    Selected(Box<Route>),
+    DnsRefused,
+    Blocked,
+}
+
 impl Route {
     pub fn select(
         session: &Session,
         policy: &Policy,
         packet: &Datagram<'_>,
         announced: Option<&str>,
-    ) -> Option<Self> {
+    ) -> RouteDecision {
         let target = &packet.target;
         let ip = target.ip();
         let decide = |domain: Option<&str>, count: bool| {
@@ -870,7 +883,7 @@ impl Route {
                 outcome.eval_ns,
                 &outcome.action,
             );
-            None
+            RouteDecision::Blocked
         };
         if let Some(reason) = session.loop_check(&target.host, target.port) {
             return blocked(guard_reason(reason), None);
@@ -926,7 +939,28 @@ impl Route {
             }
         }
         if let Some(reason) = policy.dns_check(session, packet, node.is_some()) {
-            return blocked(guard_reason(reason), None);
+            let dst = SocketAddr::new(
+                target
+                    .ip()
+                    .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
+                target.port,
+            );
+            crate::failure::log_dns_guard(
+                session.published.ctx.telemetry.mem_logs(),
+                proc_name,
+                "UDP",
+                dst,
+                reason,
+            );
+            policy.block(
+                session,
+                target,
+                announced,
+                guard_reason(reason),
+                outcome.eval_ns,
+                &outcome.action,
+            );
+            return RouteDecision::DnsRefused;
         }
         if auto_bypass.is_none() {
             session.published.ctx.telemetry.mem_logs().push(
@@ -983,7 +1017,7 @@ impl Route {
             named: named.clone(),
             is_quic,
         };
-        Some(Self {
+        RouteDecision::Selected(Box::new(Self {
             outcome,
             node,
             record,
@@ -991,6 +1025,6 @@ impl Route {
             announced: announced.map(str::to_owned),
             fingerprint,
             transport_key,
-        })
+        }))
     }
 }

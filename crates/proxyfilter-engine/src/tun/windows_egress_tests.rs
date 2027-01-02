@@ -102,6 +102,23 @@ fn egress_identity_tracks_if_index_luid_source_and_next_hop() {
 }
 
 #[test]
+fn fallback_egress_keeps_previous_source_during_dhcp_gap() {
+    let prev = super::PhysicalEgress {
+        if_index: 14,
+        luid: 140,
+        source: Some(IpAddr::V4(Ipv4Addr::new(192, 168, 124, 3))),
+        next_hop: Some(IpAddr::V4(Ipv4Addr::new(192, 168, 124, 1))),
+        mtu: Some(1500),
+    };
+    assert_eq!(super::fallback_egress(prev, None), prev);
+    let renewed = IpAddr::V4(Ipv4Addr::new(192, 168, 10, 11));
+    assert_eq!(
+        super::fallback_egress(prev, Some(renewed)).source,
+        Some(renewed)
+    );
+}
+
+#[test]
 fn only_default_and_split_default_routes_that_hold_the_probe_count() {
     let probe = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
     let low = IpAddr::V4(Ipv4Addr::UNSPECIFIED);

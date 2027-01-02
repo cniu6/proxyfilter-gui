@@ -23,7 +23,7 @@
   "unlock_open_dir_failed": "无法自动打开数据目录。",
   "section_title": "静态加密",
   "row_title": "配置与档案加密",
-  "row_summary": "使用口令和认证加密保护主配置与已保存档案。无窗口或服务模式请通过 PROXYFILTER_PASSPHRASE_FILE 提供口令文件。",
+  "row_summary": "用口令加密配置和档案，别人拿到文件也看不到节点密码。忘记口令就找不回。开机服务和无窗口运行要用 PROXYFILTER_PASSPHRASE_FILE 指定口令文件。",
   "status_encrypted": "已加密",
   "status_unencrypted": "未加密",
   "enable_button": "启用加密",

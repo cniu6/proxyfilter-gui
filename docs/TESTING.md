@@ -2,6 +2,61 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## GUI 与 Core/托盘双进程隔离及防卡死修复（2027-01-03）
+
+分支 `feat/isolate-gui-from-core-tray`（基于 `c24c2f2f`），Windows 11 Build 26300 x64，rustc 1.100.1。针对桌面端 `AppHangB1`（`Event ID 1002`）导致整个进程卡死闪退、短暂断流的问题，在不改动 `Cargo.toml` / `Cargo.lock`、保持单可执行文件的前提下完成核心/托盘与原生 GPUI 窗口进程隔离，并补齐 Linux、macOS 与 Windows 7/8 `web-shell` 的跨端细节：
+
+- **双进程隔离与防残留（Windows / Linux / macOS）**：新增 `crates/proxyfilter/src/gui_bridge/`，由宿主进程持有 `UnifiedCore`、`WifiController`、`TrayHandle` 与看门狗，窗口子进程（`--ui-client` / `--ui-unlock`）经私有本地桥（复用 `proxyfilter-engine::ipc` 新增的 `start_raw` / `call_raw_bytes`）与 `stdin` 传递的 256 位令牌通信；Windows `GuiJob`（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`）、Linux `PR_SET_PDEATHSIG(SIGTERM)`、macOS `kqueue`（`EVFILT_PROC` + `NOTE_EXIT`）与 `stdin` EOF 监听双重防止孤儿进程。
+- **卡死/闪退恢复与托盘救援**：新增 `PF1115`（`GUI_CRASHED`）、`PF1116`（`GUI_HUNG`）及 14 种语言文案；三端托盘/菜单栏新增“重启界面”菜单项、临时提示文本与桌面通知（Win32 气泡、Linux `zbus` 调用 `org.freedesktop.Notifications::Notify`、macOS 经 `/usr/bin/osascript` 参数数组调用 `display notification`），并修复 `tray/win.rs` `Drop` 未发 `WM_CANCELMODE` 且无界 `join()` 的潜在死锁（改为 2 秒有界 `Condvar` 等待）。
+- **Linux 四项缺口修复与 macOS 双进程细节**：Linux `--minimized` 启动等待异步 SNI 宿主探测（`wait_initial_visual`），宿主初次与唤醒拉起 `--ui-client` 时经环境变量和 `BootstrapPayload.activation_token` 透传 Wayland `XDG_ACTIVATION_TOKEN` 且无令牌时清理遗留 `XDG_ACTIVATION_TOKEN` / `DESKTOP_STARTUP_ID`，Wayland 远端隐藏仍销毁窗口保留实体草稿并由 `HostToGuiCmd::Show` 触发 `reopen_main_window`。macOS 宿主以 `NSApplicationActivationPolicy::Accessory` 泵送 AppKit 事件并独享菜单栏图标，补齐 `hide` 空标题隐藏、`set_tip` 覆盖与缓存式深浅色图标重绘，在 `single_window_wake` 注册 `SHOW_SIGNAL` 支持 Dock 唤回解锁窗，并通过 `open_main_window` 的远端 `on_app_quit`（含 Dock 右键退出及系统注销）与 `Cmd+Q` 干净上报 `GuiExitIntent::ExitApp`。
+- **Windows 7/8 `web-shell` 托盘救援**：`shell.rs` 启动时立即激活持久化语言，`tray_icon` 新增“重启界面”（按 `ShellWindowTracker` 终止内置或追踪到的浏览器 PID 并标为 `superseded` 后重开）、1 秒状态/语言同步及内置浏览器非零退出时记录 `PF1115` 并弹气泡提醒（宿主与托盘保持运行）；`core/notices.rs` 将 `GUI_CRASHED` 放开至 `web-shell`。
+- **主线程非阻塞与栈溢出修复**：`ui/app_icons.rs` 改为有界后台线程异步加载图标；启动与设置页的 `service::query_status()`、`autostart_enabled()`、`trim_working_set()` 均脱离 UI 线程；隔离实测捕获调试构建下 `--ui-client` 在 Windows 默认 1 MiB 主线程栈下于 `ProxyFilterApp::new` 处溢出，已将 `gui_bridge::run_hidden_command` 前移至 `main()` 并在 `build.rs` 为 Windows MSVC 设置 `/STACK:8388608`。
+- **兼容与跨端**：`proxyfilter-web`（`wasm32`）补充 `tray.rs` 桩项；`--headless`、`--service`、`--ipc-status` 保持原有行为不变。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `python -I scripts/gen-third-party-notices.py --check` | 通过 |
+| `python -I scripts/check-build-metadata.py` | 通过（`0.04` / `0.0.4`） |
+| `git diff --check` | 通过 |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | 通过（0 告警） |
+| `cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings` | 通过（0 告警） |
+| `cargo check --locked -p proxyfilter --no-default-features --features web-shell` | 通过（`shell.rs` / `notices.rs` / `tray/win.rs` 0 告警；含 1 项既有 `core/ip_info.rs` 未使用导入告警） |
+| `cargo check --locked --target wasm32-unknown-unknown -p proxyfilter-web` | 通过（含既有 `wasm32` dead-code 告警） |
+| `node --test site/test/*.test.js` | 23 通过，0 失败 |
+| `cargo test --locked -p proxyfilter --bin proxyfilter` | 839 通过，0 失败 |
+| `cargo test --locked -p proxyfilter --test distribution` | 18 通过，0 失败 |
+| `cargo test --locked -p proxyfilter --no-default-features` | 212 通过（bin）+ 18 通过（distribution），0 失败 |
+| `cargo test --locked -p proxyfilter --no-default-features --features web-shell --bin proxyfilter -- shell::tests` | 2 通过，0 失败（补齐既有 `core/tests/rollback.rs` 的 `ExitCheck` 导入；含 1 项既有 `core/ip_info.rs` 未使用导入告警） |
+| `cargo build --locked -p proxyfilter --bin proxyfilter` | 通过 |
+| 隔离多进程 Windows 冒烟实测（`target/debug/proxyfilter.exe` + 临时 `--data-dir` + 回环 `MixedInbound`） | 通过：① 双进程启动（Host `74548` + `--cleanup-guard` `36084` + `--ui-client` `70376`）且 `CONNECT` 回显正常；② 仅强杀 `--ui-client` 后 Host 存活、`CONNECT` 回显持续正常、日志记录 `PF1115`；③ 二次启动同 `--data-dir` 唤醒并拉起新 `--ui-client`（`70376 -> 25428`）且 `CONNECT` 回显正常；④ `--quit-installed` 返回 `0` 且零残留 |
+
+- **未覆盖**：真实 Linux 桌面（X11/Wayland、`PR_SET_PDEATHSIG`、`ksni` 托盘、`org.freedesktop.Notifications` 与 Wayland 激活令牌）运行实测；真实 macOS 原生编译与运行时验收（`Accessory` 宿主、`kqueue` 防残留、`osascript` 通知与 Dock/Cmd+Q）；真实 Windows 7 浏览器与 `web-shell` 运行实测；真实卡死注入与气泡通知、点击托盘“重启界面”的桌面实窗截图验收；加密配置 `--ui-unlock` 交互解锁流程实窗验收；Release / `quick` 构建实测。
+
+## 节点 TLS 握手首包分片与节点页状态列防截断（2027-01-03）
+
+分支 `feat/node-tls-fragment-and-status-col`（基于 `main` `c24c2f2f`），Windows 11 x64，rustc 1.100.1。新增按节点配置、默认关闭的明文代理 TCP TLS 首包分片开关，并修复节点页状态列在显示 UDP 探测徽章时挤压延迟或状态文本的问题：
+
+- **配置模型与校验**：`ProxyProtocol` 新增 `supports_tls_fragment()`（仅 `Socks5` / `Socks4a` / `Http`），`ProxyNode` 新增 `#[serde(default, skip_serializing_if = "std::ops::Not::not")] pub tls_fragment: bool`，`auth_issue()` 拒绝在 `Https`、`Shadowsocks`、`L2tp`、`Pptp` 上开启该选项（返回 `Issue::ProxyTls`）；旧配置缺省加载为 `false`，关闭时不写入序列化输出。
+- **引擎首包分片（`TlsFragmentIo`）**：新增 `crates/proxyfilter-engine/src/upstream/tls_fragment.rs`，仅在首个出站写入符合 TLS ClientHello（`0x16 0x03 0x00..=0x04` 且握手类型 `0x01`）时按 `5` 字节记录头 + 短暂异步间隔（默认 `5 ms`）分两次写入，不改动协议字节也不拆分 TLS 记录；统一接入 `chain::connect_route`、`chain::reach_exit`、`vpn::node::connect_route`、`probes.rs` 与 `probes/chain.rs`。在多跳代理链中，前序明文节点开启 `tls_fragment` 后若到达 `HTTPS` 跳，也会在该 `HTTPS` 跳自身的 `tls::connect` 握手前分段（`exit_tls_fragment_flags` / `tunnel_with_tls_fragment`），加密/VPN 跳之后自动复位；未开启时保持裸 `TcpStream` 与 Linux `splice` 零开销路径，并补齐 `mixed/node_tunnel.rs` 与 `probes.rs` 拨号后的 `TCP_NODELAY`。
+- **运行时、CLI、界面与 14 语言**：`probes.rs`、`probes/chain.rs` 与 `ip_info` 将 `tls_fragment` 纳入端点指纹/缓存键；`cli_cmd.rs` 增加 `--tls-fragment` 与 JSON 输出字段；节点编辑器仅对明文 TCP 协议显示开关并在切换协议（含 HTTP→HTTPS）时自动重置；节点行显示 `TLS 分片` 徽章；同步 14 种语言 `upstream_auth.json`（统一 LF）。
+- **节点页状态列防截断**：`crates/proxyfilter/src/ui/views/proxies/table.rs` 将状态列由固定 `168 px` 改为可随空闲空间伸展的 `Col::grow_by(168., 0.8)`，并在 `natural()` 中计入圆点、间距与可选 UDP 探测徽章宽度；已连通延迟（`Health::Up(_)`）禁止收缩以免被压成 `…`，较长错误状态截断并提供完整悬停提示，且为状态文本与 UDP 徽章生成带分组作用域的唯一元素 ID。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `python -I scripts/gen-third-party-notices.py --check` | 通过 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 通过（0 告警） |
+| `cargo clippy --workspace --all-targets --no-default-features -- -D warnings` | 通过（0 告警） |
+| `cargo test -p proxyfilter-core` | 283 通过，0 失败，1 忽略 |
+| `cargo test -p proxyfilter-engine --lib` | 首轮全量 538 通过、4 失败（2 项既有 `windows_wintun`、1 项已修复的 `tls_fragment` 测试竞态、1 项无关的 Windows UDP `10054` `vpn::pptp` 复位）；补齐多跳 `HTTPS` 握手分段后复跑 `upstream::` 32 通过，0 失败（含 `exit_tls_fragment_flags_cover_all_multi_hop_chain_shapes` 与 `socks5_tls_fragment_splits_following_https_hop_client_hello`） |
+| `cargo test -p proxyfilter-engine --test mixed_tcp --test proxy_chain --test route_exits --test udp_associate --test node_dns` | 48 通过（23 / 5 / 4 / 0 / 16），0 失败（按约束跳过 `host_engines` 与 `host_strict`）；补齐多跳修复后复跑 `proxy_chain` 4 通过、`proxyfilter --bin proxyfilter --no-default-features core::probes::chain::tests` 2 通过，0 失败 |
+| `cargo test -p proxyfilter --bin proxyfilter` | 829 通过，0 失败（含 14 种语言完整性、节点行标记与状态列宽度单测） |
+| `cargo test -p proxyfilter --test distribution` | 18 通过，0 失败 |
+| `cargo check --locked --target wasm32-unknown-unknown -p proxyfilter-web` | 通过 |
+
+- **未覆盖**：使用 `dist/test-builds/proxyfilter-tls-fragment.exe` 替换运行中实例后的真实明文 SOCKS5 节点与游戏实测；桌面端节点编辑器开关与节点页状态列实窗截图验收；干净无运行中 TUN 环境下的 2 项 `windows_wintun` 既有测试及 `vpn::pptp` 独立复跑；Linux/macOS 原生编译与测试。
+
 ## 高级防护默认跟随规则、节点 UDP/NAT 检测、NDIS/WinDivert 加固与规则页完善（2027-01-02）
 
 分支 `feat/udp-probe-defaults-ndis-rules-ui`（基于 `008f8203`），Windows 11 x64，rustc 1.100.1。在 `008f8203` 四项引擎修复之上，补齐默认防护策略迁移、真实 UDP/Full-Cone 探测、NDIS/WinDivert 稳定性与规则页快捷操作：

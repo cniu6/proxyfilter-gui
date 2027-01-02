@@ -244,6 +244,7 @@ fn node(id: &str, addr: &str, udp: bool) -> ProxyNode {
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         supports_udp: udp,
         bind_nic_id: None,
         dns: Vec::new(),

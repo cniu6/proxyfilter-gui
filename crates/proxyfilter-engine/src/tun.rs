@@ -2,6 +2,7 @@
 //! x64/ARM64/x86, `/dev/net/tun` on Linux, `utun` on macOS) + `smoltcp 0.14`
 //! user-space IPv4/IPv6 TCP+UDP stack.
 
+pub(crate) mod broadcast;
 pub mod buffer;
 pub mod device;
 pub(crate) mod eim;
@@ -11,7 +12,6 @@ pub(crate) mod icmp;
 mod ipv6_tests;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) mod nat_table;
-#[cfg_attr(not(windows), allow(dead_code))]
 mod polling;
 pub mod stack;
 pub(crate) mod system_dns;
@@ -641,6 +641,7 @@ mod tests {
             password: None,
             cipher: None,
             tls_skip_verify: false,
+            tls_fragment: false,
             supports_udp: true,
             bind_nic_id: None,
             dns: Vec::new(),

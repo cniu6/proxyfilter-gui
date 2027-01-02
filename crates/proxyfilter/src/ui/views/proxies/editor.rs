@@ -197,6 +197,7 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
                     cx.listener(|this, value, _, cx| {
                         if let Some(d) = &mut this.node {
                             d.protocol = if *value {
+                                d.tls_fragment = false;
                                 ProxyProtocol::Https
                             } else {
                                 d.tls_skip_verify = false;
@@ -231,6 +232,21 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
                         .child(prose(auth_tr::tls_skip_verify_warning())),
                 )
             })
+        })
+        .when(draft.protocol.supports_tls_fragment(), |view| {
+            view.child(setting_switch_row(
+                "node-tls-fragment",
+                auth_tr::tls_fragment(),
+                auth_tr::tls_fragment_hint(),
+                draft.tls_fragment,
+                cx.listener(|this, value, _, cx| {
+                    if let Some(d) = &mut this.node {
+                        d.tls_fragment = *value;
+                    }
+                    cx.notify();
+                }),
+                cx,
+            ))
         })
         .when(!draft.protocol.supports_mixed_udp(), |view| {
             view.child(hint(tr::tcp_only_node(), cx))

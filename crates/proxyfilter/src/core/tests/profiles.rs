@@ -21,6 +21,7 @@ fn node(id: &str) -> ProxyNode {
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         supports_udp: true,
         bind_nic_id: None,
         dns: Vec::new(),

@@ -24,6 +24,7 @@ pub(super) struct NodeDraft {
     pub protocol: ProxyProtocol,
     pub cipher: ShadowsocksCipher,
     pub tls_skip_verify: bool,
+    pub tls_fragment: bool,
     pub udp: bool,
     pub interface: Option<String>,
 }
@@ -97,6 +98,7 @@ impl NodeDraft {
                 .and_then(|n| n.cipher)
                 .unwrap_or(ShadowsocksCipher::Aes256Gcm),
             tls_skip_verify: node.is_some_and(|n| n.tls_skip_verify),
+            tls_fragment: node.is_some_and(|n| n.tls_fragment),
             udp: node.map_or_else(|| protocol.supports_mixed_udp(), |n| n.supports_udp),
             interface: node.and_then(|n| n.bind_nic_id.clone()),
             original: source,
@@ -127,6 +129,9 @@ impl NodeDraft {
         self.protocol = protocol;
         if !protocol.uses_tls() {
             self.tls_skip_verify = false;
+        }
+        if !protocol.supports_tls_fragment() {
+            self.tls_fragment = false;
         }
         self.udp = if protocol.supports_mixed_udp() {
             match &self.original {
@@ -179,6 +184,7 @@ impl NodeDraft {
         let eff_pass = (self.protocol.supports_password() && !pass.is_empty()).then_some(pass);
         let eff_cipher = (self.protocol == ProxyProtocol::Shadowsocks).then_some(self.cipher);
         let eff_skip = self.protocol.uses_tls() && self.tls_skip_verify;
+        let eff_fragment = self.protocol.supports_tls_fragment() && self.tls_fragment;
         let eff_psk = self.read_psk(cx);
         let eff_tags = proxyfilter_core::parse_tags(&self.tags.text(cx));
         match &self.original {
@@ -193,6 +199,7 @@ impl NodeDraft {
                     || eff_psk != node.ipsec_psk
                     || eff_cipher != node.cipher
                     || eff_skip != node.tls_skip_verify
+                    || eff_fragment != node.tls_fragment
                     || (self.protocol.supports_mixed_udp() && self.udp) != node.supports_udp
                     || self.interface != node.bind_nic_id
                     || split_dns(&self.dns.text(cx)) != node.dns
@@ -206,6 +213,7 @@ impl NodeDraft {
                     || eff_pass.is_some()
                     || eff_psk.is_some()
                     || eff_skip
+                    || eff_fragment
                     || self.protocol != ProxyProtocol::Socks5
                     || !self.udp
                     || self.interface.is_some()
@@ -237,6 +245,7 @@ impl NodeDraft {
             password: None,
             cipher: None,
             tls_skip_verify: false,
+            tls_fragment: false,
             supports_udp: false,
             bind_nic_id: None,
             dns: Vec::new(),
@@ -261,6 +270,7 @@ impl NodeDraft {
         node.cipher = (self.protocol == ProxyProtocol::Shadowsocks).then_some(self.cipher);
         node.ipsec_psk = self.read_psk(cx);
         node.tls_skip_verify = self.protocol.uses_tls() && self.tls_skip_verify;
+        node.tls_fragment = self.protocol.supports_tls_fragment() && self.tls_fragment;
         node.supports_udp = self.protocol.supports_mixed_udp() && self.udp;
         node.bind_nic_id.clone_from(&self.interface);
         node.dns = split_dns(&self.dns.text(cx));

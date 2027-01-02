@@ -1,8 +1,7 @@
 //! Shared saved-profile cache. The rules quick bar and the profiles page read
 //! the same snapshot; every mutation invalidates it and the next tick (or an
 //! explicit `refresh`) refetches on the background executor.
-use crate::core::UnifiedCore;
-use crate::ui::ProxyFilterApp;
+use crate::ui::{ProxyFilterApp, UiCore};
 use gpui_kit::*;
 use proxyfilter_core::profiles::ProfileInfo;
 use std::sync::Arc;
@@ -42,11 +41,7 @@ impl ProfilesCache {
 
     /// Same throttled background fetch the quick bar used to own; now shared
     /// so both pages observe one cache and one generation counter.
-    pub(in crate::ui) fn poll(
-        &mut self,
-        core: &Arc<UnifiedCore>,
-        cx: &mut Context<ProxyFilterApp>,
-    ) {
+    pub(in crate::ui) fn poll(&mut self, core: &Arc<UiCore>, cx: &mut Context<ProxyFilterApp>) {
         let stale = self
             .at
             .is_none_or(|at| at.elapsed() > Duration::from_secs(10));

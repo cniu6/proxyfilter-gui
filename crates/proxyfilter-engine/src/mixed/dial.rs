@@ -226,7 +226,9 @@ impl Dial<'_> {
             }
             let connected = if let Some(id) = nic {
                 let prepare = |socket: &TcpSocket, bound: bool| {
-                    Ok(self.guard.socket_guard(bound).protect(socket, address)?)
+                    self.guard.socket_guard(bound).protect(socket, address)?;
+                    crate::widen_outbound_window(socket, address);
+                    Ok(())
                 };
                 let policy = self.nic_missing_policy;
                 match connect_tcp_interface(address, id, policy, MEMBER_TIMEOUT, prepare).await {
@@ -244,6 +246,7 @@ impl Dial<'_> {
                     TcpSocket::new_v6()?
                 };
                 self.guard.socket_guard(false).protect(&socket, address)?;
+                crate::widen_outbound_window(&socket, address);
                 match tokio::time::timeout(PER_ADDR_CONNECT_TIMEOUT, socket.connect(address)).await
                 {
                     Ok(res) => res,

@@ -249,6 +249,7 @@ fn a_mode_or_added_rules_that_cannot_start_are_named_and_undone() {
 #[cfg(feature = "console")]
 #[test]
 fn the_exit_check_names_the_rule_that_decided() {
+    use crate::core::exit_ip::ExitCheck;
     let primary = free_addr();
     let dir = profile(primary);
     let core = UnifiedCore::boot(dir.path().to_owned()).unwrap();

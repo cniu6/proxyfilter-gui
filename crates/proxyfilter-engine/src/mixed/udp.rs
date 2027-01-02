@@ -15,7 +15,7 @@ use crate::udp_socket::{
 use anyhow::{ensure, Result};
 use arc_swap::ArcSwap;
 use outbound::{next_event, Flow, ProxyTransport, ReplyEvent};
-use policy::{FlowFingerprint, Policy, ProxyTransportKey, Route};
+use policy::{FlowFingerprint, Policy, ProxyTransportKey, Route, RouteDecision};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -242,6 +242,42 @@ fn drop_transport_flows(flows: &mut Vec<Flow>, transport_id: u64, fail: bool) {
 }
 
 impl Session {
+    async fn reply_dns_refused(&self, socket: &UdpSocket, frame: &Datagram<'_>) {
+        if frame.target.port != 53 || self.client.port() == 0 {
+            return;
+        }
+        let Some(refused) = crate::dns::wire::build_refused(frame.payload) else {
+            return;
+        };
+        let Some(mut pkt) = wire::target_header(&frame.target) else {
+            return;
+        };
+        pkt.extend_from_slice(&refused);
+        let _ = socket.send_to(&pkt, self.client).await;
+    }
+
+    fn log_dns_block(&self, frame: &Datagram<'_>, reason: &str) {
+        let proc_name = if self.process.name.is_empty() {
+            "mixed-client"
+        } else {
+            &self.process.name
+        };
+        let dst = SocketAddr::new(
+            frame
+                .target
+                .ip()
+                .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
+            frame.target.port,
+        );
+        crate::failure::log_dns_guard(
+            self.published.ctx.telemetry.mem_logs(),
+            proc_name,
+            "UDP",
+            dst,
+            reason,
+        );
+    }
+
     /// Synchronize with any updated `Published` context or policy snapshots.
     /// Returns `true` when the underlying `EngineContext` & `EngineMode` stayed
     /// the same (so surviving flows remain valid); returns `false` when the
@@ -334,6 +370,7 @@ impl Session {
     /// Returns `false` when `transport` itself failed and must be dropped.
     async fn attach_and_flush_proxied(
         &self,
+        socket: &UdpSocket,
         policy: &Policy,
         pending: PendingProxy,
         transport: &ProxyTransport,
@@ -391,6 +428,8 @@ impl Session {
                 continue;
             };
             if let Some(reason) = policy.dns_check(self, &frame, true) {
+                self.log_dns_block(&frame, reason);
+                self.reply_dns_refused(socket, &frame).await;
                 policy.block(
                     self,
                     &frame.target,
@@ -427,6 +466,7 @@ impl Session {
     #[allow(clippy::too_many_arguments)]
     async fn open(
         &self,
+        socket: &UdpSocket,
         policy: &Policy,
         mut raws: Vec<Vec<u8>>,
         announced: Option<&str>,
@@ -456,8 +496,16 @@ impl Session {
                 return;
             }
             policy.learn_address(self, &frame.target).await;
-            Route::select(self, policy, &frame, announced)
-                .map(|route| (frame.target.clone(), frame.payload.len(), route))
+            match Route::select(self, policy, &frame, announced) {
+                RouteDecision::Selected(route) => {
+                    Some((frame.target.clone(), frame.payload.len(), *route))
+                }
+                RouteDecision::DnsRefused => {
+                    self.reply_dns_refused(socket, &frame).await;
+                    None
+                }
+                RouteDecision::Blocked => None,
+            }
         }) else {
             return;
         };
@@ -504,7 +552,14 @@ impl Session {
             if let Some(pos) = transports.iter().position(|t| t.key == key) {
                 let transport_id = transports[pos].id;
                 let ok = self
-                    .attach_and_flush_proxied(policy, pending, &transports[pos], flows, deadline)
+                    .attach_and_flush_proxied(
+                        socket,
+                        policy,
+                        pending,
+                        &transports[pos],
+                        flows,
+                        deadline,
+                    )
                     .await;
                 if !ok {
                     transports.remove(pos);
@@ -567,12 +622,20 @@ impl Session {
 
     /// Send the datagrams that arrived for a direct destination while it was
     /// opening, in order, with the same DNS checks a cached flow applies.
-    async fn flush_direct_queued(&self, policy: &Policy, flow: &Flow, queued: &[Vec<u8>]) -> bool {
+    async fn flush_direct_queued(
+        &self,
+        socket: &UdpSocket,
+        policy: &Policy,
+        flow: &Flow,
+        queued: &[Vec<u8>],
+    ) -> bool {
         for raw in queued {
             let Some(frame) = Datagram::parse(raw) else {
                 continue;
             };
             if let Some(reason) = policy.dns_check(self, &frame, false) {
+                self.log_dns_block(&frame, reason);
+                self.reply_dns_refused(socket, &frame).await;
                 policy.block(
                     self,
                     &frame.target,
@@ -631,6 +694,7 @@ impl Session {
                 let late = hellos.swap_remove(at);
                 let in_use = flows.len() + opening.target_count() + hellos.len();
                 self.open(
+                    &socket,
                     &policy,
                     late.raws,
                     None,
@@ -676,7 +740,7 @@ impl Session {
                                         &flow.fingerprint,
                                     ) =>
                             {
-                                if self.flush_direct_queued(&policy, &flow, &queued).await {
+                                if self.flush_direct_queued(&socket, &policy, &flow, &queued).await {
                                     let next_idle = Instant::now() + policy.idle();
                                     flow.expires = next_idle;
                                     flows.push(flow);
@@ -713,6 +777,7 @@ impl Session {
                                     let tid = transports[t_pos].id;
                                     let ok = self
                                         .attach_and_flush_proxied(
+                                            &socket,
                                             &policy,
                                             pending,
                                             &transports[t_pos],
@@ -776,6 +841,7 @@ impl Session {
                                     }
                                     alive = self
                                         .attach_and_flush_proxied(
+                                            &socket,
                                             &policy,
                                             pending,
                                             &transport,
@@ -957,6 +1023,8 @@ impl Session {
                     if let Some(index) = flows.iter().position(|f| f.target == frame.target) {
                         let cached = &flows[index];
                         if let Some(reason) = policy.dns_check(self, &frame, cached.proxied()) {
+                            self.log_dns_block(&frame, reason);
+                            self.reply_dns_refused(&socket, &frame).await;
                             policy.block(
                                 self,
                                 &frame.target,
@@ -1036,6 +1104,7 @@ impl Session {
                     }
                     let in_use = flows.len() + opening.target_count() + hellos.len();
                     self.open(
+                        &socket,
                         &policy,
                         raws,
                         announced.as_deref(),

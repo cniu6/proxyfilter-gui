@@ -16,6 +16,7 @@ fn node(id: &str, host: &str, port: u16, nic: Option<&str>) -> ProxyNode {
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         supports_udp: true,
         bind_nic_id: nic.map(str::to_owned),
         dns: Vec::new(),
@@ -69,6 +70,9 @@ fn every_endpoint_field_invalidates_the_cache() {
         endpoint,
         Endpoint::from_node(&node("n", "127.0.0.1", 1080, Some("nic-1")))
     );
+    let mut fragmented = node("n", "127.0.0.1", 1080, None);
+    fragmented.tls_fragment = true;
+    assert_ne!(endpoint, Endpoint::from_node(&fragmented));
 }
 
 #[test]

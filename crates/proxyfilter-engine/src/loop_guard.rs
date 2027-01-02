@@ -159,6 +159,20 @@ impl LoopGuard {
         }
     }
 
+    /// Store counters mirrored from a separate host process over the local UI bridge.
+    pub fn mirror(&self, seen: LoopDiagnostics) {
+        self.self_loops.store(seen.self_loops, Ordering::Relaxed);
+        self.connection_bursts
+            .store(seen.connection_bursts, Ordering::Relaxed);
+        self.dns_loops.store(seen.dns_loops, Ordering::Relaxed);
+        self.dns_type_blocks
+            .store(seen.dns_type_blocks, Ordering::Relaxed);
+        self.malformed_dns
+            .store(seen.malformed_dns, Ordering::Relaxed);
+        self.flow_limit_hits
+            .store(seen.flow_limit_hits, Ordering::Relaxed);
+    }
+
     pub(crate) fn count_flow_limit_hit(&self) {
         self.flow_limit_hits.fetch_add(1, Ordering::Relaxed);
     }

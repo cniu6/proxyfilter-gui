@@ -160,7 +160,8 @@ impl Relay {
         let missing_proxy = matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
         let not_unicast = dns.bypass_lan_multicast
             && !dst.ip().is_unspecified()
-            && is_multicast_or_link_local(dst.ip());
+            && (is_multicast_or_link_local(dst.ip())
+                || crate::tun::broadcast::is_local_broadcast(dst.ip()));
         if missing_proxy
             || not_unicast
             || matches!(
@@ -202,6 +203,7 @@ impl Relay {
         Some(Decision {
             source,
             target: UpstreamTarget {
+                forwarded: None,
                 ctx: Arc::clone(ctx),
                 dst,
                 domain,
@@ -256,14 +258,18 @@ impl Relay {
                         sniff::NameProbe::new(&req.flow).stream(&req.flow, &first[..n]);
                     }
                     let proxied = matches!(req.action, RuleAction::Proxy(_));
-                    req.flow.fail_with(crate::failure::classify(&err, proxied));
-                    crate::failure::log_dial_failure(
+                    let route = crate::failure::route_tag(&req.action);
+                    let reason = crate::failure::classify(&err, proxied);
+                    req.flow.fail_with(reason);
+                    crate::failure::log_dial_failure_with(
                         ctx.telemetry.mem_logs(),
                         &decision.label,
                         req.dst,
+                        route,
                         proxied,
+                        reason,
                         format!(
-                            "{} TCP dial failed -> {}: {err}",
+                            "{} TCP dial failed -> {} [{route}]: {err}",
                             self.mode.short_name(),
                             req.dst
                         ),
@@ -381,8 +387,9 @@ pub(crate) async fn pump(
     upload: bool,
     dns: DnsCheck<'_>,
 ) -> std::io::Result<()> {
+    const MIN_RELAY_BUF: usize = 32 * 1024;
     const MAX_RELAY_BUF: usize = 256 * 1024;
-    let mut buf = vec![0u8; 16 * 1024];
+    let mut buf = vec![0u8; MIN_RELAY_BUF];
     let mut frames = crate::loop_guard::DnsFrames::default();
     let mut name = if upload {
         sniff::NameProbe::new(flow)
@@ -395,7 +402,8 @@ pub(crate) async fn pump(
             break;
         }
         name.stream(flow, &buf[..n]);
-        let was_full = dns.is_none() && n == buf.len();
+        // Grow at 75% fill so MSS-aligned reads (1460 B / 8960 B) ramp smoothly.
+        let grow = dns.is_none() && n * 4 >= buf.len() * 3;
         let ready;
         let out = match dns {
             Some((guard, protection, proxied)) => {
@@ -408,12 +416,15 @@ pub(crate) async fn pump(
             None => &buf[..n],
         };
         output.write_all(out).await?;
+        // An encrypting upstream may still hold the bytes, and the peer may
+        // wait for them before it says anything.
+        output.flush().await?;
         if upload {
             flow.add_bytes(out.len() as u64, 0);
         } else {
             flow.add_bytes(0, out.len() as u64);
         }
-        if was_full && buf.len() < MAX_RELAY_BUF {
+        if grow && buf.len() < MAX_RELAY_BUF {
             buf.resize((buf.len() * 2).min(MAX_RELAY_BUF), 0);
         }
     }
@@ -497,10 +508,58 @@ mod half_close_tests {
         }
     }
 
+    /// Accepts everything but delivers it only when flushed, as an encrypting
+    /// stream does under back-pressure.
+    #[derive(Default)]
+    struct HoldsUntilFlush {
+        held: Vec<u8>,
+        delivered: Arc<std::sync::Mutex<Vec<u8>>>,
+    }
+
+    impl AsyncWrite for HoldsUntilFlush {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            self.held.extend_from_slice(buf);
+            Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            let held = std::mem::take(&mut self.held);
+            self.delivered.lock().unwrap().extend(held);
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            self.poll_flush(cx)
+        }
+    }
+
     #[tokio::test]
-    async fn half_close_peer_closed_error_preserves_opposite_tail_bytes() {
+    async fn a_chunk_is_delivered_while_the_sender_stays_open() {
         let store = Arc::new(proxyfilter_core::TelemetryStore::new());
-        let record = proxyfilter_core::ConnectionRecord {
+        let flow = store.begin_flow(test_record(), 0, &RuleAction::Direct, true);
+        let (mut app, input) = tokio::io::duplex(64);
+        let output = HoldsUntilFlush::default();
+        let delivered = Arc::clone(&output.delivered);
+        app.write_all(b"request").await.unwrap();
+        let seen = async {
+            while *delivered.lock().unwrap() != b"request" {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        tokio::select! {
+            res = pump(input, output, &flow, true, None) => panic!("pump ended: {res:?}"),
+            res = tokio::time::timeout(std::time::Duration::from_secs(2), seen) => {
+                res.expect("the chunk stayed buffered");
+            }
+        }
+    }
+
+    fn test_record() -> proxyfilter_core::ConnectionRecord {
+        proxyfilter_core::ConnectionRecord {
             id: 1,
             timestamp_ms: 0,
             pid: 0,
@@ -523,8 +582,13 @@ mod half_close_tests {
             lifetime_ms: 0,
             state: proxyfilter_core::ConnectionState::Active,
             failure: None,
-        };
-        let flow = store.begin_flow(record, 0, &RuleAction::Direct, true);
+        }
+    }
+
+    #[tokio::test]
+    async fn half_close_peer_closed_error_preserves_opposite_tail_bytes() {
+        let store = Arc::new(proxyfilter_core::TelemetryStore::new());
+        let flow = store.begin_flow(test_record(), 0, &RuleAction::Direct, true);
 
         for kind in [
             io::ErrorKind::NotConnected,

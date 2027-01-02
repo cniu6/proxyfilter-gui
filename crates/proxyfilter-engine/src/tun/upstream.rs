@@ -34,7 +34,19 @@ pub(super) fn dropped_udp_reply_count() -> u64 {
     DROPPED_UDP_REPLIES.load(Ordering::Relaxed)
 }
 
+/// How the address a port forward resolves is checked. A forward has no app
+/// whose name the rules could be asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Forwarded {
+    /// The user chose the exit of this port, so the rules are not consulted.
+    Pinned,
+    /// The rules chose it, asked as the forwarder itself.
+    ByRules,
+}
+
 pub(crate) struct UpstreamTarget {
+    /// Set for port forwards only.
+    pub forwarded: Option<Forwarded>,
     pub ctx: Arc<EngineContext>,
     pub dst: SocketAddr,
     pub domain: Option<String>,
@@ -58,10 +70,15 @@ fn direct_ip_allowed_by_rules(
     addr: SocketAddr,
     protocol: TransportProtocol,
 ) -> bool {
+    let process_name = match req.forwarded {
+        Some(Forwarded::Pinned) => return true,
+        Some(Forwarded::ByRules) => crate::forward::RULES_NAME,
+        None => &req.process_name,
+    };
     direct_ip_allowed_for(
         &req.ctx,
         &req.action,
-        &req.process_name,
+        process_name,
         &req.process_path,
         req.domain.as_deref(),
         addr,
@@ -232,19 +249,18 @@ pub(super) async fn run_tcp(
                         } else {
                             &req.process_name
                         };
-                        req.ctx.telemetry.mem_logs().push(
-                            proxyfilter_core::MemLogLevel::Warn,
-                            proxyfilter_core::MemLogCategory::Bypass,
-                            "dns-guard",
-                            format!(
-                                "Blocked TCP DNS query ({proc_label}) -> {}: {reason:?}",
-                                req.dst
-                            ),
+                        crate::failure::log_dns_guard(
+                            req.ctx.telemetry.mem_logs(),
+                            proc_label,
+                            "TCP",
+                            req.dst,
+                            reason,
                         );
                         break;
                     }
                 };
-                if writer.write_all(&ready).await.is_err() {
+                // Flush too: an encrypting upstream may still hold the bytes.
+                if writer.write_all(&ready).await.is_err() || writer.flush().await.is_err() {
                     break;
                 }
                 flow.add_bytes(ready.len() as u64, 0);
@@ -254,7 +270,7 @@ pub(super) async fn run_tcp(
             // otherwise coalesce consecutive ready chunks up to 64 KiB into one write syscall.
             match to_upstream.try_recv() {
                 Err(_) => {
-                    if writer.write_all(&chunk).await.is_err() {
+                    if writer.write_all(&chunk).await.is_err() || writer.flush().await.is_err() {
                         break;
                     }
                     flow.add_bytes(chunk.len() as u64, 0);
@@ -265,14 +281,14 @@ pub(super) async fn run_tcp(
                     batch.reserve(65_536.max(chunk.len() + second.len()));
                     batch.extend_from_slice(&chunk);
                     batch.extend_from_slice(&second);
-                    while batch.len() < 65_536 {
+                    while batch.len() < 131_072 {
                         let Ok(more) = to_upstream.try_recv() else {
                             break;
                         };
                         name.stream(flow, &more);
                         batch.extend_from_slice(&more);
                     }
-                    if writer.write_all(&batch).await.is_err() {
+                    if writer.write_all(&batch).await.is_err() || writer.flush().await.is_err() {
                         break;
                     }
                     flow.add_bytes(batch.len() as u64, 0);
@@ -282,7 +298,7 @@ pub(super) async fn run_tcp(
         let _ = writer.shutdown().await;
     };
     let down = async {
-        let mut buf = vec![0u8; 16_384];
+        let mut buf = vec![0u8; 32_768];
         loop {
             let n = tokio::select! {
                 biased;
@@ -296,14 +312,14 @@ pub(super) async fn run_tcp(
                     Ok(n) => n,
                 },
             };
-            let was_full = n == buf.len();
+            let should_grow = n * 4 >= buf.len() * 3 && buf.len() < 262_144;
             if from_upstream.send(buf[..n].to_vec()).await.is_err() {
                 break;
             }
             wake();
             flow.add_bytes(0, n as u64);
-            if was_full && buf.len() < 65_536 {
-                buf.resize((buf.len() * 2).min(65_536), 0);
+            if should_grow {
+                buf.resize((buf.len() * 2).min(262_144), 0);
             }
         }
         drop(from_upstream);
@@ -722,6 +738,7 @@ pub(crate) async fn dial_guarded(
         if should_apply_guard(guard, bound_to_nic) {
             guard.protect(sock, target).context("TUN 出站防回环失败")?;
         }
+        crate::widen_outbound_window(sock, target);
         Ok(())
     };
     let connect = async {
@@ -1082,12 +1099,16 @@ async fn run_dns_over_tcp(
             } else {
                 &req.process_name
             };
-            req.ctx.telemetry.mem_logs().push(
-                proxyfilter_core::MemLogLevel::Warn,
-                proxyfilter_core::MemLogCategory::Bypass,
-                "dns-guard",
-                format!("Blocked UDP DNS query ({proc_label}) -> {dst}: {reason:?}"),
+            crate::failure::log_dns_guard(
+                req.ctx.telemetry.mem_logs(),
+                proc_label,
+                "UDP",
+                dst,
+                reason,
             );
+            if let Some(refused) = crate::dns::wire::build_refused(&query) {
+                let _ = reply.send(req.dst, src, &refused).await;
+            }
             continue;
         }
         let ask = async {
@@ -1247,13 +1268,20 @@ pub(crate) async fn run_udp(
     {
         let dns = req.ctx.dns_cfg.load_full();
         let app_is_v4 = src.is_ipv4();
+        // A port forward hands back bare payloads, so the server's family may
+        // differ from the app's. The app's own family is still tried first.
+        let either = dst.ip().is_unspecified() && matches!(reply, UdpReply::Payload(_));
         let real = crate::dns::resolve_direct(domain, dst.port())
             .await
             .ok()
             .and_then(|all| {
+                let mut all: Vec<SocketAddr> = all.into_iter().map(canonical).collect();
+                all.sort_by_key(|a| a.is_ipv4() != app_is_v4);
                 all.into_iter()
-                    .map(canonical)
-                    .filter(|a| direct_fake_candidate_allowed(*a, app_is_v4, req.guard))
+                    .filter(|a| {
+                        let family = if either { a.is_ipv4() } else { app_is_v4 };
+                        direct_fake_candidate_allowed(*a, family, req.guard)
+                    })
                     .take(8)
                     .find(|a| {
                         let ip_str = a.ip().to_string();
@@ -1278,14 +1306,20 @@ pub(crate) async fn run_udp(
         Ok(opened) => opened,
         Err(err) => {
             let proxied = matches!(req.action, RuleAction::Proxy(_));
+            let route = crate::failure::route_tag(&req.action);
             let reason = crate::failure::classify(&err, proxied);
             let tag = udp_open_tag(&err, proxied);
-            crate::failure::log_dial_failure(
+            crate::failure::log_dial_failure_with(
                 req.ctx.telemetry.mem_logs(),
                 log_label,
                 req.dst,
+                route,
                 proxied,
-                format!("TUN UDP open failed -> {} ({reason:?}, {tag})", req.dst),
+                reason,
+                format!(
+                    "TUN UDP open failed -> {} [{route}] ({reason:?}, {tag})",
+                    req.dst
+                ),
             );
             req.flow.fail_with(reason);
             return;
@@ -1386,12 +1420,16 @@ pub(crate) async fn run_udp(
                             .loop_guard
                             .check_dns_query(&data, proxied, &protection)
                     {
-                        req.ctx.telemetry.mem_logs().push(
-                            MemLogLevel::Warn,
-                            MemLogCategory::Bypass,
-                            "dns-guard",
-                            format!("Blocked UDP DNS query ({log_label}) -> {dst}: {reason:?}"),
+                        crate::failure::log_dns_guard(
+                            req.ctx.telemetry.mem_logs(),
+                            log_label,
+                            "UDP",
+                            dst,
+                            reason,
                         );
+                        if let Some(refused) = crate::dns::wire::build_refused(&data) {
+                            let _ = reply.send(req.dst, src, &refused).await;
+                        }
                         continue;
                     }
                 }
@@ -1572,6 +1610,7 @@ mod tests {
             password: None,
             cipher: None,
             tls_skip_verify: false,
+            tls_fragment: false,
             bind_nic_id: None,
             dns: Vec::new(),
             latency_ms: None,

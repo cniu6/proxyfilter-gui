@@ -143,7 +143,7 @@ fn in_app_image(path: &Path) -> bool {
         })
 }
 
-fn prepare_dir() -> Result<PathBuf, ServiceError> {
+pub(crate) fn prepare_dir() -> Result<PathBuf, ServiceError> {
     let dir = dir().ok_or(ServiceError::Unsupported)?;
     fs::create_dir_all(&dir).map_err(ServiceError::Io)?;
     let meta = fs::symlink_metadata(&dir).map_err(ServiceError::Io)?;

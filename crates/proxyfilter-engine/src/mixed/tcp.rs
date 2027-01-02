@@ -14,7 +14,7 @@ use proxyfilter_core::{
 };
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::io::{split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
@@ -22,8 +22,13 @@ impl Session {
     /// Whether a host name read from the client's first bytes could change
     /// what happens to a tunnel requested by address.
     fn wants_host(&self, command: Command, process: &ClientProcess, ip: IpAddr, port: u16) -> bool {
-        matches!(command, Command::SocksConnect | Command::HttpConnect)
-            && self.port.as_ref().is_none_or(|p| p.config.follow_rules)
+        matches!(
+            command,
+            Command::SocksConnect
+                | Command::Socks4Connect
+                | Command::HttpConnect
+                | Command::HttpPlain
+        ) && self.port.as_ref().is_none_or(|p| p.config.follow_rules)
             && sniff::policy_wants_host(
                 &self.dns,
                 &self.loop_guard,
@@ -72,8 +77,15 @@ impl Session {
         let mut confirmed = false;
         let mut announced = None;
         if dst_ip.is_some_and(|ip| self.wants_host(command, &process, ip, target.port)) {
-            announced = sniff::tcp_host(client.buffer()).host();
-            if client.buffer().is_empty() {
+            // A plain HTTP request is already here in full, `Host` included.
+            let plain = command == Command::HttpPlain;
+            announced = sniff::tcp_host(if plain {
+                &initial_payload[..]
+            } else {
+                client.buffer()
+            })
+            .host();
+            if !plain && client.buffer().is_empty() {
                 let unspecified = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0);
                 command
                     .reply(client.get_mut(), Reply::Connected(unspecified))
@@ -271,13 +283,23 @@ impl Session {
                     );
                     Reply::Denied
                 } else {
-                    flow.fail_with(crate::failure::classify(&error, proxied_route));
-                    self.telemetry.mem_logs().push(
-                        MemLogLevel::Error,
-                        MemLogCategory::Error,
+                    let route = crate::failure::route_tag(&outcome.action);
+                    let reason = crate::failure::classify(&error, proxied_route);
+                    flow.fail_with(reason);
+                    let dst_ip = target
+                        .host
+                        .parse::<std::net::IpAddr>()
+                        .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+                    let dst_addr = SocketAddr::new(dst_ip, target.port);
+                    crate::failure::log_dial_failure_with(
+                        self.telemetry.mem_logs(),
                         proc_name,
+                        dst_addr,
+                        route,
+                        proxied_route,
+                        reason,
                         format!(
-                            "TCP dial failed -> {}:{}: {error}",
+                            "TCP dial failed -> {}:{} [{route}]: {error}",
                             target.host, target.port
                         ),
                     );
@@ -375,8 +397,8 @@ impl Session {
                 transfer.map(drop),
             );
         }
-        let (client_in, client_out) = split(client);
-        let (upstream_in, upstream_out) = split(upstream);
+        let (client_in, client_out) = client.into_split();
+        let (upstream_in, upstream_out) = upstream.into_split();
         let dns_arg = check_dns.then_some((&*self.loop_guard, &*self.protection, node.is_some()));
         let transfer = tokio::select! {
             biased;
@@ -456,25 +478,43 @@ fn finish(
             };
             if err.is::<Blocked>() {
                 flow.block();
-                telemetry.mem_logs().push(
-                    MemLogLevel::Warn,
-                    MemLogCategory::Bypass,
-                    proc_name,
-                    format!(
-                        "TCP stream blocked -> {}:{}: {err}",
-                        target.host, target.port
-                    ),
-                );
+                if target.port == 53 {
+                    let dst_ip = target
+                        .host
+                        .parse::<std::net::IpAddr>()
+                        .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+                    crate::failure::log_dns_guard(
+                        telemetry.mem_logs(),
+                        proc_name,
+                        "TCP",
+                        SocketAddr::new(dst_ip, target.port),
+                        &err.to_string(),
+                    );
+                } else {
+                    telemetry.mem_logs().push(
+                        MemLogLevel::Warn,
+                        MemLogCategory::Bypass,
+                        proc_name,
+                        format!(
+                            "TCP stream blocked -> {}:{}: {err}",
+                            target.host, target.port
+                        ),
+                    );
+                }
             } else {
-                flow.end_relay(crate::failure::classify(&err, proxied_route));
-                telemetry.mem_logs().push(
+                let reason = crate::failure::classify(&err, proxied_route);
+                flow.end_relay(reason);
+                let key = format!("relay:{proc_name}:{reason:?}");
+                telemetry.mem_logs().push_sampled_within(
                     MemLogLevel::Error,
                     MemLogCategory::Error,
+                    key,
                     proc_name,
                     format!(
                         "TCP relay closed with error -> {}:{}: {err}",
                         target.host, target.port
                     ),
+                    crate::failure::BURST_LOG_WINDOW_MS,
                 );
             }
             Err(err)
@@ -496,11 +536,12 @@ async fn write_early_payload(
         flow.add_bytes(n as u64, 0);
         pending = &pending[n..];
     }
+    upstream.flush().await?;
     Ok(())
 }
 
-const MIN_PUMP_BUF: usize = 16 * 1024;
-const MAX_PUMP_BUF: usize = 128 * 1024;
+const MIN_PUMP_BUF: usize = 32 * 1024;
+const MAX_PUMP_BUF: usize = 256 * 1024;
 
 async fn pump(
     mut input: impl AsyncRead + Unpin,
@@ -537,7 +578,8 @@ async fn pump(
             break;
         }
         name.stream(flow, &buf[..n]);
-        let was_full = dns.is_none() && n == buf.len();
+        // Grow at 75% fill so MSS-aligned reads (1460 B / 8960 B) ramp smoothly.
+        let grow = dns.is_none() && n * 4 >= buf.len() * 3;
         let mut pending = &buf[..n];
         let mut chunk_written = 0u64;
         while !pending.is_empty() {
@@ -573,9 +615,12 @@ async fn pump(
         } else {
             flow.add_bytes(0, chunk_written);
         }
-        // Zero-delay adaptive upsizing: idle/chatty streams stay at 16 KiB,
-        // while saturated streams immediately double up to 128 KiB.
-        if was_full && buf.len() < MAX_PUMP_BUF {
+        // An encrypting upstream may still hold the bytes, and the peer may
+        // wait for them before it says anything.
+        output.flush().await?;
+        // Zero-delay adaptive upsizing: idle/chatty streams stay at 32 KiB,
+        // while saturated streams immediately double up to 256 KiB.
+        if grow && buf.len() < MAX_PUMP_BUF {
             buf.resize((buf.len() * 2).min(MAX_PUMP_BUF), 0);
         }
     }

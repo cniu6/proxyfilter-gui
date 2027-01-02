@@ -56,6 +56,7 @@ pub(super) struct ProxyRow {
     pub tags: Vec<String>,
     pub has_auth: bool,
     pub insecure_tls: bool,
+    pub tls_fragment: bool,
     pub type_label: String,
     pub tone: TypeTone,
     /// Node address, or the member a group resolves to right now.
@@ -336,6 +337,7 @@ fn group_row(group: &ProxyGroup, ctx: &Context<'_>) -> ProxyRow {
         tags: Vec::new(),
         has_auth: false,
         insecure_tls: false,
+        tls_fragment: false,
         type_label: super::group_editor::strategy_label(group.strategy).to_owned(),
         tone: TypeTone::Strategy,
         target,
@@ -402,6 +404,7 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         .collect();
     let has_auth = node.has_credentials() && node.protocol != ProxyProtocol::Shadowsocks;
     let insecure_tls = node.protocol.uses_tls() && node.tls_skip_verify;
+    let tls_fragment = node.protocol.supports_tls_fragment() && node.tls_fragment;
     let host = proxyfilter_core::bare_ip_host(&node.host);
     let target = if host.contains(':') {
         format!("[{host}]:{}", node.port)
@@ -420,6 +423,7 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         tags: node.tags.clone(),
         has_auth,
         insecure_tls,
+        tls_fragment,
         type_label: type_label.to_owned(),
         tone,
         target,

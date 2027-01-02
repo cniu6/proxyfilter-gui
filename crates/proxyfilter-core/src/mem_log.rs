@@ -1,5 +1,7 @@
 //! Pure in-memory bounded ring buffer (~10 MiB cap, auto-clear on overflow).
 //! Never writes to disk so runtime diagnostics stay zero-overhead.
+pub mod analysis;
+
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -14,7 +16,9 @@ const MAX_MSG_BYTES: usize = 1024;
 const REPEAT_WINDOW_MS: u64 = 2000;
 /// [`MemoryLogRing::push_sampled`] writes one entry per group in this window.
 const SAMPLE_WINDOW_MS: u64 = 10 * 60 * 1000;
-const MAX_SAMPLE_GROUPS: usize = 256;
+const MAX_SAMPLE_GROUPS: usize = 512;
+pub(crate) const FOLDED_PREFIX: &str = "（此前另有 ";
+pub(crate) const FOLDED_MID: &str = " 条同类未记录";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MemLogLevel {
@@ -142,21 +146,36 @@ impl MemoryLogRing {
         target: impl AsRef<str>,
         message: impl AsRef<str>,
     ) {
+        let target = target.as_ref();
+        self.push_sampled_within(level, category, target, target, message, SAMPLE_WINDOW_MS);
+    }
+
+    /// [`Self::push`] with caller-chosen sampling key and window in milliseconds.
+    /// Keeps the displayed `target` clean while folding bursts of the same
+    /// event class, reporting the skipped count on the next emitted entry.
+    pub fn push_sampled_within(
+        &self,
+        level: MemLogLevel,
+        category: MemLogCategory,
+        group_key: impl AsRef<str>,
+        target: impl AsRef<str>,
+        message: impl AsRef<str>,
+        window_ms: u64,
+    ) {
         let now = now_ms();
+        let group_key = group_key.as_ref();
         let skipped = {
             let mut inner = self.inner.lock();
-            if let Some((last, skipped)) = inner.samples.get_mut(target.as_ref()) {
-                if now.saturating_sub(*last) < SAMPLE_WINDOW_MS {
+            if let Some((last, skipped)) = inner.samples.get_mut(group_key) {
+                if now.saturating_sub(*last) < window_ms {
                     *skipped += 1;
                     return;
                 }
             }
-            if !inner.samples.contains_key(target.as_ref())
-                && inner.samples.len() >= MAX_SAMPLE_GROUPS
-            {
+            if !inner.samples.contains_key(group_key) && inner.samples.len() >= MAX_SAMPLE_GROUPS {
                 inner
                     .samples
-                    .retain(|_, (last, _)| now.saturating_sub(*last) < SAMPLE_WINDOW_MS);
+                    .retain(|_, (last, _)| now.saturating_sub(*last) < window_ms);
                 if inner.samples.len() >= MAX_SAMPLE_GROUPS {
                     if let Some(oldest) = inner
                         .samples
@@ -170,13 +189,13 @@ impl MemoryLogRing {
             }
             inner
                 .samples
-                .insert(target.as_ref().to_string(), (now, 0))
+                .insert(group_key.to_owned(), (now, 0))
                 .map_or(0, |(_, skipped)| skipped)
         };
         let message = match skipped {
             0 => message.as_ref().to_string(),
             n => format!(
-                "{}（此前另有 {n} 条同类未记录 / {n} similar entries left out）",
+                "{}{FOLDED_PREFIX}{n}{FOLDED_MID} / {n} similar entries left out）",
                 message.as_ref()
             ),
         };
@@ -649,5 +668,49 @@ mod tests {
             .map(|e| e.target)
             .collect();
         assert_eq!(targets, ["c", "b", "a"]);
+    }
+
+    #[test]
+    fn push_sampled_within_groups_by_custom_key_and_preserves_target() {
+        let ring = MemoryLogRing::default();
+        let (level, category) = (MemLogLevel::Warn, MemLogCategory::Bypass);
+        for i in 0..4 {
+            ring.push_sampled_within(
+                level,
+                category,
+                "dns-guard:app:loop",
+                "dns-guard",
+                format!("blocked {i}"),
+                30_000,
+            );
+        }
+        ring.push_sampled_within(
+            level,
+            category,
+            "dns-guard:other:loop",
+            "dns-guard",
+            "blocked other",
+            30_000,
+        );
+        let snap = ring.snapshot("", None, 10);
+        assert_eq!(snap.total_recorded, 2);
+        assert!(snap.entries.iter().all(|e| e.target == "dns-guard"));
+        ring.inner
+            .lock()
+            .samples
+            .get_mut("dns-guard:app:loop")
+            .unwrap()
+            .0 -= 30_000;
+        ring.push_sampled_within(
+            level,
+            category,
+            "dns-guard:app:loop",
+            "dns-guard",
+            "blocked again",
+            30_000,
+        );
+        let newest = &ring.snapshot("", None, 1).entries[0];
+        assert_eq!(newest.target, "dns-guard");
+        assert!(newest.message.contains("3 similar entries left out"));
     }
 }

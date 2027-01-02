@@ -23,7 +23,7 @@
   "unlock_open_dir_failed": "Não foi possível abrir a pasta de dados automaticamente.",
   "section_title": "Criptografia em repouso",
   "row_title": "Criptografia de configuração e perfis",
-  "row_summary": "Protege o config.toml e os perfis salvos com uma frase secreta e criptografia autenticada. No modo sem janela ou de serviço, defina PROXYFILTER_PASSPHRASE_FILE.",
+  "row_summary": "Criptografa ajustes e perfis com uma frase-senha: um arquivo copiado não revela as senhas dos nós. Esquecida, não há recuperação. Serviço e modo sem janela precisam de PROXYFILTER_PASSPHRASE_FILE.",
   "status_encrypted": "Criptografado",
   "status_unencrypted": "Sem criptografia",
   "enable_button": "Ativar criptografia",

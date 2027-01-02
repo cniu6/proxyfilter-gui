@@ -225,41 +225,29 @@
     ['ghfast-top', 'ghfast.top', (url) => `https://ghfast.top/${url}`],
     ['gitclone', 'gitclone.com', (url) => `https://gitclone.com/${url.replace(/^https:\/\//, '')}`, true],
   ];
+  // 表格和 README 里的下载表一一对应：[系统, 一般下载这个, 其他格式]。
+  // 文件清单要和 site/tools/download-tables.py 一致。
+  const file = (suffix, label = suffix) => ({ name: `ProxyFilterGUI-${ASSET_VER}-${suffix}`, label });
   const DOWNLOADS = {
     windows: [
-      [`ProxyFilterGUI-${ASSET_VER}-windows-setup.exe`, 'Windows 7–11 (auto)', true],
-      [`ProxyFilterGUI-${ASSET_VER}-windows-x64-portable.zip`, 'x64 .zip', false],
-      [`ProxyFilterGUI-${ASSET_VER}-windows-x64-portable.exe`, 'x64 .exe', false],
-      [`ProxyFilterGUI-${ASSET_VER}-windows-arm64-portable.zip`, 'ARM64 .zip', false],
-      [`ProxyFilterGUI-${ASSET_VER}-windows-arm64-portable.exe`, 'ARM64 .exe', false],
-      [`ProxyFilterGUI-${ASSET_VER}-windows7-x64-setup.exe`, 'Win7 x64 + browser .exe', false],
-      [`ProxyFilterGUI-${ASSET_VER}-windows7-x86-setup.exe`, 'Win7 x86 + browser .exe', false],
-      [`ProxyFilterGUI-${ASSET_VER}-windows7-x64-web-portable.zip`, 'Win7 x64 .zip', false],
-      [`ProxyFilterGUI-${ASSET_VER}-windows7-x64-web-portable.exe`, 'Win7 x64 .exe', false],
-      [`ProxyFilterGUI-${ASSET_VER}-windows7-x86-web-portable.zip`, 'Win7 x86 .zip', false],
-      [`ProxyFilterGUI-${ASSET_VER}-windows7-x86-web-portable.exe`, 'Win7 x86 .exe', false],
+      [() => L('Windows 10 / 11（x64、ARM64），Win7–8.1 自动装网页版', 'Windows 10 / 11 (x64, ARM64); Win7–8.1 get the web version'), file('windows-setup.exe'),
+        [file('windows-x64-portable.zip', 'x64 .zip'), file('windows-x64-portable.exe', 'x64 .exe'), file('windows-arm64-portable.zip', 'ARM64 .zip'), file('windows-arm64-portable.exe', 'ARM64 .exe')]],
+      [() => L('Windows 7 64 位（安装版自带浏览器）', 'Windows 7 64-bit (installer includes a browser)'), file('windows7-x64-setup.exe'),
+        [file('windows7-x64-web-portable.zip', '.zip'), file('windows7-x64-web-portable.exe', '.exe')]],
+      [() => L('Windows 7 32 位（安装版自带浏览器）', 'Windows 7 32-bit (installer includes a browser)'), file('windows7-x86-setup.exe'),
+        [file('windows7-x86-web-portable.zip', '.zip'), file('windows7-x86-web-portable.exe', '.exe')]],
     ],
     linux: [
-      [`ProxyFilterGUI-${ASSET_VER}-linux-x64.deb`, 'x64 .deb', true],
-      [`ProxyFilterGUI-${ASSET_VER}-linux-x64.AppImage`, 'x64 .AppImage', false],
-      [`ProxyFilterGUI-${ASSET_VER}-linux-x64.rpm`, 'x64 .rpm', false],
-      [`ProxyFilterGUI-${ASSET_VER}-linux-x64-portable.tar.gz`, 'x64 .tar.gz', false],
-      [`ProxyFilterGUI-${ASSET_VER}-linux-x64-portable`, 'x64 binary', false],
-      [`ProxyFilterGUI-${ASSET_VER}-linux-arm64.deb`, 'arm64 .deb', false],
-      [`ProxyFilterGUI-${ASSET_VER}-linux-arm64.AppImage`, 'arm64 .AppImage', false],
-      [`ProxyFilterGUI-${ASSET_VER}-linux-arm64.rpm`, 'arm64 .rpm', false],
-      [`ProxyFilterGUI-${ASSET_VER}-linux-arm64-portable.tar.gz`, 'arm64 .tar.gz', false],
-      [`ProxyFilterGUI-${ASSET_VER}-linux-arm64-portable`, 'arm64 binary', false],
+      [() => 'Linux x64', file('linux-x64.deb'),
+        [file('linux-x64.rpm', '.rpm'), file('linux-x64.AppImage', '.AppImage'), file('linux-x64-portable.tar.gz', '.tar.gz'), file('linux-x64-portable', null)]],
+      [() => 'Linux arm64', file('linux-arm64.deb'),
+        [file('linux-arm64.rpm', '.rpm'), file('linux-arm64.AppImage', '.AppImage'), file('linux-arm64-portable.tar.gz', '.tar.gz'), file('linux-arm64-portable', null)]],
     ],
     macos: [
-      [`ProxyFilterGUI-${ASSET_VER}-macos-arm64.dmg`, 'Apple Silicon .dmg', true],
-      [`ProxyFilterGUI-${ASSET_VER}-macos-x64.dmg`, 'Intel .dmg', false],
-      [`ProxyFilterGUI-${ASSET_VER}-macos-arm64.pkg`, 'Apple Silicon .pkg', false],
-      [`ProxyFilterGUI-${ASSET_VER}-macos-arm64-portable.zip`, 'Apple Silicon .zip', false],
-      [`ProxyFilterGUI-${ASSET_VER}-macos-arm64-portable`, 'Apple Silicon binary', false],
-      [`ProxyFilterGUI-${ASSET_VER}-macos-x64.pkg`, 'Intel .pkg', false],
-      [`ProxyFilterGUI-${ASSET_VER}-macos-x64-portable.zip`, 'Intel .zip', false],
-      [`ProxyFilterGUI-${ASSET_VER}-macos-x64-portable`, 'Intel binary', false],
+      [() => L('macOS Apple 芯片', 'macOS Apple Silicon'), file('macos-arm64.dmg'),
+        [file('macos-arm64.pkg', '.pkg'), file('macos-arm64-portable.zip', '.zip'), file('macos-arm64-portable', null)]],
+      [() => 'macOS Intel', file('macos-x64.dmg'),
+        [file('macos-x64.pkg', '.pkg'), file('macos-x64-portable.zip', '.zip'), file('macos-x64-portable', null)]],
     ],
   };
   let build = 'windows';
@@ -273,19 +261,13 @@
     const dl = (file) => (cloneOnly ? `${DL_BASE}/${file}` : activeMirror[2](`${DL_BASE}/${file}`));
     const cloneUrl = activeMirror[2]('https://github.com/cniu6/proxyfilter-gui.git');
     const cloneCmd = `git clone ${cloneUrl}\ncd proxyfilter-gui\ncargo build --locked --release -p proxyfilter`;
-    const buttons = DOWNLOADS[build]
-      .map(([file, label, primary]) => `<a class="btn ${primary ? 'primary ' : ''}small" href="${esc(dl(file))}" target="_blank" rel="noopener">${esc(label)}</a>`)
+    const link = (f) => `<a href="${esc(dl(f.name))}" target="_blank" rel="noopener">${esc(f.label ?? L('单文件程序', 'single binary'))}</a>`;
+    const rows = DOWNLOADS[build]
+      .map(([system, usual, others]) => `<tr><th scope="row">${esc(system())}</th><td>${link(usual)}</td><td>${others.map(link).join(' · ')}</td></tr>`)
       .join('');
-    const usual = {
-      windows: L('一般下载第一个安装包就行。', 'Most people only need the first installer.'),
-      linux: L('Debian 和 Ubuntu 下第一个；其他发行版下 .rpm 或 .AppImage。', 'Debian and Ubuntu: take the first file. Other distributions: the .rpm or .AppImage.'),
-      macos: L('苹果芯片下第一个，Intel 下第二个。', 'Apple Silicon: take the first file. Intel: the second.'),
-    }[build];
+    const table = `<div class="table-scroll dl-table"><table><thead><tr><th scope="col">${L('系统', 'Operating system')}</th><th scope="col">${L('一般下载这个', 'Most people take this')}</th><th scope="col">${L('其他格式（免安装等）', 'Other formats (portable and more)')}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
     const mirrorBar = MIRRORS.map(([id, label]) => `<button type="button" data-mirror="${id}" aria-pressed="${id === activeMirror[0]}">${esc(label)}</button>`).join('');
-    const mirrorNote = mirror === 'github'
-      ? ''
-      : `<p class="note">${L('使用镜像下载后，请务必对照 GitHub 的 SHA256SUMS.txt 核对校验值。', 'Verify mirror downloads against SHA256SUMS.txt from GitHub.')}</p>`;
-    const downloadHead = `<p><b>${L('下载 0.04 正式版：', 'Download version 0.04:')}</b> <a class="more" href="${RELEASE_URL}" target="_blank" rel="noopener">GitHub Releases</a> · <a class="more" href="${DL_BASE}/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a></p><div class="row" style="justify-content:flex-start;margin:10px 0">${buttons}</div><p class="note">${usual}</p><p class="note">${L('镜像：', 'Mirror:')}</p><div class="seg" id="mirror-seg" role="group" aria-label="Mirror" style="margin:6px 0 8px;flex-wrap:wrap">${mirrorBar}</div>${mirrorNote}<p><b>${L('或从源码构建：', 'Or build from source:')}</b></p>`;
+    const downloadHead = `<p><b>${L('下载 0.04 正式版：', 'Download version 0.04:')}</b> <a class="more" href="${RELEASE_URL}" target="_blank" rel="noopener">GitHub Releases</a> · <a class="more" href="${DL_BASE}/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a></p><p class="note">${L('镜像：', 'Mirror:')}</p><div class="seg" id="mirror-seg" role="group" aria-label="Mirror" style="margin:6px 0 8px;flex-wrap:wrap">${mirrorBar}</div>${table}${mirror === 'github' ? '' : `<p class="note">${L('使用镜像下载后，请务必对照 GitHub 的 SHA256SUMS.txt 核对校验值。', 'Verify mirror downloads against SHA256SUMS.txt from GitHub.')}</p>`}<p><b>${L('或从源码构建：', 'Or build from source:')}</b></p>`;
     let body = downloadHead;
     if (build === 'windows') {
       body += block('cmd-main', `${cloneCmd}\n.\\target\\release\\proxyfilter.exe`) + `<p>${L('要用 TUN 或 WinDivert，改用打包脚本，它会下载并校验驱动（普通 cargo build 不带驱动）：', 'For TUN or WinDivert use the packaging script; it downloads and verifies the drivers, which a plain cargo build does not include:')}</p>` + block('cmd-extra', 'powershell -File installer/build.ps1 -Arch x64 -PortableOnly');

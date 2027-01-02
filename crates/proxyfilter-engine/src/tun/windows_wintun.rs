@@ -8,16 +8,18 @@ use super::device::{
 use super::windows_egress::{self, EgressRegistration, PhysicalEgress};
 use crate::embedded_drivers::DriverLibrary;
 use anyhow::{ensure, Context, Result};
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Condvar, Mutex, RwLock};
 use std::collections::HashSet;
 use std::ffi::{c_void, OsStr};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStrExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::{GUID, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE,
+    CloseHandle, GetLastError, ERROR_BUFFER_OVERFLOW, ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS,
+    ERROR_SUCCESS, HANDLE, HMODULE,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
@@ -34,7 +36,10 @@ use windows::Win32::Networking::WinSock::{
 use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
 
-const WINTUN_RING_CAPACITY: u32 = 0x0080_0000; // 8 MiB ring buffer
+const WINTUN_RING_CAPACITY: u32 = 0x0100_0000; // 16 MiB ring buffer
+const WINTUN_RING_FALLBACK_CAPACITY: u32 = 0x0080_0000; // 8 MiB fallback
+const TX_RING_RETRY_LIMIT: Duration = Duration::from_millis(2);
+const TX_RING_SPIN_RETRIES: u32 = 32;
 const WINTUN_ADAPTER_GUID: GUID = GUID::from_u128(0x9f4c_5d61_7e82_4a31_b540_2209_c0a8_1801);
 
 type WintunCreateAdapterFn = unsafe extern "system" fn(
@@ -1024,6 +1029,30 @@ fn discover_physical_default_v6(adapter_luid: u64) -> Option<PhysicalRoute> {
     discover_physical_default(AF_INET6, probe.into(), adapter_luid)
 }
 
+fn wait_monitor_stop(stop: &(Mutex<bool>, Condvar), timeout: Duration) -> bool {
+    let mut stopped = stop.0.lock();
+    if *stopped {
+        return true;
+    }
+    let _ = stop.1.wait_for(&mut stopped, timeout);
+    *stopped
+}
+
+fn take_flagged_notice(flag: &AtomicBool, notice: &Mutex<Option<String>>) -> Option<String> {
+    if !flag.load(Ordering::Acquire) {
+        return None;
+    }
+    let mut slot = notice.lock();
+    let msg = slot.take();
+    flag.store(false, Ordering::Release);
+    msg
+}
+
+fn set_flagged_notice(flag: &AtomicBool, notice: &Mutex<Option<String>>, msg: String) {
+    *notice.lock() = Some(msg);
+    flag.store(true, Ordering::Release);
+}
+
 /// Real Windows Wintun Layer-3 TUN adapter with automatic route & session cleanup.
 pub struct WintunDevice {
     name: String,
@@ -1036,13 +1065,13 @@ pub struct WintunDevice {
     /// Dekker-gated auto-reset event set by relay/lookup threads to end waits early.
     wake: Arc<WakeEvent>,
     guard: OutboundGuard,
-    routes: Mutex<Option<RouteGuard>>,
+    routes: Arc<Mutex<Option<RouteGuard>>>,
     egress: Option<EgressRegistration>,
-    last_egress: Mutex<EgressKey>,
-    egress_notice: Mutex<Option<String>>,
-    /// This adapter's interface index, and when a rival was last looked for.
-    index: u32,
-    looked: Mutex<Instant>,
+    egress_notice: Arc<Mutex<Option<String>>>,
+    has_egress_notice: Arc<AtomicBool>,
+    displaced_flag: Arc<AtomicBool>,
+    monitor_stop: Arc<(Mutex<bool>, Condvar)>,
+    monitor_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 /// Auto-reset wake event paired with a Dekker gate to avoid `SetEvent` syscalls
@@ -1109,7 +1138,10 @@ impl WintunDevice {
             }
         };
 
-        let session = unsafe { (api.start_session)(adapter, WINTUN_RING_CAPACITY) };
+        let mut session = unsafe { (api.start_session)(adapter, WINTUN_RING_CAPACITY) };
+        if session.is_null() {
+            session = unsafe { (api.start_session)(adapter, WINTUN_RING_FALLBACK_CAPACITY) };
+        }
         if session.is_null() {
             drop(routes);
             unsafe { (api.close_adapter)(adapter) };
@@ -1129,13 +1161,77 @@ impl WintunDevice {
             }
         }
         let egress = EgressRegistration::register(index, luid, initial_v4, initial_v6);
-        let last_egress =
+        let initial_key =
             EgressKey::from_egress(initial_v4, if cfg.ipv6_enabled { initial_v6 } else { None });
         let read_event = unsafe { (api.get_read_wait_event)(session) };
+        let routes = Arc::new(Mutex::new(Some(routes)));
+        let egress_notice = Arc::new(Mutex::new(None));
+        let has_egress_notice = Arc::new(AtomicBool::new(false));
+        let displaced_flag = Arc::new(AtomicBool::new(false));
+        let monitor_stop = Arc::new((Mutex::new(false), Condvar::new()));
+
+        let monitor_thread = if let OutboundGuard::WindowsUnicastIf { v4, .. } = guard {
+            let m_routes = Arc::clone(&routes);
+            let mut last_egress = initial_key;
+            let m_notice = Arc::clone(&egress_notice);
+            let m_has_notice = Arc::clone(&has_egress_notice);
+            let m_displaced = Arc::clone(&displaced_flag);
+            let m_stop = Arc::clone(&monitor_stop);
+            let m_wake = Arc::clone(&wake);
+            let ipv6_enabled = cfg.ipv6_enabled;
+            std::thread::Builder::new()
+                .name("tun-egress-monitor".into())
+                .spawn(move || {
+                    while !wait_monitor_stop(&m_stop, RIVAL_CHECK) {
+                        let live = windows_egress::refresh_if_needed();
+                        if let Some(snap) = live {
+                            let v6_egress = if ipv6_enabled { snap.v6 } else { None };
+                            let next_key = EgressKey::from_egress(snap.v4, v6_egress);
+                            if last_egress != next_key {
+                                let mut retarget_ok = true;
+                                if last_egress.route_changed_from(next_key) {
+                                    if let Some(guard) = m_routes.lock().as_mut() {
+                                        retarget_ok =
+                                            guard.retarget_bypass(Some(snap.v4), v6_egress);
+                                    }
+                                }
+                                if retarget_ok {
+                                    last_egress = next_key;
+                                    // A gap with no address is not a switch.
+                                    if let Some(src) = snap.v4.source {
+                                        let gw = snap
+                                            .v4
+                                            .next_hop
+                                            .map_or_else(|| "none".to_owned(), |ip| ip.to_string());
+                                        set_flagged_notice(
+                                            &m_has_notice,
+                                            &m_notice,
+                                            format!(
+                                                "Windows TUN physical egress switched to ifIndex {} ({src}, gw {gw})",
+                                                snap.v4.if_index
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        let live_v4 = live.map_or(v4, |snap| snap.v4.if_index);
+                        // Our pinned adapter may itself be a tunnel that was there first.
+                        if (!is_network_card(live_v4) && pin_ignored(live_v4, index))
+                            || rival_tunnel(index, live_v4)
+                        {
+                            m_displaced.store(true, Ordering::Release);
+                            m_wake.signal();
+                            break;
+                        }
+                    }
+                })
+                .ok()
+        } else {
+            None
+        };
 
         Ok(Self {
-            index,
-            looked: Mutex::new(Instant::now()),
             name: cfg.name.clone(),
             mtu: usize::from(cfg.mtu),
             ipv6_enabled: cfg.ipv6_enabled,
@@ -1145,16 +1241,58 @@ impl WintunDevice {
             read_event,
             wake,
             guard,
-            routes: Mutex::new(Some(routes)),
+            routes,
             egress: Some(egress),
-            last_egress: Mutex::new(last_egress),
-            egress_notice: Mutex::new(None),
+            egress_notice,
+            has_egress_notice,
+            displaced_flag,
+            monitor_stop,
+            monitor_thread: Mutex::new(monitor_thread),
         })
+    }
+
+    fn allocate_send_packet(&self, size: u32) -> Result<*mut u8> {
+        let dst = unsafe { (self.api.allocate_send_packet)(self.session, size) };
+        if !dst.is_null() {
+            return Ok(dst);
+        }
+        if unsafe { GetLastError() } != ERROR_BUFFER_OVERFLOW {
+            anyhow::bail!("Wintun 发送环形缓冲区分配失败");
+        }
+        let deadline = Instant::now() + TX_RING_RETRY_LIMIT;
+        let mut retries = 0u32;
+        loop {
+            if retries < TX_RING_SPIN_RETRIES {
+                std::hint::spin_loop();
+                retries += 1;
+            } else {
+                std::thread::yield_now();
+            }
+            let dst = unsafe { (self.api.allocate_send_packet)(self.session, size) };
+            if !dst.is_null() {
+                return Ok(dst);
+            }
+            if unsafe { GetLastError() } != ERROR_BUFFER_OVERFLOW {
+                anyhow::bail!("Wintun 发送环形缓冲区分配失败");
+            }
+            if Instant::now() >= deadline {
+                anyhow::bail!("Wintun 发送环形缓冲区已满");
+            }
+        }
     }
 }
 
 impl Drop for WintunDevice {
     fn drop(&mut self) {
+        // Stop the egress monitor before touching OS callbacks, session, or routes.
+        {
+            let (lock, cv) = &*self.monitor_stop;
+            *lock.lock() = true;
+            cv.notify_all();
+        }
+        if let Some(handle) = self.monitor_thread.lock().take() {
+            let _ = handle.join();
+        }
         // Cancel OS callbacks and clear the active egress before tearing down routes.
         drop(self.egress.take());
         if !self.session.is_null() {
@@ -1172,54 +1310,14 @@ impl Drop for WintunDevice {
 }
 
 impl TunDevice for WintunDevice {
+    #[inline]
     fn displaced(&self) -> bool {
-        let OutboundGuard::WindowsUnicastIf { v4, .. } = self.guard else {
-            return false;
-        };
-        let mut looked = self.looked.lock();
-        if looked.elapsed() < RIVAL_CHECK {
-            return false;
-        }
-        *looked = Instant::now();
-        drop(looked);
-
-        let live = windows_egress::refresh_if_needed();
-        if let Some(snap) = live {
-            let v6_egress = if self.ipv6_enabled { snap.v6 } else { None };
-            let next_key = EgressKey::from_egress(snap.v4, v6_egress);
-            let old_key = *self.last_egress.lock();
-            if old_key != next_key {
-                let mut retarget_ok = true;
-                if old_key.route_changed_from(next_key) {
-                    if let Some(routes) = self.routes.lock().as_mut() {
-                        retarget_ok = routes.retarget_bypass(Some(snap.v4), v6_egress);
-                    }
-                }
-                if retarget_ok {
-                    *self.last_egress.lock() = next_key;
-                    let src = snap
-                        .v4
-                        .source
-                        .map_or_else(|| "none".to_owned(), |ip| ip.to_string());
-                    let gw = snap
-                        .v4
-                        .next_hop
-                        .map_or_else(|| "none".to_owned(), |ip| ip.to_string());
-                    *self.egress_notice.lock() = Some(format!(
-                        "Windows TUN physical egress switched to ifIndex {} ({src}, gw {gw})",
-                        snap.v4.if_index
-                    ));
-                }
-            }
-        }
-        let live_v4 = live.map_or(v4, |snap| snap.v4.if_index);
-        // Our pinned adapter may itself be a tunnel that was there first.
-        (!is_network_card(live_v4) && pin_ignored(live_v4, self.index))
-            || rival_tunnel(self.index, live_v4)
+        self.displaced_flag.load(Ordering::Acquire)
     }
 
+    #[inline]
     fn take_egress_notice(&self) -> Option<String> {
-        self.egress_notice.lock().take()
+        take_flagged_notice(&self.has_egress_notice, &self.egress_notice)
     }
 
     fn name(&self) -> &str {
@@ -1303,8 +1401,7 @@ impl TunDevice for WintunDevice {
 
     fn send(&self, packet: &[u8]) -> Result<()> {
         let len = u32::try_from(packet.len()).context("TUN 数据包过大")?;
-        let dst = unsafe { (self.api.allocate_send_packet)(self.session, len) };
-        ensure!(!dst.is_null(), "Wintun 发送环形缓冲区已满");
+        let dst = self.allocate_send_packet(len)?;
         unsafe {
             std::ptr::copy_nonoverlapping(packet.as_ptr(), dst, packet.len());
             (self.api.send_packet)(self.session, dst);
@@ -1314,8 +1411,7 @@ impl TunDevice for WintunDevice {
 
     fn send_with(&self, len: usize, f: &mut dyn FnMut(&mut [u8])) -> Result<()> {
         let size = u32::try_from(len).context("TUN 数据包过大")?;
-        let dst = unsafe { (self.api.allocate_send_packet)(self.session, size) };
-        ensure!(!dst.is_null(), "Wintun 发送环形缓冲区已满");
+        let dst = self.allocate_send_packet(size)?;
         let slice = unsafe { std::slice::from_raw_parts_mut(dst, len) };
         f(slice);
         unsafe { (self.api.send_packet)(self.session, dst) };
@@ -1560,5 +1656,43 @@ mod tests {
         let k3 = super::EgressKey::from_egress(new_src, None);
         assert_ne!(k1, k3);
         assert!(!k1.route_changed_from(k3));
+    }
+
+    #[test]
+    fn egress_monitor_stop_wakes_promptly_and_notice_flag_preserves_messages() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let stop = Arc::new((parking_lot::Mutex::new(false), parking_lot::Condvar::new()));
+        let stop_bg = Arc::clone(&stop);
+        let started = Instant::now();
+        let handle = std::thread::spawn(move || {
+            let mut ticks = 0u32;
+            while !super::wait_monitor_stop(&stop_bg, Duration::from_secs(10)) {
+                ticks += 1;
+            }
+            ticks
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        {
+            let (lock, cv) = &*stop;
+            *lock.lock() = true;
+            cv.notify_all();
+        }
+        assert_eq!(handle.join().unwrap(), 0);
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        let flag = AtomicBool::new(false);
+        let notice = parking_lot::Mutex::new(None);
+        assert_eq!(super::take_flagged_notice(&flag, &notice), None);
+        super::set_flagged_notice(&flag, &notice, "switched".to_owned());
+        assert!(flag.load(Ordering::Acquire));
+        assert_eq!(
+            super::take_flagged_notice(&flag, &notice).as_deref(),
+            Some("switched")
+        );
+        assert!(!flag.load(Ordering::Acquire));
+        assert_eq!(super::take_flagged_notice(&flag, &notice), None);
     }
 }

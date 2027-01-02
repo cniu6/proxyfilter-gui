@@ -129,7 +129,7 @@ pub(super) fn adapters() -> Result<Vec<NetworkInterfaceInfo>> {
                     let family = unsafe { (*ifa.ifa_addr).sa_family } as i32;
                     if family == libc::AF_INET {
                         let sin = unsafe { &*(ifa.ifa_addr.cast::<libc::sockaddr_in>()) };
-                        let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+                        let ip = Ipv4Addr::from(sin.sin_addr.s_addr.to_ne_bytes());
                         let s = ip.to_string();
                         if !entry.ipv4.contains(&s) {
                             entry.ipv4.push(s);
@@ -190,6 +190,7 @@ pub(super) async fn select(target: SocketAddr, id: &str) -> Result<Binding> {
             SocketAddr::V4(_) => &nic.ipv4,
             SocketAddr::V6(_) => &nic.ipv6,
         };
+        let has_any_usable_addr = super::has_non_link_local_addr(&nic.ipv4, &nic.ipv6);
         let local = candidates
             .iter()
             .filter_map(|s| s.parse::<IpAddr>().ok())
@@ -205,7 +206,7 @@ pub(super) async fn select(target: SocketAddr, id: &str) -> Result<Binding> {
                         _ => false,
                     }
             })
-            .ok_or(super::NicFamilyMismatch("指定网卡无匹配的首选源地址"))?;
+            .ok_or_else(|| super::missing_source_error(has_any_usable_addr))?;
         let mut source = SocketAddr::new(local, 0);
         if let SocketAddr::V6(v6) = &mut source {
             if v6.ip().is_unicast_link_local() {
