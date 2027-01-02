@@ -298,7 +298,9 @@ impl CompiledRuleSnapshot {
         };
         let previous = previous.filter(|old| !old.invalid);
         let index = match previous {
-            Some(old) if RuleIndex::reusable(&old.rules, &rules) => Arc::clone(&old.index),
+            Some(old) if old.index.current() && RuleIndex::reusable(&old.rules, &rules) => {
+                Arc::clone(&old.index)
+            }
             _ => Arc::new(RuleIndex::compile(&rules)?),
         };
         let hits = if let Some(old) = previous.filter(|old| {
@@ -455,6 +457,28 @@ impl CompiledRuleSnapshot {
             .priority
             .filter(|_| self.default_policy.enabled);
         self.index.domain_matters(&self.rules, query, floor)
+    }
+
+    /// Whether some rule asks about addresses through `geoip:` or a list.
+    pub fn uses_address_sets(&self) -> bool {
+        !self.invalid && self.index.uses_address_sets()
+    }
+
+    /// Whether looking up the name `query` carries could change the decision.
+    /// Engines that only get a name resolve it first, and only then; the answer
+    /// goes into [`crate::rulesets::resolved`].
+    pub fn wants_address(&self, query: &FlowQuery<'_>) -> bool {
+        let Some(name) = query.dst_domain else {
+            return false;
+        };
+        if self.invalid || query.dst_ip.is_some() || crate::rulesets::resolved::settled(name) {
+            return false;
+        }
+        let floor = self
+            .default_policy
+            .priority
+            .filter(|_| self.default_policy.enabled);
+        self.index.address_matters(&self.rules, query, floor)
     }
 
     /// The route for a UDP DNS question whose proxy carries no UDP: the same

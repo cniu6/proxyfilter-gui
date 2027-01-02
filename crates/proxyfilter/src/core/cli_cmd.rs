@@ -48,6 +48,7 @@ pub(crate) const SUBCOMMANDS: &[&str] = &[
     "web",
     "encryption",
     "autostart",
+    "rule-data",
     "prompt",
     "run",
 ];
@@ -126,7 +127,15 @@ pub(crate) enum CliAction {
     Web(crate::web::cli::WebAction),
     EncryptionStatus,
     Autostart(AutostartAction),
+    RuleData(RuleDataAction),
     Prompt { lang: Option<String> },
+}
+
+/// `proxyfilter rule-data`: the files behind `geosite:`, `geoip:` and `list:`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RuleDataAction {
+    Status,
+    Update { proxy: String },
 }
 
 /// `proxyfilter autostart`: the command line's side of the one "start with the
@@ -645,6 +654,26 @@ pub(crate) fn parse_command(
                 _ => bail!(UNKNOWN),
             })
         }
+        "rule-data" => {
+            let mut words = Vec::new();
+            let mut proxy = String::new();
+            while let Some(arg) = iter.next() {
+                let text = arg.to_str().ok_or(UNKNOWN)?;
+                if take_global_data_dir(text, &mut iter, &mut data_dir)? {
+                    continue;
+                }
+                if text == "--proxy" {
+                    proxy = next_str(&mut iter)?;
+                } else {
+                    words.push(text.to_owned());
+                }
+            }
+            CliAction::RuleData(match words.join(" ").as_str() {
+                "" | "status" if proxy.is_empty() => RuleDataAction::Status,
+                "update" => RuleDataAction::Update { proxy },
+                _ => bail!(UNKNOWN),
+            })
+        }
         "prompt" => {
             let mut lang = None;
             while let Some(arg) = iter.next() {
@@ -1153,6 +1182,7 @@ pub(crate) fn execute(cmd: CliCommand) -> Result<()> {
         CliAction::Web(a) => crate::web::cli::execute(&cmd.data_dir, a)?,
         CliAction::EncryptionStatus => cmd_encryption_status(&cmd.data_dir)?,
         CliAction::Autostart(a) => cmd_autostart(&cmd.data_dir, a)?,
+        CliAction::RuleData(a) => cmd_rule_data(&cmd.data_dir, a)?,
         CliAction::Prompt { lang } => {
             let locale = lang
                 .as_deref()
@@ -1168,6 +1198,62 @@ pub(crate) fn execute(cmd: CliCommand) -> Result<()> {
     };
     println!("{out}");
     Ok(())
+}
+
+#[cfg(feature = "console")]
+fn cmd_rule_data(data_dir: &Path, action: RuleDataAction) -> Result<Value> {
+    use crate::core::rule_data::{save_geo, save_list};
+    use proxyfilter_core::rulesets;
+
+    let (_, cfg, _) = load_config(data_dir)?;
+    let seconds = |path: PathBuf| {
+        let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+        Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs())
+    };
+    let dir = data_dir.join(rulesets::DIRECTORY);
+    let mut failed = Vec::new();
+    let mut reloaded = false;
+    if let RuleDataAction::Update { proxy } = action {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            if let Err(fault) = save_geo(data_dir, &proxy).await {
+                failed.push(json!({ "item": "geo", "reason": format!("{fault:?}") }));
+            }
+            for list in &cfg.rule_lists {
+                if let Err(fault) = save_list(data_dir, &list.url, &proxy).await {
+                    failed.push(json!({ "item": list.name, "reason": format!("{fault:?}") }));
+                }
+            }
+        });
+        // A running instance reads the new files when it reloads.
+        reloaded = try_ipc_reload(data_dir).0;
+    }
+    let lists: Vec<Value> = cfg
+        .rule_lists
+        .iter()
+        .map(|list| {
+            json!({
+                "name": list.name,
+                "url": list.url,
+                "downloaded": seconds(dir.join(rulesets::list_file(&list.url))),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "ok": failed.is_empty(),
+        "geosite": seconds(dir.join(rulesets::GEOSITE_FILE)),
+        "geoip": seconds(dir.join(rulesets::GEOIP_FILE)),
+        "lists": lists,
+        "failed": failed,
+        "reloaded": reloaded,
+    }))
+}
+
+#[cfg(not(feature = "console"))]
+fn cmd_rule_data(_: &Path, _: RuleDataAction) -> Result<Value> {
+    bail!(UNKNOWN)
 }
 
 fn open_store(data_dir: &Path) -> Result<(PersistenceStore, bool)> {

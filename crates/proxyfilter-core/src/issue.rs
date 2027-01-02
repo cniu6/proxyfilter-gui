@@ -296,6 +296,10 @@ pub enum Issue {
     ClashCombination,
     #[error("Clash 子集无法表示 QUIC 或 ICMP 限制")]
     ClashTransport,
+    #[error("订阅名称无效或重复")]
+    RuleListName,
+    #[error("订阅地址必须以 https:// 开头")]
+    RuleListUrl,
     #[error("代理链的 ID 无效、重复或与节点、代理组冲突")]
     ChainId,
     #[error("代理链名称不能为空，名称和备注不能含控制字符")]

@@ -9,6 +9,8 @@ pub(in crate::ui) mod logs;
 pub(in crate::ui) mod migrate;
 mod notices;
 mod rail;
+#[cfg(not(target_arch = "wasm32"))]
+mod rule_data;
 mod scale;
 mod service;
 mod web;
@@ -18,6 +20,8 @@ pub(in crate::ui) use encryption::{
 };
 pub(in crate::ui) use notices::{render_dialog as render_notices_dialog, NoticesDialog};
 pub(in crate::ui) use rail::Screen;
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::ui) use rule_data::RuleDataForm;
 pub(in crate::ui) use scale::scale_slider;
 pub(in crate::ui) use web::WebForm;
 
@@ -71,6 +75,8 @@ pub(super) fn section_titles() -> Vec<(AssetIcon, &'static str)> {
         (AssetIcon::Keyboard, desk::set_keys()),
         (AssetIcon::Power, desk::set_start()),
         (AssetIcon::Globe, crate::i18n::web::section()),
+        #[cfg(not(target_arch = "wasm32"))]
+        (AssetIcon::Layers, crate::i18n::rule_data::section()),
         (AssetIcon::KeyRound, desk::set_security()),
         (AssetIcon::FolderOpen, crate::i18n::batch_io::all_section()),
         (AssetIcon::SquareTerminal, tr::cli_section()),
@@ -414,6 +420,36 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
             ),
         ],
     ));
+    // The web console has no download of its own yet.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use crate::i18n::rule_data as data_tr;
+        all.push(Section::new(
+            AssetIcon::Layers,
+            data_tr::section(),
+            vec![
+                Row::new(
+                    data_tr::geo_title(),
+                    data_tr::geo_summary(),
+                    rule_data::geo_row(app, cx),
+                )
+                .with_keywords("geosite")
+                .with_keywords("geoip"),
+                Row::new(
+                    data_tr::proxy_title(),
+                    data_tr::proxy_hint(),
+                    rule_data::proxy_row(app, cx),
+                ),
+                Row::new(
+                    data_tr::lists_title(),
+                    data_tr::lists_summary(),
+                    rule_data::lists_row(app, cx),
+                )
+                .with_keywords("list")
+                .with_keywords("rule-provider"),
+            ],
+        ));
+    }
     all.push(Section::new(
         AssetIcon::KeyRound,
         desk::set_security(),
@@ -588,8 +624,9 @@ mod join_tests {
     #[test]
     fn section_titles_match_all_settings_groups() {
         let titles = super::section_titles();
-        assert_eq!(titles.len(), 8);
+        assert_eq!(titles.len(), 9);
         assert_eq!(titles[0].1, crate::i18n::desk::set_look());
-        assert_eq!(titles[7].1, crate::i18n::desk::set_diag());
+        assert_eq!(titles[4].1, crate::i18n::rule_data::section());
+        assert_eq!(titles[8].1, crate::i18n::desk::set_diag());
     }
 }
