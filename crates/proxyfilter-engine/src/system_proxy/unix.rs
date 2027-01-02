@@ -273,7 +273,7 @@ fn format_server_str(host: &str, port: &str) -> String {
     }
 }
 
-fn host_equal(left: &str, right: &str) -> bool {
+pub(super) fn host_equal(left: &str, right: &str) -> bool {
     match (
         left.trim().parse::<Ipv6Addr>(),
         right.trim().parse::<Ipv6Addr>(),
@@ -283,7 +283,7 @@ fn host_equal(left: &str, right: &str) -> bool {
     }
 }
 
-fn port_equal(left: &str, right: &str) -> bool {
+pub(super) fn port_equal(left: &str, right: &str) -> bool {
     match (left.trim().parse::<u16>(), right.trim().parse::<u16>()) {
         (Ok(left), Ok(right)) => left == right,
         _ => left.trim() == right.trim(),

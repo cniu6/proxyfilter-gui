@@ -162,7 +162,12 @@ impl SystemProxyManager {
             return Ok(SystemProxyRecovery::Nothing);
         };
         let _guard = self.state.lock();
-        let outcome = journal::recover(path, platform_capture_like, platform_restore);
+        let outcome = journal::recover(
+            path,
+            platform_capture_like,
+            platform_restore,
+            journal::points_at,
+        );
         if let (false, Some(hook)) = (path.exists(), &self.on_hold) {
             hook(false);
         }
@@ -175,6 +180,27 @@ impl SystemProxyManager {
         }
         if let Some(hook) = &self.on_hold {
             hook(owner.record().is_some());
+        }
+    }
+
+    /// Record a write before it starts, and arm whatever outlives this process.
+    fn write_ahead(
+        &self,
+        prior: Option<(SystemProxySnapshot, Option<SystemProxySnapshot>)>,
+        before: &SystemProxySnapshot,
+        target: &SystemProxyTarget,
+    ) {
+        let Some(path) = &self.journal else { return };
+        let (mut original, written) = match prior {
+            Some((original, written)) => (Some(original), written),
+            None => (None, None),
+        };
+        ownership::keep_backup(&mut original, before.clone());
+        if let Some(original) = original {
+            journal::save_intent(path, original, written, target);
+        }
+        if let Some(hook) = &self.on_hold {
+            hook(true);
         }
     }
 
@@ -195,9 +221,13 @@ impl SystemProxyManager {
     pub fn apply(&self, target: SystemProxyTarget) -> Result<()> {
         validate_target(&target)?;
         let mut guard = self.state.lock();
+        let prior = guard.record();
         let result = guard.apply(
             platform_capture_snapshot,
-            |before| platform_apply(&target, before),
+            |before| {
+                self.write_ahead(prior, before, &target);
+                platform_apply(&target, before)
+            },
             platform_restore,
         );
         self.held.store(guard.held(), Ordering::Release);

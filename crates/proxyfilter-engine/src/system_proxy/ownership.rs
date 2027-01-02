@@ -54,7 +54,7 @@ fn changed(written: &Snapshot, current: &Snapshot) -> bool {
 }
 
 /// Keep the first backup, adding whatever it could not have covered.
-fn keep_backup(original: &mut Option<Snapshot>, before: Snapshot) {
+pub(super) fn keep_backup(original: &mut Option<Snapshot>, before: Snapshot) {
     match original {
         Some(original) => {
             #[cfg(target_os = "macos")]

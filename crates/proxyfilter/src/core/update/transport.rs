@@ -171,7 +171,14 @@ fn is_private_or_local_ipv6(ip: Ipv6Addr) -> bool {
         && seg[4] == 0
         && seg[5] == 0)
         || (seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0x0001);
+    // Not a public host: ::/96, discard-only, Teredo, documentation, 6to4, site-local.
+    let is_special = seg[..6] == [0u16; 6]
+        || seg[..4] == [0x0100, 0, 0, 0]
+        || (seg[0] == 0x2001 && matches!(seg[1], 0 | 0x0db8))
+        || seg[0] == 0x2002
+        || (seg[0] & 0xffc0) == 0xfec0;
     is_nat64
+        || is_special
         || ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()

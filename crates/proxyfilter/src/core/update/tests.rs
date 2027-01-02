@@ -810,6 +810,9 @@ fn ipv6_mirror_redirect_private_ranges_and_case_insensitive_windows_exe() {
         "https://240.0.0.1/",
         "https://[64:ff9b::7f00:1]/",
         "https://[64:ff9b:1::a00:1]/",
+        "https://[2002:7f00:1::]/",
+        "https://[2001:db8::1]/",
+        "https://[fec0::1]/",
     ] {
         assert!(
             matches!(

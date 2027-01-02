@@ -16,6 +16,7 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
     private var bridge: BridgeConfig?
     private var owner: OwnerProcess?
     private var ownerAlive = false
+    private var ownerCheckInFlight = false
     private var watchdog: DispatchSourceTimer?
     // Retain active relays until they close so `[weak self]` handlers stay alive.
     private var relays: [ObjectIdentifier: ManagedRelay] = [:]
@@ -69,7 +70,12 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
             NENetworkRule(destinationNetwork: NWHostEndpoint(hostname: "ff00::", port: "0"),
                           prefix: 8, protocol: .any),
         ]
-        setTunnelNetworkSettings(settings) { error in completionHandler(error) }
+        setTunnelNetworkSettings(settings) { [weak self] error in
+            if error != nil {
+                self?.detach()
+            }
+            completionHandler(error)
+        }
     }
 
     override func stopProxy(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
@@ -99,6 +105,52 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
         return (timer, active)
     }
 
+    /// Verify that `current` is still running; detach and cancel the proxy
+    /// immediately if the owner process has exited or been replaced.
+    @discardableResult
+    private func verifyOwnerAlive(_ current: OwnerProcess) -> Bool {
+        let alive = current.alive
+        relaysLock.lock()
+        let sameOwner = owner.map {
+            $0.pid == current.pid && $0.seconds == current.seconds && $0.micros == current.micros
+        } ?? false
+        guard sameOwner else {
+            relaysLock.unlock()
+            return false
+        }
+        if alive {
+            ownerAlive = true
+            relaysLock.unlock()
+            return true
+        }
+        let (staleTimer, active) = clearStateLocked()
+        relaysLock.unlock()
+        staleTimer?.cancel()
+        for relay in active {
+            relay.cancel()
+        }
+        os_log("bridge owner exited; stopping the proxy", log: log, type: .error)
+        cancelProxyWithError(nil)
+        return false
+    }
+
+    private func scheduleOwnerRecheck() {
+        relaysLock.lock()
+        guard let current = owner, !ownerCheckInFlight else {
+            relaysLock.unlock()
+            return
+        }
+        ownerCheckInFlight = true
+        relaysLock.unlock()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            self.verifyOwnerAlive(current)
+            self.relaysLock.lock()
+            self.ownerCheckInFlight = false
+            self.relaysLock.unlock()
+        }
+    }
+
     /// When the app is killed, logged out or crashes it cannot stop us, so we
     /// stop ourselves instead of holding every app's traffic.
     private func startWatchdog() {
@@ -112,28 +164,7 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
                 return
             }
             self.relaysLock.unlock()
-            let alive = current.alive
-            self.relaysLock.lock()
-            let sameOwner = self.owner.map {
-                $0.pid == current.pid && $0.seconds == current.seconds && $0.micros == current.micros
-            } ?? false
-            guard sameOwner else {
-                self.relaysLock.unlock()
-                return
-            }
-            if alive {
-                self.ownerAlive = true
-                self.relaysLock.unlock()
-                return
-            }
-            let (staleTimer, active) = self.clearStateLocked()
-            self.relaysLock.unlock()
-            staleTimer?.cancel()
-            for relay in active {
-                relay.cancel()
-            }
-            os_log("bridge owner exited; stopping the proxy", log: log, type: .error)
-            self.cancelProxyWithError(nil)
+            self.verifyOwnerAlive(current)
         }
         relaysLock.lock()
         guard owner != nil else {
@@ -152,34 +183,49 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
     override func handleNewFlow(_ flow: NEAppProxyFlow) -> Bool {
         relaysLock.lock()
         let currentBridge = bridge
+        let currentOwner = owner
         let alive = ownerAlive
         relaysLock.unlock()
         // Between the app's exit and the watchdog, flows still go direct.
-        guard alive else { return false }
-        guard let bridge = currentBridge, let app = identity(of: flow) else { return false }
+        guard alive, let bridge = currentBridge, let currentOwner, let app = identity(of: flow) else {
+            return false
+        }
         // The ProxyFilter app's own upstream connections go straight out.
-        if app.pid == bridge.ownerPid { return false }
+        // Recheck owner liveness immediately so a crashed owner cannot leave
+        // a 2-second stale window or let a reused PID bypass the proxy.
+        if app.pid == bridge.ownerPid {
+            verifyOwnerAlive(currentOwner)
+            return false
+        }
+        let onConnectFailure: () -> Void = { [weak self] in
+            self?.scheduleOwnerRecheck()
+        }
         if let tcp = flow as? NEAppProxyTCPFlow {
-            let r = TCPRelay(flow: tcp, bridge: bridge, app: app)
+            let r = TCPRelay(flow: tcp, bridge: bridge, app: app, onBridgeConnectFailure: onConnectFailure)
             let id = ObjectIdentifier(r)
-            registerRelay(r, id: id)
+            guard registerRelay(r, id: id) else { return false }
             r.start { [weak self] in self?.removeRelay(id) }
             return true
         }
         if let udp = flow as? NEAppProxyUDPFlow {
-            let r = UDPRelay(flow: udp, bridge: bridge, app: app)
+            let r = UDPRelay(flow: udp, bridge: bridge, app: app, onBridgeConnectFailure: onConnectFailure)
             let id = ObjectIdentifier(r)
-            registerRelay(r, id: id)
+            guard registerRelay(r, id: id) else { return false }
             r.start { [weak self] in self?.removeRelay(id) }
             return true
         }
         return false
     }
 
-    private func registerRelay(_ relay: ManagedRelay, id: ObjectIdentifier) {
+    private func registerRelay(_ relay: ManagedRelay, id: ObjectIdentifier) -> Bool {
         relaysLock.lock()
+        guard ownerAlive, bridge != nil else {
+            relaysLock.unlock()
+            return false
+        }
         relays[id] = relay
         relaysLock.unlock()
+        return true
     }
 
     private func removeRelay(_ id: ObjectIdentifier) {

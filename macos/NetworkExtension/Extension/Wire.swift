@@ -6,9 +6,11 @@
 // endpoint = 0 | 4 ip[4] port:u16 | 6 ip[16] port:u16 | 3 len:u8 host port:u16
 // udp      : dst:endpoint len:u16 payload (both directions; replies carry the source)
 
+import Darwin
 import Foundation
 import Network
 import NetworkExtension
+import Security
 
 enum Wire {
     static let kindTCP: UInt8 = 1
@@ -51,6 +53,12 @@ enum Wire {
             && host.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
+    private static func stripBrackets(_ host: String) -> String {
+        (host.hasPrefix("[") && host.hasSuffix("]"))
+            ? String(host.dropFirst().dropLast())
+            : host
+    }
+
     /// Never truncate an identity, host, or payload into a different valid value.
     /// `NWHostEndpoint` is used throughout: plain `NWEndpoint` is ambiguous once
     /// both the Network and NetworkExtension modules are imported.
@@ -58,10 +66,10 @@ enum Wire {
         guard let ep else { return destination ? nil : Data([0]) }
         guard let port = UInt16(ep.port),
               !destination || port != 0 else { return destination ? nil : Data([0]) }
-        let rawName = ep.hostname
+        let rawName = stripBrackets(ep.hostname)
         let name: String
         if let zone = rawName.firstIndex(of: "%") {
-            let candidate = String(rawName[..<zone])
+            let candidate = stripBrackets(String(rawName[..<zone]))
             if !destination {
                 name = candidate
             } else if rawName.index(after: zone) < rawName.endIndex,
@@ -115,35 +123,37 @@ enum Wire {
         return target + u16(size) + payload
     }
 
-    /// Take one complete reply frame off the front of `buffer`, if present.
-    /// Returns nil when more bytes are needed; throws on garbage.
-    static func takeFrame(_ buffer: inout Data) throws -> (NWHostEndpoint, Data)? {
-        let bytes = [UInt8](buffer)
-        guard let family = bytes.first else { return nil }
+    /// Parse one complete reply frame starting at `offset` inside `buffer`
+    /// without copying the whole buffer. Advances `offset` when a frame is parsed.
+    private static func parseFrame(in buffer: Data, offset: inout Int) throws -> (NWHostEndpoint, Data)? {
+        let base = buffer.startIndex
+        let count = buffer.count
+        guard offset < count else { return nil }
+        let family = buffer[base + offset]
         if family == 3 {
-            guard bytes.count >= 2 else { return nil }
-            let hostLen = Int(bytes[1])
+            guard count - offset >= 2 else { return nil }
+            let hostLen = Int(buffer[base + offset + 1])
             guard hostLen > 0 else { throw WireError.badFrame }
-            let need = 2 + hostLen + 2 + 2
-            guard bytes.count >= need else { return nil }
-            let hostBytes = Data(bytes[2..<(2 + hostLen)])
-            guard let host = String(bytes: hostBytes, encoding: .utf8),
+            let headerLen = 2 + hostLen + 2 + 2
+            guard count - offset >= headerLen else { return nil }
+            let hostStart = base + offset + 2
+            let hostEnd = hostStart + hostLen
+            guard let host = String(data: buffer[hostStart..<hostEnd], encoding: .utf8),
                   validHostName(host) else { throw WireError.badFrame }
-            let bare = (host.hasPrefix("[") && host.hasSuffix("]"))
-                ? String(host.dropFirst().dropLast())
-                : host
+            let bare = stripBrackets(host)
             if let v4 = IPv4Address(bare), !validDestinationV4(v4.rawValue) {
                 throw WireError.badFrame
             }
             if let v6 = IPv6Address(bare), !validDestinationV6(v6.rawValue) {
                 throw WireError.badFrame
             }
-            let port = UInt16(bytes[2 + hostLen]) << 8 | UInt16(bytes[3 + hostLen])
+            let port = UInt16(buffer[hostEnd]) << 8 | UInt16(buffer[hostEnd + 1])
             guard port != 0 else { throw WireError.badFrame }
-            let len = Int(UInt16(bytes[4 + hostLen]) << 8 | UInt16(bytes[5 + hostLen]))
-            guard bytes.count >= need + len else { return nil }
-            let payload = Data(bytes[need..<(need + len)])
-            buffer = Data(bytes[(need + len)...])
+            let len = Int(UInt16(buffer[hostEnd + 2]) << 8 | UInt16(buffer[hostEnd + 3]))
+            guard count - offset >= headerLen + len else { return nil }
+            let payloadStart = base + offset + headerLen
+            let payload = Data(buffer[payloadStart..<(payloadStart + len)])
+            offset += headerLen + len
             return (NWHostEndpoint(hostname: bare, port: String(port)), payload)
         }
         let ipLen: Int
@@ -152,23 +162,57 @@ enum Wire {
         case 6: ipLen = 16
         default: throw WireError.badFrame
         }
-        let need = 1 + ipLen + 2 + 2
-        guard bytes.count >= need else { return nil }
-        let ipBytes = Data(bytes[1..<(1 + ipLen)])
+        let headerLen = 1 + ipLen + 2 + 2
+        guard count - offset >= headerLen else { return nil }
+        let ipStart = base + offset + 1
+        let ipEnd = ipStart + ipLen
+        let ipBytes = Data(buffer[ipStart..<ipEnd])
         if family == 4 && !validDestinationV4(ipBytes) {
             throw WireError.badFrame
         }
         if family == 6 && !validDestinationV6(ipBytes) {
             throw WireError.badFrame
         }
-        let port = UInt16(bytes[1 + ipLen]) << 8 | UInt16(bytes[2 + ipLen])
+        let port = UInt16(buffer[ipEnd]) << 8 | UInt16(buffer[ipEnd + 1])
         guard port != 0 else { throw WireError.badFrame }
-        let len = Int(UInt16(bytes[3 + ipLen]) << 8 | UInt16(bytes[4 + ipLen]))
-        guard bytes.count >= need + len else { return nil }
-        let payload = Data(bytes[need..<(need + len)])
-        buffer = Data(bytes[(need + len)...])
+        let len = Int(UInt16(buffer[ipEnd + 2]) << 8 | UInt16(buffer[ipEnd + 3]))
+        guard count - offset >= headerLen + len else { return nil }
+        let payloadStart = base + offset + headerLen
+        let payload = Data(buffer[payloadStart..<(payloadStart + len)])
+        offset += headerLen + len
         let host = family == 4 ? "\(IPv4Address(ipBytes)!)" : "\(IPv6Address(ipBytes)!)"
         return (NWHostEndpoint(hostname: host, port: String(port)), payload)
+    }
+
+    private static func trimFront(_ buffer: inout Data, consumed: Int) {
+        if consumed == buffer.count {
+            buffer.removeAll(keepingCapacity: true)
+        } else if consumed > 0 {
+            buffer.removeFirst(consumed)
+        }
+    }
+
+    /// Take one complete reply frame off the front of `buffer`, if present.
+    /// Returns nil when more bytes are needed; throws on garbage.
+    static func takeFrame(_ buffer: inout Data) throws -> (NWHostEndpoint, Data)? {
+        var consumed = 0
+        guard let frame = try parseFrame(in: buffer, offset: &consumed) else { return nil }
+        trimFront(&buffer, consumed: consumed)
+        return frame
+    }
+
+    /// Parse all complete reply frames from the front of `buffer` using a single
+    /// offset cursor and trimming consumed bytes once.
+    static func takeFrames(_ buffer: inout Data) throws -> ([NWHostEndpoint], [Data]) {
+        var sources: [NWHostEndpoint] = []
+        var payloads: [Data] = []
+        var consumed = 0
+        while let (source, payload) = try parseFrame(in: buffer, offset: &consumed) {
+            sources.append(source)
+            payloads.append(payload)
+        }
+        trimFront(&buffer, consumed: consumed)
+        return (sources, payloads)
     }
 }
 
@@ -181,8 +225,98 @@ struct OwnerProcess {
     let seconds: Int
     let micros: Int32
 
-    /// The running process `pid`, or nil when there is none.
+    private static func processPath(for pid: pid_t) -> String? {
+        guard pid > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0, Int(length) <= buffer.count,
+              let raw = String(bytes: buffer[..<Int(length)], encoding: .utf8),
+              !raw.isEmpty, !raw.contains("\0")
+        else { return nil }
+        return URL(fileURLWithPath: raw).resolvingSymlinksInPath().path
+    }
+
+    private static func isHostAppExecutable(_ resolvedPath: String) -> Bool {
+        let url = URL(fileURLWithPath: resolvedPath)
+        guard url.lastPathComponent == "proxyfilter" else { return false }
+        let macosDir = url.deletingLastPathComponent()
+        let contentsDir = macosDir.deletingLastPathComponent()
+        let bundleDir = contentsDir.deletingLastPathComponent()
+        return macosDir.lastPathComponent == "MacOS"
+            && contentsDir.lastPathComponent == "Contents"
+            && bundleDir.pathExtension == "app"
+    }
+
+    private static func isSystemExtensionProcess() -> Bool {
+        if Bundle.main.bundleURL.pathExtension == "systemextension" {
+            return true
+        }
+        if let selfPath = processPath(for: getpid()) {
+            return selfPath.contains(".systemextension/Contents/MacOS/")
+        }
+        return false
+    }
+
+    private static func teamIdentifier(of code: SecCode) -> String? {
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess,
+              let staticCode else { return nil }
+        var info: CFDictionary?
+        let flags = SecCSFlags(rawValue: UInt32(kSecCSSigningInformation))
+        guard SecCodeCopySigningInformation(staticCode, flags, &info) == errSecSuccess,
+              let dict = info as? [String: Any],
+              let team = dict[kSecCodeInfoTeamIdentifier as String] as? String,
+              !team.isEmpty
+        else { return nil }
+        return team
+    }
+
+    private static func selfTeamIdentifier() -> String? {
+        var selfCode: SecCode?
+        guard SecCodeCopySelf([], &selfCode) == errSecSuccess,
+              let selfCode,
+              SecCodeCheckValidity(selfCode, [], nil) == errSecSuccess
+        else { return nil }
+        return teamIdentifier(of: selfCode)
+    }
+
+    private static func verifyCodeAndPath(for pid: pid_t) -> Bool {
+        guard let resolvedPath = processPath(for: pid) else { return false }
+        if let myTeam = selfTeamIdentifier() {
+            guard isHostAppExecutable(resolvedPath) else { return false }
+            var guestCode: SecCode?
+            let attrs = [kSecGuestAttributePid as String: NSNumber(value: pid)] as CFDictionary
+            guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &guestCode) == errSecSuccess,
+                  let guestCode,
+                  SecCodeCheckValidity(guestCode, [], nil) == errSecSuccess,
+                  teamIdentifier(of: guestCode) == myTeam
+            else { return false }
+            var staticCode: SecStaticCode?
+            var url: CFURL?
+            guard SecCodeCopyStaticCode(guestCode, [], &staticCode) == errSecSuccess,
+                  let staticCode,
+                  SecCodeCopyPath(staticCode, [], &url) == errSecSuccess,
+                  let url
+            else { return false }
+            let codePath = (url as URL).resolvingSymlinksInPath().path
+            return codePath == resolvedPath || resolvedPath.hasPrefix(codePath + "/")
+        }
+        // Unsigned builds: enforce host app executable path inside the system
+        // extension; standalone wire tests may inspect their own process.
+        if isHostAppExecutable(resolvedPath) {
+            return true
+        }
+        return !isSystemExtensionProcess() && pid == getpid()
+    }
+
+    /// The running process `pid`, or nil when there is none or identity checks fail.
     static func current(_ pid: pid_t) -> OwnerProcess? {
+        guard let found = running(pid), verifyCodeAndPath(for: pid) else { return nil }
+        return found
+    }
+
+    /// The running process `pid` by its start time alone.
+    private static func running(_ pid: pid_t) -> OwnerProcess? {
         guard pid > 0 else { return nil }
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
@@ -196,8 +330,10 @@ struct OwnerProcess {
     }
 
     /// Whether that same process still runs.
+    /// Asked for every flow of the app itself, so no code signature check here:
+    /// the identity was verified at start, and the start time pins the process.
     var alive: Bool {
-        guard let now = OwnerProcess.current(pid) else { return false }
+        guard let now = OwnerProcess.running(pid) else { return false }
         return now.seconds == seconds && now.micros == micros
     }
 }
@@ -208,14 +344,21 @@ struct BridgeConfig {
     let token: Data
     let ownerPid: UInt32
 
+    private static func strictNumber(_ value: Any?) -> NSNumber? {
+        guard let number = value as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID()
+        else { return nil }
+        return number
+    }
+
     init?(options: [String: Any]?) {
         guard let options,
-              let portValue = options["port"] as? NSNumber,
+              let portValue = Self.strictNumber(options["port"]),
               let port = UInt16(portValue.stringValue), port > 0,
               let hex = options["token"] as? String, hex.utf8.count == 64,
               hex.allSatisfy({ $0.isHexDigit && $0.isASCII }),
-              let pidValue = options["pid"] as? NSNumber,
-              let pid = UInt32(pidValue.stringValue), pid > 0,
+              let pidValue = Self.strictNumber(options["pid"]),
+              let pid = UInt32(pidValue.stringValue), pid > 0, pid <= UInt32(pid_t.max),
               let nwPort = Network.NWEndpoint.Port(rawValue: port)
         else { return nil }
         var token = Data()
