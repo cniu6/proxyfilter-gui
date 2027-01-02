@@ -841,10 +841,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_successor_takes_over_an_address_that_is_still_open() {
-        let server = udp_answering(b"udp").await;
         // The target needs a TCP side too: without one the relay resets the
         // client, and on a busy machine that reset beats connect() back.
-        let _tcp_target = std::net::TcpListener::bind(server).unwrap();
+        // Windows keeps some ranges from TCP alone, so such a port is passed over.
+        let mut target = None;
+        for _ in 0..16 {
+            let server = udp_answering(b"udp").await;
+            if let Ok(tcp) = std::net::TcpListener::bind(server) {
+                target = Some((server, tcp));
+                break;
+            }
+        }
+        let (server, _tcp_target) = target.expect("a port free for both UDP and TCP");
         let port = free_port();
         let ctx = test_ctx();
         let mut tcp_only = udp_forward(port, server);

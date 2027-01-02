@@ -362,9 +362,88 @@ async fn connect_via(proxy: SocketAddr, target: &str) -> TcpStream {
     client
 }
 
+/// Publishing a resolver forgets the looked-up addresses, so the two tests that
+/// use them take turns.
+static LOOKUPS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A subscribed list of addresses, standing in for a `geoip:` file. The rule
+/// data is process-wide, so every test installs the same one.
+fn listed_rule(port: &str) -> RoutingRule {
+    use proxyfilter_core::rulesets::{install, RuleDataFiles};
+    static LIST: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    let path = LIST.get_or_init(|| {
+        let path = std::env::temp_dir().join(format!("pf-listed-{}.txt", std::process::id()));
+        std::fs::write(&path, "203.0.113.0/24\n127.0.0.0/8\n").unwrap();
+        path
+    });
+    let mut files = RuleDataFiles::default();
+    files.lists = vec![("listed".into(), path.clone())];
+    install(files);
+    RoutingRule {
+        id: "listed".into(),
+        name: "listed".into(),
+        ports: vec![port.into()],
+        ..block_rule("list:listed")
+    }
+}
+
+#[tokio::test]
+async fn fake_ip_looks_a_name_up_only_while_a_rule_asks_for_addresses() {
+    use proxyfilter_core::rulesets::resolved;
+    use proxyfilter_core::FlowQuery;
+    let _turn = LOOKUPS.lock().await;
+    timeout(LIMIT, async {
+        let mock = mock_resolver(Ipv4Addr::new(203, 0, 113, 9)).await;
+        let dns = runtime(DnsServerMode::FakeIp, mock.addr, false);
+        let server = dns.listen_addr().unwrap();
+        let rules = Arc::new(RuleEngine::new(
+            vec![block_rule("other.example")],
+            Vec::new(),
+            RuleAction::Direct,
+        ));
+        dns.service().follow_rules(Arc::clone(&rules));
+
+        udp_ask(server, "plain.example.com", wire::TYPE_A).await;
+        assert_eq!(mock.seen.load(Ordering::SeqCst), 0);
+
+        rules.hot_reload(vec![listed_rule("443")], Vec::new(), RuleAction::Direct);
+        let fake = wire::parse_response_addrs(
+            &udp_ask(server, "by-address.example.com", wire::TYPE_A).await,
+        )
+        .unwrap()
+        .addrs[0];
+        assert!(matches!(
+            dns.service().classify(fake),
+            FakeLookup::Domain(_)
+        ));
+        assert_eq!(
+            resolved::address("by-address.example.com"),
+            Some(Ipv4Addr::new(203, 0, 113, 9).into())
+        );
+        let seen = mock.seen.load(Ordering::SeqCst);
+        assert!(seen > 0);
+        // Asked again, the kept address answers.
+        udp_ask(server, "by-address.example.com", wire::TYPE_A).await;
+        assert_eq!(mock.seen.load(Ordering::SeqCst), seen);
+        // The connection only carries the name, and the address rule decides it.
+        let outcome = rules.preview(&FlowQuery {
+            process_name: "curl",
+            process_path: "",
+            dst_domain: Some("by-address.example.com"),
+            dst_ip: None,
+            dst_port: 443,
+            protocol: TransportProtocol::Tcp,
+        });
+        assert_eq!(outcome.rule_id, "listed");
+    })
+    .await
+    .unwrap();
+}
+
 /// Only this test publishes the process-wide resolver.
 #[tokio::test]
 async fn mixed_restores_domain_for_rules_resolves_directly_and_fails_closed() {
+    let _turn = LOOKUPS.lock().await;
     timeout(LIMIT, async {
         // The "real" site: the mock resolver answers every name with loopback.
         let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -387,7 +466,7 @@ async fn mixed_restores_domain_for_rules_resolves_directly_and_fails_closed() {
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy = listener.local_addr().unwrap();
-        let ctx = context(proxy, vec![block_rule("blocked.example")]);
+        let ctx = context(proxy, vec![block_rule("blocked.example"), listed_rule("9")]);
         let (stop, rx) = watch::channel(false);
         let serving = tokio::spawn(serve_listener(listener, Arc::clone(&ctx), rx));
 
@@ -411,6 +490,14 @@ async fn mixed_restores_domain_for_rules_resolves_directly_and_fails_closed() {
         assert!(timeout(Duration::from_millis(300), site.accept())
             .await
             .is_err());
+
+        // A name the client hands over is looked up for the address rule.
+        let mut listed = connect_via(proxy, "listed.example.com:9").await;
+        let mut head = [0u8; 12];
+        listed.read_exact(&mut head).await.unwrap();
+        assert_eq!(&head, b"HTTP/1.1 403");
+        // Decided by the rule up front, not refused later while dialing.
+        assert_eq!(ctx.rules.hit_snapshot()["listed"], 1);
 
         // A pool address nobody was ever given is refused and counted.
         let stray = "198.18.250.250";

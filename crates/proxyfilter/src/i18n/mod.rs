@@ -425,6 +425,11 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "console", test))]
             (
+                "rule_data",
+                include_str!(concat!("../../locales/", $dir, "/rule_data.json")),
+            ),
+            #[cfg(any(feature = "console", test))]
+            (
                 "fakeip",
                 include_str!(concat!("../../locales/", $dir, "/fakeip.json")),
             ),
@@ -665,6 +670,8 @@ pub(crate) mod ports;
 pub(crate) mod profiles;
 #[cfg(feature = "console")]
 pub(crate) mod protection;
+#[cfg(feature = "console")]
+pub(crate) mod rule_data;
 #[cfg(feature = "console")]
 pub(crate) mod rule_editor;
 #[cfg(feature = "console")]

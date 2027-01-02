@@ -5609,6 +5609,7 @@ dependencies = [
  "hkdf",
  "ipnet",
  "parking_lot",
+ "regex",
  "roxmltree",
  "serde",
  "serde_ignored",

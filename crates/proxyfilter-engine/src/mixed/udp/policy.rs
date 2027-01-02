@@ -248,6 +248,29 @@ impl Policy {
             || (self.dns.bypass_lan_multicast && is_multicast_or_link_local(ip))
     }
 
+    /// A `geoip:` rule needs the address behind a name before matching.
+    pub async fn learn_address(&self, session: &Session, target: &Target) {
+        // A port with its own fixed route does not ask the rules.
+        let fixed = session
+            .published
+            .ctx
+            .port
+            .as_ref()
+            .is_some_and(|p| !p.config.follow_rules);
+        if fixed || target.ip().is_some() {
+            return;
+        }
+        let query = FlowQuery {
+            process_name: &session.process.name,
+            process_path: &session.process.path,
+            dst_domain: Some(&target.host),
+            dst_ip: None,
+            dst_port: target.port,
+            protocol: TransportProtocol::Udp,
+        };
+        crate::dns::learn_for(&self.rules, &query).await;
+    }
+
     pub fn permits_resolved(
         &self,
         session: &Session,

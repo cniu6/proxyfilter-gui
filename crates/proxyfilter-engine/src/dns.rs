@@ -23,7 +23,7 @@ use crate::tun::device::OutboundGuard;
 use anyhow::{Context, Result};
 use arc_swap::ArcSwapOption;
 use parking_lot::RwLock;
-use proxyfilter_core::DnsServerConfig;
+use proxyfilter_core::{CompiledRuleSnapshot, DnsServerConfig, FlowQuery};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,6 +78,34 @@ pub fn set_global(cfg: &DnsServerConfig) {
             .map(|service| Arc::new(service.following_guard()))
     });
     GLOBAL.store(service.and_then(Result::ok));
+    proxyfilter_core::rulesets::resolved::forget_all();
+}
+
+/// How long a connection or a DNS question waits for the address a rule needs.
+const ADDRESS_WAIT: Duration = Duration::from_secs(2);
+
+/// Look `name` up for the `geoip:` rules when they could change what happens
+/// to `query`. Call before matching a connection that only carries a name.
+pub(crate) async fn learn_for(rules: &CompiledRuleSnapshot, query: &FlowQuery<'_>) {
+    let Some(name) = query.dst_domain.filter(|_| rules.wants_address(query)) else {
+        return;
+    };
+    // Only the resolvers set in the app are asked: a client that hands over a
+    // name does not expect the system's DNS to see it.
+    if let Some(service) = current().or_else(|| GLOBAL.load_full()) {
+        learn_address(&service, name).await;
+    }
+}
+
+/// Ask `service` for `name` and keep the answer, or that there was none.
+async fn learn_address(service: &DnsService, name: &str) {
+    // Local names are the system's and stay unasked.
+    if name.parse::<IpAddr>().is_ok() || !service::public_name(name) {
+        return;
+    }
+    let found = tokio::time::timeout(ADDRESS_WAIT, service.resolve_real(name)).await;
+    let addresses = found.ok().and_then(Result::ok).unwrap_or_default();
+    proxyfilter_core::rulesets::resolved::remember(name, &addresses);
 }
 
 /// The running resolver, if the active engine started one.
@@ -134,6 +162,7 @@ impl DnsRuntime {
             Self::start_unpublished(cfg, ipv6, guard, listen, Duration::from_secs(4))?;
         CURRENT.store(Some(Arc::clone(&runtime.service)));
         runtime.published = true;
+        proxyfilter_core::rulesets::resolved::forget_all();
         Ok(runtime)
     }
 

@@ -83,6 +83,15 @@ impl super::UnifiedCore {
                     .then_some(Problem::new(crate::i18n::problem::port_startup, "PF3089")),
             )
             .chain(*self.lifecycle.profile_sync_error.read())
+            .chain(
+                self.lifecycle
+                    .rule_data_missing
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .then_some(Problem::new(
+                        crate::i18n::problem::rule_data_missing,
+                        "PF3096",
+                    )),
+            )
             .chain(self.settings.warning())
             .chain(unavailable.then_some(LOGS_UNAVAILABLE))
             .map(|problem| format!("{problem} · {}", problem.code()))
