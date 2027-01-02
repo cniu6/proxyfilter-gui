@@ -145,6 +145,13 @@ impl Drop for GuiJob {
 #[cfg(not(windows))]
 pub(crate) struct GuiJob;
 
+/// Nothing to release here; the impl keeps the Host's `drop(job)` meaningful
+/// on every target.
+#[cfg(not(windows))]
+impl Drop for GuiJob {
+    fn drop(&mut self) {}
+}
+
 #[cfg(not(windows))]
 impl GuiJob {
     pub(crate) fn new() -> io::Result<Self> {
