@@ -1,5 +1,6 @@
-//! Layout of the settings page: the rail with its search, and the column of
-//! cards that scrolls on its own beside it.
+//! Layout of the settings page: the rail with its search, and the cards of the
+//! chosen category, which scroll on their own beside it.
+use super::Group;
 use crate::i18n::{desk, settings as tr};
 use crate::ui::fields::Field;
 use crate::ui::search::Terms;
@@ -19,13 +20,9 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use web_time::{Duration, Instant};
 
 const WIDTH: Pixels = px(208.);
 const BAR_HEIGHT: Pixels = px(16.);
-/// How long the scroll to a clicked section takes, and how often it moves.
-const GLIDE: Duration = Duration::from_millis(280);
-const GLIDE_STEP: Duration = Duration::from_millis(16);
 const NARROW_WIDTH: Pixels = px(164.);
 const ICON_WIDTH: Pixels = px(44.);
 /// Below this content width the rail is icons only.
@@ -56,26 +53,31 @@ impl Row {
 }
 
 pub(super) struct Section {
-    icon: AssetIcon,
-    title: &'static str,
+    group: Group,
     rows: Vec<Row>,
 }
 
 impl Section {
-    pub(super) fn new(icon: AssetIcon, title: &'static str, rows: Vec<Row>) -> Self {
-        Self { icon, title, rows }
+    pub(super) fn new(group: Group, rows: Vec<Row>) -> Self {
+        Self { group, rows }
     }
+}
+
+/// An entry of the rail.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Entry {
+    Group(Group),
+    Logs,
+    About,
 }
 
 pub(in crate::ui) struct Screen {
     search: Field,
     scroll: ScrollHandle,
+    /// The category on screen.
+    group: Group,
     /// Where the rail's entries were last drawn.
     marks: Rc<RefCell<Marks>>,
-    /// The section a click chose, and the scroll position that goes with it.
-    held: Option<(&'static str, Pixels)>,
-    /// The scroll on its way to a clicked section.
-    glide: Option<Task<()>>,
     _search_sub: Subscription,
 }
 
@@ -88,17 +90,15 @@ impl Screen {
                 if !app.settings_page.search.text(cx).is_empty() {
                     app.settings_tab = SettingsTab::General;
                 }
-                app.settings_page.stop();
-                app.settings_page.scroll.set_offset(Point::default());
+                app.settings_page.to_top();
                 cx.notify();
             }
         });
         Self {
             search,
             scroll: ScrollHandle::new(),
+            group: Group::default(),
             marks: Rc::default(),
-            held: None,
-            glide: None,
             _search_sub,
         }
     }
@@ -111,37 +111,40 @@ impl Screen {
         &self.search
     }
 
-    fn stop(&mut self) {
-        self.held = None;
-        self.glide = None;
-    }
-
-    /// The clicked section, for as long as the column stays where the click
-    /// left it. Near the end it cannot reach the top, and the marker would
-    /// otherwise move on to another entry.
-    fn held_in(&self, listed: &[&'static str]) -> Option<&'static str> {
-        self.held
-            .filter(|(title, y)| listed.contains(title) && near(self.scroll.offset().y, *y))
-            .map(|(title, _)| title)
+    fn to_top(&self) {
+        self.scroll.set_offset(Point::default());
     }
 }
 
-/// Scroll positions that are the same but for pixel rounding.
-fn near(a: Pixels, b: Pixels) -> bool {
-    (a - b).abs() <= px(1.)
+impl ProxyFilterApp {
+    /// Bring one category of the settings to the front, ending any search.
+    pub(in crate::ui) fn show_settings_group(
+        &mut self,
+        group: Group,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings_page.search.text(cx).is_empty() {
+            self.settings_page.search.set_text("", window, cx);
+        }
+        self.settings_tab = SettingsTab::General;
+        self.settings_page.group = group;
+        self.settings_page.to_top();
+        cx.notify();
+    }
 }
 
 /// The rail entries' places, relative to the list that holds them.
 #[derive(Default)]
 struct Marks {
     origin: Pixels,
-    rows: HashMap<&'static str, Bounds<Pixels>>,
+    rows: HashMap<Entry, Bounds<Pixels>>,
 }
 
 impl Marks {
-    /// Where the accent bar sits beside `title`, once it has been drawn.
-    fn bar_top(&self, title: &str) -> Option<f32> {
-        let row = self.rows.get(title)?;
+    /// Where the accent bar sits beside `entry`, once it has been drawn.
+    fn bar_top(&self, entry: Entry) -> Option<f32> {
+        let row = self.rows.get(&entry)?;
         Some(f32::from(
             row.origin.y - self.origin + (row.size.height - BAR_HEIGHT) / 2.,
         ))
@@ -153,7 +156,7 @@ impl Marks {
 #[derive(IntoElement)]
 struct Marker {
     marks: Rc<RefCell<Marks>>,
-    at: &'static str,
+    at: Entry,
 }
 
 impl RenderOnce for Marker {
@@ -187,7 +190,7 @@ fn found(sections: Vec<Section>, terms: &Terms) -> Vec<Section> {
     sections
         .into_iter()
         .filter_map(|mut section| {
-            if !terms.hit(&[section.title]) {
+            if !terms.hit(&[section.group.title()]) {
                 section.rows.retain(|row| terms.hit(&[&row.words]));
             }
             (!section.rows.is_empty()).then_some(section)
@@ -195,30 +198,23 @@ fn found(sections: Vec<Section>, terms: &Terms) -> Vec<Section> {
         .collect()
 }
 
-/// The section at the top of the column. Scrolled to the end, the last one
-/// counts even though it can never reach the top.
-fn current(scroll: &ScrollHandle, count: usize) -> usize {
-    let (offset, furthest) = (scroll.offset().y, scroll.max_offset().y);
-    if furthest > px(0.) && -offset >= furthest - px(2.) {
-        return count.saturating_sub(1);
-    }
-    scroll.top_item().min(count.saturating_sub(1))
-}
-
-pub(super) fn sections(
-    app: &ProxyFilterApp,
-    all: Vec<Section>,
-    cx: &mut Context<ProxyFilterApp>,
-) -> Div {
-    let titles: Vec<(AssetIcon, &'static str)> = all.iter().map(|s| (s.icon, s.title)).collect();
+/// The chosen category, or what the search finds in all of them.
+pub(super) fn general(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let terms = Terms::new(&app.settings_page.search.text(cx));
-    let shown = found(all, &terms);
-    let listed: Vec<&'static str> = shown.iter().map(|section| section.title).collect();
-    let at = app.settings_page.held_in(&listed).or_else(|| {
-        listed
-            .get(current(&app.settings_page.scroll, listed.len()))
-            .copied()
-    });
+    // Only what is on screen is built: every card costs layout on every frame.
+    let (shown, matched, key) = if terms.is_empty() {
+        let group = app.settings_page.group;
+        (vec![group.section(app, cx)], None, group as u64)
+    } else {
+        let all = Group::ALL
+            .iter()
+            .map(|group| group.section(app, cx))
+            .collect();
+        let shown = found(all, &terms);
+        let matched: Vec<Group> = shown.iter().map(|section| section.group).collect();
+        // One key for the whole search, so that typing does not restart the fade.
+        (shown, Some(matched), Group::ALL.len() as u64)
+    };
     let theme = cx.theme();
     let column = if shown.is_empty() {
         v_flex()
@@ -246,7 +242,7 @@ pub(super) fn sections(
                             .text_size(BODY)
                             .font_semibold()
                             .text_color(theme.foreground)
-                            .child(section.title),
+                            .child(section.group.title()),
                     )
                     .children(
                         section
@@ -258,7 +254,7 @@ pub(super) fn sections(
             .collect();
         scrolled(app, blocks)
     };
-    frame(app, titles, &listed, at, column, cx)
+    frame(app, matched.as_deref(), key, column, cx)
 }
 
 /// A rail entry with a page of its own: the live log, or about.
@@ -267,12 +263,11 @@ pub(super) fn page(
     body: AnyElement,
     cx: &mut Context<ProxyFilterApp>,
 ) -> Div {
-    let titles = super::section_titles();
     let column = scrolled(
         app,
         vec![div().flex_shrink_0().w_full().max_w(COLUMN).child(body)],
     );
-    frame(app, titles, &[], None, column, cx)
+    frame(app, None, 0, column, cx)
 }
 
 fn scrolled(app: &ProxyFilterApp, blocks: Vec<Div>) -> AnyElement {
@@ -293,44 +288,47 @@ fn scrolled(app: &ProxyFilterApp, blocks: Vec<Div>) -> AnyElement {
         .into_any_element()
 }
 
+/// `matched` holds the categories a running search found something in.
 fn frame(
     app: &ProxyFilterApp,
-    titles: Vec<(AssetIcon, &'static str)>,
-    listed: &[&'static str],
-    at: Option<&'static str>,
+    matched: Option<&[Group]>,
+    key: u64,
     column: AnyElement,
     cx: &mut Context<ProxyFilterApp>,
 ) -> Div {
-    let general = app.settings_tab == SettingsTab::General;
     let marks = app.settings_page.marks.clone();
     let open = match app.settings_tab {
-        SettingsTab::General => at,
-        SettingsTab::Logs => Some(tr::tab_live_logs()),
-        SettingsTab::About => Some(tr::tab_about()),
+        SettingsTab::General => matched
+            .is_none()
+            .then_some(Entry::Group(app.settings_page.group)),
+        SettingsTab::Logs => Some(Entry::Logs),
+        SettingsTab::About => Some(Entry::About),
     };
-    let measured = |title: &'static str, entry: Stateful<Div>| {
+    let measured = |at: Entry, row: Stateful<Div>| {
         let marks = marks.clone();
         div()
             .flex_shrink_0()
             .on_prepaint(move |bounds, window, _| {
-                let moved = marks.borrow_mut().rows.insert(title, bounds) != Some(bounds);
-                if moved && open == Some(title) {
+                let moved = marks.borrow_mut().rows.insert(at, bounds) != Some(bounds);
+                if moved && open == Some(at) {
                     window.on_next_frame(|window, _| window.refresh());
                 }
             })
-            .child(entry)
+            .child(row)
             .into_any_element()
     };
     let mut entries: Vec<AnyElement> = Vec::new();
-    for (icon, title) in titles {
-        let place = listed.iter().position(|t| *t == title);
-        let row = entry(app, icon, title, general && at == Some(title), cx)
-            // Nothing in this section matches the search.
-            .when(general && place.is_none(), |e| e.opacity(0.45))
+    for &group in Group::ALL {
+        let at = Entry::Group(group);
+        let row = entry(app, group.icon(), group.title(), open == Some(at), cx)
+            // Nothing in this category matches the search.
+            .when(matched.is_some_and(|m| !m.contains(&group)), |e| {
+                e.opacity(0.45)
+            })
             .on_click(cx.listener(move |app, _, window, cx| {
-                go_to(app, title, window, cx);
+                app.show_settings_group(group, window, cx);
             }));
-        entries.push(measured(title, row));
+        entries.push(measured(at, row));
     }
     entries.push(
         div()
@@ -341,19 +339,28 @@ fn frame(
             .bg(cx.theme().border)
             .into_any_element(),
     );
-    for (icon, title, tab) in [
-        (AssetIcon::FileText, tr::tab_live_logs(), SettingsTab::Logs),
-        (AssetIcon::Info, tr::tab_about(), SettingsTab::About),
+    for (icon, title, at, tab) in [
+        (
+            AssetIcon::FileText,
+            tr::tab_live_logs(),
+            Entry::Logs,
+            SettingsTab::Logs,
+        ),
+        (
+            AssetIcon::Info,
+            tr::tab_about(),
+            Entry::About,
+            SettingsTab::About,
+        ),
     ] {
-        let row = entry(app, icon, title, app.settings_tab == tab, cx).on_click(cx.listener(
+        let row = entry(app, icon, title, open == Some(at), cx).on_click(cx.listener(
             move |app, _, _, cx| {
                 app.settings_tab = tab;
-                app.settings_page.stop();
-                app.settings_page.scroll.set_offset(Point::default());
+                app.settings_page.to_top();
                 cx.notify();
             },
         ));
-        entries.push(measured(title, row));
+        entries.push(measured(at, row));
     }
     let small = icons_only(app, cx);
     let width = if small {
@@ -412,7 +419,7 @@ fn frame(
         .child(rail)
         .child(enter(
             "settings-content",
-            app.settings_tab as u64,
+            (app.settings_tab as u64) << 8 | key,
             div().flex_1().min_w_0().min_h_0().child(column),
         ))
 }
@@ -475,131 +482,35 @@ fn entry(
         })
 }
 
-/// Scroll to a section. From the log or about page, open the settings first;
-/// a search that hides the section is cleared.
-fn go_to(
-    app: &mut ProxyFilterApp,
-    title: &'static str,
-    window: &mut Window,
-    cx: &mut Context<ProxyFilterApp>,
-) {
-    // The column on screen is the settings one only when it was open already;
-    // otherwise there is nothing to scroll from.
-    let shown = app.settings_tab == SettingsTab::General;
-    app.settings_tab = SettingsTab::General;
-    app.settings_page.stop();
-    let titles = |app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>| -> Vec<&'static str> {
-        let terms = Terms::new(&app.settings_page.search.text(cx));
-        found(super::sections(app, cx), &terms)
-            .iter()
-            .map(|section| section.title)
-            .collect()
-    };
-    let mut place = titles(app, cx).iter().position(|t| *t == title);
-    let listed = place.is_some();
-    if place.is_none() {
-        app.settings_page.search.set_text("", window, cx);
-        place = titles(app, cx).iter().position(|t| *t == title);
-    }
-    if let Some(place) = place {
-        if !(shown && listed && motion::switching(cx) && glide(app, title, place, cx)) {
-            app.settings_page.scroll.scroll_to_top_of_item(place);
-        }
-    }
-    cx.notify();
-}
-
-/// Scroll to the section at `place` over a short while. `false` when the
-/// column has not been laid out, so the caller jumps instead.
-fn glide(
-    app: &mut ProxyFilterApp,
-    title: &'static str,
-    place: usize,
-    cx: &mut Context<ProxyFilterApp>,
-) -> bool {
-    let scroll = app.settings_page.scroll.clone();
-    let Some(item) = scroll.bounds_for_item(place) else {
-        return false;
-    };
-    let from = scroll.offset().y;
-    let furthest = scroll.max_offset().y;
-    let to = (scroll.bounds().top() - item.top()).clamp(-furthest, px(0.));
-    app.settings_page.held = Some((title, from));
-    app.settings_page.glide = Some(cx.spawn(async move |weak, cx| {
-        let started = Instant::now();
-        let mut last = from;
-        loop {
-            cx.background_executor().timer(GLIDE_STEP).await;
-            let done = started.elapsed().as_secs_f32() / GLIDE.as_secs_f32();
-            let going = weak.update(cx, |app, cx| {
-                // The wheel or the scrollbar has taken over.
-                if !near(scroll.offset().y, last) {
-                    app.settings_page.stop();
-                    cx.notify();
-                    return false;
-                }
-                last = glide_at(from, to, done);
-                scroll.set_offset(point(scroll.offset().x, last));
-                app.settings_page.held = Some((title, last));
-                cx.notify();
-                done < 1.
-            });
-            if !matches!(going, Ok(true)) {
-                break;
-            }
-        }
-    }));
-    true
-}
-
-/// The position `done` (0 to 1) of the way, slowing into the target.
-fn glide_at(from: Pixels, to: Pixels, done: f32) -> Pixels {
-    let left = 1. - done.clamp(0., 1.);
-    to + (from - to) * (left * left * left)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::prelude::v1::test;
 
     #[test]
-    fn a_glide_starts_where_it_was_and_slows_into_the_section() {
-        let (from, to) = (px(0.), px(-400.));
-        assert_eq!(glide_at(from, to, 0.), from);
-        assert_eq!(glide_at(from, to, 0.5), px(-350.));
-        assert_eq!(glide_at(from, to, 1.), to);
-        assert_eq!(glide_at(from, to, 3.), to);
-    }
-
-    #[test]
     fn a_search_keeps_matching_rows_and_whole_sections_by_name() {
         let all = || {
             vec![
                 Section::new(
-                    AssetIcon::Palette,
-                    "Look",
+                    Group::Look,
                     vec![
                         Row::new("Theme", "dark", div()),
                         Row::new("Scale", "", div()),
                     ],
                 ),
-                Section::new(
-                    AssetIcon::Power,
-                    "Startup",
-                    vec![Row::new("Tray", "", div())],
-                ),
+                Section::new(Group::Start, vec![Row::new("Tray", "", div())]),
             ]
         };
-        let brief = |text: &str| -> Vec<(&str, usize)> {
+        let brief = |text: &str| -> Vec<(Group, usize)> {
             found(all(), &Terms::new(text))
                 .iter()
-                .map(|s| (s.title, s.rows.len()))
+                .map(|s| (s.group, s.rows.len()))
                 .collect()
         };
-        assert_eq!(brief(""), [("Look", 2), ("Startup", 1)]);
-        assert_eq!(brief("DARK"), [("Look", 1)]);
-        assert_eq!(brief("look | tray"), [("Look", 2), ("Startup", 1)]);
+        assert_eq!(brief(""), [(Group::Look, 2), (Group::Start, 1)]);
+        assert_eq!(brief("DARK"), [(Group::Look, 1)]);
+        let by_name = format!("{} | tray", Group::Look.title());
+        assert_eq!(brief(&by_name), [(Group::Look, 2), (Group::Start, 1)]);
         assert!(brief("nothing").is_empty());
     }
 
@@ -608,28 +519,26 @@ mod tests {
         let all = || {
             vec![
                 Section::new(
-                    AssetIcon::Server,
-                    "System boot service",
+                    Group::Start,
                     vec![Row::new("Pre-login daemon", "", div())
                         .with_keywords("boot service autostart systemd LaunchDaemon LocalSystem")],
                 ),
                 Section::new(
-                    AssetIcon::SquareTerminal,
-                    "Command line",
+                    Group::Cli,
                     vec![Row::new("Local interface", "", div()).with_keywords("CLI Agent")],
                 ),
             ]
         };
-        let brief = |text: &str| -> Vec<&str> {
+        let brief = |text: &str| -> Vec<Group> {
             found(all(), &Terms::new(text))
                 .iter()
-                .map(|s| s.title)
+                .map(|s| s.group)
                 .collect()
         };
-        assert_eq!(brief("boot service"), ["System boot service"]);
-        assert_eq!(brief("autostart"), ["System boot service"]);
-        assert_eq!(brief("systemd"), ["System boot service"]);
-        assert_eq!(brief("CLI"), ["Command line"]);
-        assert_eq!(brief("Agent"), ["Command line"]);
+        assert_eq!(brief("boot service"), [Group::Start]);
+        assert_eq!(brief("autostart"), [Group::Start]);
+        assert_eq!(brief("systemd"), [Group::Start]);
+        assert_eq!(brief("CLI"), [Group::Cli]);
+        assert_eq!(brief("Agent"), [Group::Cli]);
     }
 }
