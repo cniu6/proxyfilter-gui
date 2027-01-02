@@ -1,7 +1,7 @@
 {
   "section": "規則資料",
   "geo_title": "GeoSite / GeoIP",
-  "geo_summary": "下載後，規則的目標裡可以寫 geosite:cn、geoip:cn 等。資料來自 v2fly（MIT；GeoIP 為 CC-BY-SA-4.0，含 DB-IP 資料），只在你按下載時取得。只帶網域名稱的連線（例如送到本機代理連接埠的），要開啟內建 DNS 或全域 DNS 才能依地區比對。",
+  "geo_summary": "下載後，規則的目標裡可以寫 geosite:cn、geoip:cn 等。資料來自 v2fly（MIT；GeoIP 為 CC-BY-SA-4.0，含 DB-IP 資料），只在你按下載時取得。只帶網域名稱的連線（例如送到本機代理連接埠的）會先查 IP 再依地區比對；內建 DNS 和全域 DNS 都沒開時用系統 DNS 查，系統 DNS 看得到這些網域名稱。",
   "not_downloaded": "尚未下載",
   "updated": "下載於 {time}",
   "download": "下載",

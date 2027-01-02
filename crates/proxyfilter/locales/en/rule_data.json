@@ -1,7 +1,7 @@
 {
   "section": "Rule data",
   "geo_title": "GeoSite / GeoIP",
-  "geo_summary": "Lets rules use destinations such as geosite:cn or geoip:cn. Data from v2fly (MIT; GeoIP is CC-BY-SA-4.0 and includes DB-IP data), fetched only when you ask. Connections that only carry a domain name, such as those sent to the local proxy port, match by country only with the built-in DNS or the global DNS on.",
+  "geo_summary": "Lets rules use destinations such as geosite:cn or geoip:cn. Data from v2fly (MIT; GeoIP is CC-BY-SA-4.0 and includes DB-IP data), fetched only when you ask. Connections that only carry a domain name, such as those sent to the local proxy port, are looked up before matching by country. With both the built-in and the global DNS off, the system DNS answers and sees these names.",
   "not_downloaded": "Not downloaded yet",
   "updated": "Downloaded {time}",
   "download": "Download",

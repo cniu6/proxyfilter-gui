@@ -1,7 +1,7 @@
 {
   "section": "Regeldaten",
   "geo_title": "GeoSite / GeoIP",
-  "geo_summary": "Damit können Regeln Ziele wie geosite:cn oder geoip:cn verwenden. Daten von v2fly (MIT; GeoIP unter CC-BY-SA-4.0, mit DB-IP-Daten), nur auf Ihren Wunsch geladen. Verbindungen, die nur einen Domainnamen mitbringen, etwa an den lokalen Proxy-Port, werden nur mit eingeschaltetem integrierten oder globalen DNS nach Land zugeordnet.",
+  "geo_summary": "Damit können Regeln Ziele wie geosite:cn oder geoip:cn verwenden. Daten von v2fly (MIT; GeoIP unter CC-BY-SA-4.0, mit DB-IP-Daten), nur auf Ihren Wunsch geladen. Für Verbindungen, die nur einen Domainnamen mitbringen, etwa an den lokalen Proxy-Port, wird vor der Zuordnung nach Land die Adresse abgefragt. Sind integrierter und globaler DNS aus, antwortet der System-DNS und sieht diese Namen.",
   "not_downloaded": "Noch nicht geladen",
   "updated": "Geladen am {time}",
   "download": "Laden",

@@ -1,7 +1,7 @@
 {
   "section": "Dados de regras",
   "geo_title": "GeoSite / GeoIP",
-  "geo_summary": "Permite que as regras usem destinos como geosite:cn ou geoip:cn. Dados do v2fly (MIT; GeoIP é CC-BY-SA-4.0 e inclui dados DB-IP), baixados só quando você pedir. Conexões que trazem só um nome de domínio, como as enviadas à porta de proxy local, só correspondem por país com o DNS integrado ou o DNS global ligado.",
+  "geo_summary": "Permite que as regras usem destinos como geosite:cn ou geoip:cn. Dados do v2fly (MIT; GeoIP é CC-BY-SA-4.0 e inclui dados DB-IP), baixados só quando você pedir. Nas conexões que trazem só um nome de domínio, como as enviadas à porta de proxy local, o endereço é consultado antes da correspondência por país. Com o DNS integrado e o global desligados, o DNS do sistema responde e vê esses nomes.",
   "not_downloaded": "Ainda não baixado",
   "updated": "Baixado em {time}",
   "download": "Baixar",

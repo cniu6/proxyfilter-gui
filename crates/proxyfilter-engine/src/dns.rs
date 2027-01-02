@@ -90,21 +90,38 @@ pub(crate) async fn learn_for(rules: &CompiledRuleSnapshot, query: &FlowQuery<'_
     let Some(name) = query.dst_domain.filter(|_| rules.wants_address(query)) else {
         return;
     };
-    // Only the resolvers set in the app are asked: a client that hands over a
-    // name does not expect the system's DNS to see it.
-    if let Some(service) = current().or_else(|| GLOBAL.load_full()) {
-        learn_address(&service, name).await;
+    // The resolvers set in the app, or the system's when neither is on, as for
+    // a direct connection by name.
+    match current().or_else(|| GLOBAL.load_full()) {
+        Some(service) => learn_address(&service, name).await,
+        None => {
+            let system = async {
+                let found = tokio::net::lookup_host((name, 0)).await;
+                found.map_or_else(
+                    |_| Vec::new(),
+                    |all| all.map(|at| at.ip()).filter(node::usable).collect(),
+                )
+            };
+            keep(name, system).await;
+        }
     }
 }
 
 /// Ask `service` for `name` and keep the answer, or that there was none.
 async fn learn_address(service: &DnsService, name: &str) {
-    // Local names are the system's and stay unasked.
+    let lookup = async { service.resolve_real(name).await.unwrap_or_default() };
+    keep(name, lookup).await;
+}
+
+/// Wait for `lookup` a short while and remember what it found for `name`.
+async fn keep(name: &str, lookup: impl std::future::Future<Output = Vec<IpAddr>>) {
+    // Local names and literal addresses are left alone.
     if name.parse::<IpAddr>().is_ok() || !service::public_name(name) {
         return;
     }
-    let found = tokio::time::timeout(ADDRESS_WAIT, service.resolve_real(name)).await;
-    let addresses = found.ok().and_then(Result::ok).unwrap_or_default();
+    let addresses = tokio::time::timeout(ADDRESS_WAIT, lookup)
+        .await
+        .unwrap_or_default();
     proxyfilter_core::rulesets::resolved::remember(name, &addresses);
 }
 
@@ -245,5 +262,44 @@ mod tests {
         assert_eq!(outbound_guard(), g2);
         drop(s2);
         assert_eq!(outbound_guard(), OutboundGuard::None);
+    }
+
+    /// With neither the built-in nor the global DNS on, the system is asked.
+    #[tokio::test]
+    async fn a_name_is_looked_up_without_any_resolver_of_the_app() {
+        use proxyfilter_core::rulesets::{install, resolved, RuleDataFiles};
+        use proxyfilter_core::{RoutingRule, RuleAction, TransportProtocol};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("listed.txt");
+        std::fs::write(&path, "203.0.113.0/24\n").unwrap();
+        let mut files = RuleDataFiles::default();
+        files.lists = vec![("listed".into(), path)];
+        install(files);
+        let rule = RoutingRule {
+            id: "listed".into(),
+            enabled: true,
+            domains: vec!["list:listed".into()],
+            action: RuleAction::Block,
+            ..Default::default()
+        };
+        let rules = CompiledRuleSnapshot::compile(1, vec![rule], Vec::new(), RuleAction::Direct);
+        // `.invalid` never resolves, so only the attempt shows.
+        for name in ["asked.invalid", "printer.local"] {
+            learn_for(
+                &rules,
+                &FlowQuery {
+                    process_name: "curl",
+                    process_path: "",
+                    dst_domain: Some(name),
+                    dst_ip: None,
+                    dst_port: 443,
+                    protocol: TransportProtocol::Tcp,
+                },
+            )
+            .await;
+        }
+        assert!(resolved::settled("asked.invalid"));
+        assert!(!resolved::settled("printer.local"));
+        install(RuleDataFiles::default());
     }
 }
