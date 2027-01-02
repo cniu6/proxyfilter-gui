@@ -64,7 +64,7 @@ Send the browser through Hong Kong, the music app through Tokyo, keep the office
 
 ### 1. Build it
 
-**Version 0.02** is out: [`v0.02` release page](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.02). Most people take [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-macos-x64.dmg)) or [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.02/ProxyFilterGUI-0.02-linux-x64.deb) (Debian / Ubuntu x64). The installers are unsigned. See [Download and install](../INSTALL.md) for every file and SHA-256 verification. You can also build from source:
+**Version 0.03** is out: [`v0.03` release page](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.03). Most people take [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-x64.dmg)) or [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-linux-x64.deb) (Debian / Ubuntu x64). The installers are unsigned. See [Download and install](../INSTALL.md) for every file and SHA-256 verification. You can also build from source:
 
 Install the latest stable Rust (`rustup update stable`). Windows needs the MSVC build tools, macOS needs Xcode.
 
@@ -199,7 +199,7 @@ Full reference: [agent guide](../../agent-readme.md).
 
 ## Status
 
-Version 0.02, under development. WinDivert interception, the macOS system extension and multi-NIC support have not been verified on real hardware. Translations other than Simplified and Traditional Chinese, English and Japanese are machine-made and not proofread.
+Version 0.03, under development. WinDivert interception, the macOS system extension and multi-NIC support have not been verified on real hardware. Translations other than Simplified and Traditional Chinese, English and Japanese are machine-made and not proofread.
 
 ## Documentation
 

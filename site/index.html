@@ -96,7 +96,7 @@
     <h1 id="hero-title"><span data-en="Decide where every program's">决定每个程序的</span> <span data-en="traffic goes">流量从哪里出去</span></h1>
     <p class="lead" data-en="Route by program, domain and IP. Native Rust, no process injection.">按程序、域名、IP 分流。Rust 原生，不注入任何进程。</p>
     <div class="row">
-      <a class="btn primary" href="#build"><svg class="ico"><use href="#i-download"/></svg><span data-en="Download 0.02">下载 0.02 正式版</span></a>
+      <a class="btn primary" href="#build"><svg class="ico"><use href="#i-download"/></svg><span data-en="Download 0.03">下载 0.03 正式版</span></a>
       <a class="btn" href="https://github.com/cniu6/proxyfilter-gui" target="_blank" rel="noopener"><svg class="ico"><use href="#i-github"/></svg>GitHub</a>
     </div>
     <p class="fine">Windows · Linux · macOS</p>
@@ -231,7 +231,7 @@ proxyfilter rules add --action proxy:hk --process chrome.exe</pre><button type="
 <section class="wrap section" id="build" aria-labelledby="build-title">
   <header class="head">
     <h2 id="build-title" data-rise="" data-en="Download or build">下载或构建</h2>
-    <p data-en="Version 0.02 is available (installers are unsigned). Verify files with SHA256SUMS.txt, or build from source with stable Rust.">0.02 正式版已发布（安装包未签名）。下载后请对照 SHA256SUMS.txt 核对校验值，也可以用 stable Rust 从源码构建。</p>
+    <p data-en="Version 0.03 is available (installers are unsigned). Verify files with SHA256SUMS.txt, or build from source with stable Rust.">0.03 正式版已发布（安装包未签名）。下载后请对照 SHA256SUMS.txt 核对校验值，也可以用 stable Rust 从源码构建。</p>
   </header>
   <div class="center"><div class="seg" id="build-seg" role="group" aria-label="操作系统" data-en-aria="Operating system">
     <button type="button" data-build="windows" aria-pressed="true">Windows</button>
@@ -245,7 +245,7 @@ proxyfilter rules add --action proxy:hk --process chrome.exe</pre><button type="
 <section class="wrap section" id="faq" aria-labelledby="faq-title">
   <header class="head"><h2 id="faq-title" data-rise="" data-en="FAQ">常见问题</h2></header>
   <div class="faq">
-    <details open><summary><span data-en="Is there an installer?">有安装包吗？</span><svg class="ico"><use href="#i-plus"/></svg></summary><p data-en="Yes, version 0.02 is on GitHub Releases (unsigned). You can also build from source.">有，0.02 正式版在 GitHub Releases（安装包未签名），也可以从源码构建。</p></details>
+    <details open><summary><span data-en="Is there an installer?">有安装包吗？</span><svg class="ico"><use href="#i-plus"/></svg></summary><p data-en="Yes, version 0.03 is on GitHub Releases (unsigned). You can also build from source.">有，0.03 正式版在 GitHub Releases（安装包未签名），也可以从源码构建。</p></details>
     <details><summary><span data-en="Does it need administrator or root?">需要管理员权限吗？</span><svg class="ico"><use href="#i-plus"/></svg></summary><p data-en="The local proxy port does not. TUN and the other capture engines do.">本地代理端口不需要，TUN 等接管方式需要。</p></details>
     <details><summary><span data-en="Does it inject into other programs?">会往其他程序里注入东西吗？</span><svg class="ico"><use href="#i-plus"/></svg></summary><p data-en="No. No DLL injection and no Winsock LSP.">不会。没有 DLL 注入，也没有 Winsock LSP。</p></details>
     <details><summary><span data-en="What if a node is unreachable?">节点连不上会怎样？</span><svg class="ico"><use href="#i-plus"/></svg></summary><p data-en="The connection fails; it is never moved to direct. Use a failover group for a standby.">连接直接失败，不会改走直连。要备用节点就用故障转移代理组。</p></details>
@@ -257,7 +257,7 @@ proxyfilter rules add --action proxy:hk --process chrome.exe</pre><button type="
 </main>
 
 <footer class="wrap foot">
-  <span>ProxyFilterGUI 0.02 · MIT</span>
+  <span>ProxyFilterGUI 0.03 · MIT</span>
   <nav aria-label="站点" data-en-aria="Site">
     <a href="docs.html" data-en="Docs">文档</a>
     <a href="https://github.com/cniu6/proxyfilter-gui">GitHub</a>

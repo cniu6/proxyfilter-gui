@@ -675,7 +675,7 @@
           set('download', L('导入配置', 'Import'), L('支持 Proxifier PPX、Clash YAML、TOML 和 JSON。', 'Reads Proxifier PPX, Clash YAML, TOML and JSON.'), na(L('导入', 'Import'))),
         diag: () => set('shield', L('诊断日志', 'Diagnostic log'), L('不会记录凭据、路径、流量内容。单文件最多 1 MiB。', 'No credentials, paths or traffic content. Up to 1 MiB per file.'), na(L('清除诊断日志', 'Clear logs'))),
         log: () => `<div class="grid-card"><pre class="log">${esc(S.log.slice(-6).join('\n') || L('还没有日志', 'No entries yet'))}</pre></div>`,
-        about: () => set('github', 'ProxyFilterGUI 0.02', L('Rust 原生 · MIT 开源', 'Native Rust · MIT licensed'), `<a class="wb" href="https://github.com/cniu6/proxyfilter-gui" target="_blank" rel="noopener">GitHub</a>`),
+        about: () => set('github', 'ProxyFilterGUI 0.03', L('Rust 原生 · MIT 开源', 'Native Rust · MIT licensed'), `<a class="wb" href="https://github.com/cniu6/proxyfilter-gui" target="_blank" rel="noopener">GitHub</a>`),
       };
       const q = S.setQuery.trim().toLowerCase();
       const content = SECTIONS.map(([id, , label]) => {
@@ -833,7 +833,7 @@
 
     const main = S.ports[0];
     const ports = S.ports.filter((p) => p.on).length;
-    el.sbar.innerHTML = `<span class="cap opt-hide">v0.02</span><button class="cap" data-act="go" data-id="engines" data-f="sb"><span class="dot ${S.running ? 'on' : ''}"></span><b>${esc(engineName())}</b> ${S.running ? L('运行中', 'running') : L('已停止', 'stopped')}${S.running ? ` <span class="opt-hide">${L('运行端口', 'ports')} · ${ports}</span>` : ''}${main.on && S.running ? ` <span class="opt-hide">${main.addr}</span>` : ''}</button>
+    el.sbar.innerHTML = `<span class="cap opt-hide">v0.03</span><button class="cap" data-act="go" data-id="engines" data-f="sb"><span class="dot ${S.running ? 'on' : ''}"></span><b>${esc(engineName())}</b> ${S.running ? L('运行中', 'running') : L('已停止', 'stopped')}${S.running ? ` <span class="opt-hide">${L('运行端口', 'ports')} · ${ports}</span>` : ''}${main.on && S.running ? ` <span class="opt-hide">${main.addr}</span>` : ''}</button>
       <span>${L('活跃', 'Active')} <b>${activeConns().length}</b></span><span class="opt-hide">${L('内存', 'Memory')} <b>${MEMORY()} MiB</b></span><span class="opt-hide">${L('匹配', 'Match')} <b>${(last.eval || 0).toFixed(2)} µs</b></span><span class="opt-hide">${L('累计', 'Total')} <b>${bytes(S.total.down + S.total.up)}</b></span>
       <span class="end opt-hide"><span>${I18N.LANGS.find((l) => l[0] === I18N.lang())[1]}</span><button class="cap" data-act="pause" data-f="sbpause"><span class="dot ${S.paused ? '' : 'on'}"></span>${S.paused ? L('已暂停', 'Paused') : L('每 {n} 秒刷新', 'Every {n} s', { n: S.opts.refresh })} ${icon(S.paused ? 'play' : 'pause')}</button></span>`;
 
