@@ -19,5 +19,8 @@
   "auth_error": "Zugangsdaten prüfen: nicht leer, bis zu 255 Bytes, keine Steuerzeichen, Passwort nur mit Benutzername (bei HTTP ohne ':').",
   "cipher_error": "Shadowsocks erfordert eine unterstützte AEAD-Chiffre und ein Passwort, ohne Benutzernamen.",
   "auth_badge": "Auth",
-  "insecure_tls_badge": "TLS ungeprüft"
+  "insecure_tls_badge": "TLS ungeprüft",
+  "tls_fragment": "Ersten TLS-Handshake aufteilen",
+  "tls_fragment_hint": "Nur für Klartext-Proxyknoten: sendet das erste TLS-ClientHello jeder TCP-Verbindung in zwei Schreibvorgängen, um Verbindungsresets bei SNI in einem Paket zu umgehen. Standardmäßig aus; keine Verschlüsselung.",
+  "tls_fragment_badge": "TLS geteilt"
 }

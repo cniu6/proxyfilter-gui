@@ -903,6 +903,7 @@ async fn load_balance_udp_session_survives_unrelated_reload_and_evicts_when_unhe
             password: None,
             cipher: None,
             tls_skip_verify: false,
+            tls_fragment: false,
             supports_udp: true,
             bind_nic_id: None,
             dns: Vec::new(),

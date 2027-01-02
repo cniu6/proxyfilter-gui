@@ -108,6 +108,7 @@ async fn missing_invalid_auth_and_unbound_routes_cannot_silently_connect() {
                 password: Some("unused".into()),
                 cipher: None,
                 tls_skip_verify: false,
+                tls_fragment: false,
                 ..proxy_node.clone()
             },
             ProxyNode {

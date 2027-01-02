@@ -14,6 +14,9 @@ crate::i18n::catalog! {
     tls_hint;
     tls_skip_verify;
     tls_skip_verify_warning;
+    tls_fragment;
+    tls_fragment_hint;
+    tls_fragment_badge;
     auth_hint_creds;
     vpn_hint;
     ipsec_psk;

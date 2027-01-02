@@ -124,6 +124,7 @@ fn node(id: &str, host: &str, port: u16, dns: &[String]) -> ProxyNode {
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         supports_udp: false,
         bind_nic_id: None,
         dns: dns.to_vec(),

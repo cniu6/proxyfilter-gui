@@ -19,5 +19,8 @@
   "auth_error": "Verifique as credenciais: não podem ser vazias, até 255 bytes, sem caracteres de controle; a senha precisa de um usuário (sem ':' em HTTP).",
   "cipher_error": "Shadowsocks exige uma cifra AEAD compatível e senha, sem usuário.",
   "auth_badge": "Auth",
-  "insecure_tls_badge": "TLS não verificado"
+  "insecure_tls_badge": "TLS não verificado",
+  "tls_fragment": "Dividir o handshake TLS inicial",
+  "tls_fragment_hint": "Somente para nós proxy em texto simples: envia o primeiro TLS ClientHello de cada conexão TCP em duas gravações para evitar reinícios por SNI em pacote único. Desativado por padrão; não é criptografia.",
+  "tls_fragment_badge": "TLS dividido"
 }

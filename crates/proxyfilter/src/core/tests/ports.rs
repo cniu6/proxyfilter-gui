@@ -149,6 +149,7 @@ fn pinned_proxy_group_never_uses_a_direct_socket_on_failure() {
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         supports_udp: false,
         bind_nic_id: None,
         dns: Vec::new(),

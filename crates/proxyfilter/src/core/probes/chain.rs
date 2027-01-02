@@ -26,6 +26,7 @@ pub(super) enum HopSpec {
         ipsec_psk: Option<String>,
         cipher: Option<ShadowsocksCipher>,
         tls_skip_verify: bool,
+        tls_fragment: bool,
         bind_nic_id: Option<String>,
         dns: Vec<String>,
     },
@@ -66,6 +67,7 @@ fn signature_in(hops: &[String], proxies: &[ProxyNode], groups: &[ProxyGroup]) -
                 ipsec_psk: node.ipsec_psk.clone(),
                 cipher: node.cipher,
                 tls_skip_verify: node.tls_skip_verify,
+                tls_fragment: node.tls_fragment,
                 bind_nic_id: node.bind_nic_id.clone(),
                 dns: node.dns.clone(),
             };
@@ -250,7 +252,8 @@ pub(super) async fn measure_chain(
     let Some(url) = url else {
         return (true, Some(elapsed), Observation::ChainReachable(elapsed));
     };
-    match through(stream, &route.exit, url).await {
+    let (split_before, split_after) = proxyfilter_engine::chain::exit_tls_fragment_flags(&route);
+    match through(stream, &route.exit, split_before, split_after, url).await {
         Ok(ms) => (true, Some(ms), Observation::ChainDelay(ms)),
         Err(reason) => failed(reason),
     }
@@ -274,6 +277,7 @@ mod tests {
             password: None,
             cipher: None,
             tls_skip_verify: false,
+            tls_fragment: false,
             bind_nic_id: None,
             dns: Vec::new(),
             tags: vec![],

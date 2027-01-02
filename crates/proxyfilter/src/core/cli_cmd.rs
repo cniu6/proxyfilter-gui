@@ -209,6 +209,7 @@ pub(crate) struct ProxyAddArgs {
     psk_file: Option<PathBuf>,
     cipher: Option<ShadowsocksCipher>,
     tls_skip_verify: bool,
+    tls_fragment: bool,
     supports_udp: Option<bool>,
     bind_nic_id: Option<String>,
     tags: Vec<String>,
@@ -864,6 +865,7 @@ fn parse_proxies(
             let mut psk_file = None;
             let mut cipher = None;
             let mut tls_skip_verify = false;
+            let mut tls_fragment = false;
             let mut supports_udp = None;
             let mut bind_nic_id = None;
             let mut tags = Vec::new();
@@ -893,6 +895,7 @@ fn parse_proxies(
                         cipher = Some(ShadowsocksCipher::from_name(&raw).ok_or(UNKNOWN)?);
                     }
                     "--tls-skip-verify" => tls_skip_verify = true,
+                    "--tls-fragment" => tls_fragment = true,
                     "--udp" => supports_udp = Some(true),
                     "--no-udp" => supports_udp = Some(false),
                     "--bind-nic" => bind_nic_id = Some(next_str(iter)?),
@@ -917,6 +920,7 @@ fn parse_proxies(
                 psk_file,
                 cipher,
                 tls_skip_verify,
+                tls_fragment,
                 supports_udp,
                 bind_nic_id,
                 tags,
@@ -1406,6 +1410,7 @@ fn redact_proxy(p: &ProxyNode) -> Value {
         "has_ipsec_psk": p.ipsec_psk.is_some(),
         "cipher": p.cipher,
         "tls_skip_verify": p.tls_skip_verify,
+        "tls_fragment": p.tls_fragment,
         "supports_udp": p.supports_udp,
         "bind_nic_id": p.bind_nic_id,
         "dns": p.dns,
@@ -1782,6 +1787,7 @@ fn cmd_proxies(data_dir: &Path, action: ProxiesAction) -> Result<Value> {
                 password: password.as_deref().cloned(),
                 cipher: args.cipher,
                 tls_skip_verify: args.tls_skip_verify,
+                tls_fragment: args.tls_fragment,
                 supports_udp,
                 bind_nic_id: args.bind_nic_id,
                 dns: Vec::new(),
@@ -2804,6 +2810,7 @@ mod tests {
             password: Some(["node", "-pass-999"].concat()),
             cipher: None,
             tls_skip_verify: false,
+            tls_fragment: false,
             supports_udp: true,
             bind_nic_id: None,
             dns: Vec::new(),

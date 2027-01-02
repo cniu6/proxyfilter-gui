@@ -18,6 +18,7 @@ use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::dashed_group::{self, Edge};
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::widgets::hold::pointer_watch;
+use crate::ui::widgets::measure;
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::widgets::reorder;
 use crate::ui::widgets::upstream_picker::{self, collect_rows, Panel};
@@ -66,8 +67,9 @@ const COLUMNS: [(Field, Column); 9] = [
     // column still there at the default window size.
     (Field::Server, column("server", Col::grow(133.), 3)),
     (Field::Exit, column("exit", Col::grow(133.), 5)),
-    // Wide enough for TCP status plus a compact UDP probe pill.
-    (Field::Status, column("status", Col::fixed(168.), 1)),
+    // Wide enough for TCP status plus a compact UDP probe pill, and able to
+    // grow when spare room is available.
+    (Field::Status, column("status", Col::grow_by(168., 0.8), 1)),
     (Field::Traffic, column("traffic", Col::fixed(92.).end(), 6)),
     (Field::Actions, column("actions", Col::fixed(126.).end(), 0)),
 ];
@@ -160,14 +162,26 @@ fn natural(rows: &[ProxyRow], cx: &App) -> Natural {
             ip_places::FLAG_ROOM,
         );
     }
-    columns::content(
-        &mut natural,
-        cx,
-        "status",
-        rows.iter().map(|r| Cow::Borrowed(r.status.as_str())),
-        14.,
-    );
+    for row in rows {
+        let status_px = measure::text(cx, &row.status, tokens::TABLE_TEXT);
+        let udp_label_px = row
+            .udp_probe
+            .map(|udp| measure::text(cx, &rows::describe_udp_probe(udp).0, tokens::BADGE_TEXT));
+        columns::at_least(
+            &mut natural,
+            "status",
+            status_cell_width(status_px, udp_label_px),
+        );
+    }
     natural
+}
+
+/// Natural width for the status cell: dot, gap, status text, optional UDP pill,
+/// and horizontal cell padding with a small slack for medium-weight glyphs.
+fn status_cell_width(status_px: f32, udp_label_px: Option<f32>) -> f32 {
+    let dot_and_gap = 7. + 6.;
+    let udp_px = udp_label_px.map_or(0., |w| 6. + w + 16.);
+    dot_and_gap + status_px + udp_px + 24. + 2.
 }
 
 /// Keep what the search box finds. A group stays with the members that match,
@@ -1056,6 +1070,13 @@ fn cell(
                                 cx,
                             ))
                         })
+                        .when(row.tls_fragment, |c| {
+                            c.child(semantic_badge(
+                                crate::i18n::upstream_auth::tls_fragment_badge(),
+                                theme.link,
+                                cx,
+                            ))
+                        })
                         .when_some(row.nic.clone(), |c, nic| {
                             c.child(semantic_badge(nic, theme.link, cx))
                         }),
@@ -1113,7 +1134,7 @@ fn cell(
         }
         Field::Server => address_cell(row, false, member_of, cx).into_any_element(),
         Field::Exit => address_cell(row, true, member_of, cx).into_any_element(),
-        Field::Status => status(row, cx).into_any_element(),
+        Field::Status => status(row, member_of, cx).into_any_element(),
         Field::Traffic => div()
             .when(row.bytes == 0, |d| d.text_color(theme.muted_foreground))
             .child(format_bytes(row.bytes))
@@ -1285,7 +1306,7 @@ fn address_cell(row: &ProxyRow, exits: bool, member_of: Option<&str>, cx: &App) 
     }
 }
 
-fn status(row: &ProxyRow, cx: &App) -> Div {
+fn status(row: &ProxyRow, member_of: Option<&str>, cx: &App) -> Div {
     let theme = cx.theme();
     let color = match row.health {
         Health::Up(_) => theme.success,
@@ -1293,15 +1314,25 @@ fn status(row: &ProxyRow, cx: &App) -> Div {
         Health::Fallback => theme.warning,
         Health::Unknown => theme.muted_foreground,
     };
+    let status_text = row.status.clone();
+    let scope = member_of.unwrap_or("");
+    let keep_whole = matches!(row.health, Health::Up(_));
     h_flex()
         .min_w_0()
+        .w_full()
+        .overflow_hidden()
         .items_center()
         .gap_1p5()
         .child(div().size(px(7.)).rounded_full().bg(color).flex_shrink_0())
         .child(
             div()
-                .min_w_0()
-                .truncate()
+                .id(SharedString::from(format!(
+                    "proxy-status-{scope}-{}",
+                    row.id
+                )))
+                .tooltip(move |window, cx| Tooltip::new(status_text.clone()).build(window, cx))
+                .when(keep_whole, |d| d.flex_shrink_0())
+                .when(!keep_whole, |d| d.min_w_0().truncate())
                 .when(matches!(row.health, Health::Unknown), |d| {
                     d.text_color(theme.muted_foreground)
                 })
@@ -1312,7 +1343,7 @@ fn status(row: &ProxyRow, cx: &App) -> Div {
             let pill = crate::ui::widgets::pill::tag_pill(label, tone, cx);
             h.child(match tip {
                 Some(tip) => div()
-                    .id(SharedString::from(format!("udp-badge-{}", row.id)))
+                    .id(SharedString::from(format!("udp-badge-{scope}-{}", row.id)))
                     .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
                     .flex_shrink_0()
                     .child(pill)
@@ -1436,4 +1467,43 @@ fn actions(row: &ProxyRow, member_of: Option<&str>, cx: &Context<ProxyFilterApp>
                 })),
         )
         .child(deletion_icon(&row.name, confirm, key, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::table_prefs::TablePrefs;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn status_column_widens_for_udp_probe_pill() {
+        let without_udp = status_cell_width(48., None);
+        let with_udp = status_cell_width(48., Some(112.));
+        assert!(with_udp > without_udp);
+        assert!(
+            with_udp > 168.,
+            "expected natural width > 168, got {with_udp}"
+        );
+
+        let mut natural = Natural::new();
+        columns::at_least(&mut natural, "status", with_udp);
+        let shown = columns::fit(
+            KEY,
+            &COLUMNS.map(|(_, c)| c),
+            &TablePrefs::default(),
+            1400.,
+            &natural,
+        );
+        let status_col = shown.iter().find(|c| c.key == "status").unwrap();
+        match status_col.col.width {
+            dt::Width::Grow { min, .. } => {
+                assert!(
+                    min >= with_udp.ceil(),
+                    "expected min >= {}, got {min}",
+                    with_udp.ceil()
+                );
+            }
+            dt::Width::Fixed(w) => panic!("expected status column to grow, got fixed {w}"),
+        }
+    }
 }

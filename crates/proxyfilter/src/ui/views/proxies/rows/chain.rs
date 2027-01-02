@@ -54,6 +54,7 @@ pub(super) fn row(chain: &ProxyChain, ctx: &Context<'_>) -> ProxyRow {
         tags: Vec::new(),
         has_auth: false,
         insecure_tls: false,
+        tls_fragment: false,
         type_label: tr::type_label(chain.hops.len()),
         tone: TypeTone::Strategy,
         target: path,

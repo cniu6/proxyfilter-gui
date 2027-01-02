@@ -15,6 +15,7 @@ pub mod socks4;
 pub mod socks5;
 mod stream;
 pub mod tls;
+pub mod tls_fragment;
 
 #[cfg(test)]
 mod tests;

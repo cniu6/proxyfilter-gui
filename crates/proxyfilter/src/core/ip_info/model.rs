@@ -16,6 +16,7 @@ pub(super) struct Endpoint {
     pub(super) ipsec_psk: Option<String>,
     pub(super) cipher: Option<proxyfilter_core::ShadowsocksCipher>,
     pub(super) tls_skip_verify: bool,
+    pub(super) tls_fragment: bool,
     pub(super) nic: Option<String>,
 }
 
@@ -71,6 +72,7 @@ impl Endpoint {
             ipsec_psk: node.ipsec_psk.clone(),
             cipher: node.cipher,
             tls_skip_verify: node.tls_skip_verify,
+            tls_fragment: node.tls_fragment,
             nic: node.bind_nic_id.clone(),
         }
     }

@@ -19,5 +19,8 @@
   "auth_error": "בדקו את פרטי הגישה: לא ריקים, עד 255 בתים, ללא תווי בקרה; סיסמה דורשת שם משתמש (ללא ':' ב-HTTP).",
   "cipher_error": "Shadowsocks דורש צופן AEAD נתמך וסיסמה, ללא שם משתמש.",
   "auth_badge": "אימות",
-  "insecure_tls_badge": "TLS לא מאומת"
+  "insecure_tls_badge": "TLS לא מאומת",
+  "tls_fragment": "פיצול לחיצת היד הראשונה של TLS",
+  "tls_fragment_hint": "לצומתי פרוקסי לא מוצפנים בלבד: שולח את ה-TLS ClientHello הראשון בכל חיבור TCP בשתי כתיבות כדי למנוע איפוסים על SNI בחבילה אחת. כבוי כברירת מחדל ואינו הצפנה.",
+  "tls_fragment_badge": "פיצול TLS"
 }
