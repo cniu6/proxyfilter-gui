@@ -46,6 +46,7 @@ pub(crate) async fn serve(
         if !peer.ip().to_canonical().is_loopback() {
             continue;
         }
+        let _ = sock.set_nodelay(true);
         let limit = crate::limits::flow_limit(&ctx.load());
         let Some(slot) = slots.try_take(limit) else {
             crate::limits::note_limit_reached(&ctx.load(), relay.mode.short_name(), limit);

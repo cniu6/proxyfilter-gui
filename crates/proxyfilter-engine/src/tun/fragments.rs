@@ -96,6 +96,11 @@ fn piece(pkt: &[u8]) -> Option<Piece<'_>> {
     }
 }
 
+/// Whether `pkt` carries an IPv4 or IPv6 fragment header and needs reassembly.
+pub(crate) fn is_fragment(pkt: &[u8]) -> bool {
+    piece(pkt).is_some()
+}
+
 /// Puts fragmented packets back together.
 #[derive(Default)]
 pub(crate) struct Reassembler(HashMap<Key, Open>);

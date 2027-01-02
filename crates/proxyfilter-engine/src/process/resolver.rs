@@ -54,7 +54,7 @@ fn serve(rx: mpsc::Receiver<(Query, Done)>) {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn valid_peer_tuple(peer: SocketAddr, listener: SocketAddr) -> Option<(SocketAddr, SocketAddr)> {
     let peer = SocketAddr::new(peer.ip().to_canonical(), peer.port());
     let listener = SocketAddr::new(listener.ip().to_canonical(), listener.port());
@@ -154,7 +154,39 @@ fn resolve_queries(queries: &[Query]) -> Vec<Option<RunningProcessInfo>> {
             })
             .collect()
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        let flows: Vec<Option<(super::macos_libproc::SockProto, SocketAddr, SocketAddr)>> = queries
+            .iter()
+            .map(|&q| match q {
+                Query::Owner(f) if plausible(f) => {
+                    let proto = match f.0 {
+                        TransportProtocol::Udp | TransportProtocol::Quic => {
+                            super::macos_libproc::SockProto::Udp
+                        }
+                        _ => super::macos_libproc::SockProto::Tcp,
+                    };
+                    Some((proto, f.1, f.2))
+                }
+                Query::Peer(peer, listener) => valid_peer_tuple(peer, listener)
+                    .map(|(p, l)| (super::macos_libproc::SockProto::Tcp, p, l)),
+                _ => None,
+            })
+            .collect();
+        let kept: Vec<_> = flows.iter().filter_map(|f| *f).collect();
+        let mut found = super::macos_libproc::owners_batch(&kept).into_iter();
+        flows
+            .into_iter()
+            .map(|f| {
+                if f.is_some() {
+                    found.next().flatten()
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         queries
             .iter()
@@ -173,7 +205,7 @@ pub(crate) fn lookup_batch(flows: &[Flow]) -> Vec<Option<RunningProcessInfo>> {
     resolve_queries(&queries)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn plausible((proto, local, remote): Flow) -> bool {
     let same_family = local.ip().to_canonical().is_ipv4() == remote.ip().to_canonical().is_ipv4();
     let is_dgram = matches!(proto, TransportProtocol::Udp | TransportProtocol::Quic);
@@ -182,7 +214,10 @@ fn plausible((proto, local, remote): Flow) -> bool {
     local.port() != 0 && same_family && (is_dgram || tcp_ok)
 }
 
-#[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    any(windows, target_os = "linux", target_os = "macos"),
+    allow(dead_code)
+)]
 fn lookup_one((proto, local, remote): Flow) -> Option<RunningProcessInfo> {
     match proto {
         TransportProtocol::Udp | TransportProtocol::Quic => super::lookup_udp_owner(local, remote),
