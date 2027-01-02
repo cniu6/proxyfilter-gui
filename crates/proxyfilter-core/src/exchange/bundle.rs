@@ -47,6 +47,10 @@ pub struct BundleSummary {
     pub rules: usize,
     pub profiles: usize,
     pub ports: usize,
+    /// Enabled local port-forwarding rules.
+    pub port_forwards: usize,
+    /// Enabled port-forwarding rules that listen beyond loopback.
+    pub non_loopback_forwards: usize,
     pub listen: String,
     pub auto_start: bool,
     /// Rules, groups and nodes tied to a network adapter of the old computer.
@@ -106,6 +110,8 @@ pub fn encode_bundle(bundle: &ConfigBundle) -> Result<String> {
     let mut config = bundle.config.clone();
     config.validate()?;
     bundle.preferences.validate()?;
+    ensure!(bundle.ui_prefs.len() <= MAX_UI_BYTES, Issue::ProfileSize);
+    ensure!(bundle.profiles.len() <= MAX_PROFILES, Issue::InvalidFields);
     config.active_profile = None;
     let stored = Stored {
         bundle: KIND.to_owned(),
@@ -125,6 +131,7 @@ pub fn encode_bundle(bundle: &ConfigBundle) -> Result<String> {
             })
             .collect::<Result<_>>()?,
     };
+    ensure!(stored.config.len() <= MAX_PROFILE_BYTES, Issue::ProfileSize);
     let text = toml::to_string_pretty(&stored).map_err(|_| anyhow!(Issue::TomlExport))?;
     ensure!(text.len() <= MAX_BUNDLE_BYTES, Issue::ProfileSize);
     Ok(text)
@@ -146,6 +153,7 @@ pub fn decode_bundle(raw: &str) -> Result<ConfigBundle> {
         .ok_or_else(|| anyhow!(Issue::InvalidVersion))?;
     ensure!(version >= 1, Issue::InvalidVersion);
     ensure!(version <= i64::from(VERSION), Issue::FutureVersion);
+    drop(root);
     let stored: Stored = toml::from_str(raw).map_err(|_| anyhow!(Issue::InvalidFields))?;
     ensure!(stored.ui_prefs.len() <= MAX_UI_BYTES, Issue::ProfileSize);
     ensure!(stored.profiles.len() <= MAX_PROFILES, Issue::InvalidFields);
@@ -209,6 +217,20 @@ pub fn summarize_bundle(bundle: &ConfigBundle) -> BundleSummary {
             .proxy_groups
             .iter()
             .filter(|group| group.bind_nic_id.is_some())
+            .count()
+        + cfg
+            .proxy_ports
+            .iter()
+            .filter(|port| {
+                port.listen_nic_id.is_some()
+                    || port.outbound_nic_id.is_some()
+                    || port.more_listen.iter().any(|m| m.nic_id.is_some())
+            })
+            .count()
+        + cfg
+            .port_forwards
+            .iter()
+            .filter(|fwd| fwd.listen_nic_id.is_some() || fwd.outbound_nic_id.is_some())
             .count();
     let non_loopback_listen = cfg
         .mixed_listen_addr
@@ -222,6 +244,12 @@ pub fn summarize_bundle(bundle: &ConfigBundle) -> BundleSummary {
             port.addresses().iter().any(|addr| !addr.ip().is_loopback())
                 || port.more_listen.iter().any(|m| !m.addr.is_loopback())
         })
+        .count();
+    let port_forwards = cfg.port_forwards.iter().filter(|fwd| fwd.enabled).count();
+    let non_loopback_forwards = cfg
+        .port_forwards
+        .iter()
+        .filter(|fwd| fwd.enabled && fwd.reaches_network())
         .count();
     let auth_ports = cfg
         .proxy_ports
@@ -247,6 +275,8 @@ pub fn summarize_bundle(bundle: &ConfigBundle) -> BundleSummary {
         rules: cfg.rules.len(),
         profiles: bundle.profiles.len(),
         ports: cfg.proxy_ports.len(),
+        port_forwards,
+        non_loopback_forwards,
         listen: cfg.mixed_listen_addr.clone(),
         auto_start: cfg.auto_start_listener,
         adapter_bound,

@@ -899,16 +899,31 @@ fn read_plain_file(path: &std::path::Path) -> std::io::Result<String> {
 /// Put a new file in place of `path`; a link there is replaced, not followed.
 fn replace_file(dir: &std::path::Path, path: &std::path::Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
-    let staged = path.with_extension("new");
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let mut staged_name = path
+        .file_name()
+        .map(std::ffi::OsString::from)
+        .unwrap_or_else(|| std::ffi::OsString::from("file"));
+    staged_name.push(format!(".{}-{}.new", std::process::id(), id));
+    let staged = path.with_file_name(staged_name);
     let _ = std::fs::remove_file(&staged);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&staged)?;
-    file.write_all(text.as_bytes())?;
-    proxyfilter_core::config::give_to_folder_owner(&file, dir);
-    drop(file);
-    std::fs::rename(&staged, path)
+    let result = (|| {
+        file.write_all(text.as_bytes())?;
+        proxyfilter_core::config::give_to_folder_owner(&file, dir);
+        drop(file);
+        std::fs::rename(&staged, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    result
 }
 
 fn keep_geometry(old: &str, new: &str) -> String {
@@ -1021,7 +1036,14 @@ fn system(core: &UnifiedCore, method: &str, params: &Value, local: bool) -> Opti
         // Only the program's own folder; the page cannot name another.
         "open_folder" => require_local(local).and_then(|()| {
             let folder: PathBuf = arg(params, 0)?;
-            ensure!(folder.starts_with(&core.data_dir), "folder");
+            let canonical_data_dir = std::fs::canonicalize(&core.data_dir)?;
+            let canonical_folder = std::fs::canonicalize(&folder)?;
+            ensure!(
+                canonical_folder.is_dir() && canonical_folder.starts_with(&canonical_data_dir),
+                "folder"
+            );
+            // Explorer cannot open the `\\?\` form that canonicalize returns on
+            // Windows, so hand it the path as asked.
             result(system::open_folder(&folder))
         }),
         "reveal_file" => require_local(local)

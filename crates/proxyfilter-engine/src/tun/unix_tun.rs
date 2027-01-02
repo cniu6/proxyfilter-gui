@@ -52,7 +52,7 @@ static MAC_EGRESS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 #[cfg(target_os = "macos")]
 pub(crate) fn resolve_mac_egress(fallback_v4: u32, fallback_v6: Option<u32>) -> (u32, Option<u32>) {
     match *MAC_EGRESS_ACTIVE.read() {
-        Some((v4, v6)) => (v4, v6.or(fallback_v6)),
+        Some((v4, v6)) => (v4, v6),
         None => (fallback_v4, fallback_v6),
     }
 }
@@ -76,6 +76,7 @@ struct MacRouteState {
     ipv6_enabled: bool,
     last_check: Instant,
     notice: Option<String>,
+    kill_guard: Option<crate::kill_guard::Guard>,
 }
 
 /// Cross-Unix TUN device (Linux `/dev/net/tun` or macOS `utun`).
@@ -302,9 +303,10 @@ impl UnixTunDevice {
             .unwrap_or(name_len as usize);
         let actual_name = String::from_utf8_lossy(&name_buf[..end]).into_owned();
 
-        // Find the physical default interface before our routes hide it; the
-        // stack pins its upstream sockets there so they skip the utun routes.
-        let physical = macos_default_interface()?;
+        // Find the physical default interface and gateway before our routes hide
+        // it; the stack pins its upstream sockets there so they skip the utun
+        // routes. Reading both from one `route -n get` call avoids TOCTOU drift.
+        let (physical, gateway) = macos_default_route(false)?;
         let physical_c = std::ffi::CString::new(physical.clone())?;
         let physical_index = unsafe { libc::if_nametoindex(physical_c.as_ptr()) };
         if physical_index == 0 {
@@ -313,10 +315,8 @@ impl UnixTunDevice {
         // Validate the v6 prerequisite before modifying the v4 routes. A
         // v4-only host must not briefly take over IPv4 and then fail on IPv6.
         let v6_target = if cfg.ipv6_enabled {
-            let iface = macos_default_v6_interface()
+            let (iface, gw) = macos_default_route(true)
                 .context("找不到物理 IPv6 默认出口，无法安全接管 IPv6（未安装 IPv6 路由）")?;
-            let gw = macos_default_v6_gateway()
-                .context("IPv6 默认路由没有网关地址，无法安装物理网卡作用域路由")?;
             let iface_c = std::ffi::CString::new(iface.clone())?;
             let index = unsafe { libc::if_nametoindex(iface_c.as_ptr()) };
             ensure!(index != 0, "物理 IPv6 网卡 {iface} 接口编号无效");
@@ -339,7 +339,6 @@ impl UnixTunDevice {
                 "up",
             ],
         )?;
-        let gateway = macos_default_gateway()?;
         let (wake_rx, wake) = wake_pair()?;
         let mut dev = Self {
             name: actual_name.clone(),
@@ -368,6 +367,7 @@ impl UnixTunDevice {
                 ipv6_enabled: cfg.ipv6_enabled,
                 last_check: Instant::now(),
                 notice: None,
+                kill_guard: None,
             }),
             guard: OutboundGuard::BoundInterface(physical_index),
         };
@@ -424,6 +424,17 @@ impl UnixTunDevice {
             *MAC_EGRESS_ACTIVE.write() = Some((physical_index, None));
         }
         MAC_EGRESS_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let rollback_cmds = {
+            let state = dev.mac_state.lock();
+            macos_scoped_kill_guard_commands(&state)
+        };
+        let guard = macos_arm_scoped_kill_guard(&rollback_cmds);
+        if guard.is_none() && !rollback_cmds.is_empty() {
+            tracing::warn!(
+                "macOS TUN -ifscope companion routes may remain if this process is killed"
+            );
+        }
+        dev.mac_state.lock().kill_guard = guard;
         Ok(dev)
     }
 
@@ -433,66 +444,45 @@ impl UnixTunDevice {
     }
 }
 
-/// Interface of the current IPv4 default route, e.g. `en0`.
+/// Interface and gateway of the current IPv4 or IPv6 default route, read
+/// from a single `route -n get` call to avoid TOCTOU drift between fields.
 #[cfg(target_os = "macos")]
-fn macos_default_interface() -> Result<String> {
-    let out = crate::unix_command::system_tool("route", ["-n", "get", "default"], &[])
-        .context("执行 route -n get default 失败")?;
+fn macos_default_route(inet6: bool) -> Result<(String, String)> {
+    let args: &[&str] = if inet6 {
+        &["-n", "get", "-inet6", "default"]
+    } else {
+        &["-n", "get", "default"]
+    };
+    let out = crate::unix_command::system_tool("route", args, &[])
+        .with_context(|| format!("执行 route {} 失败", args.join(" ")))?;
     ensure!(
         out.status.success(),
-        "读取默认路由失败: {}",
+        "读取{}默认路由失败: {}",
+        if inet6 { " IPv6 " } else { "" },
         String::from_utf8_lossy(&out.stderr).trim()
     );
-    parse_route_get_interface(&String::from_utf8_lossy(&out.stdout))
-        .context("默认路由没有出口网卡，无法避免 TUN 回环")
-}
-
-/// Gateway of the current IPv4 default route, e.g. `192.168.1.1`.
-#[cfg(target_os = "macos")]
-fn macos_default_gateway() -> Result<String> {
-    let out = crate::unix_command::system_tool("route", ["-n", "get", "default"], &[])
-        .context("执行 route -n get default 失败")?;
-    ensure!(
-        out.status.success(),
-        "读取默认路由失败: {}",
-        String::from_utf8_lossy(&out.stderr).trim()
-    );
-    parse_route_get_gateway(&String::from_utf8_lossy(&out.stdout))
-        .context("默认路由没有网关地址，无法安装物理网卡作用域路由")
+    let text = String::from_utf8_lossy(&out.stdout);
+    let iface = parse_route_get_interface(&text).with_context(|| {
+        if inet6 {
+            "IPv6 默认路由没有出口网卡，无法避免 TUN 回环"
+        } else {
+            "默认路由没有出口网卡，无法避免 TUN 回环"
+        }
+    })?;
+    let gateway = parse_route_get_gateway(&text).with_context(|| {
+        if inet6 {
+            "IPv6 默认路由没有网关地址，无法安装物理网卡作用域路由"
+        } else {
+            "默认路由没有网关地址，无法安装物理网卡作用域路由"
+        }
+    })?;
+    Ok((iface, gateway))
 }
 
 /// Parse and validate the physical IPv6 default interface from `route -n get`.
 #[cfg(target_os = "macos")]
 pub(crate) fn macos_default_v6_interface_from(text: &str) -> Option<String> {
     parse_route_get_interface(text)
-}
-
-/// Interface of the current IPv6 default route, e.g. `en0`.
-#[cfg(target_os = "macos")]
-fn macos_default_v6_interface() -> Result<String> {
-    let out = crate::unix_command::system_tool("route", ["-n", "get", "-inet6", "default"], &[])
-        .context("执行 route -n get -inet6 default 失败")?;
-    ensure!(
-        out.status.success(),
-        "读取 IPv6 默认路由失败: {}",
-        String::from_utf8_lossy(&out.stderr).trim()
-    );
-    macos_default_v6_interface_from(&String::from_utf8_lossy(&out.stdout))
-        .context("IPv6 默认路由没有出口网卡，无法避免 TUN 回环")
-}
-
-/// Gateway of the current IPv6 default route.
-#[cfg(target_os = "macos")]
-fn macos_default_v6_gateway() -> Result<String> {
-    let out = crate::unix_command::system_tool("route", ["-n", "get", "-inet6", "default"], &[])
-        .context("执行 route -n get -inet6 default 失败")?;
-    ensure!(
-        out.status.success(),
-        "读取 IPv6 默认路由失败: {}",
-        String::from_utf8_lossy(&out.stderr).trim()
-    );
-    parse_route_get_gateway(&String::from_utf8_lossy(&out.stdout))
-        .context("IPv6 默认路由没有网关地址，无法安装物理网卡作用域路由")
 }
 
 /// Pull the `interface:` line out of `route -n get` output.
@@ -566,6 +556,9 @@ pub(crate) fn macos_installed_route_rollback(installed: &[String], name: &str) -
 
 #[cfg(target_os = "macos")]
 pub(crate) fn macos_scoped_route_rollback(installed: &[String], iface: &str) -> Vec<Vec<String>> {
+    if iface.is_empty() {
+        return Vec::new();
+    }
     installed
         .iter()
         .rev()
@@ -582,6 +575,33 @@ pub(crate) fn macos_scoped_route_rollback(installed: &[String], iface: &str) -> 
             ]
         })
         .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn macos_scoped_kill_guard_commands(state: &MacRouteState) -> Vec<Vec<String>> {
+    let mut cmds = macos_scoped_route_rollback(&state.scoped_v6_installed, &state.scoped_v6_iface);
+    cmds.extend(macos_scoped_route_rollback(
+        &state.scoped_installed,
+        &state.scoped_iface,
+    ));
+    cmds
+}
+
+#[cfg(target_os = "macos")]
+fn macos_arm_scoped_kill_guard(commands: &[Vec<String>]) -> Option<crate::kill_guard::Guard> {
+    if commands.is_empty() {
+        return None;
+    }
+    let route = crate::os_compat::find_in_path("route")?;
+    let undo: Vec<_> = commands
+        .iter()
+        .filter(|cmd| cmd.len() > 1)
+        .map(|cmd| (route.as_path(), cmd[1..].to_vec()))
+        .collect();
+    if undo.is_empty() {
+        return None;
+    }
+    crate::kill_guard::Guard::arm(&undo)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
@@ -620,16 +640,23 @@ impl Drop for UnixTunDevice {
                 let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
                 let _ = run_cmd(&cmd[0], &args);
             }
-            let state = self.mac_state.lock();
-            for cmd in
-                macos_scoped_route_rollback(&state.scoped_v6_installed, &state.scoped_v6_iface)
-            {
-                let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
-                let _ = run_cmd(&cmd[0], &args);
-            }
-            for cmd in macos_scoped_route_rollback(&state.scoped_installed, &state.scoped_iface) {
-                let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
-                let _ = run_cmd(&cmd[0], &args);
+            let guard = {
+                let mut state = self.mac_state.lock();
+                for cmd in
+                    macos_scoped_route_rollback(&state.scoped_v6_installed, &state.scoped_v6_iface)
+                {
+                    let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
+                    let _ = run_cmd(&cmd[0], &args);
+                }
+                for cmd in macos_scoped_route_rollback(&state.scoped_installed, &state.scoped_iface)
+                {
+                    let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
+                    let _ = run_cmd(&cmd[0], &args);
+                }
+                state.kill_guard.take()
+            };
+            if let Some(guard) = guard {
+                guard.disarm();
             }
         }
         // The owned descriptor closes after route cleanup. Its transient interface
@@ -683,7 +710,7 @@ impl TunDevice for UnixTunDevice {
                 let mut changed = false;
                 let mut new_v4_idx = old_v4_idx;
                 let mut new_v6_idx = old_v6_idx;
-                if let (Ok(iface), Ok(gw)) = (macos_default_interface(), macos_default_gateway()) {
+                if let Ok((iface, gw)) = macos_default_route(false) {
                     if iface != old_v4_iface || gw != old_v4_gw {
                         if let Ok(c) = std::ffi::CString::new(iface.clone()) {
                             let idx = unsafe { libc::if_nametoindex(c.as_ptr()) };
@@ -762,9 +789,7 @@ impl TunDevice for UnixTunDevice {
                     }
                 }
                 if ipv6_enabled {
-                    if let (Ok(iface6), Ok(gw6)) =
-                        (macos_default_v6_interface(), macos_default_v6_gateway())
-                    {
+                    if let Ok((iface6, gw6)) = macos_default_route(true) {
                         if iface6 != old_v6_iface || gw6 != old_v6_gw {
                             if let Ok(c) = std::ffi::CString::new(iface6.clone()) {
                                 let idx6 = unsafe { libc::if_nametoindex(c.as_ptr()) };
@@ -848,6 +873,18 @@ impl TunDevice for UnixTunDevice {
                 if changed {
                     *MAC_EGRESS_ACTIVE.write() = Some((new_v4_idx, new_v6_idx));
                     MAC_EGRESS_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    let rollback_cmds = {
+                        let state = self.mac_state.lock();
+                        macos_scoped_kill_guard_commands(&state)
+                    };
+                    let next_guard = macos_arm_scoped_kill_guard(&rollback_cmds);
+                    let prev_guard = {
+                        let mut state = self.mac_state.lock();
+                        std::mem::replace(&mut state.kill_guard, next_guard)
+                    };
+                    if let Some(prev) = prev_guard {
+                        prev.disarm();
+                    }
                 }
             }
         }

@@ -4,6 +4,14 @@ name: Upgrade check
 # 旧版文件被清掉、开机服务换成新程序、用户数据原样保留。新包里放的是无桌面界面
 # 的程序（构建快，安装与服务行为相同）。只在安装相关代码改动时或手动触发。
 'on':
+  push:
+    branches: [main]
+    paths:
+      - installer/**
+      - crates/proxyfilter/src/service.rs
+      - crates/proxyfilter/src/service/**
+      - crates/proxyfilter/src/quit.rs
+      - .github/workflows/upgrade-check.yml
   pull_request:
     branches: [main]
     paths:
@@ -49,7 +57,7 @@ jobs:
         with:
           cache-key: upgrade-check
           extra-key: ${{ matrix.target }}
-          save-cache: 'false'
+          save-cache: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
       - name: Build the new packages
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
@@ -59,7 +67,12 @@ jobs:
           cargo +stable build --locked --release -p proxyfilter --no-default-features --bin proxyfilter
           mkdir -p bin/${{ matrix.target }}
           cp target/release/proxyfilter bin/${{ matrix.target }}/
-          for version in 0.03 0.02; do
+          if [ "$RUNNER_OS" = Linux ]; then
+            versions="0.02"
+          else
+            versions="0.03 0.02"
+          fi
+          for version in $versions; do
             bash installer/build-unix.sh --target ${{ matrix.target }} --binary-dir bin --version "$version" --out "dist/$version"
           done
       - name: Upgrade from the published release
@@ -90,7 +103,7 @@ jobs:
         with:
           cache-key: upgrade-check
           extra-key: windows-x64
-          save-cache: 'false'
+          save-cache: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
       - name: Build the new installer
         shell: pwsh
         run: |

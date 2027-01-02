@@ -155,6 +155,9 @@ fn store(data_dir: &Path, name: &str, body: &[u8]) -> Result<(), RuleDataFault> 
     std::fs::create_dir_all(&dir).map_err(|_| RuleDataFault::Storage)?;
     let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(|_| RuleDataFault::Storage)?;
     file.write_all(body).map_err(|_| RuleDataFault::Storage)?;
+    file.as_file()
+        .sync_all()
+        .map_err(|_| RuleDataFault::Storage)?;
     file.persist(dir.join(name))
         .map_err(|_| RuleDataFault::Storage)?;
     Ok(())
@@ -180,6 +183,10 @@ impl UnifiedCore {
 
     /// Delete the download of a list that is no longer subscribed.
     pub(crate) fn forget_rule_list(&self, url: &str) {
+        // Another name may still subscribe to the same address.
+        if self.config.read().rule_lists.iter().any(|l| l.url == url) {
+            return;
+        }
         let path = self
             .data_dir
             .join(rulesets::DIRECTORY)

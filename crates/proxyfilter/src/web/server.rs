@@ -396,6 +396,13 @@ fn cookie_name(host: &str) -> String {
     format!("pf_session_{port}")
 }
 
+fn session_cookie(cookie: &str, id: &str, entry: &str, max_age: u32) -> Option<HeaderValue> {
+    HeaderValue::from_str(&format!(
+        "{cookie}={id}; HttpOnly; SameSite=Strict; Path=/{entry}/; Max-Age={max_age}"
+    ))
+    .ok()
+}
+
 fn session<'a>(request: &'a Request<Incoming>, name: &str) -> Option<&'a str> {
     header_text(request, "cookie")?
         .split(';')
@@ -513,9 +520,7 @@ async fn serve_path(
             match outcome {
                 Ok(Ok(id)) => {
                     let mut response = reply(StatusCode::OK, &json!({ "signedIn": true }));
-                    if let Ok(value) = HeaderValue::from_str(&format!(
-                        "{cookie}={id}; HttpOnly; SameSite=Strict; Path=/{entry}/; Max-Age=2592000"
-                    )) {
+                    if let Some(value) = session_cookie(&cookie, &id, entry, 2_592_000) {
                         response.headers_mut().insert(header::SET_COOKIE, value);
                     }
                     response
@@ -532,7 +537,11 @@ async fn serve_path(
             if let Some(id) = current {
                 shared.sessions.logout(&id);
             }
-            reply(StatusCode::OK, &json!({ "signedIn": false }))
+            let mut response = reply(StatusCode::OK, &json!({ "signedIn": false }));
+            if let Some(value) = session_cookie(&cookie, "", entry, 0) {
+                response.headers_mut().insert(header::SET_COOKIE, value);
+            }
+            response
         }
         "/api/call" => {
             let Some(method) = body["method"].as_str().map(str::to_owned) else {

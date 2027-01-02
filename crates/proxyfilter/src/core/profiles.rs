@@ -92,10 +92,11 @@ impl UnifiedCore {
         })
     }
 
-    /// Rename a snapshot's display name. Pure library IO, no commit needed.
+    /// Rename a snapshot's display name.
     pub fn rename_profile(&self, id: &str, name: &str) -> Result<()> {
-        self.profiles_ready()?;
-        self.lifecycle.profiles.rename(id, name)
+        self.sync(CommandState::Applying, |state, _| {
+            state.profiles.rename(id, name)
+        })
     }
 
     /// Delete a snapshot. The active profile must be switched away first.

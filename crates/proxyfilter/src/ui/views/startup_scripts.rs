@@ -6,6 +6,7 @@ use crate::i18n::startup_scripts as tr;
 use crate::ui::components::{card, hint, horizontal_rule, section_header, setting_switch_row};
 use crate::ui::palette;
 use crate::ui::tokens::{BODY, CAPTION, ROW_RADIUS};
+use crate::ui::views::settings::Group;
 use crate::ui::widgets::control::{self, refresh_button, ControlExt};
 use crate::ui::widgets::pill::{position_badge, semantic_badge, tag_pill, TagTone};
 use crate::ui::widgets::prose::prose;
@@ -125,9 +126,9 @@ fn boot_status_card(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> D
         Button::new("startup-scripts-open-settings")
             .icon(AssetIcon::Settings)
             .text_label(tr::open_settings())
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.navigate(NavTab::Settings);
-                cx.notify();
+                this.show_settings_group(Group::Start, window, cx);
             })),
     );
 

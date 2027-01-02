@@ -1241,14 +1241,20 @@ fn cmd_rule_data(data_dir: &Path, action: RuleDataAction) -> Result<Value> {
             })
         })
         .collect();
-    Ok(json!({
-        "ok": failed.is_empty(),
+    let has_failures = !failed.is_empty();
+    let out = json!({
+        "ok": !has_failures,
         "geosite": seconds(dir.join(rulesets::GEOSITE_FILE)),
         "geoip": seconds(dir.join(rulesets::GEOIP_FILE)),
         "lists": lists,
         "failed": failed,
         "reloaded": reloaded,
-    }))
+    });
+    if has_failures {
+        println!("{out}");
+        return Err(JsonExit(1).into());
+    }
+    Ok(out)
 }
 
 #[cfg(not(feature = "console"))]

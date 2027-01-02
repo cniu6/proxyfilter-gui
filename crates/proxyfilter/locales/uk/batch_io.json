@@ -32,6 +32,7 @@
   "all_confirm_tun_ipv6": "Захоплення IPv6 у TUN увімкнено.",
   "all_confirm_listen": "Прослуховується {listen}, додаткових проксі-портів: {ports}.",
   "all_confirm_nonloopback": "Увага: прослуховувачів поза loopback: {count}.",
+  "all_confirm_forwards": "Переадресація портів: увімкнено {count}, з них {exposed} слухають не лише loopback.",
   "all_confirm_on": "увімкнено",
   "all_confirm_off": "вимкнено",
   "all_confirm_auth": "Автентифікація основного порту: {state}.",

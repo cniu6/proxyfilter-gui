@@ -902,13 +902,13 @@ mod imp {
     }
 
     fn install(data_dir: &Path) -> Result<(), ServiceError> {
+        let exe = std::env::current_exe().map_err(ServiceError::Io)?;
+        ensure_not_reparse_point(&exe)?;
+        ensure_not_reparse_point(data_dir)?;
         // Encrypted profiles require PROXYFILTER_PASSPHRASE_FILE and cannot start unattended via SCM.
         if is_encrypted_profile(data_dir) {
             return Err(ServiceError::EncryptedProfile);
         }
-        let exe = std::env::current_exe().map_err(ServiceError::Io)?;
-        ensure_not_reparse_point(&exe)?;
-        ensure_not_reparse_point(data_dir)?;
         // Fails here without administrator rights, before anything is copied.
         let scm = open_manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
         let program = protected::program(&exe)?;
@@ -967,12 +967,12 @@ mod imp {
     }
 
     pub(crate) fn install_and_start(data_dir: &Path) -> Result<(), ServiceError> {
-        if is_encrypted_profile(data_dir) {
-            return Err(ServiceError::EncryptedProfile);
-        }
         let exe = std::env::current_exe().map_err(ServiceError::Io)?;
         ensure_not_reparse_point(&exe)?;
         ensure_not_reparse_point(data_dir)?;
+        if is_encrypted_profile(data_dir) {
+            return Err(ServiceError::EncryptedProfile);
+        }
         let _scm = open_manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
         if matches!(
             query_status(),
@@ -1118,7 +1118,11 @@ mod imp {
             Err(err) => return Err(err),
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while query_status() != ServiceState::Stopped {
+        // An unknown state may still be running, so only these two end the wait.
+        while !matches!(
+            query_status(),
+            ServiceState::Stopped | ServiceState::NotInstalled
+        ) {
             if std::time::Instant::now() >= deadline {
                 return Err(ServiceError::Io(io::Error::new(
                     io::ErrorKind::TimedOut,
@@ -1379,9 +1383,6 @@ mod imp {
     }
 
     fn install(data_dir: &Path) -> Result<(), ServiceError> {
-        if is_encrypted_profile(data_dir) {
-            return Err(ServiceError::EncryptedProfile);
-        }
         require_root()?;
         if !has_systemd() {
             return Err(ServiceError::Unsupported);
@@ -1389,6 +1390,9 @@ mod imp {
         let exe = std::env::current_exe().map_err(ServiceError::Io)?;
         ensure_not_symlink(&exe)?;
         ensure_not_symlink(data_dir)?;
+        if is_encrypted_profile(data_dir) {
+            return Err(ServiceError::EncryptedProfile);
+        }
         let program = protected::program(&exe)?;
         protected::apply(data_dir, &exe, &program)?;
         let unit = systemd_unit_text(&program, data_dir);
@@ -1568,13 +1572,13 @@ mod imp {
     }
 
     fn install(data_dir: &Path) -> Result<(), ServiceError> {
-        if is_encrypted_profile(data_dir) {
-            return Err(ServiceError::EncryptedProfile);
-        }
         require_root()?;
         let exe = std::env::current_exe().map_err(ServiceError::Io)?;
         ensure_not_symlink(&exe)?;
         ensure_not_symlink(data_dir)?;
+        if is_encrypted_profile(data_dir) {
+            return Err(ServiceError::EncryptedProfile);
+        }
         let program = protected::program(&exe)?;
         protected::apply(data_dir, &exe, &program)?;
         let plist = launch_daemon_plist(&program, data_dir);

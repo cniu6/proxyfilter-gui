@@ -1,6 +1,7 @@
 //! Settings → Rule data: the GeoSite/GeoIP files and the subscribed lists that
 //! rules name. Downloads happen only from the buttons here.
 
+use super::rail::Row;
 use crate::core::rule_data::RuleDataFault;
 use crate::i18n::{self, rule_data as tr};
 use crate::ui::components::setting_icon_row;
@@ -177,8 +178,33 @@ fn button(id: impl Into<ElementId>, label: &'static str, busy: bool) -> Button {
     Button::new(id).text_label(label).disabled(busy)
 }
 
+pub(super) fn rows(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Row> {
+    use crate::i18n::rule_data as data_tr;
+    vec![
+        Row::new(
+            data_tr::geo_title(),
+            data_tr::geo_summary(),
+            geo_row(app, cx),
+        )
+        .with_keywords("geosite")
+        .with_keywords("geoip"),
+        Row::new(
+            data_tr::proxy_title(),
+            data_tr::proxy_hint(),
+            proxy_row(app, cx),
+        ),
+        Row::new(
+            data_tr::lists_title(),
+            data_tr::lists_summary(),
+            lists_row(app, cx),
+        )
+        .with_keywords("list")
+        .with_keywords("rule-provider"),
+    ]
+}
+
 /// The two geo files and the button that downloads them.
-pub(super) fn geo_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+fn geo_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let status = app.core.rule_data_status();
     let file = |name: &str, at| [name, &updated(at)].join(": ");
     let detail = [
@@ -206,7 +232,7 @@ pub(super) fn geo_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) ->
     )
 }
 
-pub(super) fn proxy_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+fn proxy_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     v_flex()
         .w_full()
         .min_w_0()
@@ -222,7 +248,7 @@ pub(super) fn proxy_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) 
 }
 
 /// The subscribed lists, and the form that adds one.
-pub(super) fn lists_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+fn lists_row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let frame = app.gate.frame(app.core.config_revision());
     let lists = app.core.config.read().rule_lists.clone();
     let busy = app.rule_data.busy;

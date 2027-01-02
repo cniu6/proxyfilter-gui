@@ -49,6 +49,13 @@ impl Carrier {
         }
     }
 
+    /// The tunnel has answered: the server's port is settled from here on.
+    pub(crate) fn settle_peer(&mut self) {
+        if let Self::Udp(udp) = self {
+            udp.settled = true;
+        }
+    }
+
     pub(crate) async fn recv(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
             Self::Udp(udp) => udp.recv(buf).await,
@@ -69,6 +76,7 @@ pub(crate) struct Udp {
     socket: UdpSocket,
     /// A server may answer from another port than the one it was asked on.
     server: SocketAddr,
+    settled: bool,
     ipsec: Option<Box<Ipsec>>,
 }
 
@@ -90,6 +98,7 @@ impl Udp {
         Self {
             socket,
             server,
+            settled: false,
             ipsec: None,
         }
     }
@@ -102,6 +111,7 @@ impl Udp {
         Ok(Self {
             socket,
             server: agreed.server,
+            settled: true,
             ipsec: Some(Box::new(Ipsec {
                 ike: agreed.ike,
                 esp: agreed.esp,
@@ -143,7 +153,11 @@ impl Udp {
             return Taken::Nothing;
         }
         let Some(ipsec) = &mut self.ipsec else {
-            self.server = from;
+            if !self.settled {
+                self.server = from;
+            } else if from.port() != self.server.port() {
+                return Taken::Nothing;
+            }
             return Taken::Datagram(n);
         };
         if n < 4 {
@@ -196,4 +210,31 @@ fn ended() -> io::Error {
         io::ErrorKind::ConnectionAborted,
         "VPN 服务器结束了 IPsec 连接",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_port_follows_the_server_only_until_it_has_answered() {
+        let bind = || UdpSocket::bind("127.0.0.1:0");
+        let client = bind().await.unwrap();
+        let to = client.local_addr().unwrap();
+        let (asked, answering, other) = (
+            bind().await.unwrap(),
+            bind().await.unwrap(),
+            bind().await.unwrap(),
+        );
+        let mut carrier = Carrier::udp(client, asked.local_addr().unwrap());
+        let mut buf = [0; 16];
+        answering.send_to(b"reply", to).await.unwrap();
+        assert_eq!(carrier.recv(&mut buf).await.unwrap(), 5);
+        carrier.settle_peer();
+        other.send_to(b"stray", to).await.unwrap();
+        answering.send_to(b"again!", to).await.unwrap();
+        assert_eq!(carrier.recv(&mut buf).await.unwrap(), 6);
+        carrier.send(b"x").await.unwrap();
+        assert_eq!(answering.recv(&mut buf).await.unwrap(), 1);
+    }
 }

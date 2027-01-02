@@ -84,6 +84,10 @@ pub fn set_global(cfg: &DnsServerConfig) {
 /// How long a connection or a DNS question waits for the address a rule needs.
 const ADDRESS_WAIT: Duration = Duration::from_secs(2);
 
+/// System lookups running at once. One that timed out keeps its blocking thread
+/// until the system gives up, so the permit stays with the thread.
+static SYSTEM_LOOKUPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
+
 /// Look `name` up for the `geoip:` rules when they could change what happens
 /// to `query`. Call before matching a connection that only carries a name.
 pub(crate) async fn learn_for(rules: &CompiledRuleSnapshot, query: &FlowQuery<'_>) {
@@ -95,16 +99,28 @@ pub(crate) async fn learn_for(rules: &CompiledRuleSnapshot, query: &FlowQuery<'_
     match current().or_else(|| GLOBAL.load_full()) {
         Some(service) => learn_address(&service, name).await,
         None => {
-            let system = async {
-                let found = tokio::net::lookup_host((name, 0)).await;
-                found.map_or_else(
-                    |_| Vec::new(),
-                    |all| all.map(|at| at.ip()).filter(node::usable).collect(),
-                )
-            };
-            keep(name, system).await;
+            // Queue rather than skip: a page load asks for many names at once.
+            // A name that never got its turn was not looked up, so nothing is
+            // remembered about it.
+            let turn = tokio::time::timeout(ADDRESS_WAIT, SYSTEM_LOOKUPS.acquire()).await;
+            if let Ok(Ok(permit)) = turn {
+                keep(name, system_addresses(name.to_owned(), permit)).await;
+            }
         }
     }
+}
+
+async fn system_addresses(
+    name: String,
+    permit: tokio::sync::SemaphorePermit<'static>,
+) -> Vec<IpAddr> {
+    let found = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        std::net::ToSocketAddrs::to_socket_addrs(&(name.as_str(), 0))
+            .map(|all| all.map(|at| at.ip()).filter(node::usable).collect())
+            .unwrap_or_default()
+    });
+    found.await.unwrap_or_default()
 }
 
 /// Ask `service` for `name` and keep the answer, or that there was none.

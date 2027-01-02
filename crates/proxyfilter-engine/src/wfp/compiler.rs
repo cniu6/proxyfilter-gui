@@ -24,7 +24,9 @@ const LEAK_WEIGHT: u8 = 13;
 const RULE_WEIGHT: u8 = 12;
 /// Weight class of the default action, below every rule.
 const DEFAULT_WEIGHT: u8 = 11;
-/// Filters kept free for what is added after the rules.
+/// Upper bound on default-block filters (2 DHCP + 10 local + 4 catch-all block).
+const DEFAULT_BLOCK_MAX_FILTERS: usize = 16;
+/// Filters kept free for what is added after the rules (covers LEAK + DEFAULT_BLOCK + exempts).
 const RESERVED_FILTERS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,8 +173,14 @@ fn concrete_app_path(pattern: &str) -> Option<String> {
         return None;
     }
     // `FwpmGetAppIdFromFileName0` requires a full filesystem path, not a bare filename.
-    let path = Path::new(trimmed);
-    if path.is_absolute() || trimmed.contains('\\') || trimmed.contains('/') {
+    // Check Windows drive/UNC syntax explicitly so cross-platform tests agree on Linux.
+    let bytes = trimmed.as_bytes();
+    let is_drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    let is_unc = trimmed.starts_with(r"\\");
+    if is_drive || is_unc || Path::new(trimmed).is_absolute() {
         Some(trimmed.to_owned())
     } else {
         None
@@ -375,18 +383,30 @@ fn push_exempt_programs(
 /// The default action "block". Like the other engines it covers TCP and UDP;
 /// ICMP keeps working, which IPv6 needs to find its neighbours.
 fn push_default_block(dns: &DnsAndLeakConfig, report: &mut WfpCompileReport) {
+    let needed = if dns.bypass_lan_multicast {
+        DEFAULT_BLOCK_MAX_FILTERS
+    } else {
+        6
+    };
+    if report.specs.len() + needed > MAX_WFP_FILTERS {
+        report.truncated = true;
+        return;
+    }
     let mut add = |name: &str, layer, action, order, remote_cidr, remote_port, protocol| {
-        report.specs.push(WfpFilterSpec {
-            name: format!("ProxyFilterGUI Default: {name}"),
-            layer,
-            action,
-            weight: DEFAULT_WEIGHT,
-            order,
-            app_path: None,
-            remote_cidr,
-            remote_port,
-            protocol: Some(protocol),
-        });
+        push_bounded(
+            report,
+            WfpFilterSpec {
+                name: format!("ProxyFilterGUI Default: {name}"),
+                layer,
+                action,
+                weight: DEFAULT_WEIGHT,
+                order,
+                app_path: None,
+                remote_cidr,
+                remote_port,
+                protocol: Some(protocol),
+            },
+        );
     };
     let (v4, v6) = (WfpLayer::AleAuthConnectV4, WfpLayer::AleAuthConnectV6);
     // Renewing the address lease; losing it would take the whole network down.
@@ -452,10 +472,10 @@ fn rule_protocol_for_layer(proto: TransportProtocol, layer: WfpLayer) -> Option<
 }
 
 fn push_bounded(report: &mut WfpCompileReport, spec: WfpFilterSpec) {
-    let room = if spec.weight == RULE_WEIGHT {
-        MAX_WFP_FILTERS - RESERVED_FILTERS
-    } else {
-        MAX_WFP_FILTERS
+    let room = match spec.weight {
+        RULE_WEIGHT => MAX_WFP_FILTERS - RESERVED_FILTERS,
+        LEAK_WEIGHT | EXEMPT_WEIGHT => MAX_WFP_FILTERS - DEFAULT_BLOCK_MAX_FILTERS,
+        _ => MAX_WFP_FILTERS,
     };
     if report.specs.len() >= room {
         report.truncated = true;
@@ -661,6 +681,10 @@ fn compile_single_rule(
         report.skipped_domain_rules += 1;
         return;
     }
+    if rule.match_any_host && !rule.domains.is_empty() {
+        // Only the CIDR portion can be compiled at WFP ALE; record the skipped domain match.
+        report.skipped_domain_rules += 1;
+    }
 
     let mut apps: Vec<Option<String>> = Vec::new();
     if rule.processes.is_empty() {
@@ -680,8 +704,12 @@ fn compile_single_rule(
             }
             report.unmatched_apps += usize::from(apps.len() == known);
         }
-        apps.sort_unstable();
-        apps.dedup();
+        apps.sort_unstable_by_key(|a| a.as_deref().map(str::to_ascii_lowercase));
+        apps.dedup_by(|a, b| match (a.as_deref(), b.as_deref()) {
+            (Some(x), Some(y)) => x.eq_ignore_ascii_case(y),
+            (None, None) => true,
+            _ => false,
+        });
         if apps.is_empty() {
             return;
         }

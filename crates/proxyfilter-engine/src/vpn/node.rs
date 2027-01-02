@@ -247,6 +247,17 @@ async fn hang_up_when_idle(slot: Weak<tokio::sync::Mutex<State>>) {
             *used = Instant::now();
         } else if used.elapsed() >= IDLE || !link.session.is_alive() {
             state.open = None;
+            let no_active_failure = state
+                .failed
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed() >= RETRY_PAUSE);
+            if no_active_failure {
+                drop(state);
+                let mut sessions = SESSIONS.lock();
+                if Arc::strong_count(&slot) == 2 {
+                    sessions.retain(|_, existing| !Arc::ptr_eq(existing, &slot));
+                }
+            }
             return;
         }
     }
