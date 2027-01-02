@@ -2,6 +2,7 @@
 //! same release again, also after a restart, does not download it twice.
 
 use super::{Asset, Download};
+use std::io::Read;
 use std::{fs, io, path::Path, path::PathBuf};
 
 fn folder(data_dir: &Path) -> PathBuf {
@@ -13,23 +14,37 @@ pub(super) fn keep(data_dir: &Path, download: &Download) -> io::Result<()> {
     let folder = folder(data_dir);
     fs::create_dir_all(&folder)?;
     clear(data_dir);
-    // Never a half-written file under the final name.
-    let part = folder.join("package.part");
-    fs::copy(download.path(), &part)?;
-    fs::rename(&part, folder.join(&download.asset.name))
+    // Write to a unique temporary file and persist atomically so a symlink or
+    // concurrent writer can never collide with a fixed `package.part` path.
+    let mut source = fs::File::open(download.path())?;
+    let mut temp = tempfile::NamedTempFile::new_in(&folder)?;
+    io::copy(&mut source, temp.as_file_mut())?;
+    temp.as_file().sync_all()?;
+    temp.persist(folder.join(&download.asset.name))
+        .map_err(|err| err.error)?;
+    Ok(())
 }
 
 /// A staged copy of the kept package, when its size and SHA-256 are still what
 /// GitHub publishes for `asset`. One that no longer matches is removed.
 pub(super) fn reuse(data_dir: &Path, asset: &Asset) -> Option<Download> {
     let kept = folder(data_dir).join(&asset.name);
-    if !fs::symlink_metadata(&kept).is_ok_and(|m| m.is_file()) {
+    let meta = fs::symlink_metadata(&kept).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    if meta.len() != asset.size {
+        let _ = fs::remove_file(&kept);
         return None;
     }
     // Installed from a private directory of its own, like a fresh download.
     let staged = Download::stage(asset.clone()).ok()?;
-    fs::copy(&kept, staged.path()).ok()?;
-    if staged.verify().is_err() {
+    let mut source = fs::File::open(&kept).ok()?;
+    let mut dest = fs::File::create(staged.path()).ok()?;
+    let limit = asset.size.saturating_add(1);
+    let copied = io::copy(&mut (&mut source).take(limit), &mut dest).ok()?;
+    drop(dest);
+    if copied != asset.size || staged.verify().is_err() {
         let _ = fs::remove_file(&kept);
         return None;
     }

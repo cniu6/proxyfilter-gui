@@ -66,28 +66,43 @@ impl Watch {
 
     /// Ask again shortly, until it ends or is called off.
     fn again(self) {
+        let Some(window) = web_sys::window() else {
+            return self.end(Err(Fault::Network));
+        };
+        let watch = std::rc::Rc::new(std::cell::RefCell::new(Some(self)));
+        let watch_cb = watch.clone();
         let ask = Closure::once_into_js(move || {
-            if self.stopped.load(Ordering::Acquire) {
+            let Some(this) = watch_cb.borrow_mut().take() else {
+                return;
+            };
+            if this.stopped.load(Ordering::Acquire) {
                 return;
             }
             remote::then::<Status>("download_status", Value::Null, move |status| {
+                if this.stopped.load(Ordering::Acquire) {
+                    return;
+                }
                 let Ok(status) = status else {
-                    return self.end(Err(Fault::Network));
+                    return this.end(Err(Fault::Network));
                 };
-                self.transfer.received.store(status.done, Ordering::Relaxed);
-                self.transfer.speed.store(status.speed, Ordering::Relaxed);
-                self.transfer.left.store(status.left, Ordering::Relaxed);
-                *self.transfer.route.lock() = status.route;
+                this.transfer.received.store(status.done, Ordering::Relaxed);
+                this.transfer.speed.store(status.speed, Ordering::Relaxed);
+                this.transfer.left.store(status.left, Ordering::Relaxed);
+                *this.transfer.route.lock() = status.route;
                 match status.result {
-                    None => self.again(),
-                    Some(Ok(route)) => self.end(Ok((Download, route))),
-                    Some(Err(code)) => self.end(Err(fault(&code))),
+                    None => this.again(),
+                    Some(Ok(route)) => this.end(Ok((Download, route))),
+                    Some(Err(code)) => this.end(Err(fault(&code))),
                 }
             });
         });
-        if let Some(window) = web_sys::window() {
-            let _ = window
-                .set_timeout_with_callback_and_timeout_and_arguments_0(ask.unchecked_ref(), 500);
+        if window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(ask.unchecked_ref(), 500)
+            .is_err()
+        {
+            if let Some(this) = watch.borrow_mut().take() {
+                this.end(Err(Fault::Network));
+            }
         }
     }
 }

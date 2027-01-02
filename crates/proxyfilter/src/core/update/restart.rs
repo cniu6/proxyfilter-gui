@@ -37,9 +37,11 @@ impl Restart {
         if self.engine_running {
             flags.push_str(" /ENGINE");
         }
-        // A Windows path cannot hold a quote.
+        // A Windows path cannot hold a quote. Double trailing backslashes so
+        // they cannot escape the closing quote under CommandLineToArgvW rules.
         if let Some(dir) = self.data_dir.as_ref().and_then(|dir| dir.to_str()) {
-            flags.push_str(&format!(" /DATADIR=\"{dir}\""));
+            let trailing = dir.bytes().rev().take_while(|b| *b == b'\\').count();
+            flags.push_str(&format!(" /DATADIR=\"{dir}{}\"", "\\".repeat(trailing)));
         }
         flags
     }

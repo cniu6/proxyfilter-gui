@@ -415,12 +415,13 @@ async fn probe_task(
         }
         // A node may have been edited, removed and recreated under the same ID.
         let mut cfg = ctx.config.0.write();
-        let states = ctx.probes.states.read();
+        let mut states = ctx.probes.states.write();
         if !matches!(states.get(&id), Some(Status::Running(handle)) if handle.id() == task_id) {
             return;
         }
         // Never apply an observation taken against an old endpoint, hop list or listener.
         if !still_current(&id, &cfg, &target) {
+            states.remove(&id);
             return;
         }
         // Keep the job pending until the cache and the routing policy agree.
@@ -736,6 +737,21 @@ impl UnifiedCore {
         } else {
             ids.to_vec()
         };
+        let mut states = ctx.probes.udp_states.write();
+        let pending = states
+            .values()
+            .filter(|s| matches!(s, UdpStatus::Running(_, _)))
+            .count();
+        let unique = targets.iter().collect::<HashSet<_>>();
+        ensure!(
+            pending
+                + unique
+                    .iter()
+                    .filter(|id| !matches!(states.get(**id), Some(UdpStatus::Running(_, _))))
+                    .count()
+                <= MAX_QUEUED,
+            Problem::new(tr::probe_full, "PF1203")
+        );
         let mut started = 0usize;
         let mut seen = HashSet::new();
         for id in targets {
@@ -752,10 +768,7 @@ impl UnifiedCore {
                 endpoint,
                 supports_udp: node.supports_udp,
             };
-            if matches!(
-                ctx.probes.udp_states.read().get(&id),
-                Some(UdpStatus::Running(_, _))
-            ) {
+            if matches!(states.get(&id), Some(UdpStatus::Running(_, _))) {
                 continue;
             }
             let ctx_c = ctx.clone();
@@ -768,20 +781,32 @@ impl UnifiedCore {
                 let outcome =
                     proxyfilter_engine::probe_node_udp(&node, key_c.endpoint.local, &ctx_c.guard)
                         .await;
+                let task_id = tokio::task::id();
+                let gate = ctx_c.session.lock();
+                if gate.as_ref().is_none_or(|s| s.closing) {
+                    return;
+                }
+                let cfg = ctx_c.config.0.read();
                 let mut states = ctx_c.probes.udp_states.write();
                 let still_same = matches!(
                     states.get(&id_c),
                     Some(UdpStatus::Running(handle, cur))
-                        if handle.id() == tokio::task::id() && cur == &key_c
+                        if handle.id() == task_id && cur == &key_c
                 );
-                if still_same {
+                if !still_same {
+                    return;
+                }
+                let still_matches = node_target(&id_c, &cfg).is_ok_and(|target| {
+                    matches!(target, Target::Node { endpoint, node, .. }
+                        if endpoint == key_c.endpoint && node.supports_udp == key_c.supports_udp)
+                });
+                if still_matches {
                     states.insert(id_c, UdpStatus::Finished(outcome));
+                } else {
+                    states.remove(&id_c);
                 }
             });
-            ctx.probes
-                .udp_states
-                .write()
-                .insert(id, UdpStatus::Running(task.abort_handle(), key));
+            states.insert(id, UdpStatus::Running(task.abort_handle(), key));
             started += 1;
         }
         Ok(started)
