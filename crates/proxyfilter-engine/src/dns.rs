@@ -105,7 +105,7 @@ pub(crate) async fn learn_for(rules: &CompiledRuleSnapshot, query: &FlowQuery<'_
                 };
                 match tokio::net::lookup_host((name, 0)).await {
                     Ok(all) => Some(all.map(|at| at.ip()).filter(node::usable).collect()),
-                    Err(_) => None,
+                    Err(_) => Some(Vec::new()),
                 }
             };
             keep(name, system).await;
