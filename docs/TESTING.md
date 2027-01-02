@@ -7,7 +7,7 @@
 分支 `feat/node-tls-fragment-and-status-col`（基于 `main` `c24c2f2f`），Windows 11 x64，rustc 1.100.1。新增按节点配置、默认关闭的明文代理 TCP TLS 首包分片开关，并修复节点页状态列在显示 UDP 探测徽章时挤压延迟或状态文本的问题：
 
 - **配置模型与校验**：`ProxyProtocol` 新增 `supports_tls_fragment()`（仅 `Socks5` / `Socks4a` / `Http`），`ProxyNode` 新增 `#[serde(default, skip_serializing_if = "std::ops::Not::not")] pub tls_fragment: bool`，`auth_issue()` 拒绝在 `Https`、`Shadowsocks`、`L2tp`、`Pptp` 上开启该选项（返回 `Issue::ProxyTls`）；旧配置缺省加载为 `false`，关闭时不写入序列化输出。
-- **引擎首包分片（`TlsFragmentIo`）**：新增 `crates/proxyfilter-engine/src/upstream/tls_fragment.rs`，仅在首个出站写入符合 TLS ClientHello（`0x16 0x03 0x00..=0x04` 且握手类型 `0x01`）时按 `5` 字节记录头 + 短暂异步间隔（默认 `5 ms`）分两次写入，不改动协议字节也不拆分 TLS 记录；非 TLS 流量与后续写入零分片零延迟透传。统一接入 `chain::connect_route`（以及 VPN 入口链路 `vpn::node::connect_route`、`probes.rs` 与 `probes/chain.rs`），未开启时保持裸 `TcpStream` 与 Linux `splice` 零开销路径；同步补齐 `mixed/node_tunnel.rs` 与 `probes.rs` 拨号后的 `TCP_NODELAY`。
+- **引擎首包分片（`TlsFragmentIo`）**：新增 `crates/proxyfilter-engine/src/upstream/tls_fragment.rs`，仅在首个出站写入符合 TLS ClientHello（`0x16 0x03 0x00..=0x04` 且握手类型 `0x01`）时按 `5` 字节记录头 + 短暂异步间隔（默认 `5 ms`）分两次写入，不改动协议字节也不拆分 TLS 记录；统一接入 `chain::connect_route`、`chain::reach_exit`、`vpn::node::connect_route`、`probes.rs` 与 `probes/chain.rs`。在多跳代理链中，前序明文节点开启 `tls_fragment` 后若到达 `HTTPS` 跳，也会在该 `HTTPS` 跳自身的 `tls::connect` 握手前分段（`exit_tls_fragment_flags` / `tunnel_with_tls_fragment`），加密/VPN 跳之后自动复位；未开启时保持裸 `TcpStream` 与 Linux `splice` 零开销路径，并补齐 `mixed/node_tunnel.rs` 与 `probes.rs` 拨号后的 `TCP_NODELAY`。
 - **运行时、CLI、界面与 14 语言**：`probes.rs`、`probes/chain.rs` 与 `ip_info` 将 `tls_fragment` 纳入端点指纹/缓存键；`cli_cmd.rs` 增加 `--tls-fragment` 与 JSON 输出字段；节点编辑器仅对明文 TCP 协议显示开关并在切换协议（含 HTTP→HTTPS）时自动重置；节点行显示 `TLS 分片` 徽章；同步 14 种语言 `upstream_auth.json`（统一 LF）。
 - **节点页状态列防截断**：`crates/proxyfilter/src/ui/views/proxies/table.rs` 将状态列由固定 `168 px` 改为可随空闲空间伸展的 `Col::grow_by(168., 0.8)`，并在 `natural()` 中计入圆点、间距与可选 UDP 探测徽章宽度；已连通延迟（`Health::Up(_)`）禁止收缩以免被压成 `…`，较长错误状态截断并提供完整悬停提示，且为状态文本与 UDP 徽章生成带分组作用域的唯一元素 ID。
 
@@ -18,8 +18,8 @@
 | `cargo clippy --workspace --all-targets -- -D warnings` | 通过（0 告警） |
 | `cargo clippy --workspace --all-targets --no-default-features -- -D warnings` | 通过（0 告警） |
 | `cargo test -p proxyfilter-core` | 283 通过，0 失败，1 忽略 |
-| `cargo test -p proxyfilter-engine --lib` | 全量 538 通过、4 失败（含 2 项受运行中 `ProxyFiter-TUN` 影响的既有 `windows_wintun` 测试、1 项 `tls_fragment` 用例 TCP 粘包测试竞态以及 1 项与本改动无关的 Windows UDP `10054` `vpn::pptp` 复位）；修复 `tls_fragment` 测试屏障后重跑 `upstream::` 30 通过，0 失败 |
-| `cargo test -p proxyfilter-engine --test mixed_tcp --test proxy_chain --test route_exits --test udp_associate --test node_dns` | 48 通过（23 / 5 / 4 / 0 / 16），0 失败（按约束跳过 `host_engines` 与 `host_strict`） |
+| `cargo test -p proxyfilter-engine --lib` | 首轮全量 538 通过、4 失败（2 项既有 `windows_wintun`、1 项已修复的 `tls_fragment` 测试竞态、1 项无关的 Windows UDP `10054` `vpn::pptp` 复位）；补齐多跳 `HTTPS` 握手分段后复跑 `upstream::` 32 通过，0 失败（含 `exit_tls_fragment_flags_cover_all_multi_hop_chain_shapes` 与 `socks5_tls_fragment_splits_following_https_hop_client_hello`） |
+| `cargo test -p proxyfilter-engine --test mixed_tcp --test proxy_chain --test route_exits --test udp_associate --test node_dns` | 48 通过（23 / 5 / 4 / 0 / 16），0 失败（按约束跳过 `host_engines` 与 `host_strict`）；补齐多跳修复后复跑 `proxy_chain` 4 通过、`proxyfilter --bin proxyfilter --no-default-features core::probes::chain::tests` 2 通过，0 失败 |
 | `cargo test -p proxyfilter --bin proxyfilter` | 829 通过，0 失败（含 14 种语言完整性、节点行标记与状态列宽度单测） |
 | `cargo test -p proxyfilter --test distribution` | 18 通过，0 失败 |
 | `cargo check --locked --target wasm32-unknown-unknown -p proxyfilter-web` | 通过 |

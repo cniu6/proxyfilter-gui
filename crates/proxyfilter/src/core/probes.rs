@@ -15,7 +15,7 @@ use proxyfilter_core::{
     nic_members, AppConfig, LatencyTarget, NicMissingPolicy, ProxyNode, ProxyProtocol,
     ShadowsocksCipher, UpstreamRoute,
 };
-use proxyfilter_engine::chain::{check_route, tunnel};
+use proxyfilter_engine::chain::check_route;
 use proxyfilter_engine::dns::resolve_node;
 use proxyfilter_engine::mixed::{vpn_sign_in, vpn_tunnel};
 use proxyfilter_engine::upstream::UpstreamStream;
@@ -875,7 +875,7 @@ async fn measure_delay(
     let result = match UpstreamStream::new(stream) {
         Ok(stream) => {
             let tls_fragment = node.protocol.supports_tls_fragment() && node.tls_fragment;
-            through(stream, node, tls_fragment, url).await
+            through(stream, node, false, tls_fragment, url).await
         }
         Err(_) => Err(Problem::new(tr::socket, "PF1206")),
     };
@@ -930,14 +930,21 @@ async fn measure_vpn(
 async fn through(
     stream: UpstreamStream,
     exit: &ProxyNode,
-    tls_fragment: bool,
+    split_before_exit: bool,
+    split_after_exit: bool,
     url: &LatencyTarget,
 ) -> Result<u32, Problem> {
     let attempt = async {
-        let stream = tunnel(stream, exit, &url.host, url.port)
-            .await
-            .map_err(|_| Problem::new(tr::proxy_refused, "PF1214"))?;
-        let stream = if tls_fragment {
+        let stream = proxyfilter_engine::chain::tunnel_with_tls_fragment(
+            stream,
+            exit,
+            &url.host,
+            url.port,
+            split_before_exit,
+        )
+        .await
+        .map_err(|_| Problem::new(tr::proxy_refused, "PF1214"))?;
+        let stream = if split_after_exit {
             proxyfilter_engine::chain::wrap_tls_fragment(stream)
         } else {
             stream

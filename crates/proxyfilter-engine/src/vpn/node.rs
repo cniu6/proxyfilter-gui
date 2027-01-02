@@ -4,7 +4,7 @@
 
 use super::carrier::Carrier;
 use super::session::{Session, VpnUdp};
-use crate::chain::{bare_host, tunnel};
+use crate::chain::bare_host;
 use crate::loop_guard::LoopGuard;
 use crate::mixed::udp::wire;
 use crate::tun::device::OutboundGuard;
@@ -349,17 +349,30 @@ impl Link {
         let local = stream.local_addr();
         // The peer is the VPN server: what the loop guard has to know.
         let mut stream = UpstreamStream::from_parts(Box::new(stream), local, self.server);
-        let mut current = None;
+        let mut prev_fragment = false;
+        let mut current: Option<&proxyfilter_core::ProxyNode> = None;
         for next in route.onward() {
             if let Some(via) = current {
-                stream = tunnel(stream, via, bare_host(&next.host), next.port).await?;
+                let split_before = prev_fragment && via.protocol.uses_tls();
+                stream = crate::chain::tunnel_with_tls_fragment(
+                    stream,
+                    via,
+                    bare_host(&next.host),
+                    next.port,
+                    split_before,
+                )
+                .await?;
+                prev_fragment = crate::chain::next_tls_fragment(prev_fragment, via);
             }
             current = Some(next);
         }
         if let Some(exit) = current {
-            stream = tunnel(stream, exit, host, port).await?;
+            let split_before = prev_fragment && exit.protocol.uses_tls();
+            stream = crate::chain::tunnel_with_tls_fragment(stream, exit, host, port, split_before)
+                .await?;
+            prev_fragment = crate::chain::next_tls_fragment(prev_fragment, exit);
         }
-        if crate::chain::route_uses_tls_fragment(route) {
+        if prev_fragment {
             stream = crate::chain::wrap_tls_fragment(stream);
         }
         Ok(stream)

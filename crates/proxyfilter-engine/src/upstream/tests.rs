@@ -915,3 +915,185 @@ async fn socks5_connect_route_splits_client_hello_only_when_tls_fragment_enabled
     .await
     .unwrap();
 }
+
+#[test]
+fn exit_tls_fragment_flags_cover_all_multi_hop_chain_shapes() {
+    let addr: SocketAddr = "127.0.0.1:1080".parse().unwrap();
+    let hop = |proto: ProxyProtocol, frag: bool| {
+        let mut n = node(addr, proto);
+        n.tls_fragment = frag;
+        n
+    };
+    let s5_off = || hop(ProxyProtocol::Socks5, false);
+    let s5_on = || hop(ProxyProtocol::Socks5, true);
+    let https = || hop(ProxyProtocol::Https, false);
+    let ss = || hop(ProxyProtocol::Shadowsocks, false);
+
+    let cases = [
+        ("single socks5 off", vec![], s5_off(), (false, false), false),
+        ("single socks5 on", vec![], s5_on(), (false, true), true),
+        (
+            "plaintext chain keeps flag",
+            vec![s5_on()],
+            s5_off(),
+            (false, true),
+            true,
+        ),
+        (
+            "plaintext off chain stays unwrapped",
+            vec![s5_off()],
+            s5_off(),
+            (false, false),
+            false,
+        ),
+        (
+            "socks5 on -> https splits outer tls only",
+            vec![s5_on()],
+            https(),
+            (true, false),
+            true,
+        ),
+        (
+            "socks5 on -> socks5 off -> https splits outer tls",
+            vec![s5_on(), s5_off()],
+            https(),
+            (true, false),
+            true,
+        ),
+        (
+            "socks5 off -> https does not split",
+            vec![s5_off()],
+            https(),
+            (false, false),
+            false,
+        ),
+        (
+            "socks5 on -> https -> socks5 off shields inner hop",
+            vec![s5_on(), https()],
+            s5_off(),
+            (false, false),
+            true,
+        ),
+        (
+            "https -> socks5 on splits inner hop",
+            vec![https()],
+            s5_on(),
+            (false, true),
+            true,
+        ),
+        (
+            "socks5 on -> https -> socks5 on splits both",
+            vec![s5_on(), https()],
+            s5_on(),
+            (false, true),
+            true,
+        ),
+        (
+            "socks5 on -> shadowsocks shields exit",
+            vec![s5_on()],
+            ss(),
+            (false, false),
+            false,
+        ),
+    ];
+
+    for (label, via, exit, expected_flags, expected_any) in cases {
+        let route = UpstreamRoute { via, exit };
+        assert_eq!(
+            chain::exit_tls_fragment_flags(&route),
+            expected_flags,
+            "{label}"
+        );
+        assert_eq!(
+            chain::route_uses_tls_fragment(&route),
+            expected_any,
+            "{label}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn socks5_tls_fragment_splits_following_https_hop_client_hello() {
+    timeout(LIMIT, async {
+        let echo = echo_server().await;
+        let (ca, server_cfg) = tls_pair("inner-https.test");
+        tls::trust_for_tests(ca);
+        let https_pw = random_test_key();
+
+        // Hop 2: HTTPS proxy sitting behind a TCP chunk recorder.
+        let https_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let https_addr = https_listener.local_addr().unwrap();
+        let expected_auth = format!(
+            "Proxy-Authorization: Basic {}",
+            base64(format!("u:{https_pw}").as_bytes())
+        );
+        let https_task = tokio::spawn(async move {
+            let acceptor = TlsAcceptor::from(server_cfg);
+            let (s, _) = https_listener.accept().await.unwrap();
+            let mut tls_s = acceptor.accept(s).await.unwrap();
+            let head = read_http_head(&mut tls_s).await;
+            assert!(head.contains(&expected_auth));
+            let target = head.split(' ').nth(1).unwrap().to_owned();
+            let mut next = TcpStream::connect(&target).await.unwrap();
+            tls_s
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await
+                .unwrap();
+            let _ = copy_bidirectional(&mut tls_s, &mut next).await;
+        });
+
+        // Hop 1: SOCKS5 proxy forwarding to Hop 2 while recording the size of
+        // the very first TLS ClientHello chunk emitted by the client.
+        let socks_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let socks_addr = socks_listener.local_addr().unwrap();
+        let socks_task = tokio::spawn(async move {
+            let (s, _) = socks_listener.accept().await.unwrap();
+            let _ = s.set_nodelay(true);
+            let (mut s, host, port) = socks5_auth_accept(s, "", "", true).await.unwrap();
+            assert_eq!(host, "inner-https.test");
+            assert_eq!(port, https_addr.port());
+            let mut next = TcpStream::connect(https_addr).await.unwrap();
+            let _ = next.set_nodelay(true);
+            let mut first = [0u8; 512];
+            let n1 = s.read(&mut first).await.unwrap();
+            assert_eq!(n1, 5, "first ClientHello read from SOCKS5 must be 5 bytes");
+            next.write_all(&first[..n1]).await.unwrap();
+            next.flush().await.unwrap();
+            let _ = copy_bidirectional(&mut s, &mut next).await;
+        });
+
+        let mut h1 = node(socks_addr, ProxyProtocol::Socks5);
+        h1.tls_fragment = true;
+        let mut h2 = node(https_addr, ProxyProtocol::Https);
+        h2.host = "inner-https.test".into();
+        h2.username = Some("u".into());
+        h2.password = Some(https_pw);
+        // Covers `exit_tls_fragment_flags` + `connect_route` feeding the HTTPS
+        // exit's own TLS handshake through `TlsFragmentIo`.
+        let route = UpstreamRoute {
+            via: vec![h1],
+            exit: h2,
+        };
+        chain::check_route(&route).unwrap();
+        let tcp = TcpStream::connect(socks_addr).await.unwrap();
+        let _ = tcp.set_nodelay(true);
+        let mut stream = chain::connect_route(
+            UpstreamStream::new(tcp).unwrap(),
+            &route,
+            &echo.ip().to_string(),
+            echo.port(),
+        )
+        .await
+        .unwrap();
+        stream.write_all(b"chain-tls-frag-ok").await.unwrap();
+        stream.flush().await.unwrap();
+        let mut out = [0u8; 17];
+        stream.read_exact(&mut out).await.unwrap();
+        assert_eq!(&out, b"chain-tls-frag-ok");
+        drop(stream);
+        socks_task.await.unwrap();
+        let _ = https_task.await;
+    })
+    .await
+    .unwrap();
+}

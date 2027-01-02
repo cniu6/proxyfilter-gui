@@ -252,8 +252,8 @@ pub(super) async fn measure_chain(
     let Some(url) = url else {
         return (true, Some(elapsed), Observation::ChainReachable(elapsed));
     };
-    let tls_fragment = proxyfilter_engine::chain::route_uses_tls_fragment(&route);
-    match through(stream, &route.exit, tls_fragment, url).await {
+    let (split_before, split_after) = proxyfilter_engine::chain::exit_tls_fragment_flags(&route);
+    match through(stream, &route.exit, split_before, split_after, url).await {
         Ok(ms) => (true, Some(ms), Observation::ChainDelay(ms)),
         Err(reason) => failed(reason),
     }
