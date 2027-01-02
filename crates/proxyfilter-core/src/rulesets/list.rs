@@ -87,7 +87,11 @@ fn entry(out: &mut Builder, line: &str) -> bool {
         };
     }
     if let Some((kind, value)) = line.split_once(':') {
-        // The domain-list text form.
+        // The domain-list text form, where `@attr` may follow the value.
+        let value = [" @", ":@"]
+            .iter()
+            .fold(value, |v, mark| v.split(mark).next().unwrap_or(v))
+            .trim_end();
         match kind {
             "full" => return domain(value).map(|v| out.full(v)).is_some(),
             "domain" => return domain(value).map(|v| out.suffix(v)).is_some(),
