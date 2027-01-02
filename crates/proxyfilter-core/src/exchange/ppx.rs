@@ -131,7 +131,16 @@ fn proxies(
     let mut seen_ids: HashSet<u32> = HashSet::new();
     let mut numbers: HashMap<String, u32> = HashMap::new();
     for p in list.children().filter(Node::is_element) {
-        let number = proxy_id(p.attribute("id").unwrap_or_default())?;
+        let number = match proxy_id(p.attribute("id").unwrap_or_default()) {
+            Ok(id) => id,
+            Err(err) => {
+                notes.push(ImportNote::ProxySkipped {
+                    proxy: 0,
+                    issue: issue_of(&err),
+                });
+                continue;
+            }
+        };
         ensure!(seen_ids.insert(number), Issue::PpxDuplicate);
         let (imported, options) = match proxy(p, number) {
             Ok(found) => found,
@@ -183,28 +192,35 @@ fn entries(elem: Node<'_, '_>, tag: &str) -> Result<Option<Vec<String>>> {
     let Some(text) = field(elem, tag)? else {
         return Ok(None);
     };
-    Ok(Some(
-        text.split(';')
-            .map(|item| {
-                let item = item.trim();
-                item.strip_prefix('"')
-                    .and_then(|i| i.strip_suffix('"'))
-                    .unwrap_or(item)
-                    .trim()
-                    .to_owned()
-            })
-            .filter(|item| !item.is_empty())
-            .collect::<Vec<_>>(),
-    ))
-    .and_then(|list| {
-        // An exclusion narrows the rule; dropping it would widen it. Skip the rule.
-        ensure!(
-            list.as_ref()
-                .is_none_or(|l| l.iter().all(|i| !i.starts_with('!'))),
-            Issue::PpxTerms
-        );
-        Ok(list)
-    })
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut in_quotes = false;
+    for (idx, ch) in text.char_indices() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            ';' if !in_quotes => {
+                parts.push(&text[start..idx]);
+                start = idx + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[start..]);
+    let list: Vec<String> = parts
+        .into_iter()
+        .map(|item| {
+            let item = item.trim();
+            item.strip_prefix('"')
+                .and_then(|i| i.strip_suffix('"'))
+                .unwrap_or(item)
+                .trim()
+                .to_owned()
+        })
+        .filter(|item| !item.is_empty())
+        .collect();
+    // An exclusion narrows the rule; dropping it would widen it. Skip the rule.
+    ensure!(list.iter().all(|i| !i.starts_with('!')), Issue::PpxTerms);
+    Ok(Some(list))
 }
 
 fn plain(entry: &str) -> bool {
@@ -238,7 +254,7 @@ impl At<'_> {
 }
 
 fn targets(rule: &mut RoutingRule, items: &[String], at: &At<'_>, notes: &mut Vec<ImportNote>) {
-    let all: HashSet<&str> = items.iter().map(String::as_str).collect();
+    let all: HashSet<String> = items.iter().map(|s| s.to_ascii_lowercase()).collect();
     let mut net_count = 0usize;
     for t in items {
         if !plain(t) {
@@ -268,11 +284,11 @@ fn targets(rule: &mut RoutingRule, items: &[String], at: &At<'_>, notes: &mut Ve
                 continue;
             }
             let entry = format!(".{suffix}");
-            if rule.domains.contains(&entry) {
+            if rule.domains.iter().any(|d| d.eq_ignore_ascii_case(&entry)) {
                 continue;
             }
             // Native suffixes include the apex; Proxifier's `*.x` does not.
-            if !all.contains(suffix) {
+            if !all.contains(&suffix.to_ascii_lowercase()) {
                 notes.push(ImportNote::SuffixAddsApex {
                     rule: at.rule,
                     name: at.name.to_owned(),
@@ -282,7 +298,7 @@ fn targets(rule: &mut RoutingRule, items: &[String], at: &At<'_>, notes: &mut Ve
             rule.domains.push(entry);
         } else if !numeric(t) && !t.ends_with(".*") && terms::valid_domain_term(t) {
             // An apex also listed as `*.x` is covered by that suffix.
-            if !all.contains(format!("*.{t}").as_str()) {
+            if !all.contains(&format!("*.{}", t.to_ascii_lowercase())) {
                 rule.domains.push(t.clone());
             }
         } else {
@@ -290,9 +306,9 @@ fn targets(rule: &mut RoutingRule, items: &[String], at: &At<'_>, notes: &mut Ve
         }
     }
     let mut seen = HashSet::new();
-    rule.domains.retain(|d| seen.insert(d.clone()));
+    rule.domains.retain(|d| seen.insert(d.to_ascii_lowercase()));
     seen.clear();
-    rule.cidrs.retain(|c| seen.insert(c.clone()));
+    rule.cidrs.retain(|c| seen.insert(c.to_ascii_lowercase()));
     // Proxifier matches any listed target.
     rule.match_any_host = !rule.domains.is_empty() && !rule.cidrs.is_empty();
 }

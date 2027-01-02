@@ -18,12 +18,14 @@ use proxyfilter_core::ipc::{
 use proxyfilter_engine::ipc::{call, ClientError, Endpoint, Handler, IpcServer};
 use proxyfilter_engine::EngineStatus;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 const UNREACHABLE: Problem = Problem::new(tr::unreachable, codes::UNREACHABLE);
 const TIMEOUT: Problem = Problem::new(tr::timeout, codes::TIMEOUT);
 const PROTOCOL: Problem = Problem::new(tr::protocol, codes::PROTOCOL);
+const OVERSIZE: Problem = Problem::new(tr::protocol, codes::OVERSIZE);
 const VERSION: Problem = Problem::new(tr::version, codes::VERSION);
 const PEER_REJECTED: Problem = Problem::new(tr::peer_rejected, codes::PEER_REJECTED);
 const FAILED: Problem = Problem::new(tr::failed, codes::COMMAND_FAILED);
@@ -76,8 +78,14 @@ fn try_serve(
 ) -> std::io::Result<IpcServer> {
     let started = Instant::now();
     let weak: Weak<UnifiedCore> = Arc::downgrade(core);
+    let shutting_down = Arc::new(AtomicBool::new(false));
     let handler: Handler = Arc::new(move |request| match weak.upgrade() {
-        Some(core) => handle(&core, started, mode, &shutdown, request),
+        Some(core) => {
+            if matches!(request, Request::Shutdown) && shutting_down.swap(true, Ordering::AcqRel) {
+                return Response::ok(Reply::Ack);
+            }
+            handle(&core, started, mode, &shutdown, request)
+        }
         None => Response::error(codes::COMMAND_FAILED, ErrorKind::Failed),
     });
     // The boot service has full rights; the user whose data it serves still
@@ -269,6 +277,7 @@ impl Failure {
             Self::Transport(ClientError::Protocol(ProtocolError::VersionMismatch { .. })) => {
                 VERSION
             }
+            Self::Transport(ClientError::Protocol(ProtocolError::Oversize { .. })) => OVERSIZE,
             Self::Transport(ClientError::Protocol(_)) => PROTOCOL,
             Self::Remote { kind, .. } => match kind {
                 ErrorKind::Busy => BUSY,
