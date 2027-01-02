@@ -201,16 +201,32 @@ pub(crate) fn frame(ep: &Endpoint, payload: &[u8]) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
+pub(crate) enum Frame {
+    Datagram(Endpoint, Vec<u8>),
+    /// A frame with valid wire framing whose destination failed policy checks
+    /// (for example multicast, broadcast, unspecified, or port 0). Its payload
+    /// has already been consumed so subsequent frames stay aligned.
+    InvalidDestination(Endpoint),
+}
+
+pub(crate) async fn read_frame_aligned(r: &mut (impl AsyncRead + Unpin)) -> io::Result<Frame> {
+    let ep = read_endpoint(r).await?;
+    let mut payload = vec![0u8; usize::from(r.read_u16().await?)];
+    r.read_exact(&mut payload).await?;
+    if !valid_destination(&ep) {
+        return Ok(Frame::InvalidDestination(ep));
+    }
+    Ok(Frame::Datagram(ep, payload))
+}
+
+#[cfg(test)]
 pub(crate) async fn read_frame(
     r: &mut (impl AsyncRead + Unpin),
 ) -> io::Result<(Endpoint, Vec<u8>)> {
-    let ep = read_endpoint(r).await?;
-    if !valid_destination(&ep) {
-        return Err(bad("无效的桥接目标"));
+    match read_frame_aligned(r).await? {
+        Frame::Datagram(ep, payload) => Ok((ep, payload)),
+        Frame::InvalidDestination(_) => Err(bad("无效的桥接目标")),
     }
-    let mut payload = vec![0u8; usize::from(r.read_u16().await?)];
-    r.read_exact(&mut payload).await?;
-    Ok((ep, payload))
 }
 
 /// Compare tokens without leaking where they first differ.
@@ -281,5 +297,29 @@ mod tests {
         assert!(Header::read(&mut wrong.as_slice()).await.is_err());
         assert!(token_matches(&[1; 32], &[1; 32]));
         assert!(!token_matches(&[1; 32], &[2; 32]));
+    }
+
+    #[tokio::test]
+    async fn invalid_destination_frame_stays_aligned_for_following_datagrams() {
+        // Multicast destination (224.0.0.251:5353) with 4-byte payload, followed by a valid frame.
+        let mut stream = vec![4, 224, 0, 0, 251, 0x14, 0xe9, 0, 4, b'm', b'd', b'n', b's'];
+        let good_ep = Endpoint::Addr("1.1.1.1:53".parse().unwrap());
+        stream.extend(frame(&good_ep, b"dns").unwrap());
+
+        let mut slice = stream.as_slice();
+        match read_frame_aligned(&mut slice).await.unwrap() {
+            Frame::InvalidDestination(ep) => {
+                assert_eq!(ep, Endpoint::Addr("224.0.0.251:5353".parse().unwrap()));
+            }
+            Frame::Datagram(..) => panic!("expected multicast frame to be flagged invalid"),
+        }
+        match read_frame_aligned(&mut slice).await.unwrap() {
+            Frame::Datagram(ep, payload) => {
+                assert_eq!(ep, good_ep);
+                assert_eq!(payload, b"dns");
+            }
+            Frame::InvalidDestination(_) => panic!("expected following valid frame"),
+        }
+        assert!(slice.is_empty());
     }
 }

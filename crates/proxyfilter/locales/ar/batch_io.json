@@ -32,6 +32,7 @@
   "all_confirm_tun_ipv6": "تم تفعيل التقاط IPv6 عبر TUN.",
   "all_confirm_listen": "يستمع على {listen}، إضافة إلى {ports} من منافذ الوكيل.",
   "all_confirm_nonloopback": "تنبيه: يرتبط {count} من منافذ الاستماع بعناوين غير محلية.",
+  "all_confirm_forwards": "إعادة توجيه المنافذ: {count} مفعّلة، منها {exposed} تستمع خارج عنوان الاسترجاع.",
   "all_confirm_on": "مفعّلة",
   "all_confirm_off": "معطّلة",
   "all_confirm_auth": "مصادقة المستمع الرئيسي: {state}.",

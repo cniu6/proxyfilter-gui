@@ -223,7 +223,7 @@
     ['gh-proxy-org', 'gh-proxy.org', (url) => `https://gh-proxy.org/${url}`],
     ['ghproxy-net', 'ghproxy.net', (url) => `https://ghproxy.net/${url}`],
     ['ghfast-top', 'ghfast.top', (url) => `https://ghfast.top/${url}`],
-    ['gitclone', 'gitclone.com', (url) => `https://gitclone.com/${url.replace(/^https:\/\//, '')}`],
+    ['gitclone', 'gitclone.com', (url) => `https://gitclone.com/${url.replace(/^https:\/\//, '')}`, true],
   ];
   const DOWNLOADS = {
     windows: [
@@ -269,7 +269,8 @@
   }
   function renderBuild() {
     const activeMirror = MIRRORS.find((m) => m[0] === mirror) || MIRRORS[0];
-    const dl = (file) => activeMirror[2](`${DL_BASE}/${file}`);
+    const cloneOnly = Boolean(activeMirror[3]);
+    const dl = (file) => (cloneOnly ? `${DL_BASE}/${file}` : activeMirror[2](`${DL_BASE}/${file}`));
     const cloneUrl = activeMirror[2]('https://github.com/cniu6/proxyfilter-gui.git');
     const cloneCmd = `git clone ${cloneUrl}\ncd proxyfilter-gui\ncargo build --locked --release -p proxyfilter`;
     const buttons = DOWNLOADS[build]
@@ -281,7 +282,10 @@
       macos: L('苹果芯片下第一个，Intel 下第二个。', 'Apple Silicon: take the first file. Intel: the second.'),
     }[build];
     const mirrorBar = MIRRORS.map(([id, label]) => `<button type="button" data-mirror="${id}" aria-pressed="${id === activeMirror[0]}">${esc(label)}</button>`).join('');
-    const downloadHead = `<p><b>${L('下载 0.04 正式版：', 'Download version 0.04:')}</b> <a class="more" href="${RELEASE_URL}" target="_blank" rel="noopener">GitHub Releases</a> · <a class="more" href="${DL_BASE}/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a></p><div class="row" style="justify-content:flex-start;margin:10px 0">${buttons}</div><p class="note">${usual}</p><p class="note">${L('镜像：', 'Mirror:')}</p><div class="seg" id="mirror-seg" role="group" aria-label="Mirror" style="margin:6px 0 8px;flex-wrap:wrap">${mirrorBar}</div>${mirror === 'github' ? '' : `<p class="note">${L('使用镜像下载后，请务必对照 GitHub 的 SHA256SUMS.txt 核对校验值。', 'Verify mirror downloads against SHA256SUMS.txt from GitHub.')}</p>`}<p><b>${L('或从源码构建：', 'Or build from source:')}</b></p>`;
+    const mirrorNote = mirror === 'github'
+      ? ''
+      : `<p class="note">${L('使用镜像下载后，请务必对照 GitHub 的 SHA256SUMS.txt 核对校验值。', 'Verify mirror downloads against SHA256SUMS.txt from GitHub.')}</p>`;
+    const downloadHead = `<p><b>${L('下载 0.04 正式版：', 'Download version 0.04:')}</b> <a class="more" href="${RELEASE_URL}" target="_blank" rel="noopener">GitHub Releases</a> · <a class="more" href="${DL_BASE}/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a></p><div class="row" style="justify-content:flex-start;margin:10px 0">${buttons}</div><p class="note">${usual}</p><p class="note">${L('镜像：', 'Mirror:')}</p><div class="seg" id="mirror-seg" role="group" aria-label="Mirror" style="margin:6px 0 8px;flex-wrap:wrap">${mirrorBar}</div>${mirrorNote}<p><b>${L('或从源码构建：', 'Or build from source:')}</b></p>`;
     let body = downloadHead;
     if (build === 'windows') {
       body += block('cmd-main', `${cloneCmd}\n.\\target\\release\\proxyfilter.exe`) + `<p>${L('要用 TUN 或 WinDivert，改用打包脚本，它会下载并校验驱动（普通 cargo build 不带驱动）：', 'For TUN or WinDivert use the packaging script; it downloads and verifies the drivers, which a plain cargo build does not include:')}</p>` + block('cmd-extra', 'powershell -File installer/build.ps1 -Arch x64 -PortableOnly');
@@ -604,7 +608,7 @@
   });
 
   /* ───── 滚动、悬停动效（样式见 base.css） ───── */
-  const sections = $$('.nav a[href^="#"]').map((a) => [a, $(a.getAttribute('href'))]);
+  const sections = $$('.nav a[href^="#"]').map((a) => [a, $(a.getAttribute('href'))]).filter(([, s]) => s);
   let ticking = false;
   function onScroll() {
     ticking = false;

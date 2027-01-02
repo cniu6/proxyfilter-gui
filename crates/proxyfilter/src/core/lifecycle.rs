@@ -502,7 +502,10 @@ impl Lifecycle {
         let stopped = stop(&**self.active_engine.read()).and_then(|()| self.companions.stop(None));
         // What still runs, such as independent ports, is let through again.
         self.sync_strict();
-        stopped?;
+        if let Err(error) = stopped {
+            *self.engine_error.write() = Some(Problem::from_error(&error));
+            return Err(error);
+        }
         // VPN sign-ins end with the engine; one still in use ends with its flows.
         proxyfilter_engine::disconnect_vpns();
         session.want_running = false;

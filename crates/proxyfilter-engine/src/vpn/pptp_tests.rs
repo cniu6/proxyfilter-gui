@@ -288,7 +288,9 @@ async fn serve(listener: TcpListener, gre: UdpSocket, ip_header: bool, mut serve
             gre.send_to(&packet, peer).await.unwrap();
         }
         for frame in server.out.drain(..) {
-            let packet = encapsulate(client_call, Some(sequence), acknowledge.take(), &frame);
+            let mut packet = encapsulate(client_call, Some(sequence), acknowledge.take(), &frame);
+            // Bytes after the frame must not move where it is read from.
+            packet.extend_from_slice(&[0; 3]);
             sequence += 1;
             gre.send_to(&packet, peer).await.unwrap();
         }

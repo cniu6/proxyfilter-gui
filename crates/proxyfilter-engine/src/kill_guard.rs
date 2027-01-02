@@ -1,15 +1,15 @@
-//! Undo Linux network setup when this process dies without stopping.
+//! Undo Unix network setup when this process dies without stopping.
 //!
-//! A killed process cannot run its undo list. The nftables engine's table then
-//! keeps redirecting every new TCP connection to a loopback port nobody listens
-//! on, and the TUN policy rules stay behind until the next start. [`Guard`]
-//! keeps a small `sh` child waiting on a pipe. A normal stop tells it to exit;
-//! if the pipe closes without that word (`SIGKILL`, abort, crash), the child
-//! runs the same undo commands the engine would have run.
+//! A killed process cannot run its undo list. Redirect rules (nftables/pf),
+//! eBPF slot routes, and TUN policy/`-ifscope` routes would stay behind until
+//! the next start. [`Guard`] keeps a small `sh` child waiting on a pipe. A
+//! normal stop tells it to exit; if the pipe closes without that word
+//! (`SIGKILL`, abort, crash), the child runs the same undo commands the engine
+//! would have run.
 
 use std::io::Write;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
 /// The word a normal stop writes before it undoes the rules itself.
@@ -25,11 +25,15 @@ impl Guard {
     /// run in order on an unexpected exit. `None` when `sh` cannot start; the
     /// rules then work as before and the next start reclaims any leftovers.
     pub(crate) fn arm(commands: &[(&Path, Vec<String>)]) -> Option<Self> {
-        let sh = crate::os_compat::find_in_path("sh")?;
+        let sh = crate::os_compat::find_in_path("sh").or_else(|| {
+            Path::new("/bin/sh")
+                .is_file()
+                .then(|| PathBuf::from("/bin/sh"))
+        })?;
         let mut child = Command::new(sh)
             .arg("-c")
             .arg(script(commands))
-            .env("LC_ALL", "C.UTF-8")
+            .env("LC_ALL", "C")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

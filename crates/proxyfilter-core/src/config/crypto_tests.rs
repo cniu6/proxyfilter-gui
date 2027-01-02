@@ -527,6 +527,29 @@ fn unlock_falls_back_to_valid_encrypted_backup_on_invalid_header() {
 }
 
 #[test]
+fn a_plaintext_primary_under_a_key_is_never_loaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    store.save_config(&sample_config("198.51.100.6")).unwrap();
+    store
+        .enable_encryption_with_params("pw-plain", fast_params())
+        .unwrap();
+    let primary = dir.path().join("config.toml");
+    let backup = dir.path().join("config.toml.bak");
+    let good = fs::read(&primary).unwrap();
+    fs::write(&primary, b"schema_version = 6\n").unwrap();
+
+    // Without an encrypted backup there is nothing to trust.
+    let _ = fs::remove_file(&backup);
+    assert!(store.load_config_with_warning().is_err());
+
+    fs::write(&backup, &good).unwrap();
+    let (cfg, warning) = store.load_config_with_warning().unwrap();
+    assert_eq!(cfg.proxies[0].host, "198.51.100.6");
+    assert!(warning.is_some());
+}
+
+#[test]
 fn argon2_params_enforce_combined_cost_ceiling() {
     assert!(Argon2Params {
         mem_kib: 524_288,

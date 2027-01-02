@@ -97,10 +97,12 @@ pub(super) fn read(r: &mut RoutingRule, kind: &str, value: &str, options: &[&str
             r.ports.push(value.to_owned());
         }
         "NETWORK" => {
-            r.protocol = match value {
-                "TCP" | "tcp" => TransportProtocol::Tcp,
-                "UDP" | "udp" => TransportProtocol::Udp,
-                _ => bail!(Issue::ClashNetwork),
+            r.protocol = if value.eq_ignore_ascii_case("tcp") {
+                TransportProtocol::Tcp
+            } else if value.eq_ignore_ascii_case("udp") {
+                TransportProtocol::Udp
+            } else {
+                bail!(Issue::ClashNetwork);
             }
         }
         _ => bail!(Issue::ClashRule),

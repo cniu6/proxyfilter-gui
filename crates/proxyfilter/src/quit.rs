@@ -25,7 +25,7 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetWindowThreadProcessId, PostMessageW, SendMessageTimeoutW, SMTO_NORMAL,
+    FindWindowExW, GetWindowThreadProcessId, PostMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG,
     WM_APP, WM_ENDSESSION,
 };
 
@@ -98,7 +98,8 @@ impl Target {
         if !folder.is_dir() {
             return Vec::new();
         }
-        let folder = format!("{}\\", folder.to_string_lossy().to_lowercase());
+        let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
+        let folder = format!("{}\\", normalized_path(&folder).trim_end_matches('\\'));
         processes(|_| true)
             .into_iter()
             .filter(|&id| session_of(id) != Some(0))
@@ -117,11 +118,7 @@ impl Target {
                 };
                 let image = image_of(copy.handle)?;
                 let image = std::fs::canonicalize(&image).unwrap_or(image);
-                image
-                    .to_string_lossy()
-                    .to_lowercase()
-                    .starts_with(&folder)
-                    .then_some(copy)
+                normalized_path(&image).starts_with(&folder).then_some(copy)
             })
             .collect()
     }
@@ -239,7 +236,13 @@ fn close(target: &Target) -> bool {
         unsafe { PostMessageW(window, TRAY_QUIT, 0, 0) };
     }
     let copies = target.wait(LEAVE);
+    let restore_deadline = Instant::now() + Duration::from_millis(u64::from(RESTORE_MS));
     for window in windows_of(SESSION_END_CLASS, &copies) {
+        let remaining = restore_deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let timeout_ms = remaining.as_millis().min(u128::from(u32::MAX)) as u32;
         let mut reply = 0usize;
         // SAFETY: no pointers are passed and `reply` is writable.
         unsafe {
@@ -248,36 +251,50 @@ fn close(target: &Target) -> bool {
                 WM_ENDSESSION,
                 1,
                 0,
-                SMTO_NORMAL,
-                RESTORE_MS,
+                SMTO_ABORTIFHUNG,
+                timeout_ms,
                 &mut reply,
             )
         };
     }
     // The oldest is the program itself; its watcher is younger and leaves by
-    // itself once it has cleaned up.
+    // itself once it has cleaned up. Skip copies we may not terminate so other
+    // reachable copies are still closed, then report whether any remain.
     let mut copies = copies;
     for _ in 0..4 {
-        let Some(oldest) = copies.first() else {
+        if copies.is_empty() {
             return true;
-        };
-        if !oldest.may_end {
-            return false;
         }
-        // SAFETY: the handle was opened with the right to terminate and wait.
-        unsafe {
-            TerminateProcess(oldest.handle, 1);
-            if WaitForSingleObject(oldest.handle, 5_000) == WAIT_TIMEOUT {
-                return false;
+        let mut ended_any = false;
+        for copy in copies.iter().filter(|copy| copy.may_end) {
+            ended_any = true;
+            // SAFETY: the handle was opened with the right to terminate and wait.
+            unsafe {
+                TerminateProcess(copy.handle, 1);
+                if WaitForSingleObject(copy.handle, 5_000) != WAIT_TIMEOUT {
+                    break;
+                }
             }
+        }
+        if !ended_any {
+            return false;
         }
         copies = target.wait(LEAVE);
     }
     copies.is_empty()
 }
 
+fn normalized_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}").to_lowercase()
+    } else {
+        text.strip_prefix(r"\\?\").unwrap_or(&text).to_lowercase()
+    }
+}
+
 fn same_path(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    normalized_path(a) == normalized_path(b)
 }
 
 /// The processes whose program name `wanted` accepts.

@@ -106,12 +106,14 @@ impl Relay {
         let dns = ctx.dns_cfg.load_full();
         let snapshot = ctx.rules.snapshot();
         let shown_host = flow.domain.as_deref().or(announced);
+        // An IPv4 address seen through an IPv6 socket must still meet IPv4 rules.
+        let dst = SocketAddr::new(flow.dst.ip().to_canonical(), flow.dst.port());
         let (outcome, by_name) = sniff::evaluate_named(
             ctx,
             &snapshot,
             (pid, &name, &path),
             shown_host,
-            flow.dst,
+            dst,
             protocol,
         );
         let node = match &outcome.action {
@@ -134,13 +136,13 @@ impl Relay {
             protocol,
             flow.src,
             shown_host,
-            flow.dst,
+            dst,
             &outcome,
             nic.as_deref(),
         );
         if flow.domain.is_none() {
-            record.dst_ip = Some(flow.dst.ip());
-            record.is_ipv6 = flow.dst.is_ipv6();
+            record.dst_ip = Some(dst.ip());
+            record.is_ipv6 = dst.is_ipv6();
         }
         let protection = ctx.protection.load_full();
         let guard: FlowGuard = ctx.telemetry.begin_flow(
@@ -157,8 +159,8 @@ impl Relay {
         };
         let missing_proxy = matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
         let not_unicast = dns.bypass_lan_multicast
-            && !flow.dst.ip().is_unspecified()
-            && is_multicast_or_link_local(flow.dst.ip());
+            && !dst.ip().is_unspecified()
+            && is_multicast_or_link_local(dst.ip());
         if missing_proxy
             || not_unicast
             || matches!(
@@ -173,8 +175,8 @@ impl Relay {
                 return None;
             }
             let shown_dst = match shown_host {
-                Some(host) => format!("{host}:{}", flow.dst.port()),
-                None => flow.dst.to_string(),
+                Some(host) => format!("{host}:{}", dst.port()),
+                None => dst.to_string(),
             };
             ctx.telemetry.mem_logs().push(
                 MemLogLevel::Warn,
@@ -201,7 +203,7 @@ impl Relay {
             source,
             target: UpstreamTarget {
                 ctx: Arc::clone(ctx),
-                dst: flow.dst,
+                dst,
                 domain,
                 named,
                 pid,
@@ -291,6 +293,9 @@ pub(crate) async fn splice(
     dns: DnsCheck<'_>,
 ) {
     crate::udp_socket::configure_tcp_keepalive(client);
+    if let Some(upstream) = upstream.tcp_ref() {
+        crate::udp_socket::configure_tcp_keepalive(upstream);
+    }
     // Plain sockets can move bulk data without copying it through here.
     #[cfg(target_os = "linux")]
     if let Some(upstream) = upstream.tcp_ref().filter(|_| dns.is_none()) {

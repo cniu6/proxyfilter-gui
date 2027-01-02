@@ -217,10 +217,13 @@ pub fn generation() -> u64 {
 pub fn lookup(term: SetTerm<'_>) -> Option<Arc<DestSet>> {
     let registry = Arc::clone(&ACTIVE.read());
     let key = term.key();
+    if let Some(cached) = registry.read.lock().get(&key) {
+        return cached.clone();
+    }
+    // Read and parse rule files outside the mutex so concurrent lookups never stall.
+    let loaded = load(&registry.files, term).map(Arc::new);
     let mut read = registry.read.lock();
-    read.entry(key)
-        .or_insert_with(|| load(&registry.files, term).map(Arc::new))
-        .clone()
+    read.entry(key).or_insert_with(|| loaded.clone()).clone()
 }
 
 fn load(files: &RuleDataFiles, term: SetTerm<'_>) -> Option<DestSet> {
