@@ -624,7 +624,8 @@ pub(super) fn spawn_server(
                     st.queue.push_back((conn, slot));
                     if st.idle > 0 {
                         cvar.notify_one();
-                    } else if st.live < limits.max_workers {
+                    }
+                    if st.queue.len() > st.idle && st.live < limits.max_workers {
                         st.live += 1;
                         need_worker = true;
                     }
@@ -1091,6 +1092,72 @@ mod tests {
             let server = IpcServer::start(t.endpoint.clone(), handler()).unwrap();
             assert!(is_reachable(&t.endpoint, WAIT));
             drop(server);
+        }
+    }
+
+    #[test]
+    fn burst_connections_after_idle_warmup_run_concurrently() {
+        let t = test_endpoint();
+        let state = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let srv_state = Arc::clone(&state);
+        let _server = IpcServer::start_with(
+            t.endpoint.clone(),
+            Arc::new(move |req| match req {
+                proxyfilter_core::ipc::Request::Shutdown => {
+                    let (lock, cvar) = &*srv_state;
+                    let mut count = lock.lock();
+                    *count += 1;
+                    if *count >= 3 {
+                        cvar.notify_all();
+                    } else {
+                        let deadline = Instant::now() + Duration::from_secs(2);
+                        while *count < 3 {
+                            let left = deadline.saturating_duration_since(Instant::now());
+                            if left.is_zero() || cvar.wait_for(&mut count, left).timed_out() {
+                                break;
+                            }
+                        }
+                    }
+                    if *count >= 3 {
+                        Response::ok(Reply::Ack)
+                    } else {
+                        Response::error(
+                            proxyfilter_core::ipc::codes::COMMAND_FAILED,
+                            proxyfilter_core::ipc::ErrorKind::Failed,
+                        )
+                    }
+                }
+                _ => Response::ok(Reply::Pong { protocol: 1 }),
+            }),
+            Limits {
+                read: Duration::from_secs(3),
+                write: Duration::from_secs(3),
+                max_workers: 4,
+            },
+        )
+        .unwrap();
+
+        // Warm up 1 worker and let it park in idle state (`st.idle == 1`).
+        assert!(is_reachable(&t.endpoint, WAIT));
+        std::thread::sleep(Duration::from_millis(25));
+
+        let threads: Vec<_> = (0..3)
+            .map(|_| {
+                let ep = t.endpoint.clone();
+                std::thread::spawn(move || {
+                    super::super::call(&ep, &proxyfilter_core::ipc::Request::Shutdown, WAIT)
+                })
+            })
+            .collect();
+        for th in threads {
+            let reply = th.join().unwrap().unwrap();
+            assert!(
+                matches!(
+                    reply.body,
+                    proxyfilter_core::ipc::ResponseBody::Ok { data: Reply::Ack }
+                ),
+                "burst connections were serialized instead of spawning parallel workers: {reply:?}"
+            );
         }
     }
 }

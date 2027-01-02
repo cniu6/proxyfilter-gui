@@ -58,31 +58,72 @@ pub(crate) fn new_script_id(existing: &[StartupScript]) -> String {
 
 pub(crate) fn load_config(data_dir: &Path) -> Result<StartupScriptsConfig> {
     let path = config_path(data_dir);
-    let meta = match fs::symlink_metadata(&path) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(StartupScriptsConfig::default());
-        }
-        Err(err) => {
-            return Err(err).with_context(|| format!("failed to stat {}", path.display()));
-        }
-    };
-    ensure!(
-        !meta.file_type().is_symlink(),
-        "refusing to read symlink startup scripts config: {}",
-        path.display()
-    );
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::OpenOptionsExt;
-        OpenOptions::new()
+        match OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&path)
-            .with_context(|| format!("failed to open {}", path.display()))?
+        {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(StartupScriptsConfig::default());
+            }
+            Err(err) if err.raw_os_error() == Some(libc::ELOOP) => {
+                bail!(
+                    "refusing to read symlink startup scripts config: {}",
+                    path.display()
+                );
+            }
+            Err(err) => {
+                return Err(err).with_context(|| format!("failed to open {}", path.display()));
+            }
+        }
     };
-    #[cfg(not(unix))]
-    let file = File::open(&path).with_context(|| format!("failed to open {}", path.display()))?;
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        let file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(StartupScriptsConfig::default());
+            }
+            Err(err) => {
+                return Err(err).with_context(|| format!("failed to open {}", path.display()));
+            }
+        };
+        super::private_file::reject_symlink_handle(&file).with_context(|| {
+            format!(
+                "refusing to read reparse point startup scripts config: {}",
+                path.display()
+            )
+        })?;
+        file
+    };
+    #[cfg(not(any(unix, windows)))]
+    let file = {
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(StartupScriptsConfig::default());
+            }
+            Err(err) => {
+                return Err(err).with_context(|| format!("failed to stat {}", path.display()));
+            }
+        };
+        ensure!(
+            !meta.file_type().is_symlink(),
+            "refusing to read symlink startup scripts config: {}",
+            path.display()
+        );
+        File::open(&path).with_context(|| format!("failed to open {}", path.display()))?
+    };
     ensure!(
         file.metadata()
             .with_context(|| format!("failed to inspect {}", path.display()))?
@@ -126,6 +167,9 @@ pub(crate) fn save_config(data_dir: &Path, cfg: &StartupScriptsConfig) -> Result
     let target = config_path(data_dir);
     let (tmp_path, mut tmp_file) = create_unique_private_file(data_dir, "pf-scripts-", ".tmp")?;
     let _cleanup = TempGuard::new(tmp_path.clone());
+    // Hand ownership of saved config files to the data folder's owner (only
+    // for config files in `data_dir`, never for temporary executable scripts).
+    proxyfilter_core::config::give_to_folder_owner(&tmp_file, data_dir);
     tmp_file
         .write_all(encoded.as_bytes())
         .context("failed to write startup scripts temp file")?;
@@ -284,6 +328,15 @@ impl Drop for TempGuard {
 }
 
 fn create_unique_private_file(dir: &Path, prefix: &str, ext: &str) -> Result<(PathBuf, File)> {
+    create_unique_private_file_with_policy(dir, prefix, ext, false)
+}
+
+fn create_unique_private_file_with_policy(
+    dir: &Path,
+    prefix: &str,
+    ext: &str,
+    admin_only: bool,
+) -> Result<(PathBuf, File)> {
     let pid = std::process::id();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -298,23 +351,31 @@ fn create_unique_private_file(dir: &Path, prefix: &str, ext: &str) -> Result<(Pa
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
+            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
         }
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
             const GENERIC_WRITE_WITH_DAC: u32 = 0x4000_0000 | 0x0004_0000;
-            opts.access_mode(GENERIC_WRITE_WITH_DAC);
+            opts.access_mode(GENERIC_WRITE_WITH_DAC)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
         }
         match opts.open(&path) {
             Ok(file) => {
-                if let Err(err) = super::private_file::restrict_file_owner_only(&file) {
+                let secure_res = super::private_file::reject_symlink_handle(&file).and_then(|()| {
+                    if admin_only {
+                        super::private_file::restrict_file_admin_only(&file)
+                    } else {
+                        super::private_file::restrict_file_owner_only(&file)
+                    }
+                });
+                if let Err(err) = secure_res {
                     drop(file);
                     let _ = fs::remove_file(&path);
                     return Err(err)
                         .with_context(|| format!("failed to secure {}", path.display()));
                 }
-                proxyfilter_core::config::give_to_folder_owner(&file, dir);
                 return Ok((path, file));
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -324,6 +385,67 @@ fn create_unique_private_file(dir: &Path, prefix: &str, ext: &str) -> Result<(Pa
         }
     }
     bail!("failed to allocate unique temp file in {}", dir.display())
+}
+
+/// Prepare and validate an administrator-only temporary script directory under
+/// `base`, ensuring elevated execution never lands scripts in `std::env::temp_dir()`.
+fn prepare_elevated_script_dir_in(
+    base: &Path,
+    require_root_owner: bool,
+    check_admin_only: impl Fn(&Path) -> bool,
+) -> Result<PathBuf> {
+    fs::create_dir_all(base)
+        .with_context(|| format!("failed to create protected base {}", base.display()))?;
+    let base_meta = fs::symlink_metadata(base)
+        .with_context(|| format!("failed to inspect protected base {}", base.display()))?;
+    ensure!(
+        base_meta.is_dir() && !base_meta.file_type().is_symlink(),
+        "protected base is not a real directory: {}",
+        base.display()
+    );
+    ensure!(
+        check_admin_only(base),
+        "protected base is writable without administrator rights: {}",
+        base.display()
+    );
+
+    let dir = base.join("tmp-scripts");
+    match fs::create_dir(&dir) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(err) => {
+            return Err(err).with_context(|| {
+                format!("failed to create elevated script dir {}", dir.display())
+            });
+        }
+    }
+    super::private_file::restrict_dir_admin_only(&dir)
+        .with_context(|| format!("failed to secure elevated script dir {}", dir.display()))?;
+    #[cfg(unix)]
+    if require_root_owner {
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::symlink_metadata(&dir)
+            .with_context(|| format!("failed to stat elevated script dir {}", dir.display()))?;
+        ensure!(
+            meta.uid() == 0 && (meta.mode() & 0o777) == 0o700,
+            "elevated script dir must be owned by root with mode 0700: {}",
+            dir.display()
+        );
+    }
+    #[cfg(not(unix))]
+    let _ = require_root_owner;
+    ensure!(
+        check_admin_only(&dir),
+        "elevated script dir is writable without administrator rights: {}",
+        dir.display()
+    );
+    Ok(dir)
+}
+
+fn prepare_elevated_script_dir() -> Result<PathBuf> {
+    let base = crate::service::protected_dir()
+        .context("protected directory unavailable for elevated script execution")?;
+    prepare_elevated_script_dir_in(&base, true, crate::service::admin_only)
 }
 
 #[cfg(windows)]
@@ -396,6 +518,83 @@ impl Drop for ScriptJob {
     }
 }
 
+/// Resume the initial thread of a child process spawned with `CREATE_SUSPENDED`
+/// after `ScriptJob::attach` has assigned it to the Job Object.
+#[cfg(windows)]
+fn resume_process_threads(pid: u32) -> std::io::Result<()> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+    };
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+
+    struct HandleGuard(HANDLE);
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a valid non-null Win32 handle owned exclusively here.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    // SAFETY: ToolHelp thread snapshot takes no pointers.
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let _snap_guard = HandleGuard(snap);
+
+    let mut entry = THREADENTRY32 {
+        dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `snap` is valid and `entry.dwSize` is initialized.
+    if unsafe { Thread32First(snap, &mut entry) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+
+    let mut resumed = 0usize;
+    loop {
+        if entry.th32OwnerProcessID == pid {
+            // SAFETY: `entry.th32ThreadID` belongs to our freshly spawned suspended child.
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+            if thread.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            let _thread_guard = HandleGuard(thread);
+            // SAFETY: `thread` was opened with THREAD_SUSPEND_RESUME.
+            if unsafe { ResumeThread(thread) } == u32::MAX {
+                return Err(std::io::Error::last_os_error());
+            }
+            resumed += 1;
+        }
+        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        // SAFETY: `snap` and `entry` are valid.
+        if unsafe { Thread32Next(snap, &mut entry) } == 0 {
+            break;
+        }
+    }
+    if resumed == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("no suspended main thread found for pid {pid}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Reject characters that `cmd.exe` interprets as variable expansion or command
+/// metacharacters even inside `/S /C ""...""`.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn validate_cmd_script_path(path: &str) -> Result<()> {
+    ensure!(
+        !path.contains(['"', '\r', '\n', '\0', '%', '!', '&', '|', '<', '>', '^']),
+        "unsafe cmd metacharacters in temp script path"
+    );
+    Ok(())
+}
+
 fn error_result(script_id: &str, start: Instant, msg: String) -> ScriptRunResult {
     ScriptRunResult {
         script_id: script_id.to_owned(),
@@ -447,16 +646,14 @@ fn build_command(shell: ScriptShell, script_path: &Path) -> Result<Command> {
                 let s = script_path
                     .to_str()
                     .context("temp script path is not valid UTF-8")?;
-                ensure!(
-                    !s.contains(['"', '\r', '\n', '\0']),
-                    "unsafe characters in temp script path"
-                );
+                validate_cmd_script_path(s)?;
                 let exe = windows_system32_dir()
                     .map(|sys| sys.join("cmd.exe"))
                     .filter(|p| p.is_file())
                     .unwrap_or_else(|| PathBuf::from("cmd.exe"));
                 let mut c = Command::new(exe);
                 c.arg("/D")
+                    .arg("/V:OFF")
                     .arg("/S")
                     .arg("/C")
                     .raw_arg(format!("\"\"{s}\"\""));
@@ -547,10 +744,29 @@ fn spawn_capped_reader<R: Read + Send + 'static>(mut reader: R) -> CappedOutput 
 /// Run one startup script synchronously using a unique owner-only temp file
 /// and direct interpreter invocation (never shell-concatenating script content).
 pub(crate) fn run_script_blocking(script: &StartupScript) -> ScriptRunResult {
-    run_script_in_dir(script, &std::env::temp_dir())
+    let start = Instant::now();
+    let elevated = proxyfilter_engine::is_process_elevated();
+    let temp_root = if elevated {
+        match prepare_elevated_script_dir() {
+            Ok(dir) => dir,
+            Err(err) => return error_result(&script.id, start, err.to_string()),
+        }
+    } else {
+        std::env::temp_dir()
+    };
+    run_script_in_dir_with_policy(script, &temp_root, elevated)
 }
 
+#[cfg(test)]
 fn run_script_in_dir(script: &StartupScript, temp_root: &Path) -> ScriptRunResult {
+    run_script_in_dir_with_policy(script, temp_root, false)
+}
+
+fn run_script_in_dir_with_policy(
+    script: &StartupScript,
+    temp_root: &Path,
+    admin_only: bool,
+) -> ScriptRunResult {
     let start = Instant::now();
     let timeout_secs = script
         .timeout_secs
@@ -563,11 +779,15 @@ fn run_script_in_dir(script: &StartupScript, temp_root: &Path) -> ScriptRunResul
         );
     }
     let effective = script.shell.effective();
-    let (tmp_path, mut tmp_file) =
-        match create_unique_private_file(temp_root, "pf-run-", effective.extension()) {
-            Ok(pair) => pair,
-            Err(err) => return error_result(&script.id, start, err.to_string()),
-        };
+    let (tmp_path, mut tmp_file) = match create_unique_private_file_with_policy(
+        temp_root,
+        "pf-run-",
+        effective.extension(),
+        admin_only,
+    ) {
+        Ok(pair) => pair,
+        Err(err) => return error_result(&script.id, start, err.to_string()),
+    };
     let _guard = TempGuard::new(tmp_path.clone());
 
     let write_res = (|| -> std::io::Result<()> {
@@ -609,6 +829,15 @@ fn run_script_in_dir(script: &StartupScript, temp_root: &Path) -> ScriptRunResul
         }
     }
 
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+        // Start suspended so ScriptJob is attached before any user script code
+        // can spawn descendant processes outside the job object.
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    }
+
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {
@@ -617,6 +846,19 @@ fn run_script_in_dir(script: &StartupScript, temp_root: &Path) -> ScriptRunResul
     };
     #[cfg(windows)]
     let job = ScriptJob::attach(&child);
+    #[cfg(windows)]
+    if let Err(err) = resume_process_threads(child.id()) {
+        if let Some(ref job) = job {
+            job.terminate();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        return error_result(
+            &script.id,
+            start,
+            format!("failed to resume suspended script process: {err}"),
+        );
+    }
 
     let stdout_handle = child.stdout.take().map(spawn_capped_reader);
     let stderr_handle = child.stderr.take().map(spawn_capped_reader);
@@ -1288,8 +1530,12 @@ echo "line2"""" # trailing comment
     #[test]
     fn script_in_temp_dir_with_metacharacters_executes_safely() {
         let dir = tempfile::tempdir().unwrap();
-        let tricky = dir.path().join("pf (a & b)");
-        fs::create_dir_all(&tricky).unwrap();
+        let safe_parens = dir.path().join(if cfg!(windows) {
+            "pf (safe dir)"
+        } else {
+            "pf (a & b)"
+        });
+        fs::create_dir_all(&safe_parens).unwrap();
         let script = StartupScript {
             id: "meta".into(),
             name: "meta".into(),
@@ -1308,10 +1554,62 @@ echo "line2"""" # trailing comment
             delay_secs: 0,
             timeout_secs: 10,
         };
-        let res = run_script_in_dir(&script, &tricky);
+        let res = run_script_in_dir(&script, &safe_parens);
         assert!(!res.timed_out);
         assert!(res.error.is_none(), "{res:?}");
         assert_eq!(res.exit_code, Some(0));
         assert!(res.stdout.contains("safe-path-ok"), "stdout={}", res.stdout);
+
+        for dangerous in [
+            r"C:\Temp\pf (a & b)\run.cmd",
+            r"C:\Temp\%TEMP%\run.cmd",
+            r"C:\Temp\!VAR!\run.cmd",
+            r"C:\Temp\a|b\run.cmd",
+            r"C:\Temp\a<b\run.cmd",
+            r"C:\Temp\a>b\run.cmd",
+            r"C:\Temp\a^b\run.cmd",
+        ] {
+            assert!(
+                validate_cmd_script_path(dangerous).is_err(),
+                "must reject cmd metacharacters in {dangerous}"
+            );
+            #[cfg(windows)]
+            assert!(
+                build_command(ScriptShell::Cmd, Path::new(dangerous)).is_err(),
+                "build_command(Cmd) must reject {dangerous}"
+            );
+        }
+        assert!(validate_cmd_script_path(r"C:\Program Files (x86)\ProxyFilter\run.cmd").is_ok());
+    }
+
+    #[test]
+    fn elevated_script_dir_validates_admin_only_and_rejects_unprotected_base() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(prepare_elevated_script_dir_in(dir.path(), false, |_| false).is_err());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let ready = prepare_elevated_script_dir_in(dir.path(), false, |_| true).unwrap();
+            assert_eq!(
+                fs::symlink_metadata(&ready).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+
+            let sym_base = tempfile::tempdir().unwrap();
+            let link = sym_base.path().join("tmp-scripts");
+            std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+            assert!(prepare_elevated_script_dir_in(sym_base.path(), false, |_| true).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_config_rejects_symlink_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside.toml");
+        fs::write(&outside, "enabled = true\n").unwrap();
+        std::os::unix::fs::symlink(&outside, config_path(dir.path())).unwrap();
+        assert!(load_config(dir.path()).is_err());
     }
 }

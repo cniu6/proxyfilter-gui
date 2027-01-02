@@ -243,8 +243,20 @@ fn server_args<'a>(server: &'a str, port: &'a str) -> (&'a str, &'a str) {
     (server, port)
 }
 
-/// Restore every key of every captured service, even after a partial failure.
+/// Restore every key of each captured service that still exists on the host,
+/// skipping unplugged/removed services and ignoring newly added ones.
 pub fn restore<R: CommandRunner>(runner: &R, snapshot: &[ServiceProxySnapshot]) -> Result<()> {
+    if snapshot.is_empty() {
+        return Ok(());
+    }
+    let live_names: BTreeSet<String> = active_services(runner)?.into_iter().collect();
+    let targets: Vec<&ServiceProxySnapshot> = snapshot
+        .iter()
+        .filter(|service| live_names.contains(&service.service))
+        .collect();
+    if targets.is_empty() {
+        return Ok(());
+    }
     let mut first_error = None;
     let mut attempt = |args: &[&str]| {
         if let Err(err) = ns(runner, args) {
@@ -253,7 +265,7 @@ pub fn restore<R: CommandRunner>(runner: &R, snapshot: &[ServiceProxySnapshot]) 
             }
         }
     };
-    for service in snapshot {
+    for service in &targets {
         let name = service.service.as_str();
         let (web_server, web_port) = server_args(&service.web_server, &service.web_port);
         let (secure_server, secure_port) =
@@ -282,11 +294,14 @@ pub fn restore<R: CommandRunner>(runner: &R, snapshot: &[ServiceProxySnapshot]) 
         return Err(err);
     }
     let after = capture(runner)?;
-    for expected in snapshot {
-        let current = after
+    for expected in &targets {
+        let Some(current) = after
             .iter()
             .find(|service| service.service == expected.service)
-            .with_context(|| format!("网络服务 {} 已不存在", expected.service))?;
+        else {
+            // Service disappeared between restore writes and readback; ignore it.
+            continue;
+        };
         ensure!(
             service_matches(expected, current),
             "网络服务 {} 的代理设置未完全恢复",
@@ -294,6 +309,144 @@ pub fn restore<R: CommandRunner>(runner: &R, snapshot: &[ServiceProxySnapshot]) 
         );
     }
     Ok(())
+}
+
+/// Per-service restore decision for macOS where interfaces can be hot-plugged
+/// or removed independently.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MacosRestorePlan {
+    AlreadyOriginal,
+    LeftAlone,
+    Unverifiable,
+    Restore(Vec<ServiceProxySnapshot>),
+}
+
+/// Decide per service name which live macOS services still hold our proxy and
+/// should be restored to their `original` configuration.
+pub fn plan_restore(
+    original: &[ServiceProxySnapshot],
+    written: Option<&[ServiceProxySnapshot]>,
+    pending_target: Option<&SystemProxyTarget>,
+    current: &[ServiceProxySnapshot],
+) -> MacosRestorePlan {
+    let mut to_restore = Vec::new();
+    let mut any_left_alone = false;
+    let mut any_unverifiable = false;
+
+    for orig in original {
+        let Some(cur) = current.iter().find(|s| s.service == orig.service) else {
+            // Unplugged/removed service: ignore it.
+            continue;
+        };
+        if service_matches(orig, cur) {
+            continue;
+        }
+        if written.is_none() && pending_target.is_none() {
+            any_unverifiable = true;
+            continue;
+        }
+        let written_svc = written.and_then(|list| list.iter().find(|s| s.service == orig.service));
+        let owned = match (written_svc, pending_target) {
+            (Some(w), None) => service_matches(w, cur),
+            (Some(w), Some(target)) => {
+                service_matches(w, cur) || service_matches_pending(w, target, cur)
+            }
+            (None, Some(target)) => service_matches_pending(orig, target, cur),
+            (None, None) => false,
+        };
+        if owned {
+            to_restore.push(orig.clone());
+        } else {
+            any_left_alone = true;
+        }
+    }
+
+    if !to_restore.is_empty() {
+        MacosRestorePlan::Restore(to_restore)
+    } else if any_unverifiable {
+        MacosRestorePlan::Unverifiable
+    } else if any_left_alone {
+        MacosRestorePlan::LeftAlone
+    } else {
+        MacosRestorePlan::AlreadyOriginal
+    }
+}
+
+/// True when every previously written service that still exists in `current`
+/// still matches what we wrote (unplugged or newly added services are ignored).
+pub fn still_owns_live_services(
+    written: &[ServiceProxySnapshot],
+    current: &[ServiceProxySnapshot],
+) -> bool {
+    written.iter().all(|w| {
+        current
+            .iter()
+            .find(|s| s.service == w.service)
+            .is_none_or(|cur| service_matches(w, cur))
+    })
+}
+
+/// Keep existing first-backup entries intact while recording the pre-apply
+/// state of any newly connected macOS network service.
+pub fn merge_new_originals(
+    original: &mut Vec<ServiceProxySnapshot>,
+    before: &[ServiceProxySnapshot],
+) {
+    for svc in before {
+        if !original
+            .iter()
+            .any(|existing| existing.service == svc.service)
+        {
+            original.push(svc.clone());
+        }
+    }
+    original.sort_unstable_by(|a, b| a.service.cmp(&b.service));
+}
+
+/// Keep only the services named in `names` (prevents adopting externally
+/// modified services on partial restore failure).
+pub fn filter_services(
+    services: &[ServiceProxySnapshot],
+    names: &BTreeSet<String>,
+) -> Vec<ServiceProxySnapshot> {
+    services
+        .iter()
+        .filter(|svc| names.contains(&svc.service))
+        .cloned()
+        .collect()
+}
+
+/// Whether `current` is a valid intermediate or final state for one service
+/// transitioning from `base` to `target`.
+pub fn service_matches_pending(
+    base: &ServiceProxySnapshot,
+    target: &SystemProxyTarget,
+    current: &ServiceProxySnapshot,
+) -> bool {
+    let SystemProxyTarget::Manual { server, bypass } = target;
+    let Ok((host, port)) = split_host_port(server) else {
+        return false;
+    };
+    let port = port.to_string();
+    let domains = macos_bypass_domains(bypass);
+    (current.web_enabled == base.web_enabled || current.web_enabled)
+        && (host_equal(&current.web_server, &base.web_server)
+            || host_equal(&current.web_server, &host))
+        && (port_equal(&current.web_port, &base.web_port) || port_equal(&current.web_port, &port))
+        && (current.secure_enabled == base.secure_enabled || current.secure_enabled)
+        && (host_equal(&current.secure_server, &base.secure_server)
+            || host_equal(&current.secure_server, &host))
+        && (port_equal(&current.secure_port, &base.secure_port)
+            || port_equal(&current.secure_port, &port))
+        && (current.socks_enabled == base.socks_enabled || current.socks_enabled)
+        && (host_equal(&current.socks_server, &base.socks_server)
+            || host_equal(&current.socks_server, &host))
+        && (port_equal(&current.socks_port, &base.socks_port)
+            || port_equal(&current.socks_port, &port))
+        && (same_values(current.bypass.iter(), base.bypass.iter())
+            || same_values(current.bypass.iter(), domains.iter()))
+        && (current.pac_enabled == base.pac_enabled || !current.pac_enabled)
+        && current.pac_url == base.pac_url
 }
 
 fn service_matches(expected: &ServiceProxySnapshot, current: &ServiceProxySnapshot) -> bool {
@@ -503,5 +656,230 @@ mod macos_tests {
         };
         assert!(macos::apply(&runner, &target, &before).is_err());
         assert!(macos::restore(&runner, &before).is_err());
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    fn svc(name: &str, enabled: bool, server: &str, port: &str) -> ServiceProxySnapshot {
+        ServiceProxySnapshot {
+            service: name.to_owned(),
+            web_enabled: enabled,
+            web_server: server.to_owned(),
+            web_port: port.to_owned(),
+            secure_enabled: enabled,
+            secure_server: server.to_owned(),
+            secure_port: port.to_owned(),
+            socks_enabled: enabled,
+            socks_server: server.to_owned(),
+            socks_port: port.to_owned(),
+            bypass: vec!["localhost".into()],
+            pac_enabled: false,
+            pac_url: String::new(),
+        }
+    }
+
+    #[test]
+    fn per_service_plan_ignores_unplugged_added_and_externally_edited_services() {
+        let orig_wifi = svc("Wi-Fi", false, "", "0");
+        let orig_tb = svc("Thunderbolt", false, "", "0");
+        let orig_eth = svc("Ethernet", false, "", "0");
+        let ours_wifi = svc("Wi-Fi", true, "127.0.0.1", "17890");
+        let ours_tb = svc("Thunderbolt", true, "127.0.0.1", "17890");
+        let ours_eth = svc("Ethernet", true, "127.0.0.1", "17890");
+        let other_eth = svc("Ethernet", true, "10.0.0.1", "8080");
+        let new_usb = svc("USB LAN", false, "", "0");
+
+        let original = vec![orig_eth.clone(), orig_tb.clone(), orig_wifi.clone()];
+        let written = vec![ours_eth.clone(), ours_tb.clone(), ours_wifi.clone()];
+        // Thunderbolt unplugged, USB LAN plugged in, Ethernet changed externally, Wi-Fi still ours.
+        let current = vec![other_eth.clone(), new_usb.clone(), ours_wifi.clone()];
+
+        assert_eq!(
+            plan_restore(&original, Some(&written), None, &current),
+            MacosRestorePlan::Restore(vec![orig_wifi.clone()])
+        );
+        assert!(!still_owns_live_services(&written, &current));
+        assert!(still_owns_live_services(
+            &[ours_tb, ours_wifi.clone()],
+            &[new_usb.clone(), ours_wifi]
+        ));
+
+        let mut merged = vec![orig_wifi.clone()];
+        merge_new_originals(&mut merged, &[new_usb.clone(), orig_wifi]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].service, "USB LAN");
+        assert_eq!(merged[1].service, "Wi-Fi");
+
+        let keep = BTreeSet::from(["Wi-Fi".to_owned()]);
+        let filtered = filter_services(&current, &keep);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].service, "Wi-Fi");
+    }
+
+    #[test]
+    fn per_service_plan_recognizes_pending_wal_partial_apply() {
+        let orig_wifi = svc("Wi-Fi", false, "", "0");
+        let mut partial_wifi = orig_wifi.clone();
+        partial_wifi.web_enabled = true;
+        partial_wifi.web_server = "127.0.0.1".into();
+        partial_wifi.web_port = "17890".into();
+
+        let target = SystemProxyTarget::Manual {
+            server: "127.0.0.1:17890".into(),
+            bypass: "localhost".into(),
+        };
+        assert_eq!(
+            plan_restore(
+                std::slice::from_ref(&orig_wifi),
+                None,
+                Some(&target),
+                &[partial_wifi]
+            ),
+            MacosRestorePlan::Restore(vec![orig_wifi.clone()])
+        );
+
+        let foreign_wifi = svc("Wi-Fi", true, "10.0.0.9", "3128");
+        assert_eq!(
+            plan_restore(
+                std::slice::from_ref(&orig_wifi),
+                None,
+                Some(&target),
+                &[foreign_wifi]
+            ),
+            MacosRestorePlan::LeftAlone
+        );
+    }
+
+    #[test]
+    fn restore_skips_unplugged_services_and_restores_remaining_ones() {
+        struct HotplugRunner {
+            live: RefCell<Vec<String>>,
+            state: RefCell<HashMap<String, ServiceProxySnapshot>>,
+        }
+
+        impl CommandRunner for HotplugRunner {
+            fn run(&self, program: &str, args: &[String]) -> Result<CommandOutput> {
+                ensure!(program == "networksetup", "unexpected {program}");
+                let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
+                let mut state = self.state.borrow_mut();
+                match arg(0) {
+                    "-listallnetworkservices" => Ok(CommandOutput::ok(format!(
+                        "An asterisk (*) denotes that a network service is disabled.\n{}\n",
+                        self.live.borrow().join("\n")
+                    ))),
+                    "-getwebproxy" | "-getsecurewebproxy" | "-getsocksfirewallproxy" => {
+                        let s = state.get(arg(1)).context("missing service")?;
+                        let (on, host, port) = match arg(0) {
+                            "-getwebproxy" => (s.web_enabled, &s.web_server, &s.web_port),
+                            "-getsecurewebproxy" => {
+                                (s.secure_enabled, &s.secure_server, &s.secure_port)
+                            }
+                            _ => (s.socks_enabled, &s.socks_server, &s.socks_port),
+                        };
+                        Ok(CommandOutput::ok(format!(
+                            "Enabled: {}\nServer: {}\nPort: {}\n",
+                            if on { "Yes" } else { "No" },
+                            host,
+                            port
+                        )))
+                    }
+                    "-getautoproxyurl" => {
+                        let s = state.get(arg(1)).context("missing service")?;
+                        Ok(CommandOutput::ok(format!(
+                            "Enabled: {}\nURL: {}\n",
+                            if s.pac_enabled { "Yes" } else { "No" },
+                            s.pac_url
+                        )))
+                    }
+                    "-getproxybypassdomains" => {
+                        let s = state.get(arg(1)).context("missing service")?;
+                        Ok(CommandOutput::ok(format!("{}\n", s.bypass.join("\n"))))
+                    }
+                    "-setwebproxy" | "-setsecurewebproxy" | "-setsocksfirewallproxy" => {
+                        let s = state.get_mut(arg(1)).context("missing service")?;
+                        match arg(0) {
+                            "-setwebproxy" => {
+                                s.web_server = arg(2).to_owned();
+                                s.web_port = arg(3).to_owned();
+                            }
+                            "-setsecurewebproxy" => {
+                                s.secure_server = arg(2).to_owned();
+                                s.secure_port = arg(3).to_owned();
+                            }
+                            _ => {
+                                s.socks_server = arg(2).to_owned();
+                                s.socks_port = arg(3).to_owned();
+                            }
+                        }
+                        Ok(CommandOutput::ok(""))
+                    }
+                    "-setwebproxystate"
+                    | "-setsecurewebproxystate"
+                    | "-setsocksfirewallproxystate" => {
+                        let s = state.get_mut(arg(1)).context("missing service")?;
+                        let on = arg(2) == "on";
+                        match arg(0) {
+                            "-setwebproxystate" => s.web_enabled = on,
+                            "-setsecurewebproxystate" => s.secure_enabled = on,
+                            _ => s.socks_enabled = on,
+                        }
+                        Ok(CommandOutput::ok(""))
+                    }
+                    "-setautoproxystate" => {
+                        state
+                            .get_mut(arg(1))
+                            .context("missing service")?
+                            .pac_enabled = arg(2) == "on";
+                        Ok(CommandOutput::ok(""))
+                    }
+                    "-setproxybypassdomains" => {
+                        let s = state.get_mut(arg(1)).context("missing service")?;
+                        s.bypass = args[2..]
+                            .iter()
+                            .filter(|d| d.as_str() != "Empty")
+                            .cloned()
+                            .collect();
+                        Ok(CommandOutput::ok(""))
+                    }
+                    other => bail!("unexpected {other}"),
+                }
+            }
+
+            #[cfg(target_os = "linux")]
+            fn find(&self, _: &[&str]) -> Option<String> {
+                None
+            }
+        }
+
+        let orig_wifi = svc("Wi-Fi", false, "", "0");
+        let orig_tb = svc("Thunderbolt", false, "", "0");
+        let ours_wifi = svc("Wi-Fi", true, "127.0.0.1", "17890");
+        let new_usb = svc("USB LAN", true, "10.0.0.1", "9999");
+
+        let mut map = HashMap::new();
+        map.insert("Wi-Fi".to_owned(), ours_wifi);
+        map.insert("USB LAN".to_owned(), new_usb.clone());
+        let runner = HotplugRunner {
+            live: RefCell::new(vec!["Wi-Fi".to_owned(), "USB LAN".to_owned()]),
+            state: RefCell::new(map),
+        };
+
+        // Snapshot includes unplugged Thunderbolt; live host also has new USB LAN.
+        restore(&runner, &[orig_tb, orig_wifi.clone()]).unwrap();
+        let after = capture(&runner).unwrap();
+        assert_eq!(after.len(), 2);
+        assert!(service_matches(
+            &orig_wifi,
+            after.iter().find(|s| s.service == "Wi-Fi").unwrap()
+        ));
+        assert!(service_matches(
+            &new_usb,
+            after.iter().find(|s| s.service == "USB LAN").unwrap()
+        ));
     }
 }

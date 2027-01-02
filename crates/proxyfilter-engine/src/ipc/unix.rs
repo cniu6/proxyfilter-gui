@@ -1,10 +1,13 @@
 //! Unix domain socket transport (Linux, macOS, BSD).
 
 use super::{busy_response, serve_connection, ClientError, Endpoint, Handler, Limits, WorkerSlot};
+use parking_lot::{Condvar, Mutex};
 use proxyfilter_core::ipc::{self as proto, ProtocolError};
+use std::ffi::CString;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -163,10 +166,52 @@ fn client_allowed(peer: u32, own: u32, owner: Option<Owner>) -> bool {
     proto::peer_uid_allowed(peer, own) || owner == Some(peer)
 }
 
+fn is_system_compat_symlink(path: &Path, meta: &fs::Metadata) -> bool {
+    if meta.uid() != 0 {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        matches!(path.to_str(), Some("/tmp" | "/var" | "/var/run"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        matches!(path.to_str(), Some("/var/run"))
+    }
+}
+
+/// Verify that no intermediate ancestor component of the un-canonicalized path
+/// is a user-controlled symlink, and no ancestor is world-writable without the
+/// sticky bit.
+fn check_ancestors_no_symlinks(dir: &Path) -> io::Result<()> {
+    let abs = std::path::absolute(dir)?;
+    for ancestor in abs.ancestors().skip(1) {
+        let ameta = fs::symlink_metadata(ancestor)?;
+        if ameta.file_type().is_symlink() {
+            if is_system_compat_symlink(ancestor, &ameta) {
+                continue;
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "socket ancestor path contains a symbolic link",
+            ));
+        }
+        let mode = ameta.mode();
+        if mode & 0o002 != 0 && mode & 0o1000 == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "socket ancestor directory is writable by others",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The directory holding the socket must be ours and closed to other writers,
 /// or somebody else could swap the socket for their own. Uses `symlink_metadata`
-/// on the immediate parent directory so a symlinked socket parent is refused
-/// without rejecting legitimate 0775 user-private-group ancestor paths.
+/// on the immediate parent directory and intermediate components of the
+/// un-canonicalized path so symlinked parents/ancestors are refused without
+/// rejecting legitimate 0775 user-private-group ancestor paths.
 fn check_parent(dir: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(dir)?;
     if !meta.is_dir() {
@@ -187,6 +232,7 @@ fn check_parent(dir: &Path) -> io::Result<()> {
             "socket parent directory is writable by others",
         ));
     }
+    check_ancestors_no_symlinks(dir)?;
     // Further up, a folder anyone may write without the sticky bit lets them
     // rename ours away. Group-writable folders stay allowed: with user-private
     // groups (umask 002) they are ordinary.
@@ -202,8 +248,62 @@ fn check_parent(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Validate `parent` is a real directory (not a symlink, no unsafe symlink
+/// ancestors) owned by `own_uid()` BEFORE widening its mode to `0o755` via
+/// `fchmod` on the verified open descriptor.
+fn prepare_shared_parent(parent: &Path) -> io::Result<()> {
+    check_ancestors_no_symlinks(parent)?;
+    let c_path = CString::new(parent.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL byte in parent path"))?;
+    // SAFETY: `c_path` is NUL-terminated; O_NOFOLLOW|O_DIRECTORY refuses symlinks and non-dirs.
+    let raw = unsafe {
+        libc::open(
+            c_path.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if raw < 0 {
+        let err = io::Error::last_os_error();
+        if matches!(err.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "socket parent is not a directory",
+            ));
+        }
+        return Err(err);
+    }
+    // SAFETY: `raw` is a newly opened valid directory descriptor owned here.
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fd` is live and `st` is writable.
+    if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "socket parent is not a directory",
+        ));
+    }
+    if st.st_uid != own_uid() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "socket parent directory belongs to another user",
+        ));
+    }
+    // SAFETY: `fd` is a verified directory owned by `own_uid()`.
+    if unsafe { libc::fchmod(fd.as_raw_fd(), 0o755) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn socket_owner_allowed(socket_uid: u32, own: u32, shared_owner: Option<Owner>) -> bool {
+    socket_uid == own || shared_owner == Some(socket_uid)
+}
+
 /// Removes a socket left by a crashed instance. A live one is never touched.
-fn clear_stale(path: &Path) -> io::Result<()> {
+fn clear_stale(path: &Path, shared_owner: Option<Owner>) -> io::Result<()> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -215,17 +315,28 @@ fn clear_stale(path: &Path) -> io::Result<()> {
             "endpoint path exists and is not a socket",
         ));
     }
-    if meta.uid() != own_uid() {
+    if !socket_owner_allowed(meta.uid(), own_uid(), shared_owner) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "endpoint socket belongs to another user",
         ));
     }
-    match UnixStream::connect(path) {
+    match unix_connect_timeout(path, Duration::from_millis(500)) {
         Ok(_) => Err(io::Error::new(
             io::ErrorKind::AddrInUse,
             "another instance is serving this endpoint",
         )),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ) =>
+        {
+            Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                "another instance is serving this endpoint",
+            ))
+        }
         Err(error)
             if matches!(
                 error.kind(),
@@ -240,29 +351,30 @@ fn clear_stale(path: &Path) -> io::Result<()> {
 
 const MAX_BUSY_WORKERS: usize = 8;
 
-fn bind(path: &Path, socket_mode: u32) -> io::Result<UnixListener> {
+fn bind(path: &Path, shared_owner: Option<Owner>) -> io::Result<UnixListener> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     check_parent(parent)?;
-    clear_stale(path)?;
-    // Apply target umask while binding so the socket is created with the exact
-    // intended permissions atomically; macOS also rejects chmod on sockets on
-    // some filesystems with EINVAL/EOPNOTSUPP.
-    let mask: libc::mode_t = if socket_mode == 0o666 { 0o111 } else { 0o077 };
+    clear_stale(path, shared_owner)?;
+    // Always bind privately (0o077 umask -> owner-only mode, never process-wide
+    // 0o111 or 0o666). For shared root-to-user IPC, we chown the 0o600 socket
+    // to `owner_uid` inside the root-owned 0o755 directory so root and the
+    // owner can connect while all other local users fail at kernel EACCES.
+    const SOCKET_MODE: u32 = 0o600;
     let listener = {
-        static UMASK_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+        static UMASK_LOCK: Mutex<()> = Mutex::new(());
         let _guard = UMASK_LOCK.lock();
         // SAFETY: `umask` has no preconditions and we restore the previous mask immediately.
-        let prev = unsafe { libc::umask(mask) };
+        let prev = unsafe { libc::umask(0o077) };
         let bound = UnixListener::bind(path);
         unsafe { libc::umask(prev) };
         bound?
     };
-    if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(socket_mode)) {
+    if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(SOCKET_MODE)) {
         let mode_ok = fs::symlink_metadata(path)
-            .map(|m| (m.mode() & 0o777) == socket_mode)
+            .map(|m| (m.mode() & 0o077) == 0)
             .unwrap_or(false);
         let unsupported = matches!(error.raw_os_error(), Some(libc::EOPNOTSUPP | libc::EINVAL));
         if !(unsupported && mode_ok) {
@@ -270,11 +382,58 @@ fn bind(path: &Path, socket_mode: u32) -> io::Result<UnixListener> {
             return Err(error);
         }
     }
+    if let Some(Err(error)) =
+        shared_owner.map(|owner_uid| std::os::unix::fs::lchown(path, Some(owner_uid), None))
+    {
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
     if let Err(error) = listener.set_nonblocking(true) {
         let _ = fs::remove_file(path);
         return Err(error);
     }
     Ok(listener)
+}
+
+struct WorkerTracker {
+    workers: Arc<AtomicUsize>,
+    busy_workers: Arc<AtomicUsize>,
+    lock: Mutex<()>,
+    cvar: Condvar,
+}
+
+impl WorkerTracker {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            workers: Arc::new(AtomicUsize::new(0)),
+            busy_workers: Arc::new(AtomicUsize::new(0)),
+            lock: Mutex::new(()),
+            cvar: Condvar::new(),
+        })
+    }
+
+    fn wait_for_drain(&self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut guard = self.lock.lock();
+        while self.workers.load(Ordering::Acquire) > 0
+            || self.busy_workers.load(Ordering::Acquire) > 0
+        {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || self.cvar.wait_for(&mut guard, left).timed_out() {
+                break;
+            }
+        }
+    }
+}
+
+/// Notifies the server shutdown drain after a worker's `WorkerSlot` is dropped.
+struct DrainGuard(Arc<WorkerTracker>);
+
+impl Drop for DrainGuard {
+    fn drop(&mut self) {
+        let _guard = self.0.lock.lock();
+        self.0.cvar.notify_all();
+    }
 }
 
 pub(super) fn spawn_server(
@@ -286,31 +445,21 @@ pub(super) fn spawn_server(
 ) -> io::Result<JoinHandle<()>> {
     let path = Path::new(endpoint.name());
     let shared_owner = owner.filter(|&uid| uid != own_uid());
-    if shared_owner.is_some() {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-            fs::set_permissions(parent, fs::Permissions::from_mode(0o755))?;
-        }
+    if let Some(parent) = shared_owner
+        .and_then(|_| path.parent())
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)?;
+        prepare_shared_parent(parent)?;
     }
-    // Only widen to 0o666 when serving a distinct user UID (e.g. root daemon
-    // serving the desktop folder owner); same-UID servers stay private 0o600.
-    let socket_mode = if shared_owner.is_some() { 0o666 } else { 0o600 };
-    let listener = bind(path, socket_mode)?;
+    let listener = bind(path, shared_owner)?;
     match std::thread::Builder::new()
         .name("proxyfilter-ipc".into())
         .spawn(move || {
-            let workers = Arc::new(AtomicUsize::new(0));
-            let busy_workers = Arc::new(AtomicUsize::new(0));
+            let tracker = WorkerTracker::new();
             while !stop.load(Ordering::Acquire) {
                 match listener.accept() {
-                    Ok((stream, _)) => accept(
-                        stream,
-                        &handler,
-                        limits,
-                        &workers,
-                        &busy_workers,
-                        shared_owner,
-                    ),
+                    Ok((stream, _)) => accept(stream, &handler, limits, &tracker, shared_owner),
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(25));
                     }
@@ -318,6 +467,9 @@ pub(super) fn spawn_server(
                     Err(_) => std::thread::sleep(Duration::from_millis(100)),
                 }
             }
+            // Wait up to 2s for in-flight workers so `IpcServer::drop` does not
+            // leave active handler threads racing past server teardown.
+            tracker.wait_for_drain(Duration::from_secs(2));
         }) {
         Ok(handle) => Ok(handle),
         Err(error) => {
@@ -331,8 +483,7 @@ fn accept(
     stream: UnixStream,
     handler: &Handler,
     limits: Limits,
-    workers: &Arc<AtomicUsize>,
-    busy_workers: &Arc<AtomicUsize>,
+    tracker: &Arc<WorkerTracker>,
     owner: Option<Owner>,
 ) {
     if !peer_uid(&stream).is_ok_and(|uid| client_allowed(uid, own_uid(), owner)) {
@@ -341,11 +492,14 @@ fn accept(
     let Ok(mut conn) = Conn::new(stream) else {
         return;
     };
-    let Some(slot) = WorkerSlot::acquire(workers, limits.max_workers) else {
-        if let Some(busy_slot) = WorkerSlot::acquire(busy_workers, MAX_BUSY_WORKERS) {
+    let Some(slot) = WorkerSlot::acquire(&tracker.workers, limits.max_workers) else {
+        if let Some(busy_slot) = WorkerSlot::acquire(&tracker.busy_workers, MAX_BUSY_WORKERS) {
+            let tracker_ref = Arc::clone(tracker);
             let _ = std::thread::Builder::new()
                 .name("proxyfilter-ipc-busy".into())
                 .spawn(move || {
+                    // Declared first so `_busy_slot` drops before `_notify`.
+                    let _notify = DrainGuard(tracker_ref);
                     let _busy_slot = busy_slot;
                     conn.arm(Duration::from_millis(200));
                     let _ =
@@ -355,9 +509,12 @@ fn accept(
         return;
     };
     let handler = Arc::clone(handler);
+    let tracker_ref = Arc::clone(tracker);
     let spawned = std::thread::Builder::new()
         .name("proxyfilter-ipc-conn".into())
         .spawn(move || {
+            // Declared first so `_slot` drops before `_notify`.
+            let _notify = DrainGuard(tracker_ref);
             let _slot = slot;
             serve_connection(&mut conn, &handler, limits);
         });
@@ -372,9 +529,6 @@ pub(super) fn cleanup(endpoint: &Endpoint) {
 }
 
 fn unix_connect_timeout(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
-    use std::os::fd::{FromRawFd, OwnedFd};
-    use std::os::unix::ffi::OsStrExt;
-
     let bytes = path.as_os_str().as_bytes();
     if bytes.is_empty() || bytes.contains(&0) {
         return Err(io::Error::new(
@@ -652,5 +806,92 @@ mod tests {
             0,
             "same-UID start_for_owner must keep socket private 0600, got {mode:#o}"
         );
+    }
+
+    #[test]
+    fn an_intermediate_symlink_ancestor_is_refused() {
+        let target = tempfile::Builder::new()
+            .prefix("pfipc-real")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let inner = target.path().join("inner");
+        fs::create_dir(&inner).unwrap();
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let holder = tempfile::Builder::new()
+            .prefix("pfipc-hold")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let link = holder.path().join("sym");
+        std::os::unix::fs::symlink(target.path(), &link).unwrap();
+
+        let via_sym = link.join("inner");
+        let err = check_parent(&via_sym).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        let ep = Endpoint::raw(via_sym.join("t.sock").into_os_string());
+        let bind_err = IpcServer::start(ep, handler())
+            .err()
+            .expect("intermediate symlink ancestor must be refused");
+        assert_eq!(bind_err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn prepare_shared_parent_refuses_symlink_without_chmodding_target() {
+        let target = tempfile::Builder::new()
+            .prefix("pfipc-pdir")
+            .tempdir_in("/tmp")
+            .unwrap();
+        fs::set_permissions(target.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+        let holder = tempfile::Builder::new()
+            .prefix("pfipc-plink")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let link = holder.path().join("sym");
+        std::os::unix::fs::symlink(target.path(), &link).unwrap();
+
+        let err = prepare_shared_parent(&link).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            fs::metadata(target.path()).unwrap().mode() & 0o777,
+            0o700,
+            "symlink target directory mode must not be widened"
+        );
+    }
+
+    #[test]
+    fn clear_stale_ownership_allows_own_uid_and_shared_owner_only() {
+        assert!(socket_owner_allowed(0, 0, Some(1000)));
+        assert!(socket_owner_allowed(1000, 0, Some(1000)));
+        assert!(!socket_owner_allowed(1001, 0, Some(1000)));
+        assert!(!socket_owner_allowed(1000, 0, None));
+    }
+
+    #[test]
+    fn dropping_server_waits_for_active_worker_to_finish() {
+        let t = test_endpoint();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let finished = Arc::new(AtomicBool::new(false));
+        let finished_srv = Arc::clone(&finished);
+        let server = IpcServer::start(
+            t.endpoint.clone(),
+            Arc::new(move |_| {
+                let _ = entered_tx.send(());
+                std::thread::sleep(Duration::from_millis(120));
+                finished_srv.store(true, Ordering::Release);
+                Response::ok(Reply::Ack)
+            }),
+        )
+        .unwrap();
+
+        let ep = t.endpoint.clone();
+        let client = std::thread::spawn(move || call(&ep, &Request::Shutdown, WAIT));
+        entered_rx.recv_timeout(WAIT).unwrap();
+        drop(server);
+        assert!(
+            finished.load(Ordering::Acquire),
+            "IpcServer::drop returned before in-flight worker finished"
+        );
+        assert!(client.join().unwrap().is_ok());
     }
 }

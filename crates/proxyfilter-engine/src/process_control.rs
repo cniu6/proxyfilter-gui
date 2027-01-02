@@ -180,9 +180,15 @@ pub fn restart_process(pid: u32, expected_name: &str, expected_path: &str) -> Re
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let mut child = command.spawn()?;
-    // Collect the exit status, or the finished child stays listed until we quit.
-    std::thread::spawn(move || child.wait());
+    let child = command.spawn()?;
+    #[cfg(windows)]
+    drop(child);
+    #[cfg(not(windows))]
+    {
+        let mut child = child;
+        // Collect the exit status, or the finished child stays listed until we quit.
+        std::thread::spawn(move || child.wait());
+    }
     Ok(())
 }
 
@@ -205,15 +211,55 @@ fn plain_command(exe: &Path) -> std::process::Command {
 }
 
 #[cfg(windows)]
+fn query_win_dir(query: unsafe fn(Option<&mut [u16]>) -> u32) -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
+    let mut buf = vec![0u16; 260];
+    // SAFETY: `buf` is a writable UTF-16 slice passed to the Win32 directory query.
+    let len = unsafe { query(Some(&mut buf)) } as usize;
+    if len == 0 {
+        return None;
+    }
+    if len >= buf.len() {
+        buf.resize(len + 1, 0);
+        // SAFETY: resized `buf` to hold the full path and NUL terminator.
+        let retry = unsafe { query(Some(&mut buf)) } as usize;
+        if retry == 0 || retry >= buf.len() {
+            return None;
+        }
+        buf.truncate(retry);
+    } else {
+        buf.truncate(len);
+    }
+    (!buf.is_empty()).then(|| PathBuf::from(OsString::from_wide(&buf)))
+}
+
+#[cfg(windows)]
+fn windows_dir() -> Result<PathBuf> {
+    use windows::Win32::System::SystemInformation::{
+        GetSystemWindowsDirectoryW, GetWindowsDirectoryW,
+    };
+    query_win_dir(GetSystemWindowsDirectoryW)
+        .or_else(|| query_win_dir(GetWindowsDirectoryW))
+        .ok_or_else(|| anyhow::anyhow!("unable to resolve Windows directory"))
+}
+
+#[cfg(windows)]
 fn relaunch_command(_pid: u32, exe: &Path) -> Result<std::process::Command> {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     let mut command = if crate::is_process_elevated() {
         // The shell starts it with the signed-in user's rights (and asks for
-        // elevation itself if the program's manifest wants it).
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let mut shell = std::process::Command::new(Path::new(&root).join("explorer.exe"));
+        // elevation itself if the program's manifest wants it). Resolve the
+        // real Windows directory through Win32 instead of trusting `SystemRoot`.
+        let explorer = windows_dir()?.join("explorer.exe");
+        ensure!(
+            explorer.is_file(),
+            "explorer.exe not found in Windows directory"
+        );
+        let mut shell = std::process::Command::new(explorer);
         // Unquoted, Explorer splits the path at ',' and '=' and opens a folder
         // instead. A Windows path cannot contain a quote.
         shell.raw_arg(format!("\"{}\"", exe.display()));
@@ -226,6 +272,51 @@ fn relaunch_command(_pid: u32, exe: &Path) -> Result<std::process::Command> {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProcIds {
+    ruid: u32,
+    euid: u32,
+    suid: u32,
+    rgid: u32,
+    egid: u32,
+    sgid: u32,
+    groups: Vec<u32>,
+}
+
+#[cfg(target_os = "linux")]
+impl ProcIds {
+    fn is_pure_root(&self) -> bool {
+        self.ruid == 0 && self.euid == 0 && self.suid == 0
+    }
+
+    fn needs_drop(&self) -> bool {
+        !self.is_pure_root() || self.rgid != 0 || self.egid != 0 || self.sgid != 0
+    }
+
+    /// Least-privileged UID to drop to when any of real/effective/saved UID is non-zero.
+    fn target_uid(&self) -> u32 {
+        if self.euid != 0 {
+            self.euid
+        } else if self.ruid != 0 {
+            self.ruid
+        } else {
+            self.suid
+        }
+    }
+
+    /// Effective/real/saved GID matching the target's unprivileged credentials.
+    fn target_gid(&self) -> u32 {
+        if self.egid != 0 {
+            self.egid
+        } else if self.rgid != 0 {
+            self.rgid
+        } else {
+            self.sgid
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn relaunch_command(pid: u32, exe: &Path) -> Result<std::process::Command> {
     use std::os::unix::process::CommandExt;
     let mut command = plain_command(exe);
@@ -233,24 +324,27 @@ fn relaunch_command(pid: u32, exe: &Path) -> Result<std::process::Command> {
         return Ok(command);
     }
     let status = std::fs::read_to_string(format!("/proc/{pid}/status"))?;
-    let (uid, gid, groups) =
-        parse_ids(&status).ok_or_else(|| anyhow::anyhow!("process owner unavailable"))?;
-    if uid == 0 {
-        return Ok(command);
-    }
+    let ids = parse_ids(&status).ok_or_else(|| anyhow::anyhow!("process owner unavailable"))?;
+    // Never inherit ProxyFilter's own environment when relaunching as root or
+    // after dropping privileges: always clear and adopt the target's environment.
     let environ = std::fs::read(format!("/proc/{pid}/environ"))?;
     command.env_clear().envs(parse_environ(&environ));
-    // SAFETY: only async-signal-safe system calls on data owned by the closure.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::setgroups(groups.len(), groups.as_ptr()) != 0
-                || libc::setgid(gid) != 0
-                || libc::setuid(uid) != 0
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
+    if ids.needs_drop() {
+        let uid = ids.target_uid();
+        let gid = ids.target_gid();
+        let groups = ids.groups;
+        // SAFETY: only async-signal-safe system calls on data owned by the closure.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::setgroups(groups.len(), groups.as_ptr()) != 0
+                    || libc::setgid(gid) != 0
+                    || libc::setuid(uid) != 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
     }
     Ok(command)
 }
@@ -269,17 +363,33 @@ fn relaunch_command(_pid: u32, _exe: &Path) -> Result<std::process::Command> {
     bail!("unsupported platform")
 }
 
-/// Real user, real group and supplementary groups from `/proc/<pid>/status`.
+/// Real, effective and saved UID/GID plus supplementary groups from `/proc/<pid>/status`.
 #[cfg(target_os = "linux")]
-fn parse_ids(status: &str) -> Option<(u32, u32, Vec<u32>)> {
+fn parse_ids(status: &str) -> Option<ProcIds> {
     let field = |name: &str| status.lines().find_map(|l| l.strip_prefix(name));
-    let first = |name: &str| field(name)?.split_whitespace().next()?.parse().ok();
+    let triple = |name: &str| -> Option<(u32, u32, u32)> {
+        let mut cols = field(name)?.split_whitespace();
+        let real = cols.next()?.parse().ok()?;
+        let eff = cols.next()?.parse().ok()?;
+        let saved = cols.next()?.parse().ok()?;
+        Some((real, eff, saved))
+    };
+    let (ruid, euid, suid) = triple("Uid:")?;
+    let (rgid, egid, sgid) = triple("Gid:")?;
     let groups = field("Groups:")?
         .split_whitespace()
         .map(str::parse)
         .collect::<Result<Vec<u32>, _>>()
         .ok()?;
-    Some((first("Uid:")?, first("Gid:")?, groups))
+    Some(ProcIds {
+        ruid,
+        euid,
+        suid,
+        rgid,
+        egid,
+        sgid,
+        groups,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -345,7 +455,78 @@ fn terminate_verified(pid: u32, expected_name: &str, expected_path: &str) -> Res
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
+fn verify_linux_proc_identity(pid: u32, expected_name: &str, expected_path: &str) -> Result<()> {
+    if let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) {
+        let raw = exe.to_string_lossy();
+        let live_path = raw.strip_suffix(" (deleted)").unwrap_or(&raw);
+        let live_name = live_path.rsplit('/').next().unwrap_or(live_path);
+        if is_protected_process(pid, live_name)
+            || !identity_matches(expected_name, expected_path, live_name, live_path)
+        {
+            bail!("process identity changed; aborting for safety");
+        }
+        return Ok(());
+    }
+    let Some(live) = crate::process::process_by_pid(pid, "") else {
+        bail!("process no longer running");
+    };
+    if is_protected_process(pid, &live.name)
+        || !identity_matches(expected_name, expected_path, &live.name, &live.path)
+    {
+        bail!("process identity changed; aborting for safety");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn terminate_verified(pid: u32, expected_name: &str, expected_path: &str) -> Result<()> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    let raw = libc::pid_t::try_from(pid).map_err(|_| anyhow::anyhow!("invalid pid"))?;
+    let flags: libc::c_uint = 0;
+    // SAFETY: `pidfd_open(pid, 0)` pins the exact process instance to avoid PID reuse races.
+    let pidfd_rc = unsafe { libc::syscall(libc::SYS_pidfd_open, raw, flags) };
+    if pidfd_rc >= 0 {
+        // SAFETY: `pidfd_rc` is a newly created valid pidfd owned exclusively here.
+        let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd_rc as std::os::fd::RawFd) };
+        // Re-verify identity AFTER holding `pidfd` so an earlier PID reuse is rejected.
+        verify_linux_proc_identity(pid, expected_name, expected_path)?;
+        // SAFETY: `pidfd` is live and `info` is null (default siginfo).
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                pidfd.as_raw_fd(),
+                libc::SIGTERM,
+                std::ptr::null::<libc::siginfo_t>(),
+                flags,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::ENOSYS) {
+            return Err(err.into());
+        }
+    } else {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::ENOSYS) {
+            return Err(err.into());
+        }
+    }
+    // Older kernels without pidfd support: re-verify `/proc/<pid>/exe` immediately before kill.
+    verify_linux_proc_identity(pid, expected_name, expected_path)?;
+    // SAFETY: `pid` is > 1, not self, and re-verified immediately before signaling.
+    let rc = unsafe { libc::kill(raw, libc::SIGTERM) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error().into())
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
 fn terminate_verified(pid: u32, _expected_name: &str, _expected_path: &str) -> Result<()> {
     let raw = i32::try_from(pid).map_err(|_| anyhow::anyhow!("invalid pid"))?;
     // SAFETY: `pid` is > 1, not self, and identity-checked immediately before.
@@ -421,12 +602,56 @@ mod tests {
     #[test]
     fn reads_the_owner_and_environment_a_restart_must_keep() {
         let status = "Name:\tapp\nUid:\t1000\t1000\t1000\t1000\nGid:\t985\t985\t985\t985\nGroups:\t4 27 985 \n";
-        assert_eq!(parse_ids(status), Some((1000, 985, vec![4, 27, 985])));
+        let ids = parse_ids(status).unwrap();
+        assert_eq!(
+            ids,
+            ProcIds {
+                ruid: 1000,
+                euid: 1000,
+                suid: 1000,
+                rgid: 985,
+                egid: 985,
+                sgid: 985,
+                groups: vec![4, 27, 985],
+            }
+        );
+        assert!(ids.needs_drop());
+        assert_eq!(ids.target_uid(), 1000);
+        assert_eq!(ids.target_gid(), 985);
         assert_eq!(parse_ids("Name:\tapp\n"), None);
+        assert_eq!(parse_ids("Uid:\t1000\nGid:\t985\nGroups:\t\n"), None);
+
+        let dropped_euid =
+            parse_ids("Uid:\t0\t1000\t0\t1000\nGid:\t0\t1000\t0\t1000\nGroups:\t1000\n").unwrap();
+        assert!(dropped_euid.needs_drop());
+        assert_eq!(dropped_euid.target_uid(), 1000);
+        assert_eq!(dropped_euid.target_gid(), 1000);
+
+        let setuid_caller =
+            parse_ids("Uid:\t1000\t0\t0\t0\nGid:\t1000\t0\t0\t0\nGroups:\t1000\n").unwrap();
+        assert!(setuid_caller.needs_drop());
+        assert_eq!(setuid_caller.target_uid(), 1000);
+
+        let pure_root = parse_ids("Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nGroups:\t0\n").unwrap();
+        assert!(pure_root.is_pure_root());
+        assert!(!pure_root.needs_drop());
+
         let env: Vec<_> = parse_environ(b"HOME=/home/a\0EMPTY=\0=odd\0junk\0").collect();
         assert_eq!(env.len(), 2);
         assert_eq!(env[0].1, "/home/a");
         assert_eq!(env[1].0, "EMPTY");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_dir_resolves_real_windows_directory_with_explorer() {
+        let dir = windows_dir().unwrap();
+        assert!(dir.is_absolute() && dir.is_dir(), "got {}", dir.display());
+        assert!(
+            dir.join("explorer.exe").is_file(),
+            "explorer.exe missing under {}",
+            dir.display()
+        );
     }
 
     #[test]
