@@ -19,6 +19,10 @@
 
 改了或新增了网页文字，要同步改这 12 个文件。`docs/` 里的文档只有中文，总览页有 14 种语言。
 
+## 下载表
+
+README、各语言 README 和 `docs/INSTALL.md` 里的下载表由 `tools/download-tables.py` 生成，版本号取 `js/site.js`。新版本发布后运行 `python3 -I site/tools/download-tables.py <版本号>`，再改表格外写着版本号的句子。手改表格或文件清单对不上时，网页测试会失败。
+
 ## 本地查看
 
 ```bash

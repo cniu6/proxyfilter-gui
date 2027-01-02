@@ -491,7 +491,11 @@
 "Download version 0.04:": "下載 0.04 正式版：",
 "Version 0.04 is available (installers are unsigned). Verify files with SHA256SUMS.txt, or build from source with stable Rust.": "0.04 正式版已發布（安裝包未簽名）。下載後請對照 SHA256SUMS.txt 核對校驗值，也可以用 stable Rust 從原始碼建置。",
 "Yes, version 0.04 is on GitHub Releases (unsigned). You can also build from source.": "有，0.04 正式版在 GitHub Releases（安裝包未簽名），也可以從原始碼建置。",
-"Most people only need the first installer.": "一般下載第一個安裝包就可以。",
-"Apple Silicon: take the first file. Intel: the second.": "Apple 晶片下第一個，Intel 下第二個。",
-"Debian and Ubuntu: take the first file. Other distributions: the .rpm or .AppImage.": "Debian 和 Ubuntu 下第一個；其他發行版下 .rpm 或 .AppImage。"
+"Most people take this": "一般下載這個",
+"Other formats (portable and more)": "其他格式（免安裝等）",
+"Windows 10 / 11 (x64, ARM64); Win7–8.1 get the web version": "Windows 10 / 11（x64、ARM64），Win7–8.1 自動裝網頁版",
+"Windows 7 64-bit (installer includes a browser)": "Windows 7 64 位元（安裝版內含瀏覽器）",
+"Windows 7 32-bit (installer includes a browser)": "Windows 7 32 位元（安裝版內含瀏覽器）",
+"macOS Apple Silicon": "macOS Apple 晶片",
+"single binary": "單一執行檔"
 };
