@@ -106,7 +106,7 @@ impl ProxyFilterApp {
 
     /// Download the same release again after a failure.
     fn retry_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.updates.can_retry() {
+        if self.viewing_updates() && self.updates.can_retry() {
             self.updates.phase = Phase::Available;
             self.download_update(window, cx);
         }
@@ -322,7 +322,6 @@ impl ProxyFilterApp {
         cx.spawn(async move |weak, cx| {
             let result = task.await.unwrap_or(Err(Fault::Install));
             let mut should_exit = false;
-            let mut close_dialog = false;
             let _ = weak.update(cx, |app, cx| {
                 match result {
                     // The installer, or the program just started, takes over.
@@ -330,22 +329,15 @@ impl ProxyFilterApp {
                         app.updates.phase = Phase::Replaced;
                         should_exit = relaunch;
                     }
-                    Err(fault) => {
-                        app.record_update_failed(fault);
-                        close_dialog = true;
-                    }
+                    // The confirming dialog closed itself before this started;
+                    // whatever is open now is something else.
+                    Err(fault) => app.record_update_failed(fault),
                 }
                 cx.notify();
             });
-            if should_exit || close_dialog {
+            if should_exit {
                 let _ = window_handle.update(cx, |_, window, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        if close_dialog {
-                            window.close_dialog(cx);
-                        } else if should_exit {
-                            app.exit_application(window, cx);
-                        }
-                    });
+                    let _ = weak.update(cx, |app, cx| app.exit_application(window, cx));
                 });
             }
         })
