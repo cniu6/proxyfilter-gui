@@ -23,7 +23,7 @@
   "unlock_open_dir_failed": "데이터 폴더를 자동으로 열 수 없습니다.",
   "section_title": "저장 데이터 암호화",
   "row_title": "구성 및 프로필 암호화",
-  "row_summary": "암호와 인증된 암호화로 config.toml과 저장된 프로필을 보호합니다. 헤드리스 또는 서비스 모드에서는 PROXYFILTER_PASSPHRASE_FILE을 제공하세요.",
+  "row_summary": "설정과 프로필을 암호로 암호화해 파일이 복사돼도 노드 비밀번호가 드러나지 않습니다. 암호를 잊으면 복구할 수 없습니다. 서비스·화면 없는 실행은 PROXYFILTER_PASSPHRASE_FILE이 필요합니다.",
   "status_encrypted": "암호화됨",
   "status_unencrypted": "암호화되지 않음",
   "enable_button": "암호화 사용",

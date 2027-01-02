@@ -10,8 +10,10 @@ crate::i18n::catalog! {
     mode;
     mode_fake;
     mode_normal;
+    mode_help;
     pool;
     pool_placeholder;
+    pool_hint;
     upstreams;
     upstreams_placeholder;
     listen_port;

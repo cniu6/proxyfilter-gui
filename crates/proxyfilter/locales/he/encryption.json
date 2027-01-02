@@ -23,7 +23,7 @@
   "unlock_open_dir_failed": "לא ניתן לפתוח את תיקיית הנתונים אוטומטית.",
   "section_title": "הצפנת נתונים שמורים",
   "row_title": "הצפנת תצורה ופרופילים",
-  "row_summary": "מגן על config.toml ועל הפרופילים השמורים באמצעות ביטוי סיסמה והצפנה מאומתת. במצב ללא חלון או במצב שירות, ספקו את PROXYFILTER_PASSPHRASE_FILE.",
+  "row_summary": "מצפין את ההגדרות והפרופילים בסיסמה: קובץ שהועתק לא יחשוף סיסמאות צמתים. סיסמה שנשכחה אינה ניתנת לשחזור. שירות ומצב ללא חלון צריכים PROXYFILTER_PASSPHRASE_FILE.",
   "status_encrypted": "מוצפן",
   "status_unencrypted": "לא מוצפן",
   "enable_button": "הפעלת הצפנה",

@@ -190,7 +190,8 @@ pub(in crate::ui) fn render(
         v_flex()
             .gap_1()
             .child(hint(tr::field_route(), cx))
-            .child(route_picker(app, draft, cx)),
+            .child(route_picker(app, draft, cx))
+            .child(hint(tr::route_help(), cx)),
     );
 
     // Outbound adapter: independent from routing rules.

@@ -85,6 +85,7 @@ pub(super) fn render(
             |cfg, value| cfg.dns_and_leak.server.mode = value,
             cx,
         ))
+        .child(hint(tr::mode_help(), cx))
         .child(sep())
         .child(
             v_flex()
@@ -99,6 +100,7 @@ pub(super) fn render(
                     .common_heading(common_tr::suggest_common_hosts())
                     .min_popup_width(px(280.)),
                 )
+                .child(hint(tr::pool_hint(), cx))
                 .child(label(tr::listen_port(), cx))
                 .child(
                     suggest::SuggestInput::input(

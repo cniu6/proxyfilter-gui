@@ -13,6 +13,7 @@
   "route_follow": "Kuralları izle",
   "route_direct": "Sabit doğrudan",
   "route_fixed": "Sabit düğüm, grup veya zincir",
+  "route_help": "Kuralları izle: kurallar karar verir.\nSabit doğrudan: kurallar yok sayılır, her şey doğrudan.\nSabit düğüm, grup veya zincir: kurallar yok sayılır, her şey o çıkıştan.",
   "edit": "Düzenle",
   "copy": "Kopyala",
   "start": "Başlat",

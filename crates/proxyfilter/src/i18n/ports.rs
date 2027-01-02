@@ -19,6 +19,7 @@ crate::i18n::catalog! {
     route_follow;
     route_direct;
     route_fixed;
+    route_help;
     edit;
     copy;
     start;

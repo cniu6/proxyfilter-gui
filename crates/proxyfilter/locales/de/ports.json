@@ -13,6 +13,7 @@
   "route_follow": "Regeln folgen",
   "route_direct": "Fest direkt",
   "route_fixed": "Fester Knoten, Gruppe oder Kette",
+  "route_help": "Regeln folgen: die Regeln entscheiden.\nFest direkt: ohne Regeln, alles direkt.\nFester Knoten, Gruppe oder Kette: ohne Regeln, alles über diesen Ausgang.",
   "edit": "Bearbeiten",
   "copy": "Kopieren",
   "start": "Starten",
