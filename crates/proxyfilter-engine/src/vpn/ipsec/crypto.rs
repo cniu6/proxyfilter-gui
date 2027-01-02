@@ -161,6 +161,10 @@ impl DhSecret {
     }
 
     pub(super) fn shared(&self, peer: &[u8]) -> Result<Vec<u8>> {
+        ensure!(
+            !peer.is_empty() && peer.len() <= self.size,
+            "IPsec peer sent an unusable key"
+        );
         let peer = BigUint::from_bytes_be(peer);
         // 0, 1 and p-1 would make the secret a known value.
         ensure!(

@@ -58,7 +58,9 @@ fn stateless_mode_survives_lost_and_late_packets() {
     // One that comes late, or twice, is dropped.
     assert_eq!(plain(receiver.open(&packets[3])), None);
     assert_eq!(plain(receiver.open(&packets[5])), None);
-    assert_eq!(plain(receiver.open(&packets[599])), expect(599));
+    // A jump larger than the stateless cap is rejected.
+    assert_eq!(plain(receiver.open(&packets[599])), None);
+    assert_eq!(plain(receiver.open(&packets[130])), expect(130));
 }
 
 #[test]

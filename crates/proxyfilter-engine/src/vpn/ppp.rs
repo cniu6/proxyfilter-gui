@@ -45,6 +45,7 @@ const CHAP_MSV2: u8 = 0x81;
 
 const RETRY: Duration = Duration::from_secs(3);
 const MAX_RETRIES: u32 = 8;
+const MAX_NAKS: u8 = 5;
 const ECHO_EVERY: Duration = Duration::from_secs(20);
 const MAX_UNANSWERED: u32 = 4;
 
@@ -119,6 +120,7 @@ pub(crate) struct Ppp {
     // LCP
     send_mru: bool,
     send_magic: bool,
+    lcp_naks: u8,
     our_lcp_done: bool,
     their_lcp_done: bool,
     auth: Option<Auth>,
@@ -144,6 +146,7 @@ pub(crate) struct Ppp {
     our_ip_done: bool,
     their_ip_done: bool,
     ipcp_started: bool,
+    ipcp_naks: u8,
     unanswered: u32,
 }
 
@@ -213,6 +216,7 @@ impl Ppp {
             retries: 0,
             send_mru: true,
             send_magic: true,
+            lcp_naks: 0,
             our_lcp_done: false,
             their_lcp_done: false,
             auth: None,
@@ -231,6 +235,7 @@ impl Ppp {
             our_ip_done: false,
             their_ip_done: false,
             ipcp_started: false,
+            ipcp_naks: 0,
             unanswered: 0,
         };
         ppp.request_lcp(now);
@@ -373,12 +378,14 @@ impl Ppp {
             _ => return None,
         };
         if protocol == IPV4 {
-            self.unanswered = 0;
             // Nothing in the clear is taken where packets have to be encrypted.
-            return (self.phase == Phase::Open && !self.encrypt).then_some(payload);
+            if self.phase == Phase::Open && !self.encrypt {
+                self.unanswered = 0;
+                return Some(payload);
+            }
+            return None;
         }
         if protocol == COMPRESSED && self.encrypt {
-            self.unanswered = 0;
             return self.decrypt(payload);
         }
         if self.failure().is_some() || payload.len() < 4 {
@@ -401,9 +408,15 @@ impl Ppp {
                 }
             }
             other => {
+                if self.phase == Phase::Lcp {
+                    return None;
+                }
                 // Compression, IPv6 and anything else we do not speak.
-                let mut rejected = other.to_be_bytes().to_vec();
-                rejected.extend_from_slice(&payload[..len]);
+                let max_body = usize::from(self.mru.saturating_sub(6));
+                let mut rejected = Vec::with_capacity((2 + len).min(max_body));
+                rejected.extend_from_slice(&other.to_be_bytes());
+                let keep = len.min(max_body.saturating_sub(2));
+                rejected.extend_from_slice(&payload[..keep]);
                 let id = self.id();
                 self.out.push(frame(LCP, &packet(PROTO_REJ, id, &rejected)));
             }
@@ -421,7 +434,11 @@ impl Ppp {
                 self.sent = now;
                 self.lcp_open(now);
             }
-            CONF_NAK | CONF_REJ if ours => {
+            CONF_NAK | CONF_REJ if ours && self.phase == Phase::Lcp => {
+                self.lcp_naks = self.lcp_naks.saturating_add(1);
+                if self.lcp_naks > MAX_NAKS {
+                    return self.fail(Failure::Closed);
+                }
                 for (kind, value, _) in options(body).unwrap_or_default() {
                     match (code, kind) {
                         (CONF_NAK, OPT_MRU) if value.len() == 2 => {
@@ -645,9 +662,14 @@ impl Ppp {
         if self.phase != Phase::Open {
             return None;
         }
-        self.plain
+        let ip = self
+            .plain
             .strip_prefix(&IPV4.to_be_bytes())
-            .or_else(|| self.plain.strip_prefix(&[IPV4 as u8]))
+            .or_else(|| self.plain.strip_prefix(&[IPV4 as u8]));
+        if ip.is_some() {
+            self.unanswered = 0;
+        }
+        ip
     }
 
     fn pap(&mut self, code: u8, _body: &[u8], now: Instant) {
@@ -666,6 +688,9 @@ impl Ppp {
 
     fn chap(&mut self, code: u8, id: u8, body: &[u8], now: Instant) {
         let Some(auth) = self.auth else { return };
+        if !matches!(auth, Auth::Md5 | Auth::MsChapV2) {
+            return;
+        }
         match code {
             // A challenge, which the server may repeat at any time.
             1 => {
@@ -753,7 +778,11 @@ impl Ppp {
                 self.pending = None;
                 self.our_ip_done = true;
             }
-            CONF_NAK | CONF_REJ if ours => {
+            CONF_NAK | CONF_REJ if ours && self.phase == Phase::Network => {
+                self.ipcp_naks = self.ipcp_naks.saturating_add(1);
+                if self.ipcp_naks > MAX_NAKS {
+                    return self.fail(Failure::NoAddress);
+                }
                 for (kind, value, _) in options(body).unwrap_or_default() {
                     let given = (code == CONF_NAK).then(|| ipv4(value)).flatten();
                     match kind {

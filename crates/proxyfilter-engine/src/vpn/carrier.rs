@@ -49,6 +49,13 @@ impl Carrier {
         }
     }
 
+    /// Lock the server's UDP port once a valid L2TP control message has arrived.
+    pub(crate) fn confirm_peer(&mut self) {
+        if let Self::Udp(udp) = self {
+            udp.confirm_peer();
+        }
+    }
+
     pub(crate) async fn recv(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
             Self::Udp(udp) => udp.recv(buf).await,
@@ -69,6 +76,9 @@ pub(crate) struct Udp {
     socket: UdpSocket,
     /// A server may answer from another port than the one it was asked on.
     server: SocketAddr,
+    /// Whether `server`'s port has been locked to a validated peer reply.
+    port_confirmed: bool,
+    pending_from: Option<SocketAddr>,
     ipsec: Option<Box<Ipsec>>,
 }
 
@@ -90,6 +100,8 @@ impl Udp {
         Self {
             socket,
             server,
+            port_confirmed: false,
+            pending_from: None,
             ipsec: None,
         }
     }
@@ -102,12 +114,23 @@ impl Udp {
         Ok(Self {
             socket,
             server: agreed.server,
+            port_confirmed: true,
+            pending_from: None,
             ipsec: Some(Box::new(Ipsec {
                 ike: agreed.ike,
                 esp: agreed.esp,
                 sent: Instant::now(),
             })),
         })
+    }
+
+    fn confirm_peer(&mut self) {
+        if self.ipsec.is_none() && !self.port_confirmed {
+            if let Some(from) = self.pending_from.take() {
+                self.server = from;
+                self.port_confirmed = true;
+            }
+        }
     }
 
     async fn send(&mut self, datagram: &[u8]) -> io::Result<()> {
@@ -143,7 +166,11 @@ impl Udp {
             return Taken::Nothing;
         }
         let Some(ipsec) = &mut self.ipsec else {
-            self.server = from;
+            if !self.port_confirmed {
+                self.pending_from = Some(from);
+            } else if from.port() != self.server.port() {
+                return Taken::Nothing;
+            }
             return Taken::Datagram(n);
         };
         if n < 4 {

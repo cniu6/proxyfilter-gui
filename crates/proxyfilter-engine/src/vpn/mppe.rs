@@ -12,6 +12,7 @@ pub(super) const KEY_128: u32 = 0x0000_0040;
 const FLUSHED: u16 = 0x8000;
 const ENCRYPTED: u16 = 0x1000;
 const COUNT: u16 = 0x0fff;
+const MAX_STATELESS_JUMP: u16 = 128;
 
 const MASTER: &[u8] = b"This is the MPPE Master Key";
 const CLIENT_SEND: &[u8] =
@@ -180,7 +181,7 @@ impl Receiver {
         if self.stateless {
             // One key change per packet, the lost ones included.
             let steps = count.wrapping_sub(direction.count) & COUNT;
-            if steps == 0 || steps > COUNT / 2 {
+            if steps == 0 || steps > MAX_STATELESS_JUMP {
                 return Opened::Nothing;
             }
             for _ in 0..steps {
@@ -188,8 +189,12 @@ impl Receiver {
             }
             direction.count = count;
         } else {
+            let delta = count.wrapping_sub(direction.count) & COUNT;
+            if delta == 0 || delta > COUNT / 2 {
+                return Opened::Nothing;
+            }
             let flushed = header & FLUSHED != 0;
-            if !self.lost && count != (direction.count + 1) & COUNT {
+            if !self.lost && delta != 1 {
                 self.lost = true;
                 if !flushed {
                     return Opened::Lost;

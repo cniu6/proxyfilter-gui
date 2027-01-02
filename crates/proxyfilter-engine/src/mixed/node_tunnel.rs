@@ -99,6 +99,12 @@ pub async fn vpn_sign_in(route: &UpstreamRoute, guard: &LoopGuard) -> Result<IpA
 
 pub(crate) async fn vpn_link(route: &UpstreamRoute, guard: &LoopGuard) -> Result<crate::vpn::Link> {
     ensure!(route.entry().protocol.is_vpn(), "not a VPN node");
+    ensure!(
+        !route
+            .onward()
+            .any(|hop| guard.targets_listener(chain::bare_host(&hop.host), hop.port)),
+        "chain hop points back at a listener"
+    );
     crate::vpn::Egress {
         loop_guard: guard,
         outbound: guard.socket_guard(false),
