@@ -159,4 +159,5 @@ crate::i18n::catalog! {
     chain_hop;
     chain_duplicate_hop;
     chain_nested_group;
+    chain_vpn_hop;
 }

@@ -16,6 +16,8 @@ pub(super) struct NodeDraft {
     pub port: Field,
     pub username: Field,
     pub password: Field,
+    /// IPsec pre-shared key, for L2TP.
+    pub psk: Field,
     pub dns: Field,
     /// The advanced section is open.
     pub advanced: bool,
@@ -74,6 +76,12 @@ impl NodeDraft {
             password: Field::new_secret(
                 node.and_then(|n| n.password.clone()).unwrap_or_default(),
                 pass_ph,
+                window,
+                cx,
+            ),
+            psk: Field::new_secret(
+                node.and_then(|n| n.ipsec_psk.clone()).unwrap_or_default(),
+                auth_tr::ipsec_psk_placeholder,
                 window,
                 cx,
             ),
@@ -158,6 +166,7 @@ impl NodeDraft {
             &self.username,
             &self.password,
             &self.dns,
+            &self.psk,
         ] {
             field.refresh(window, cx);
         }
@@ -170,6 +179,7 @@ impl NodeDraft {
         let eff_pass = (self.protocol.supports_password() && !pass.is_empty()).then_some(pass);
         let eff_cipher = (self.protocol == ProxyProtocol::Shadowsocks).then_some(self.cipher);
         let eff_skip = self.protocol.uses_tls() && self.tls_skip_verify;
+        let eff_psk = self.read_psk(cx);
         let eff_tags = proxyfilter_core::parse_tags(&self.tags.text(cx));
         match &self.original {
             Some(node) => {
@@ -180,6 +190,7 @@ impl NodeDraft {
                     || self.protocol != node.protocol
                     || eff_user != node.username
                     || eff_pass != node.password
+                    || eff_psk != node.ipsec_psk
                     || eff_cipher != node.cipher
                     || eff_skip != node.tls_skip_verify
                     || (self.protocol.supports_mixed_udp() && self.udp) != node.supports_udp
@@ -193,6 +204,7 @@ impl NodeDraft {
                     || !self.port.text(cx).is_empty()
                     || eff_user.is_some()
                     || eff_pass.is_some()
+                    || eff_psk.is_some()
                     || eff_skip
                     || self.protocol != ProxyProtocol::Socks5
                     || !self.udp
@@ -202,6 +214,12 @@ impl NodeDraft {
         }
     }
 
+    /// The key typed in, which only an L2TP node keeps.
+    fn read_psk(&self, cx: &App) -> Option<String> {
+        let psk = self.psk.raw_text(cx);
+        (self.protocol == ProxyProtocol::L2tp && !psk.is_empty()).then_some(psk)
+    }
+
     fn read(&self, cx: &App) -> anyhow::Result<ProxyNode> {
         let name = self.name.text(cx);
         let host = self.host.text(cx);
@@ -209,6 +227,7 @@ impl NodeDraft {
         let username = self.username.text(cx);
         let password = self.password.raw_text(cx);
         let mut node = self.original.clone().unwrap_or_else(|| ProxyNode {
+            ipsec_psk: None,
             id: fresh_id("node"),
             name: String::new(),
             protocol: self.protocol,
@@ -240,6 +259,7 @@ impl NodeDraft {
         node.password =
             (self.protocol.supports_password() && !password.is_empty()).then_some(password);
         node.cipher = (self.protocol == ProxyProtocol::Shadowsocks).then_some(self.cipher);
+        node.ipsec_psk = self.read_psk(cx);
         node.tls_skip_verify = self.protocol.uses_tls() && self.tls_skip_verify;
         node.supports_udp = self.protocol.supports_mixed_udp() && self.udp;
         node.bind_nic_id.clone_from(&self.interface);

@@ -156,5 +156,6 @@
   "chain_length": "Eine Proxy-Kette braucht 2 bis 8 Hops.",
   "chain_hop": "Ein Hop der Proxy-Kette existiert nicht oder verweist auf eine andere Kette.",
   "chain_duplicate_hop": "Derselbe Knoten oder dieselbe Gruppe kommt in der Proxy-Kette doppelt vor.",
-  "chain_nested_group": "Ein Hop der Proxy-Kette ist eine Gruppe, die eine Proxy-Kette enthält."
+  "chain_nested_group": "Ein Hop der Proxy-Kette ist eine Gruppe, die eine Proxy-Kette enthält.",
+  "chain_vpn_hop": "Ein VPN-Knoten kann nur der erste Hop einer Proxy-Kette sein."
 }

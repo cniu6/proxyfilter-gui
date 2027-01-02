@@ -50,6 +50,8 @@
   "suggest_port_clash_alt": "Port Clash courant",
   "suggest_port_debug_proxy": "Port proxy / débogage",
   "suggest_port_ss": "Shadowsocks par défaut",
+  "suggest_port_l2tp": "L2TP VPN",
+  "suggest_port_pptp": "PPTP VPN",
   "suggest_next_free": "Adresse libre suggérée",
   "suggest_local_nic": "Adaptateur local · {name}",
   "suggest_common_listens": "Adresses d’écoute courantes",

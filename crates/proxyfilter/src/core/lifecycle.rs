@@ -153,6 +153,8 @@ impl UnifiedCore {
         {
             first_error.get_or_insert(error);
         }
+        // VPN servers are told, not left to notice.
+        proxyfilter_engine::hang_up_vpns(std::time::Duration::from_secs(2));
         current.closing = true;
         current.want_running = false;
         state.probes.cancel_all();
@@ -501,6 +503,8 @@ impl Lifecycle {
         // What still runs, such as independent ports, is let through again.
         self.sync_strict();
         stopped?;
+        // VPN sign-ins end with the engine; one still in use ends with its flows.
+        proxyfilter_engine::disconnect_vpns();
         session.want_running = false;
         *self.engine_error.write() = None;
         Ok(())

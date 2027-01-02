@@ -267,6 +267,7 @@ fn node(
     supports_udp: bool,
 ) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id,
         name,
         host,

@@ -7,6 +7,7 @@ use proxyfilter_core::{ProxyNode, ProxyProtocol};
 
 fn sample_node(id: &str, name: &str, host: &str, port: u16, proto: ProxyProtocol) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: name.into(),
         protocol: proto,

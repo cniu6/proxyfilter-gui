@@ -139,6 +139,7 @@ fn pinned_proxy_group_never_uses_a_direct_socket_on_failure() {
     let (_dir, core) = isolated(vec![]);
     let mut cfg = core.config.read().clone();
     cfg.proxies.push(ProxyNode {
+        ipsec_psk: None,
         id: "n".into(),
         name: "node".into(),
         protocol: ProxyProtocol::Http,

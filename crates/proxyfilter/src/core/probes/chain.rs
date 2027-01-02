@@ -9,6 +9,7 @@ use proxyfilter_core::{
 };
 use proxyfilter_engine::chain::{bare_host, reach_exit};
 use proxyfilter_engine::dns::resolve_node;
+use proxyfilter_engine::mixed::vpn_tunnel;
 use proxyfilter_engine::nic::{connect_tcp_interface, NicFamilyMismatch};
 
 /// Structural fingerprint of a chain hop (direct node or recursive proxy group)
@@ -22,6 +23,7 @@ pub(super) enum HopSpec {
         protocol: ProxyProtocol,
         username: Option<String>,
         password: Option<String>,
+        ipsec_psk: Option<String>,
         cipher: Option<ShadowsocksCipher>,
         tls_skip_verify: bool,
         bind_nic_id: Option<String>,
@@ -61,6 +63,7 @@ fn signature_in(hops: &[String], proxies: &[ProxyNode], groups: &[ProxyGroup]) -
                 protocol: node.protocol,
                 username: node.username.clone(),
                 password: node.password.clone(),
+                ipsec_psk: node.ipsec_psk.clone(),
                 cipher: node.cipher,
                 tls_skip_verify: node.tls_skip_verify,
                 bind_nic_id: node.bind_nic_id.clone(),
@@ -149,6 +152,20 @@ pub(super) async fn measure_chain(
             }
         }
         let entry = route.entry();
+        if entry.protocol.is_vpn() {
+            // Reach the exit's own address through the hops in front of it.
+            let mut front = route.clone();
+            let mut via = std::mem::take(&mut front.via);
+            let last = via
+                .pop()
+                .ok_or_else(|| Problem::new(tr::chain_unusable, "PF1210"))?;
+            front.exit = last;
+            front.via = via;
+            return vpn_tunnel(&front, bare_host(&route.exit.host), route.exit.port, guard)
+                .await
+                .map(|(stream, _)| stream)
+                .map_err(|_| Problem::new(tr::chain_hop_failed, "PF1211"));
+        }
         let targets: Vec<SocketAddr> = resolve_node(entry, bare_host(&entry.host), entry.port)
             .await
             .map_err(|_| Problem::new(tr::resolve, "PF1204"))?
@@ -243,6 +260,7 @@ mod tests {
 
     fn sample_node(id: &str, port: u16) -> ProxyNode {
         ProxyNode {
+            ipsec_psk: None,
             id: id.into(),
             name: id.into(),
             host: "127.0.0.1".into(),

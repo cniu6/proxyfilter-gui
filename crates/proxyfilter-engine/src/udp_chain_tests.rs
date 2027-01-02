@@ -7,6 +7,7 @@ use tokio::net::{TcpListener, UdpSocket};
 
 pub(crate) fn node(addr: SocketAddr, protocol: ProxyProtocol) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: format!("n{}", addr.port()),
         name: "n".into(),
         protocol,

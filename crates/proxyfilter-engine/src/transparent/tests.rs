@@ -893,6 +893,7 @@ async fn load_balance_udp_session_survives_unrelated_reload_and_evicts_when_unhe
 
     fn socks_node(id: &str, addr: SocketAddr, healthy: bool) -> ProxyNode {
         ProxyNode {
+            ipsec_psk: None,
             id: id.into(),
             name: id.into(),
             protocol: ProxyProtocol::Socks5,

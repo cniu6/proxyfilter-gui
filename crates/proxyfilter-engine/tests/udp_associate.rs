@@ -267,6 +267,7 @@ async fn udp_rule_reload_and_self_loops_cannot_reuse_an_open_route() {
 fn node(upstream: &TcpListener) -> ProxyNode {
     let addr = upstream.local_addr().unwrap();
     ProxyNode {
+        ipsec_psk: None,
         id: "up".into(),
         name: "local fixture".into(),
         protocol: ProxyProtocol::Socks5,

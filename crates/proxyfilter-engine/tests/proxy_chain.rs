@@ -134,6 +134,7 @@ async fn echo() -> SocketAddr {
 
 fn node(id: &str, fixture: &Fixture, protocol: ProxyProtocol) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: id.into(),
         protocol,

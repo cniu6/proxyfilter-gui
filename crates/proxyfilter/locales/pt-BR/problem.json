@@ -156,5 +156,6 @@
   "chain_length": "Uma cadeia de proxies precisa de 2 a 8 saltos.",
   "chain_hop": "Um salto da cadeia de proxies não existe ou aponta para outra cadeia.",
   "chain_duplicate_hop": "O mesmo nó ou grupo aparece duas vezes na cadeia de proxies.",
-  "chain_nested_group": "Um salto da cadeia de proxies é um grupo que contém uma cadeia de proxies."
+  "chain_nested_group": "Um salto da cadeia de proxies é um grupo que contém uma cadeia de proxies.",
+  "chain_vpn_hop": "Um nó VPN só pode ser o primeiro salto de uma cadeia de proxies."
 }

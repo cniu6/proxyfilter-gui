@@ -2597,6 +2597,7 @@ mod win_worker {
 
         fn make_socks_node(id: &str, port: u16) -> ProxyNode {
             ProxyNode {
+                ipsec_psk: None,
                 id: id.into(),
                 name: id.into(),
                 protocol: ProxyProtocol::Socks5,

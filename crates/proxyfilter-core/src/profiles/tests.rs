@@ -11,6 +11,7 @@ use tempfile::tempdir;
 
 fn node(id: &str) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.to_string(),
         name: format!("node-{id}"),
         protocol: ProxyProtocol::Socks5,

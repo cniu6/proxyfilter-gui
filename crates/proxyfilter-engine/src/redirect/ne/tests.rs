@@ -262,6 +262,7 @@ async fn proxied_domain_forwards_unresolvable_hostname_to_socks5_upstream() {
     });
 
     let node = ProxyNode {
+        ipsec_psk: None,
         id: "s5".into(),
         name: "s5".into(),
         host: socks_addr.ip().to_string(),
@@ -367,6 +368,7 @@ async fn udp_proxied_domain_uses_socks5_atyp3_and_reply_round_trips() {
     });
 
     let node = ProxyNode {
+        ipsec_psk: None,
         id: "s5u".into(),
         name: "s5u".into(),
         host: ctl_addr.ip().to_string(),

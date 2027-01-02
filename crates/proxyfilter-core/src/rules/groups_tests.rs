@@ -14,6 +14,7 @@ fn tcp_query(proc_name: &str, domain: Option<&str>, port: u16) -> FlowQuery<'sta
 
 fn node(id: &str, latency_ms: Option<u32>, udp: bool) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: id.into(),
         protocol: ProxyProtocol::Socks5,
@@ -266,6 +267,7 @@ fn group_direct_fallback_preserves_nic_and_outer_no_fallback_is_not_poisoned() {
     // 1. Outer group with fallback_direct=false must NOT become Direct because
     // an unselected sub-group has fallback_direct=true.
     let http_only = ProxyNode {
+        ipsec_psk: None,
         id: "http1".into(),
         name: "http1".into(),
         protocol: ProxyProtocol::Http,
@@ -370,6 +372,7 @@ fn group_direct_fallback_preserves_nic_and_outer_no_fallback_is_not_poisoned() {
 #[test]
 fn fallback_direct_group_blocks_when_no_compatible_candidates_exist() {
     let tcp_only = ProxyNode {
+        ipsec_psk: None,
         id: "http-only".into(),
         name: "http-only".into(),
         protocol: ProxyProtocol::Http,

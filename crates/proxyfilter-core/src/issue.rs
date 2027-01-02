@@ -312,6 +312,8 @@ pub enum Issue {
     ChainDuplicateHop,
     #[error("代理链的某一跳是包含代理链的代理组")]
     ChainNestedGroup,
+    #[error("VPN 节点只能放在代理链的第一跳")]
+    ChainVpnHop,
 }
 
 impl Issue {

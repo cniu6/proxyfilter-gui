@@ -17,6 +17,7 @@ use proxyfilter_core::{
 };
 use proxyfilter_engine::chain::{check_route, tunnel};
 use proxyfilter_engine::dns::resolve_node;
+use proxyfilter_engine::mixed::{vpn_sign_in, vpn_tunnel};
 use proxyfilter_engine::upstream::UpstreamStream;
 use proxyfilter_engine::{
     latency::request_delay,
@@ -55,6 +56,7 @@ struct Endpoint {
     local: SocketAddr,
     username: Option<String>,
     password: Option<String>,
+    ipsec_psk: Option<String>,
     cipher: Option<ShadowsocksCipher>,
     tls_skip_verify: bool,
     dns: Vec<String>,
@@ -264,6 +266,7 @@ fn node_target(id: &str, cfg: &AppConfig) -> Result<Target> {
         local: listener(cfg)?,
         username: node.username.clone(),
         password: node.password.clone(),
+        ipsec_psk: node.ipsec_psk.clone(),
         cipher: node.cipher,
         tls_skip_verify: node.tls_skip_verify,
         dns: node.dns.clone(),
@@ -382,6 +385,7 @@ async fn probe_task(
             url,
         } => match url {
             Some(url) => measure_delay(node, endpoint.local, &ctx.guard, url).await,
+            None if node.protocol.is_vpn() => measure_vpn(node, &ctx.guard, None).await,
             None => {
                 let host = proxyfilter_core::bare_ip_host(&endpoint.host);
                 match node_addresses(node, host, endpoint.port).await {
@@ -499,6 +503,7 @@ impl Probes {
                     && prev.bind_nic_id == node.bind_nic_id
                     && prev.username == node.username
                     && prev.password == node.password
+                    && prev.ipsec_psk == node.ipsec_psk
                     && prev.cipher == node.cipher
                     && prev.tls_skip_verify == node.tls_skip_verify
                     && prev.dns == node.dns
@@ -848,6 +853,9 @@ async fn measure_delay(
         let problem = Problem::new(tr::node_incomplete, "PF1213");
         return (false, None, Observation::Failed(problem));
     }
+    if node.protocol.is_vpn() {
+        return measure_vpn(node, guard, Some(url)).await;
+    }
     let start = Instant::now();
     let host = proxyfilter_core::bare_ip_host(&node.host);
     let targets = match node_addresses(node, host, node.port).await {
@@ -873,6 +881,43 @@ async fn measure_delay(
         // it unmeasured, so a mistyped or unreachable test address can never
         // make a group with direct fallback leave the proxy.
         Err(reason) => (false, None, Observation::Failed(reason)),
+    }
+}
+
+/// A VPN server listens on UDP, so signing in is the reachability test, and the
+/// timed request goes through the signed-in link.
+async fn measure_vpn(
+    node: &ProxyNode,
+    guard: &LoopGuard,
+    url: Option<&LatencyTarget>,
+) -> (bool, Option<u32>, Observation) {
+    let route = UpstreamRoute::direct(node.clone());
+    let start = Instant::now();
+    let signed_in = timeout(REQUEST_TIMEOUT, vpn_sign_in(&route, guard)).await;
+    let elapsed = millis(start);
+    let Ok(Ok(ip)) = signed_in else {
+        let problem = Problem::new(tr::refused, "PF1208");
+        return (false, Some(elapsed), Observation::Failed(problem));
+    };
+    let Some(url) = url else {
+        return (true, Some(elapsed), Observation::Reachable(elapsed, ip));
+    };
+    let attempt = async {
+        let (stream, _) = vpn_tunnel(&route, &url.host, url.port, guard)
+            .await
+            .map_err(|_| Problem::new(tr::proxy_refused, "PF1214"))?;
+        let delay = request_delay(stream, url)
+            .await
+            .map_err(|_| Problem::new(tr::site_failed, "PF1215"))?;
+        Ok::<_, Problem>(delay.as_millis().min(u32::MAX as u128) as u32)
+    };
+    match timeout(REQUEST_TIMEOUT, attempt).await {
+        Ok(Ok(ms)) => (true, Some(ms), Observation::Delay(ms, ip)),
+        Ok(Err(reason)) => (false, None, Observation::Failed(reason)),
+        Err(_) => {
+            let problem = Problem::new(tr::delay_timeout, "PF1216");
+            (false, None, Observation::Failed(problem))
+        }
     }
 }
 

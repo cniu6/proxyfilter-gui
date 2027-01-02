@@ -77,6 +77,7 @@ mod tests {
     fn dual_stack_cache_follows_endpoints_and_ignores_retired_connections() {
         let guard = LoopGuard::new();
         let mut node = ProxyNode {
+            ipsec_psk: None,
             id: "one".into(),
             name: "test".into(),
             protocol: ProxyProtocol::Socks5,

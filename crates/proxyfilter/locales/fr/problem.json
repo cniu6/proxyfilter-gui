@@ -156,5 +156,6 @@
   "chain_length": "Une chaîne doit comporter de 2 à 8 sauts.",
   "chain_hop": "Un saut de la chaîne n’existe pas ou désigne une autre chaîne.",
   "chain_duplicate_hop": "Le même nœud ou groupe apparaît deux fois dans la chaîne.",
-  "chain_nested_group": "Un saut de la chaîne est un groupe qui contient une chaîne."
+  "chain_nested_group": "Un saut de la chaîne est un groupe qui contient une chaîne.",
+  "chain_vpn_hop": "Un nœud VPN ne peut être que le premier saut d’une chaîne de proxys."
 }

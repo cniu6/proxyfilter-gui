@@ -2964,6 +2964,7 @@ mod tests {
         supports_udp: bool,
     ) -> ProxyNode {
         ProxyNode {
+            ipsec_psk: None,
             id: id.into(),
             name: id.into(),
             protocol,

@@ -86,6 +86,7 @@ fn context(default: RuleAction, proxy_port: u16) -> Arc<EngineContext> {
     let tables = Tables {
         rules: vec![by_device, by_network],
         proxies: vec![ProxyNode {
+            ipsec_psk: None,
             id: "p".into(),
             name: "p".into(),
             protocol: ProxyProtocol::Socks5,

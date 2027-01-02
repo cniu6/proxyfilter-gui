@@ -29,6 +29,7 @@ fn rule(id: &str, priority: i32, action: RuleAction) -> RoutingRule {
 
 fn nodes() -> Vec<ProxyNode> {
     vec![ProxyNode {
+        ipsec_psk: None,
         id: "node-a".into(),
         name: "家宽".into(),
         protocol: ProxyProtocol::Socks5,

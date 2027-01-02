@@ -50,6 +50,8 @@
   "suggest_port_clash_alt": "Porta comum do Clash",
   "suggest_port_debug_proxy": "Porta de proxy / depuração",
   "suggest_port_ss": "Shadowsocks padrão",
+  "suggest_port_l2tp": "L2TP VPN",
+  "suggest_port_pptp": "PPTP VPN",
   "suggest_next_free": "Endereço livre sugerido",
   "suggest_local_nic": "Adaptador local · {name}",
   "suggest_common_listens": "Endereços de escuta comuns",

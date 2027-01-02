@@ -267,6 +267,7 @@ mod tests {
     #[test]
     fn warnings_name_hops_that_stop_the_chain() {
         let node = |id: &str, name: &str, protocol, username: Option<&str>| ProxyNode {
+            ipsec_psk: None,
             id: id.into(),
             name: name.into(),
             protocol,

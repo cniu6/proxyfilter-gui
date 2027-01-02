@@ -20,8 +20,8 @@ fn valid_note(text: &str) -> bool {
         .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
 }
 
-/// Whether `group` transitively reaches a chain through its members.
-fn reaches_chain(
+/// Whether `id`, or a group it names, transitively reaches one of `chains`.
+fn reaches(
     id: &str,
     groups: &HashMap<&str, &ProxyGroup>,
     chains: &HashSet<&str>,
@@ -39,7 +39,7 @@ fn reaches_chain(
     group
         .members
         .iter()
-        .any(|m| reaches_chain(m, groups, chains, seen))
+        .any(|m| reaches(m, groups, chains, seen))
 }
 
 /// Check chain fields and hop references. IDs were already registered in the
@@ -48,6 +48,7 @@ pub(super) fn validate_chains(
     chains: &[ProxyChain],
     nodes: &HashSet<&str>,
     groups: &[ProxyGroup],
+    vpn: &HashSet<&str>,
 ) -> Result<()> {
     let group_map: HashMap<&str, &ProxyGroup> = groups.iter().map(|g| (g.id.as_str(), g)).collect();
     let chain_ids: HashSet<&str> = chains.iter().map(|c| c.id.as_str()).collect();
@@ -62,7 +63,7 @@ pub(super) fn validate_chains(
             Issue::ChainLength.at(pos)
         );
         let mut seen = HashSet::with_capacity(chain.hops.len());
-        for hop in &chain.hops {
+        for (at, hop) in chain.hops.iter().enumerate() {
             let hop = hop.as_str();
             ensure!(
                 nodes.contains(hop) || group_map.contains_key(hop),
@@ -70,8 +71,13 @@ pub(super) fn validate_chains(
             );
             ensure!(seen.insert(hop), Issue::ChainDuplicateHop.at(pos));
             ensure!(
-                !reaches_chain(hop, &group_map, &chain_ids, &mut HashSet::new()),
+                !reaches(hop, &group_map, &chain_ids, &mut HashSet::new()),
                 Issue::ChainNestedGroup.at(pos)
+            );
+            // A VPN server is dialled from this machine, never through a proxy.
+            ensure!(
+                at == 0 || !reaches(hop, &group_map, vpn, &mut HashSet::new()),
+                Issue::ChainVpnHop.at(pos)
             );
         }
     }

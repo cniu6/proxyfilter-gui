@@ -258,6 +258,7 @@ fn draft_nic_prefers_the_first_explicit_adapter() {
 #[test]
 fn udp_candidates_require_socks5_with_udp() {
     let node = |protocol, udp| ProxyNode {
+        ipsec_psk: None,
         id: "n".into(),
         name: "n".into(),
         protocol,
@@ -296,6 +297,7 @@ fn default_udp_kind_never_starts_on_a_proxied_kind() {
 fn saving_turns_udp_on_only_for_picked_nodes_the_rule_uses() {
     use crate::ui::rule_draft::build::enable_picked_udp;
     let node = |id: &str| ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: id.into(),
         protocol: ProxyProtocol::Socks5,

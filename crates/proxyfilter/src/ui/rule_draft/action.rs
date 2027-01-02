@@ -224,6 +224,7 @@ mod udp_tests {
     #[test]
     fn udp_node_ok_accepts_valid_socks5_and_shadowsocks_only() {
         let mut node = ProxyNode {
+            ipsec_psk: None,
             id: "s1".into(),
             name: "s1".into(),
             protocol: ProxyProtocol::Socks5,

@@ -43,6 +43,10 @@ pub fn check_route(route: &UpstreamRoute) -> Result<()> {
             "invalid upstream authentication settings"
         );
     }
+    ensure!(
+        route.onward().all(|node| !node.protocol.is_vpn()),
+        "VPN 节点只能放在代理链的第一跳"
+    );
     Ok(())
 }
 
@@ -135,6 +139,9 @@ where
             socks4::connect(io, via.username.as_deref().unwrap_or(""), host, port).await?;
         }
         ProxyProtocol::Shadowsocks => bail!("Shadowsocks has its own framing"),
+        ProxyProtocol::L2tp | ProxyProtocol::Pptp => {
+            bail!("a VPN node is reached through its own link")
+        }
     }
     Ok(())
 }
