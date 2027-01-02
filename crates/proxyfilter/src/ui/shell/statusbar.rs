@@ -4,6 +4,7 @@ use super::{NavTab, ProxyFilterApp};
 use crate::format::{format_bytes, format_duration_ns};
 use crate::i18n::{self, desk, settings as settings_tr, shell as tr};
 use crate::ui::prefs::REFRESH_CHOICES;
+use crate::ui::views::settings::Group;
 use crate::ui::widgets::control::{menu_item, ControlExt};
 use crate::ui::ToolTab;
 use crate::ui::{palette, tokens};
@@ -195,9 +196,9 @@ impl ProxyFilterApp {
                         .aria_label(tr::open_language_settings())
                         .text_color(theme.muted_foreground)
                         .hover(move |s| s.bg(hover_bg).text_color(fg))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             this.open_settings(super::super::SettingsTab::General);
-                            cx.notify();
+                            this.show_settings_group(Group::Look, window, cx);
                         }))
                         .max_w(px(if self.compact { 106. } else { 188. }))
                         .truncate()
