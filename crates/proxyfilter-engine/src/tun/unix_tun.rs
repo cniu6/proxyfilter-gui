@@ -76,6 +76,7 @@ struct MacRouteState {
     ipv6_enabled: bool,
     last_check: Instant,
     notice: Option<String>,
+    kill_guard: Option<crate::kill_guard::Guard>,
 }
 
 /// Cross-Unix TUN device (Linux `/dev/net/tun` or macOS `utun`).
@@ -366,6 +367,7 @@ impl UnixTunDevice {
                 ipv6_enabled: cfg.ipv6_enabled,
                 last_check: Instant::now(),
                 notice: None,
+                kill_guard: None,
             }),
             guard: OutboundGuard::BoundInterface(physical_index),
         };
@@ -422,6 +424,17 @@ impl UnixTunDevice {
             *MAC_EGRESS_ACTIVE.write() = Some((physical_index, None));
         }
         MAC_EGRESS_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let rollback_cmds = {
+            let state = dev.mac_state.lock();
+            macos_scoped_kill_guard_commands(&state)
+        };
+        let guard = macos_arm_scoped_kill_guard(&rollback_cmds);
+        if guard.is_none() && !rollback_cmds.is_empty() {
+            tracing::warn!(
+                "macOS TUN -ifscope companion routes may remain if this process is killed"
+            );
+        }
+        dev.mac_state.lock().kill_guard = guard;
         Ok(dev)
     }
 
@@ -543,6 +556,9 @@ pub(crate) fn macos_installed_route_rollback(installed: &[String], name: &str) -
 
 #[cfg(target_os = "macos")]
 pub(crate) fn macos_scoped_route_rollback(installed: &[String], iface: &str) -> Vec<Vec<String>> {
+    if iface.is_empty() {
+        return Vec::new();
+    }
     installed
         .iter()
         .rev()
@@ -559,6 +575,33 @@ pub(crate) fn macos_scoped_route_rollback(installed: &[String], iface: &str) -> 
             ]
         })
         .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn macos_scoped_kill_guard_commands(state: &MacRouteState) -> Vec<Vec<String>> {
+    let mut cmds = macos_scoped_route_rollback(&state.scoped_v6_installed, &state.scoped_v6_iface);
+    cmds.extend(macos_scoped_route_rollback(
+        &state.scoped_installed,
+        &state.scoped_iface,
+    ));
+    cmds
+}
+
+#[cfg(target_os = "macos")]
+fn macos_arm_scoped_kill_guard(commands: &[Vec<String>]) -> Option<crate::kill_guard::Guard> {
+    if commands.is_empty() {
+        return None;
+    }
+    let route = crate::os_compat::find_in_path("route")?;
+    let undo: Vec<_> = commands
+        .iter()
+        .filter(|cmd| cmd.len() > 1)
+        .map(|cmd| (route.as_path(), cmd[1..].to_vec()))
+        .collect();
+    if undo.is_empty() {
+        return None;
+    }
+    crate::kill_guard::Guard::arm(&undo)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
@@ -597,16 +640,23 @@ impl Drop for UnixTunDevice {
                 let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
                 let _ = run_cmd(&cmd[0], &args);
             }
-            let state = self.mac_state.lock();
-            for cmd in
-                macos_scoped_route_rollback(&state.scoped_v6_installed, &state.scoped_v6_iface)
-            {
-                let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
-                let _ = run_cmd(&cmd[0], &args);
-            }
-            for cmd in macos_scoped_route_rollback(&state.scoped_installed, &state.scoped_iface) {
-                let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
-                let _ = run_cmd(&cmd[0], &args);
+            let guard = {
+                let mut state = self.mac_state.lock();
+                for cmd in
+                    macos_scoped_route_rollback(&state.scoped_v6_installed, &state.scoped_v6_iface)
+                {
+                    let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
+                    let _ = run_cmd(&cmd[0], &args);
+                }
+                for cmd in macos_scoped_route_rollback(&state.scoped_installed, &state.scoped_iface)
+                {
+                    let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
+                    let _ = run_cmd(&cmd[0], &args);
+                }
+                state.kill_guard.take()
+            };
+            if let Some(guard) = guard {
+                guard.disarm();
             }
         }
         // The owned descriptor closes after route cleanup. Its transient interface
@@ -823,6 +873,18 @@ impl TunDevice for UnixTunDevice {
                 if changed {
                     *MAC_EGRESS_ACTIVE.write() = Some((new_v4_idx, new_v6_idx));
                     MAC_EGRESS_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    let rollback_cmds = {
+                        let state = self.mac_state.lock();
+                        macos_scoped_kill_guard_commands(&state)
+                    };
+                    let next_guard = macos_arm_scoped_kill_guard(&rollback_cmds);
+                    let prev_guard = {
+                        let mut state = self.mac_state.lock();
+                        std::mem::replace(&mut state.kill_guard, next_guard)
+                    };
+                    if let Some(prev) = prev_guard {
+                        prev.disarm();
+                    }
                 }
             }
         }

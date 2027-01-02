@@ -70,13 +70,19 @@ mod running {
         })?;
         match rules::install(ports) {
             Ok(token) => {
-                let undo_args = vec![
-                    "-a".to_owned(),
-                    rules::ANCHOR.to_owned(),
-                    "-F".to_owned(),
-                    "all".to_owned(),
-                ];
-                let undo = [(std::path::Path::new(rules::PFCTL), undo_args)];
+                let pfctl = std::path::Path::new(rules::PFCTL);
+                let mut undo = vec![(
+                    pfctl,
+                    vec![
+                        "-a".to_owned(),
+                        rules::ANCHOR.to_owned(),
+                        "-F".to_owned(),
+                        "all".to_owned(),
+                    ],
+                )];
+                if !token.is_empty() {
+                    undo.push((pfctl, vec!["-X".to_owned(), token.clone()]));
+                }
                 let guard = crate::kill_guard::Guard::arm(&undo);
                 if guard.is_none() {
                     tracing::warn!("could not start the pf cleanup watcher; a killed process leaves its anchor until the next start");
@@ -144,10 +150,10 @@ mod running {
                 token,
                 guard,
             } = *self;
+            rules::remove(Some(&token));
             if let Some(guard) = guard {
                 guard.disarm();
             }
-            rules::remove(Some(&token));
             runner.stop()
         }
     }
