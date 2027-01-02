@@ -265,10 +265,11 @@ fn desktop_entry(exe: &Path, data_dir: &Path) -> String {
         for c in path.to_string_lossy().chars() {
             match c {
                 '\r' | '\n' | '\0' => {}
-                '"' | '`' | '$' | '\\' => {
+                '"' | '`' | '$' => {
                     out.push_str("\\\\");
                     out.push(c);
                 }
+                '\\' => out.push_str("\\\\\\\\"),
                 '%' => out.push_str("%%"),
                 other => out.push(other),
             }
@@ -334,6 +335,11 @@ mod tests {
             desktop.lines().filter(|l| l.starts_with("Exec=")).count(),
             1,
             "newline in path must never inject a second Exec= line: {desktop}"
+        );
+        let desktop_bs = desktop_entry(exe, Path::new(r"/home/u/a\b"));
+        assert!(
+            desktop_bs.contains(r#""/home/u/a\\\\b""#),
+            "literal backslash in Exec= must be escaped as four backslashes: {desktop_bs}"
         );
         assert_eq!(
             windows_recover_command(Path::new(r"C:\App\proxyfilter.exe"), Path::new(r"D:\")),
