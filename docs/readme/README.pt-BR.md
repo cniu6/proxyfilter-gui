@@ -64,7 +64,7 @@ Navegador por Hong Kong, música por Tóquio, rede do escritório direta e domí
 
 ### 1. Compile
 
-A **versão 0.03** está disponível: [página da versão `v0.03`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.03). Em geral, baixe [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-x64.dmg)) ou [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-linux-x64.deb) (Debian / Ubuntu x64). Os instaladores não são assinados. [Download e instalação](../INSTALL.md) lista todos os arquivos e como verificar. Você também pode compilar do código:
+A **versão 0.04** está disponível: [página da versão `v0.04`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.04). Em geral, baixe [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.04/ProxyFilterGUI-0.04-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.04/ProxyFilterGUI-0.04-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.04/ProxyFilterGUI-0.04-macos-x64.dmg)) ou [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.04/ProxyFilterGUI-0.04-linux-x64.deb) (Debian / Ubuntu x64). Os instaladores não são assinados. [Download e instalação](../INSTALL.md) lista todos os arquivos e como verificar. Você também pode compilar do código:
 
 Instale o Rust stable mais recente (`rustup update stable`). No Windows são necessárias as ferramentas MSVC; no macOS, o Xcode.
 
@@ -199,7 +199,7 @@ Referência completa: [guia para agentes](../../agent-readme.md).
 
 ## Situação
 
-Versão 0.03, em desenvolvimento. A interceptação WinDivert, a extensão do macOS e o suporte a várias placas não foram verificados em máquinas reais. Fora chinês, inglês e japonês, as traduções são automáticas e sem revisão.
+Versão 0.04, em desenvolvimento. A interceptação WinDivert, a extensão do macOS e o suporte a várias placas não foram verificados em máquinas reais. Fora chinês, inglês e japonês, as traduções são automáticas e sem revisão.
 
 ## Documentação
 

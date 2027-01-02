@@ -64,7 +64,7 @@ Tarayıcı Hong Kong'dan, müzik Tokyo'dan, ofis ağı doğrudan, reklam alan ad
 
 ### 1. Derleyin
 
-**0.03 sürümü** yayında: [`v0.03` sürüm sayfası](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.03). Genellikle [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-x64.dmg)) veya [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-linux-x64.deb) (Debian / Ubuntu x64) indirilir. Kurulum dosyaları imzasızdır. Tüm dosyalar ve doğrulama için [İndirme ve kurulum](../INSTALL.md) sayfasına bakın. Kaynaktan da derleyebilirsiniz:
+**0.04 sürümü** yayında: [`v0.04` sürüm sayfası](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.04). Genellikle [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.04/ProxyFilterGUI-0.04-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.04/ProxyFilterGUI-0.04-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.04/ProxyFilterGUI-0.04-macos-x64.dmg)) veya [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.04/ProxyFilterGUI-0.04-linux-x64.deb) (Debian / Ubuntu x64) indirilir. Kurulum dosyaları imzasızdır. Tüm dosyalar ve doğrulama için [İndirme ve kurulum](../INSTALL.md) sayfasına bakın. Kaynaktan da derleyebilirsiniz:
 
 En güncel stable Rust'ı kurun (`rustup update stable`). Windows'ta MSVC derleme araçları, macOS'ta Xcode gerekir.
 
@@ -199,7 +199,7 @@ Tam başvuru: [aracı kılavuzu](../../agent-readme.md).
 
 ## Durum
 
-Sürüm 0.03, geliştiriliyor. WinDivert yakalaması, macOS sistem uzantısı ve çoklu ağ kartı gerçek donanımda doğrulanmadı. Çince, İngilizce ve Japonca dışındaki çeviriler makine üretimidir, gözden geçirilmemiştir.
+Sürüm 0.04, geliştiriliyor. WinDivert yakalaması, macOS sistem uzantısı ve çoklu ağ kartı gerçek donanımda doğrulanmadı. Çince, İngilizce ve Japonca dışındaki çeviriler makine üretimidir, gözden geçirilmemiştir.
 
 ## Belgeler
 

@@ -15,7 +15,7 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 | 综合状态（JSON） | `.\proxyfilter.exe status` | `./proxyfilter status` |
 | 阅读指南 | `Get-Content -Encoding UTF8 .\agent-readme.md` | `cat ./agent-readme.md` |
 
-`-V` / `--version` 和 `-h` / `--help` 不启动监听、不加锁、不创建数据目录。当前版本输出 `ProxyFilterGUI 0.03`。帮助与参数错误默认用系统语言。显式指定一次 `--data-dir <目录>` 时可以读取其中的语言偏好。Windows 图形版发布包在运行 CLI 子命令或旧版命令行参数时会自动附加父控制台输出。
+`-V` / `--version` 和 `-h` / `--help` 不启动监听、不加锁、不创建数据目录。当前版本输出 `ProxyFilterGUI 0.04`。帮助与参数错误默认用系统语言。显式指定一次 `--data-dir <目录>` 时可以读取其中的语言偏好。Windows 图形版发布包在运行 CLI 子命令或旧版命令行参数时会自动附加父控制台输出。
 
 所有子命令默认向 stdout 输出单行紧凑 JSON；失败时向 stderr 输出结构化 JSON 错误并返回非零退出码：
 
@@ -106,7 +106,7 @@ curl -s -b jar -H 'X-ProxyFilter: 1' "$BASE/api/call" -d '{"method":"read_profil
 
 `proxyfilter status`：
 ```json
-{"ok":true,"running":false,"source":"disk","version":"0.03","data_dir":"/path/to/data","encrypted":false,"locked":false,"engine":"Tun","listen_addr":"127.0.0.1:8765","active_profile":null,"rules_count":0,"proxies_count":0,"ports_count":0}
+{"ok":true,"running":false,"source":"disk","version":"0.04","data_dir":"/path/to/data","encrypted":false,"locked":false,"engine":"Tun","listen_addr":"127.0.0.1:8765","active_profile":null,"rules_count":0,"proxies_count":0,"ports_count":0}
 ```
 
 `proxyfilter encryption status`：
