@@ -128,7 +128,7 @@ fn search_dirs(path: &std::ffi::OsStr, root: bool) -> Vec<PathBuf> {
 }
 
 /// `PATH` for a command run with root rights: the system folders, then `path`.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 pub(super) fn root_path(path: &std::ffi::OsStr) -> std::ffi::OsString {
     let mut all = std::ffi::OsString::from(SYSTEM_DIRS.join(":"));
     // A trailing empty entry would mean the current folder.
