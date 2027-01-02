@@ -40,7 +40,7 @@
 | 目标用户、交付范围与责任划分 | [需求与分工](REQUIREMENTS.md) |
 | 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
 | Linux、macOS 的便携档案、更新文件和安装包 | [Unix 桌面打包](UNIX_PACKAGING.md) |
-| 各版本发布页的说明（中文默认，英文折叠），发版时自动用作发布页正文 | [0.03](releases/v0.03.md) · [0.02](releases/v0.02.md) · [0.01](releases/v0.01.md) |
+| 各版本发布页的说明（中文默认，英文折叠），发版时自动用作发布页正文 | [0.04](releases/v0.04.md) · [0.03](releases/v0.03.md) · [0.02](releases/v0.02.md) · [0.01](releases/v0.01.md) |
 | L1–L8 全层引擎技术调研、Win7–11/Linux/macOS 兼容矩阵与驱动边界 | [引擎调研与跨系统兼容](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md) |
 
 ## 测试和验收

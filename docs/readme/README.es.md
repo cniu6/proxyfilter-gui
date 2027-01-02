@@ -64,7 +64,7 @@ El navegador por Hong Kong, la música por Tokio, la red de la oficina en direct
 
 ### 1. Compilar
 
-Ya está disponible la **versión 0.03**: [página de `v0.03`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.03). Lo habitual es descargar [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-macos-x64.dmg)) o [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.03/ProxyFilterGUI-0.03-linux-x64.deb) (Debian / Ubuntu x64). Los instaladores no están firmados. [Descarga e instalación](../INSTALL.md) lista todos los archivos y cómo verificarlos. También puedes compilar desde el código:
+Ya está disponible la **versión 0.04**: [página de `v0.04`](https://github.com/cniu6/proxyfilter-gui/releases/tag/v0.04). Lo habitual es descargar [windows-setup.exe](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.04/ProxyFilterGUI-0.04-windows-setup.exe) (Windows), [macos-arm64.dmg](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.04/ProxyFilterGUI-0.04-macos-arm64.dmg) (Apple Silicon; [Intel](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.04/ProxyFilterGUI-0.04-macos-x64.dmg)) o [linux-x64.deb](https://github.com/cniu6/proxyfilter-gui/releases/download/v0.04/ProxyFilterGUI-0.04-linux-x64.deb) (Debian / Ubuntu x64). Los instaladores no están firmados. [Descarga e instalación](../INSTALL.md) lista todos los archivos y cómo verificarlos. También puedes compilar desde el código:
 
 Instala el último Rust stable (`rustup update stable`). Windows necesita las herramientas MSVC y macOS necesita Xcode.
 
@@ -199,7 +199,7 @@ Referencia completa: [guía para agentes](../../agent-readme.md).
 
 ## Estado
 
-Versión 0.03, en desarrollo. La intercepción WinDivert, la extensión de macOS y el soporte de varias tarjetas no se han verificado en equipos reales. Las traducciones salvo chino, inglés y japonés son automáticas y sin revisar.
+Versión 0.04, en desarrollo. La intercepción WinDivert, la extensión de macOS y el soporte de varias tarjetas no se han verificado en equipos reales. Las traducciones salvo chino, inglés y japonés son automáticas y sin revisar.
 
 ## Documentación
 

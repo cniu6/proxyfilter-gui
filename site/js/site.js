@@ -213,8 +213,8 @@
   });
 
   /* ───── 下载与构建命令 ───── */
-  const RELEASE_TAG = 'v0.03';
-  const ASSET_VER = '0.03';
+  const RELEASE_TAG = 'v0.04';
+  const ASSET_VER = '0.04';
   const RELEASE_URL = `https://github.com/cniu6/proxyfilter-gui/releases/tag/${RELEASE_TAG}`;
   const DL_BASE = `https://github.com/cniu6/proxyfilter-gui/releases/download/${RELEASE_TAG}`;
   const MIRRORS = [
@@ -285,7 +285,7 @@
     const mirrorNote = mirror === 'github'
       ? ''
       : `<p class="note">${L('使用镜像下载后，请务必对照 GitHub 的 SHA256SUMS.txt 核对校验值。', 'Verify mirror downloads against SHA256SUMS.txt from GitHub.')}</p>`;
-    const downloadHead = `<p><b>${L('下载 0.03 正式版：', 'Download version 0.03:')}</b> <a class="more" href="${RELEASE_URL}" target="_blank" rel="noopener">GitHub Releases</a> · <a class="more" href="${DL_BASE}/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a></p><div class="row" style="justify-content:flex-start;margin:10px 0">${buttons}</div><p class="note">${usual}</p><p class="note">${L('镜像：', 'Mirror:')}</p><div class="seg" id="mirror-seg" role="group" aria-label="Mirror" style="margin:6px 0 8px;flex-wrap:wrap">${mirrorBar}</div>${mirrorNote}<p><b>${L('或从源码构建：', 'Or build from source:')}</b></p>`;
+    const downloadHead = `<p><b>${L('下载 0.04 正式版：', 'Download version 0.04:')}</b> <a class="more" href="${RELEASE_URL}" target="_blank" rel="noopener">GitHub Releases</a> · <a class="more" href="${DL_BASE}/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a></p><div class="row" style="justify-content:flex-start;margin:10px 0">${buttons}</div><p class="note">${usual}</p><p class="note">${L('镜像：', 'Mirror:')}</p><div class="seg" id="mirror-seg" role="group" aria-label="Mirror" style="margin:6px 0 8px;flex-wrap:wrap">${mirrorBar}</div>${mirrorNote}<p><b>${L('或从源码构建：', 'Or build from source:')}</b></p>`;
     let body = downloadHead;
     if (build === 'windows') {
       body += block('cmd-main', `${cloneCmd}\n.\\target\\release\\proxyfilter.exe`) + `<p>${L('要用 TUN 或 WinDivert，改用打包脚本，它会下载并校验驱动（普通 cargo build 不带驱动）：', 'For TUN or WinDivert use the packaging script; it downloads and verifies the drivers, which a plain cargo build does not include:')}</p>` + block('cmd-extra', 'powershell -File installer/build.ps1 -Arch x64 -PortableOnly');
