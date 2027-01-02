@@ -1,17 +1,18 @@
 //! Time and output limits for the Unix platform tools. No shell or inherited terminal.
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
-/// Use the same executable resolution as the host compatibility check, even
-/// when the desktop session's PATH omits the system administration directories.
+/// Resolve and invoke a privileged system tool strictly from fixed trusted
+/// system directories without consulting the caller's `PATH`.
 pub(crate) fn system_tool(
     name: &str,
     args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
     input: &[u8],
 ) -> io::Result<Output> {
-    let path = crate::os_compat::find_in_path(name).ok_or(io::ErrorKind::NotFound)?;
+    let path = crate::os_compat::find_system_tool(name).ok_or(io::ErrorKind::NotFound)?;
     output(
         Command::new(path).args(args).env(
             "LC_ALL",
@@ -116,6 +117,7 @@ fn drive(
         return Err(io::ErrorKind::TimedOut.into());
     }
     let mut child = command
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -170,10 +172,42 @@ fn drive(
         }
     })();
     if result.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
+        terminate_child(&mut child);
     }
     result
+}
+
+/// Kill the child's entire process group on timeout or error. If killing
+/// fails with `EPERM` (for example a non-root caller timing out a setuid-root
+/// `pkexec`), poll `try_wait` briefly instead of blocking forever in `wait()`.
+fn terminate_child(child: &mut Child) {
+    let mut eperm = false;
+    if let Ok(pgid) = i32::try_from(child.id()) {
+        if pgid > 0 {
+            // SAFETY: `child` was spawned with `process_group(0)` and has not
+            // been reaped yet, so its PID/PGID cannot have been recycled.
+            let rc = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+            if rc != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) {
+                eperm = true;
+            }
+        }
+    }
+    if let Err(err) = child.kill() {
+        if err.raw_os_error() == Some(libc::EPERM) {
+            eperm = true;
+        }
+    }
+    if eperm {
+        let wait_until = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < wait_until {
+            match child.try_wait() {
+                Ok(Some(_)) | Err(_) => return,
+                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+    } else {
+        let _ = child.wait();
+    }
 }
 
 #[cfg(test)]
@@ -235,5 +269,36 @@ mod tests {
         .expect("early child exit must return exit status and stderr rather than BrokenPipe");
         assert_eq!(out.status.code(), Some(42));
         assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "real-error");
+    }
+
+    #[test]
+    fn timeout_kills_entire_process_group_including_grandchildren() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("grandchild.pid");
+        let script = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
+        let result = output(
+            Command::new("/bin/sh").args(["-c", &script]),
+            b"",
+            Instant::now() + Duration::from_millis(200),
+            4096,
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        if let Ok(text) = std::fs::read_to_string(&pid_file) {
+            if let Ok(pid) = text.trim().parse::<libc::pid_t>() {
+                // Give the kernel a brief moment to clean up the killed grandchild.
+                let mut alive = true;
+                for _ in 0..20 {
+                    // SAFETY: signal 0 only probes process existence.
+                    if unsafe { libc::kill(pid, 0) } != 0
+                        && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+                    {
+                        alive = false;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert!(!alive, "grandchild {pid} must be killed with process group");
+            }
+        }
     }
 }

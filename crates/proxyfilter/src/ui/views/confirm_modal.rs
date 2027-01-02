@@ -1025,7 +1025,7 @@ fn install_progress(
                     this.confirm = Some(match kind {
                         Fix::Packages => Confirm::InstallDependencies(InstallRequest::new(
                             this.missing_deps.clone(),
-                            this.host_env.is_elevated,
+                            this.host_env.is_root,
                         )),
                         Fix::Drivers => Confirm::InstallDrivers,
                         Fix::Ndis => Confirm::InstallNdis,

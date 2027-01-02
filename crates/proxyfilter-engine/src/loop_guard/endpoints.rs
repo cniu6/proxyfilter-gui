@@ -112,9 +112,8 @@ impl LoopGuard {
         port: u16,
         listener: SocketAddr,
     ) -> Option<&'static str> {
-        if (port == listener.port() && Host::parse(host) == Host::from_ip(listener.ip()))
-            || self.targets_listener(host, port)
-        {
+        let target = Host::parse(host);
+        if self.matches_listener(listener, &target, port) || self.targets_listener(host, port) {
             return self.reject_endpoint("self-listen-port-loop");
         }
         None
@@ -147,16 +146,19 @@ impl LoopGuard {
         if self.targets_listener(target_host, target_port) {
             return self.reject_endpoint("self-listen-port-loop");
         }
-        if let Some((host, port)) = listen_addr.rsplit_once(':') {
-            if port.parse::<u16>() == Ok(target_port)
-                && Host::parse(host) == Host::parse(target_host)
-            {
+        let target = Host::parse(target_host);
+        let listen = listen_addr.trim();
+        if let Ok(listener) = listen.parse::<SocketAddr>() {
+            if self.matches_listener(listener, &target, target_port) {
+                return self.reject_endpoint("self-listen-port-loop");
+            }
+        } else if let Some((host, port)) = listen.rsplit_once(':') {
+            if port.parse::<u16>() == Ok(target_port) && Host::parse(host) == target {
                 return self.reject_endpoint("self-listen-port-loop");
             }
         }
-        let host = Host::parse(target_host);
-        if cfg.infinite_connection_loop_detection && self.is_this_host(&host) {
-            return self.count_burst(host, target_port, cfg);
+        if cfg.infinite_connection_loop_detection && self.is_this_host(&target) {
+            return self.count_burst(target, target_port, cfg);
         }
         None
     }
@@ -203,5 +205,55 @@ impl LoopGuard {
     #[cfg(test)]
     pub(super) fn set_this_host_for_test(&self, ips: &[IpAddr]) {
         self.this_host.set_for_test(ips);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wildcard_listener_and_connection_checks_catch_local_non_loopback_ip() {
+        let guard = LoopGuard::new();
+        let lan_v4: IpAddr = "192.168.1.50".parse().unwrap();
+        let lan_v6: IpAddr = "fd00::50".parse().unwrap();
+        guard.set_this_host_for_test(&[lan_v4, lan_v6]);
+        let cfg = LoopDetectionConfig {
+            infinite_connection_loop_detection: false,
+            ..Default::default()
+        };
+
+        for wildcard in ["0.0.0.0:17890", "[::]:17890"] {
+            let listener: SocketAddr = wildcard.parse().unwrap();
+            assert_eq!(
+                guard.check_listener_loop("192.168.1.50", 17890, listener),
+                Some("self-listen-port-loop")
+            );
+            assert_eq!(
+                guard.check_listener_loop("fd00::50", 17890, listener),
+                Some("self-listen-port-loop")
+            );
+            assert_eq!(
+                guard.check_connection_loop("192.168.1.50", 17890, wildcard, &cfg),
+                Some("self-listen-port-loop")
+            );
+            assert_eq!(
+                guard.check_connection_loop("fd00::50", 17890, wildcard, &cfg),
+                Some("self-listen-port-loop")
+            );
+            // Remote IPs and different ports must not be flagged as self-loops.
+            assert_eq!(
+                guard.check_listener_loop("198.51.100.2", 17890, listener),
+                None
+            );
+            assert_eq!(
+                guard.check_connection_loop("198.51.100.2", 17890, wildcard, &cfg),
+                None
+            );
+            assert_eq!(
+                guard.check_connection_loop("192.168.1.50", 17891, wildcard, &cfg),
+                None
+            );
+        }
     }
 }

@@ -780,14 +780,14 @@ fn run(
         "start_install" => require_local(local).and_then(|()| {
             let env = proxyfilter_engine::probe_host(Some(&core.data_dir));
             let script: String = arg(params, 0)?;
-            let elevated: bool = arg(params, 1)?;
+            let _elevated: bool = arg(params, 1)?;
             let manager = PackageManager::detect();
             let expected = proxyfilter_engine::install_script(
                 &proxyfilter_engine::missing_dependencies(&env),
                 manager,
             );
             ensure!(expected.as_deref() == Some(script.as_str()), "script");
-            value(proxyfilter_engine::start_install(&script, elevated))
+            value(proxyfilter_engine::start_install(&script, env.is_root))
         }),
         "install_progress" => {
             require_local(local).and_then(|()| value(proxyfilter_engine::install_progress()))

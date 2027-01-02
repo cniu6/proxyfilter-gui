@@ -1107,7 +1107,7 @@ impl ProxyFilterApp {
         if self.deps_installing {
             return;
         }
-        if !proxyfilter_engine::start_install(&script, self.host_env.is_elevated) {
+        if !proxyfilter_engine::start_install(&script, self.host_env.is_root) {
             self.error(eng_tr::deps_failed("-"));
             cx.notify();
             return;

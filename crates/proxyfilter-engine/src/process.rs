@@ -423,6 +423,7 @@ mod tests {
         let pdir = root.join("42");
         std::fs::create_dir_all(pdir.join("fd")).unwrap();
         std::fs::write(pdir.join("comm"), "v6-app\n").unwrap();
+        symlink("/usr/bin/v6-app", pdir.join("exe")).unwrap();
         symlink("socket:[70001]", pdir.join("fd/3")).unwrap();
 
         let owner = linux_procfs::tcp_owner(

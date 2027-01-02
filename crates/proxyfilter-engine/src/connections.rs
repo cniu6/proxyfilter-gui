@@ -117,17 +117,24 @@ pub(crate) struct OwnedSocket {
     pub pid: u32,
 }
 
-/// TCP listeners and UDP sockets with their owners, without the 8192-row display cap. Sockets whose owner this user
-/// cannot see are left out.
-pub(crate) fn owned_sockets() -> Vec<OwnedSocket> {
+/// TCP listeners and UDP sockets with their owners, without the 8192-row
+/// display cap. Returns `None` when the underlying OS socket table could not
+/// be read so callers can keep their last valid snapshot instead of clearing it.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn try_owned_sockets() -> Option<Vec<OwnedSocket>> {
     #[cfg(windows)]
     {
-        windows_table::owned_sockets()
+        windows_table::try_owned_sockets()
     }
     #[cfg(target_os = "linux")]
     {
         use crate::process::linux_procfs;
         let root = std::path::Path::new("/proc");
+        if std::fs::metadata(root.join("net/tcp")).is_err()
+            && std::fs::metadata(root.join("net/udp")).is_err()
+        {
+            return None;
+        }
         let mut rows = linux_procfs::tcp_rows(root);
         rows.extend(linux_procfs::udp_rows(root));
         rows.retain(|r| {
@@ -135,40 +142,51 @@ pub(crate) fn owned_sockets() -> Vec<OwnedSocket> {
         });
         let inodes = rows.iter().map(|r| r.inode).collect();
         let owners = linux_procfs::inode_owners(root, Some(&inodes), None);
-        rows.into_iter()
-            .filter_map(|r| {
-                Some(OwnedSocket {
-                    protocol: r.protocol,
-                    local: r.local,
-                    listening: r.protocol == TransportProtocol::Tcp,
-                    pid: *owners.get(&r.inode)?,
+        Some(
+            rows.into_iter()
+                .filter_map(|r| {
+                    Some(OwnedSocket {
+                        protocol: r.protocol,
+                        local: r.local,
+                        listening: r.protocol == TransportProtocol::Tcp,
+                        pid: *owners.get(&r.inode)?,
+                    })
                 })
-            })
-            .collect()
+                .collect(),
+        )
     }
     #[cfg(target_os = "macos")]
     {
         use crate::process::macos_libproc::{self, SockProto};
-        macos_libproc::sockets()
-            .into_iter()
-            .map(|(pid, sock)| {
-                let protocol = match sock.proto {
-                    SockProto::Tcp => TransportProtocol::Tcp,
-                    SockProto::Udp => TransportProtocol::Udp,
-                };
-                OwnedSocket {
-                    protocol,
-                    local: sock.local,
-                    listening: sock.tcp_state == Some(1),
-                    pid,
-                }
-            })
-            .collect()
+        Some(
+            macos_libproc::sockets()
+                .into_iter()
+                .map(|(pid, sock)| {
+                    let protocol = match sock.proto {
+                        SockProto::Tcp => TransportProtocol::Tcp,
+                        SockProto::Udp => TransportProtocol::Udp,
+                    };
+                    OwnedSocket {
+                        protocol,
+                        local: sock.local,
+                        listening: sock.tcp_state == Some(1),
+                        pid,
+                    }
+                })
+                .collect(),
+        )
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
-        Vec::new()
+        None
     }
+}
+
+/// TCP listeners and UDP sockets with their owners, without the 8192-row display cap. Sockets whose owner this user
+/// cannot see are left out.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn owned_sockets() -> Vec<OwnedSocket> {
+    try_owned_sockets().unwrap_or_default()
 }
 
 /// XNU `TSI_S_*` TCP states collapsed like the other platforms.

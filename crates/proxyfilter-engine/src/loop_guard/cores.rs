@@ -12,7 +12,7 @@
 
 use super::chain;
 use super::LoopGuard;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use proxyfilter_core::{AutoBypassReason, CompiledRuleSnapshot, DnsAndLeakConfig};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
@@ -30,6 +30,15 @@ const MAX_VETTED: usize = 1024;
 
 type Endpoint = (Option<IpAddr>, u16);
 
+fn normalize_path(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    if cfg!(any(windows, target_os = "macos")) || path.contains(':') {
+        path.to_lowercase()
+    } else {
+        path
+    }
+}
+
 #[derive(Default)]
 struct State {
     /// Snapshot `(lineage_id, endpoints_epoch)` the endpoints were taken from.
@@ -44,13 +53,21 @@ struct State {
     dialed: Vec<Endpoint>,
     /// Processes serving those endpoints at the last look, with their paths.
     owners: HashMap<u32, String>,
-    /// Processes whose dial already caused a look.
-    vetted: HashSet<u32>,
+    /// Processes `(pid, normalized_path)` whose dial already caused a look.
+    vetted: HashSet<(u32, String)>,
     loaded_at: Option<Instant>,
-    refreshing: bool,
+    /// Last scan attempt timestamp, used to throttle failed background retries
+    /// without overwriting `loaded_at` or clearing `owners`.
+    last_attempt: Option<Instant>,
+    /// Active scans currently running for this generation.
+    in_flight: usize,
 }
 
 impl State {
+    fn is_refreshing(&self) -> bool {
+        self.in_flight > 0
+    }
+
     fn all_endpoints(&self) -> Vec<Endpoint> {
         self.endpoints.iter().chain(&self.dialed).copied().collect()
     }
@@ -78,27 +95,38 @@ impl State {
 #[derive(Default, Clone)]
 pub(super) struct LocalCores {
     state: Arc<Mutex<State>>,
+    /// Wakes `contains()` callers waiting on an in-flight initial scan.
+    ready: Arc<Condvar>,
     /// One look at a time before a dial; the rest wait for its answer.
     gate: Arc<tokio::sync::Mutex<()>>,
 }
 
-/// Clears `refreshing` if a scan dies, so a later caller tries again.
+/// Decrements `in_flight` and wakes waiters even if a scan panics or cancels.
 struct Refreshing {
     state: Arc<Mutex<State>>,
+    ready: Arc<Condvar>,
     generation: u64,
 }
 
 impl Drop for Refreshing {
     fn drop(&mut self) {
-        let mut state = self.state.lock();
-        if state.generation == self.generation {
-            state.refreshing = false;
+        {
+            let mut state = self.state.lock();
+            if state.generation == self.generation {
+                state.in_flight = state.in_flight.saturating_sub(1);
+            }
         }
+        self.ready.notify_all();
     }
 }
 
 impl LocalCores {
-    fn sync_version(state: &mut State, guard: &LoopGuard, snapshot: &CompiledRuleSnapshot) {
+    fn sync_version(
+        state: &mut State,
+        ready: &Condvar,
+        guard: &LoopGuard,
+        snapshot: &CompiledRuleSnapshot,
+    ) {
         let key = (snapshot.lineage_id, snapshot.endpoints_epoch);
         if state.version != Some(key) {
             state.version = Some(key);
@@ -108,32 +136,48 @@ impl LocalCores {
             state.owners.clear();
             state.vetted.clear();
             state.loaded_at = None;
-            state.refreshing = false;
+            state.last_attempt = None;
+            state.in_flight = 0;
+            ready.notify_all();
         }
     }
 
-    fn store(state: &mut State, generation: u64, owners: HashMap<u32, String>) {
-        if state.generation == generation {
-            state.owners = owners;
-            state.loaded_at = Some(Instant::now());
+    /// Store a fresh owner map for `generation`. When `owners` is `None` (table
+    /// read failed), preserve the last valid `owners` instead of clearing it.
+    fn store(state: &mut State, generation: u64, owners: Option<HashMap<u32, String>>) -> bool {
+        if state.generation != generation {
+            return false;
         }
+        let now = Instant::now();
+        state.last_attempt = Some(now);
+        let Some(owners) = owners else {
+            return false;
+        };
+        state.owners = owners;
+        state.vetted.clear();
+        state.loaded_at = Some(now);
+        true
     }
 
     fn spawn_refresh(&self, state: &mut State) {
         let endpoints = state.all_endpoints();
         let generation = state.generation;
-        state.refreshing = true;
+        state.in_flight += 1;
+        state.last_attempt = Some(Instant::now());
         let shared = Arc::clone(&self.state);
+        let ready = Arc::clone(&self.ready);
         let spawn = std::thread::Builder::new().spawn(move || {
             let _reset = Refreshing {
                 state: Arc::clone(&shared),
+                ready: Arc::clone(&ready),
                 generation,
             };
             let owners = scan(&endpoints);
             Self::store(&mut shared.lock(), generation, owners);
         });
         if spawn.is_err() {
-            state.refreshing = false;
+            state.in_flight = state.in_flight.saturating_sub(1);
+            self.ready.notify_all();
         }
     }
 
@@ -149,25 +193,25 @@ impl LocalCores {
         if !guard.this_host.contains(hop.ip()) {
             return false;
         }
-        // Fast path: once this snapshot's endpoints are loaded and both the
-        // target hop and caller PID have already been vetted, avoid the async
-        // gate mutex and blocking socket-table scan on every connection.
-        {
+        let caller_key = (pid != 0).then(|| (pid, normalize_path(path)));
+        // Fast path: only for an identified, already-vetted `(pid, path)` whose
+        // hop is covered and whose snapshot is strictly fresher than `BEFORE_DIAL`.
+        // Unknown callers (`pid == 0`) or expired caches (`>= BEFORE_DIAL` / `>= REFRESH`)
+        // always run a synchronous gate-serialized scan instead of reusing stale data.
+        if let Some(key) = caller_key.as_ref() {
             let mut state = self.state.lock();
-            Self::sync_version(&mut state, guard, snapshot);
-            if let Some(loaded_at) = state.loaded_at {
-                if state.covers(hop) && (pid == 0 || state.vetted.contains(&pid)) {
-                    if loaded_at.elapsed() >= REFRESH && !state.refreshing {
-                        self.spawn_refresh(&mut state);
-                    }
-                    return pid != 0 && state.serves(pid, path);
-                }
+            Self::sync_version(&mut state, &self.ready, guard, snapshot);
+            if state.loaded_at.is_some_and(|at| at.elapsed() < BEFORE_DIAL)
+                && state.covers(hop)
+                && state.vetted.contains(key)
+            {
+                return state.serves(pid, path);
             }
         }
         let _turn = self.gate.lock().await;
         let job = {
             let mut state = self.state.lock();
-            Self::sync_version(&mut state, guard, snapshot);
+            Self::sync_version(&mut state, &self.ready, guard, snapshot);
             let added = !state.covers(hop) && state.dialed.len() < MAX_DIALED;
             if added {
                 state
@@ -175,21 +219,38 @@ impl LocalCores {
                     .push((Some(hop.ip().to_canonical()), hop.port()));
             }
             let stale = state.loaded_at.is_none_or(|at| at.elapsed() >= BEFORE_DIAL);
-            let new_caller = pid != 0 && !state.vetted.contains(&pid);
-            (added || stale || new_caller).then(|| (state.all_endpoints(), state.generation))
+            let needs_vet = caller_key
+                .as_ref()
+                .is_none_or(|key| !state.vetted.contains(key));
+            if added || stale || needs_vet {
+                state.in_flight += 1;
+                state.last_attempt = Some(Instant::now());
+                Some((state.all_endpoints(), state.generation))
+            } else {
+                None
+            }
         };
         if let Some((endpoints, generation)) = job {
-            let owners = tokio::task::spawn_blocking(move || scan(&endpoints)).await;
-            if let Ok(owners) = owners {
-                let mut state = self.state.lock();
-                Self::store(&mut state, generation, owners);
-                if state.generation == generation && pid != 0 {
-                    if state.vetted.len() >= MAX_VETTED {
-                        state.vetted.clear();
+            let shared = Arc::clone(&self.state);
+            let ready = Arc::clone(&self.ready);
+            let _ = tokio::task::spawn_blocking(move || {
+                let _reset = Refreshing {
+                    state: Arc::clone(&shared),
+                    ready: Arc::clone(&ready),
+                    generation,
+                };
+                let owners = scan(&endpoints);
+                let mut state = shared.lock();
+                if Self::store(&mut state, generation, owners) {
+                    if let Some(key) = caller_key {
+                        if state.vetted.len() >= MAX_VETTED {
+                            state.vetted.clear();
+                        }
+                        state.vetted.insert(key);
                     }
-                    state.vetted.insert(pid);
                 }
-            }
+            })
+            .await;
         }
         pid != 0 && self.state.lock().serves(pid, path)
     }
@@ -205,28 +266,56 @@ impl LocalCores {
             return false;
         }
         let mut state = self.state.lock();
-        Self::sync_version(&mut state, guard, snapshot);
+        Self::sync_version(&mut state, &self.ready, guard, snapshot);
         if state.endpoints.is_empty() && state.dialed.is_empty() {
             return false;
         }
-        let stale = state.loaded_at.is_none_or(|at| at.elapsed() >= REFRESH);
-        if stale && !state.refreshing {
-            if state.loaded_at.is_none() {
-                // First look after a change: answer from fresh data while
-                // preventing concurrent callers from issuing duplicate scans.
-                let endpoints = state.all_endpoints();
+        let Some(loaded_at) = state.loaded_at else {
+            if state.is_refreshing() {
+                // Another caller is already running the initial scan for this
+                // generation; wait until it completes so the core's very first
+                // outbound connections are judged against real owner data.
                 let generation = state.generation;
-                state.refreshing = true;
-                drop(state);
-                let _reset = Refreshing {
-                    state: Arc::clone(&self.state),
-                    generation,
-                };
-                let owners = scan(&endpoints);
-                let mut state = self.state.lock();
-                Self::store(&mut state, generation, owners);
+                while state.generation == generation
+                    && state.loaded_at.is_none()
+                    && state.is_refreshing()
+                {
+                    self.ready.wait(&mut state);
+                }
+                Self::sync_version(&mut state, &self.ready, guard, snapshot);
+                if state.endpoints.is_empty() && state.dialed.is_empty() {
+                    return false;
+                }
                 return state.serves(pid, path);
             }
+            if state
+                .last_attempt
+                .is_some_and(|at| at.elapsed() < BEFORE_DIAL)
+            {
+                return false;
+            }
+            // First look after a change: answer from fresh data while
+            // preventing concurrent callers from issuing duplicate scans.
+            let endpoints = state.all_endpoints();
+            let generation = state.generation;
+            state.in_flight += 1;
+            state.last_attempt = Some(Instant::now());
+            drop(state);
+            let _reset = Refreshing {
+                state: Arc::clone(&self.state),
+                ready: Arc::clone(&self.ready),
+                generation,
+            };
+            let owners = scan(&endpoints);
+            let mut state = self.state.lock();
+            Self::store(&mut state, generation, owners);
+            return state.serves(pid, path);
+        };
+        let stale = loaded_at.elapsed() >= REFRESH;
+        let retry_ready = state
+            .last_attempt
+            .is_none_or(|at| at.elapsed() >= BEFORE_DIAL);
+        if stale && retry_ready && !state.is_refreshing() {
             self.spawn_refresh(&mut state);
         }
         state.serves(pid, path)
@@ -239,18 +328,22 @@ impl LocalCores {
         state.generation = state.generation.wrapping_add(1);
         state.endpoints = ports.iter().map(|&p| (None, p)).collect();
         state.owners = pids.iter().map(|&pid| (pid, String::new())).collect();
+        state.vetted.clear();
         state.loaded_at = Some(Instant::now());
-        state.refreshing = false;
+        state.last_attempt = state.loaded_at;
+        state.in_flight = 0;
+        self.ready.notify_all();
     }
 }
 
 /// One look at the machine: the processes serving `endpoints`. Our own process
-/// is left out; it is our Mixed port, never a separate core.
-fn scan(endpoints: &[Endpoint]) -> HashMap<u32, String> {
+/// is left out; it is our Mixed port, never a separate core. Returns `None`
+/// when the kernel socket table could not be read.
+fn scan(endpoints: &[Endpoint]) -> Option<HashMap<u32, String>> {
     if endpoints.is_empty() {
-        return HashMap::new();
+        return Some(HashMap::new());
     }
-    let sockets = crate::connections::owned_sockets();
+    let sockets = crate::connections::try_owned_sockets()?;
     let procs = crate::process::list_process_nodes()
         .into_iter()
         .map(|node| {
@@ -261,7 +354,12 @@ fn scan(endpoints: &[Endpoint]) -> HashMap<u32, String> {
             (node.pid, process)
         })
         .collect();
-    chain::serving(&sockets, &procs, endpoints, std::process::id())
+    Some(chain::serving(
+        &sockets,
+        &procs,
+        endpoints,
+        std::process::id(),
+    ))
 }
 
 fn local_node_endpoints(
@@ -747,7 +845,7 @@ mod tests {
         assert!(snap3.endpoints_epoch > snap2.endpoints_epoch);
         {
             let mut state = guard.cores.state.lock();
-            LocalCores::sync_version(&mut state, &guard, &snap3);
+            LocalCores::sync_version(&mut state, &guard.cores.ready, &guard, &snap3);
             assert_eq!(state.generation, gen1.wrapping_add(1));
             assert!(state.owners.is_empty());
             assert!(state.vetted.is_empty());
@@ -771,7 +869,7 @@ mod tests {
         assert!(snap4.endpoints_epoch > snap3.endpoints_epoch);
         {
             let mut state = guard.cores.state.lock();
-            LocalCores::sync_version(&mut state, &guard, &snap4);
+            LocalCores::sync_version(&mut state, &guard.cores.ready, &guard, &snap4);
             assert_eq!(state.generation, gen2.wrapping_add(1));
             assert!(state.owners.is_empty());
             assert_eq!(
@@ -792,10 +890,151 @@ mod tests {
         assert_ne!(other_snap.lineage_id, snap4.lineage_id);
         {
             let mut state = guard.cores.state.lock();
-            LocalCores::sync_version(&mut state, &guard, &other_snap);
+            LocalCores::sync_version(&mut state, &guard.cores.ready, &guard, &other_snap);
             assert_eq!(state.generation, gen3.wrapping_add(1));
             assert!(state.owners.is_empty());
             assert!(state.loaded_at.is_none());
+        }
+    }
+
+    #[test]
+    fn contains_waits_for_in_flight_initial_scan_via_condvar() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let guard = Arc::new(LoopGuard::new());
+        let rules = RuleEngine::new(
+            vec![],
+            vec![node("core", "127.0.0.1", 7890)],
+            RuleAction::Direct,
+        );
+        let snap = rules.snapshot();
+        {
+            let mut state = guard.cores.state.lock();
+            LocalCores::sync_version(&mut state, &guard.cores.ready, &guard, &snap);
+            state.in_flight = 1;
+            assert!(state.loaded_at.is_none());
+        }
+
+        let finished = Arc::new(AtomicBool::new(false));
+        let finished_bg = Arc::clone(&finished);
+        let guard_bg = Arc::clone(&guard);
+        let snap_bg = Arc::clone(&snap);
+        let waiter = std::thread::spawn(move || {
+            let matched = guard_bg
+                .cores
+                .contains(&guard_bg, &snap_bg, 4242, "/opt/core/mihomo");
+            finished_bg.store(true, Ordering::SeqCst);
+            matched
+        });
+
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(
+            !finished.load(Ordering::SeqCst),
+            "contains() must block on Condvar while initial scan is still running"
+        );
+
+        {
+            let mut state = guard.cores.state.lock();
+            let generation = state.generation;
+            let mut owners = HashMap::new();
+            owners.insert(4242, "/opt/core/mihomo".into());
+            assert!(LocalCores::store(&mut state, generation, Some(owners)));
+            state.in_flight = 0;
+        }
+        guard.cores.ready.notify_all();
+
+        assert!(
+            waiter.join().unwrap(),
+            "first connection must see the freshly scanned proxy core owner"
+        );
+    }
+
+    #[test]
+    fn store_preserves_owners_on_scan_failure_and_clears_vetted_on_success() {
+        let mut state = State {
+            generation: 7,
+            loaded_at: Some(Instant::now()),
+            ..State::default()
+        };
+        state.owners.insert(4242, "/opt/core/xray".into());
+        state.vetted.insert((100, "/usr/bin/curl".into()));
+
+        // Failed socket table read must keep last valid owners and vetted entries.
+        assert!(!LocalCores::store(&mut state, 7, None));
+        assert_eq!(
+            state.owners.get(&4242).map(String::as_str),
+            Some("/opt/core/xray")
+        );
+        assert!(state.vetted.contains(&(100, "/usr/bin/curl".into())));
+
+        // Successful refresh replaces owners and clears vetted cache.
+        let mut fresh = HashMap::new();
+        fresh.insert(5050, "/opt/core/sing-box".into());
+        assert!(LocalCores::store(&mut state, 7, Some(fresh)));
+        assert_eq!(
+            state.owners.get(&5050).map(String::as_str),
+            Some("/opt/core/sing-box")
+        );
+        assert!(!state.owners.contains_key(&4242));
+        assert!(state.vetted.is_empty());
+    }
+
+    #[tokio::test]
+    async fn before_dial_rechecks_pid_zero_changed_path_and_expired_cache() {
+        let guard = LoopGuard::new();
+        let rules = RuleEngine::new(
+            vec![],
+            vec![node("core", "127.0.0.1", 7890)],
+            RuleAction::Direct,
+        );
+        let snap = rules.snapshot();
+        let hop: SocketAddr = "127.0.0.1:7890".parse().unwrap();
+        let me = std::process::id();
+
+        let _ = guard
+            .before_local_dial(&snap, hop, (me, "/opt/app/a"))
+            .await;
+        let t1 = guard.cores.state.lock().loaded_at.expect("initial scan");
+        assert!(guard
+            .cores
+            .state
+            .lock()
+            .vetted
+            .contains(&(me, normalize_path("/opt/app/a"))));
+
+        // Different path under same PID (PID reuse) must not hit vetted fast path.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let _ = guard
+            .before_local_dial(&snap, hop, (me, "/opt/app/b"))
+            .await;
+        let t2 = guard
+            .cores
+            .state
+            .lock()
+            .loaded_at
+            .expect("path-change scan");
+        assert!(t2 > t1, "changed executable path must trigger a fresh scan");
+
+        // Unknown caller (`pid == 0`) must trigger a synchronous scan.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let _ = guard.before_local_dial(&snap, hop, (0, "")).await;
+        let t3 = guard.cores.state.lock().loaded_at.expect("pid-zero scan");
+        assert!(t3 > t2, "pid == 0 must not bypass before_dial scan");
+
+        // Expired cache (`>= BEFORE_DIAL`) must rescan synchronously even for vetted caller.
+        let _ = guard
+            .before_local_dial(&snap, hop, (me, "/opt/app/b"))
+            .await;
+        if let Some(expired) = Instant::now().checked_sub(BEFORE_DIAL + Duration::from_millis(50)) {
+            guard.cores.state.lock().loaded_at = Some(expired);
+            let _ = guard
+                .before_local_dial(&snap, hop, (me, "/opt/app/b"))
+                .await;
+            let t4 = guard.cores.state.lock().loaded_at.expect("expired rescan");
+            assert!(
+                t4 > expired,
+                "expired cache must rescan synchronously under gate"
+            );
         }
     }
 }

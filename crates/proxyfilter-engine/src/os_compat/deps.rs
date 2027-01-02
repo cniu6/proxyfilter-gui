@@ -2,7 +2,7 @@
 //! missing ones. The command is built only from fixed package names; nothing
 //! typed or read from a file ever reaches the root shell.
 
-use super::{find_in_path, find_iproute2, HostEnvironment};
+use super::{find_in_path, find_iproute2, find_system_tool, HostEnvironment};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Something an engine needs that this system does not have yet.
@@ -129,13 +129,65 @@ pub fn install_script(missing: &[Dependency], manager: Option<PackageManager>) -
     (!steps.is_empty()).then(|| steps.join(" && "))
 }
 
-/// The same work as one line to paste into a terminal.
-pub fn terminal_command(script: &str, elevated: bool) -> String {
-    if elevated {
+/// Verify `script` matches one of the fixed install templates produced by
+/// [`install_script`]. Prevents any caller mistake from running arbitrary
+/// commands or injected shell metacharacters in a privileged shell.
+pub(crate) fn is_allowed_install_script(script: &str) -> bool {
+    if script.is_empty() {
+        return false;
+    }
+    if install_script(&[Dependency::TunModule], None).as_deref() == Some(script) {
+        return true;
+    }
+    const DEP_SETS: [&[Dependency]; 8] = [
+        &[Dependency::Iproute2],
+        &[Dependency::Nftables],
+        &[Dependency::Iproute2, Dependency::Nftables],
+        &[Dependency::Nftables, Dependency::Iproute2],
+        &[Dependency::Iproute2, Dependency::TunModule],
+        &[Dependency::Nftables, Dependency::TunModule],
+        &[
+            Dependency::Iproute2,
+            Dependency::Nftables,
+            Dependency::TunModule,
+        ],
+        &[
+            Dependency::Nftables,
+            Dependency::Iproute2,
+            Dependency::TunModule,
+        ],
+    ];
+    for (manager, _) in PackageManager::ALL {
+        for deps in DEP_SETS {
+            if install_script(deps, Some(manager)).as_deref() == Some(script) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// On Linux, a non-root process with `CAP_NET_ADMIN` sets `is_elevated = true`
+/// for network engines but still lacks real root privileges (`geteuid() == 0`)
+/// needed for package managers and `modprobe`.
+fn effective_root(elevated: bool) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: `geteuid` has no preconditions and never fails.
+        elevated && unsafe { libc::geteuid() == 0 }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        elevated
+    }
+}
+
+fn terminal_command_for(script: &str, is_root: bool, has_sudo: bool, has_doas: bool) -> String {
+    if is_root {
         script.to_owned()
     } else {
         // Alpine and Void installs often ship `doas` and no `sudo`.
-        let root = if find_in_path("sudo").is_none() && find_in_path("doas").is_some() {
+        let root = if !has_sudo && has_doas {
             "doas"
         } else {
             "sudo"
@@ -145,10 +197,20 @@ pub fn terminal_command(script: &str, elevated: bool) -> String {
     }
 }
 
+/// The same work as one line to paste into a terminal.
+pub fn terminal_command(script: &str, elevated: bool) -> String {
+    terminal_command_for(
+        script,
+        effective_root(elevated),
+        find_system_tool("sudo").is_some(),
+        find_system_tool("doas").is_some(),
+    )
+}
+
 /// Whether this process can run a root command: it is root already, or the
 /// desktop can ask for authorization through Polkit.
 pub fn can_run_as_root(elevated: bool) -> bool {
-    elevated || find_in_path("pkexec").is_some()
+    effective_root(elevated) || find_system_tool("pkexec").is_some()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -195,8 +257,12 @@ fn keep(output: &mut Vec<u8>, chunk: &[u8]) {
 }
 
 /// Run `script` as root in the background; [`install_progress`] follows it.
-/// `false` when an install is already running or could not be started.
+/// `false` when `script` is not a known install template, an install is already
+/// running, or the background thread could not be started.
 pub fn start_install(script: &str, elevated: bool) -> bool {
+    if !is_allowed_install_script(script) {
+        return false;
+    }
     {
         let mut job = job();
         if job.running {
@@ -239,21 +305,29 @@ pub fn install_progress() -> InstallProgress {
 #[cfg(target_os = "linux")]
 fn run_install(
     script: &str,
-    elevated: bool,
+    _elevated: bool,
     sink: &mut dyn FnMut(&[u8]),
 ) -> Result<(), InstallError> {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    let mut command = if elevated {
+    if !is_allowed_install_script(script) {
+        return Err(InstallError::Failed(None));
+    }
+    // Always decide elevation from live effective UID rather than caller input
+    // so non-root `CAP_NET_ADMIN` processes still go through `pkexec`.
+    let is_root = unsafe { libc::geteuid() == 0 };
+    let mut command = if is_root {
         Command::new("/bin/sh")
     } else {
-        let pkexec = find_in_path("pkexec").ok_or(InstallError::Failed(None))?;
+        let pkexec = find_system_tool("pkexec").ok_or(InstallError::Failed(None))?;
         let mut command = Command::new(pkexec);
         command.arg("/bin/sh");
         command
     };
-    command.args(["-c", &format!("exec 2>&1; set -x; {script}")]);
+    command
+        .env("PATH", super::redirect::TRUSTED_SYSTEM_PATH)
+        .args(["-c", &format!("exec 2>&1; set -x; {script}")]);
     let deadline = Instant::now() + Duration::from_secs(30 * 60);
     let status = crate::unix_command::stream(&mut command, deadline, sink).map_err(|err| {
         sink(format!("{err}\n").as_bytes());
@@ -262,7 +336,7 @@ fn run_install(
     match status.code() {
         Some(0) => Ok(()),
         // pkexec: 126 is a dismissed prompt, 127 a refused authorization.
-        Some(126 | 127) if !elevated => Err(InstallError::Denied),
+        Some(126 | 127) if !is_root => Err(InstallError::Denied),
         code => Err(InstallError::Failed(code)),
     }
 }
@@ -331,6 +405,56 @@ mod tests {
         keep(&mut output, b"end");
         assert_eq!(output.len(), KEPT_OUTPUT);
         assert!(output.ends_with(b"aend"));
+    }
+
+    #[test]
+    fn start_install_accepts_only_fixed_templates_and_rejects_injection() {
+        let both = [Dependency::Iproute2, Dependency::Nftables];
+        for (manager, _) in PackageManager::ALL {
+            let script = install_script(&both, Some(manager)).unwrap();
+            assert!(is_allowed_install_script(&script));
+        }
+        assert!(is_allowed_install_script("modprobe tun"));
+        for bad in [
+            "",
+            "id",
+            "modprobe tun; id",
+            "modprobe tun && whoami",
+            "dnf install -y iproute nftables $(id)",
+            "dnf install -y iproute `id`",
+            "modprobe tun\nid",
+            "apt-get install -y curl",
+        ] {
+            assert!(
+                !is_allowed_install_script(bad),
+                "unexpectedly allowed script: {bad:?}"
+            );
+            assert!(!start_install(bad, false));
+        }
+    }
+
+    #[test]
+    fn terminal_command_wraps_non_root_invocations_with_sudo_or_doas() {
+        assert_eq!(
+            terminal_command_for("modprobe tun", true, true, false),
+            "modprobe tun"
+        );
+        assert_eq!(
+            terminal_command_for("modprobe tun", false, true, true),
+            "sudo sh -c 'modprobe tun'"
+        );
+        assert_eq!(
+            terminal_command_for("modprobe tun", false, false, true),
+            "doas sh -c 'modprobe tun'"
+        );
+        #[cfg(target_os = "linux")]
+        if unsafe { libc::geteuid() != 0 } {
+            let cmd = terminal_command("modprobe tun", true);
+            assert!(
+                cmd.starts_with("sudo ") || cmd.starts_with("doas "),
+                "non-root Linux process must never omit sudo/doas: {cmd}"
+            );
+        }
     }
 
     /// Feeds the distro check in CI with the very script the app would run.

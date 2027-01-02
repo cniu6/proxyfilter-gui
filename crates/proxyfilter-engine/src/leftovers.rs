@@ -11,9 +11,12 @@
 use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
+
+/// Upper bound on a persisted leftover route list (256 KiB).
+const MAX_ROUTE_FILE_BYTES: usize = 256 * 1024;
 
 /// Where route lists are kept between runs. Unset (tests, tools) means no
 /// files are written and only marker-based cleanup runs.
@@ -63,13 +66,19 @@ pub(crate) mod routes {
         }
     }
 
-    /// The list a previous run left, if any.
+    /// The list a previous run left, if any. Opens without following symlinks
+    /// or reparse points, verifies it is a regular file, and caps reads at 256 KiB.
     pub(crate) fn load(name: &str) -> Vec<RouteEntry> {
         let Some(path) = file(name) else {
             return Vec::new();
         };
-        let Ok(bytes) = std::fs::read(&path) else {
-            return Vec::new();
+        let bytes = match read_regular_file(&path, MAX_ROUTE_FILE_BYTES) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return Vec::new(),
+            Err(err) => {
+                tracing::warn!(%err, name, "unsafe or unreadable route list was rejected");
+                return Vec::new();
+            }
         };
         serde_json::from_slice(&bytes).unwrap_or_else(|_| {
             tracing::warn!(name, "unreadable route list was discarded");
@@ -184,6 +193,145 @@ pub(crate) fn port_in_use(port: u16, v6: bool) -> bool {
     }
 }
 
+fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// On macOS, `/var`, `/tmp`, and `/etc` are SIP-protected OS symlinks into `/private`.
+fn is_macos_system_root_symlink(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        matches!(path.to_str(), Some("/var" | "/tmp" | "/etc"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// Reject symbolic links or NTFS reparse points along every existing directory
+/// component of `dir`.
+fn check_ancestors_no_link(dir: &Path) -> io::Result<()> {
+    let mut current = PathBuf::new();
+    for component in dir.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => {
+                current.push(component.as_os_str());
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "parent directory traversal is not allowed",
+                ));
+            }
+            Component::Normal(part) => {
+                current.push(part);
+                if is_macos_system_root_symlink(&current) {
+                    continue;
+                }
+                match std::fs::symlink_metadata(&current) {
+                    Ok(meta) => {
+                        if is_symlink_or_reparse(&meta) {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                "a directory component is a symbolic link or reparse point",
+                            ));
+                        }
+                        if !meta.is_dir() {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                "a directory component is not a directory",
+                            ));
+                        }
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Open `path` without following symlinks/reparse points or blocking on FIFOs,
+/// check `metadata().is_file()`, and cap the read at `max_bytes`.
+fn read_regular_file(path: &Path, max_bytes: usize) -> io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+
+    if let Some(parent) = path.parent() {
+        check_ancestors_no_link(parent)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = match opts.open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
+        };
+        let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
+        // SAFETY: `file` is an open handle owned by this function and `info` is writable.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, info.as_mut_ptr()) }
+            == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: initialized by `GetFileInformationByHandle` on success.
+        let info = unsafe { info.assume_init() };
+        if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "refusing to read reparse point file",
+            ));
+        }
+    }
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "leftover file is not a regular file",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "leftover file exceeds size limit",
+        ));
+    }
+    Ok(Some(bytes))
+}
+
 /// Replace `path` with `bytes` so a reader never sees half a file.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
@@ -191,9 +339,19 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("no parent directory"))?;
+    check_ancestors_no_link(dir)?;
     proxyfilter_core::config::create_folder(dir)?;
-    if dir.is_symlink() {
-        return Err(io::Error::other("the folder is a symbolic link"));
+    check_ancestors_no_link(dir)?;
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if is_symlink_or_reparse(&meta) || !meta.is_file() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "target path is a symbolic link, reparse point, or non-regular file",
+            ));
+        }
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
     }
     let stem = path.file_name().and_then(|n| n.to_str()).unwrap_or("state");
     let (tmp, mut file) = (|| {
@@ -285,5 +443,52 @@ mod tests {
         write_atomic(&path, b"second").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"second");
         assert!(!path.with_extension("tmp").exists());
+    }
+
+    #[test]
+    fn read_regular_file_enforces_256k_limit_and_rejects_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("oversized.json");
+        std::fs::write(&big, vec![b' '; MAX_ROUTE_FILE_BYTES + 1]).unwrap();
+        assert_eq!(
+            read_regular_file(&big, MAX_ROUTE_FILE_BYTES)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        let exact = dir.path().join("exact.json");
+        std::fs::write(&exact, vec![b'a'; MAX_ROUTE_FILE_BYTES]).unwrap();
+        assert_eq!(
+            read_regular_file(&exact, MAX_ROUTE_FILE_BYTES)
+                .unwrap()
+                .unwrap()
+                .len(),
+            MAX_ROUTE_FILE_BYTES
+        );
+
+        let sub = dir.path().join("a-dir");
+        std::fs::create_dir(&sub).unwrap();
+        assert!(read_regular_file(&sub, MAX_ROUTE_FILE_BYTES).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_symlinks_are_rejected_for_load_and_atomic_write_ancestors() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.json");
+        std::fs::write(&real, b"[]").unwrap();
+        let link = dir.path().join("link.json");
+        symlink(&real, &link).unwrap();
+        assert!(read_regular_file(&link, MAX_ROUTE_FILE_BYTES).is_err());
+        assert!(write_atomic(&link, b"[]").is_err());
+
+        let target_dir = dir.path().join("real-dir");
+        std::fs::create_dir(&target_dir).unwrap();
+        let link_dir = dir.path().join("link-dir");
+        symlink(&target_dir, &link_dir).unwrap();
+        assert!(write_atomic(&link_dir.join("sub").join("state.json"), b"[]").is_err());
     }
 }

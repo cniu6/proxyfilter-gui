@@ -77,7 +77,7 @@ pub(super) fn button(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 } else {
                     Confirm::InstallDependencies(InstallRequest::new(
                         missing.clone(),
-                        app.host_env.is_elevated,
+                        app.host_env.is_root,
                     ))
                 });
                 cx.notify();
