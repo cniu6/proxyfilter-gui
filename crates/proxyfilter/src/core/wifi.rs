@@ -644,7 +644,20 @@ impl WifiController {
 
     /// Manual disconnect of one adapter (does not forget saved profiles).
     /// Decoupled from `enabled` so users can disconnect manually at any time.
+    /// Only adapters present in the current Wi-Fi snapshot may be disconnected.
     pub fn disconnect(&self, adapter_id: String) {
+        let known = self
+            .inner
+            .snapshot
+            .lock()
+            .adapters
+            .iter()
+            .any(|a| a.id == adapter_id);
+        if !known {
+            self.inner
+                .note_outcome(ActionOutcome::Failed(UnavailableReason::NoAdapter));
+            return;
+        }
         let gen = self.inner.gen();
         Self::spawn_action(
             Arc::clone(&self.inner),
@@ -728,10 +741,13 @@ impl Inner {
                         self.consecutive_failures.store(0, Ordering::Release);
                     }
                     Some(Err(())) => {
-                        let count = self
-                            .consecutive_failures
-                            .fetch_add(1, Ordering::AcqRel)
-                            .saturating_add(1);
+                        let count = match self.consecutive_failures.try_update(
+                            Ordering::AcqRel,
+                            Ordering::Acquire,
+                            |c| c.checked_add(1),
+                        ) {
+                            Ok(prev) | Err(prev) => prev.saturating_add(1),
+                        };
                         *self.connectivity.lock() = ConnectivityState::Unreachable(count);
                         force_failover = count >= 2;
                     }
@@ -826,3 +842,165 @@ impl Inner {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    use proxyfilter_engine::wifi::{AdapterSnapshot, BackendCapabilities, SignalQuality};
+
+    struct RecordingBackend {
+        snap: Mutex<WifiSnapshot>,
+        disconnects: Mutex<Vec<String>>,
+    }
+
+    impl WifiBackend for RecordingBackend {
+        fn capabilities(&self) -> BackendCapabilities {
+            BackendCapabilities {
+                list: true,
+                connect_saved: true,
+                disconnect: true,
+                backend: "recording-fake",
+            }
+        }
+
+        fn snapshot(&self) -> Result<WifiSnapshot, UnavailableReason> {
+            Ok(self.snap.lock().clone())
+        }
+
+        fn connect_saved(&self, _adapter_id: &str, _network_id: &str) -> ActionOutcome {
+            ActionOutcome::Accepted
+        }
+
+        fn disconnect(&self, adapter_id: &str) -> ActionOutcome {
+            self.disconnects.lock().push(adapter_id.to_owned());
+            ActionOutcome::Accepted
+        }
+    }
+
+    struct AlwaysFailProbe;
+
+    impl ConnectivityProbe for AlwaysFailProbe {
+        fn probe(&self, _target: &str) -> Result<u32, ()> {
+            Err(())
+        }
+    }
+
+    fn connected_adapter(id: &str, ssid: &str) -> AdapterSnapshot {
+        AdapterSnapshot {
+            id: id.into(),
+            label: id.into(),
+            state: AdapterState::Connected,
+            connected_ssid: Some(ssid.into()),
+            networks: vec![SavedNetwork {
+                id: ssid.into(),
+                ssid: ssid.into(),
+                signal: SignalQuality::new(70),
+                visible: true,
+            }],
+            visible_networks: Vec::new(),
+            scan_restricted: None,
+        }
+    }
+
+    #[test]
+    fn disconnect_rejects_adapters_not_in_current_wifi_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let snap = WifiSnapshot {
+            adapters: vec![connected_adapter("wlan0", "Home")],
+            reason: None,
+        };
+        let backend = Arc::new(RecordingBackend {
+            snap: Mutex::new(snap.clone()),
+            disconnects: Mutex::new(Vec::new()),
+        });
+        let controller = WifiController::with_backend_and_probe(
+            dir.path(),
+            Arc::clone(&backend) as Arc<dyn WifiBackend>,
+            Arc::new(AlwaysFailProbe),
+        );
+
+        // Before any snapshot exists, non-Wi-Fi ids are rejected immediately.
+        controller.disconnect("eth0".into());
+        assert_eq!(
+            controller.status().last_error,
+            Some(UnavailableReason::NoAdapter)
+        );
+        assert!(backend.disconnects.lock().is_empty());
+
+        // Populate current Wi-Fi snapshot with `wlan0`.
+        Arc::clone(&controller.inner).finish_poll(controller.inner.gen(), Ok(snap), None);
+        for forbidden in ["eth0", "wg0", "tun0", "help"] {
+            controller.disconnect(forbidden.into());
+            assert_eq!(
+                controller.status().last_error,
+                Some(UnavailableReason::NoAdapter),
+                "{forbidden}"
+            );
+        }
+        assert!(backend.disconnects.lock().is_empty());
+
+        // A known Wi-Fi adapter from the snapshot is forwarded to the backend.
+        controller.disconnect("wlan0".into());
+        for _ in 0..50 {
+            if !backend.disconnects.lock().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(*backend.disconnects.lock(), vec!["wlan0".to_owned()]);
+    }
+
+    #[test]
+    fn consecutive_failures_saturates_at_u8_max_without_wrapping() {
+        let dir = tempfile::tempdir().unwrap();
+        let snap = WifiSnapshot {
+            adapters: vec![connected_adapter("wlan0", "Home")],
+            reason: None,
+        };
+        let backend = Arc::new(RecordingBackend {
+            snap: Mutex::new(snap.clone()),
+            disconnects: Mutex::new(Vec::new()),
+        });
+        let controller = WifiController::with_backend_and_probe(
+            dir.path(),
+            Arc::clone(&backend) as Arc<dyn WifiBackend>,
+            Arc::new(AlwaysFailProbe),
+        );
+        controller.set_enabled(true).unwrap();
+
+        controller
+            .inner
+            .consecutive_failures
+            .store(u8::MAX - 1, Ordering::Release);
+        Arc::clone(&controller.inner).finish_poll(
+            controller.inner.gen(),
+            Ok(snap.clone()),
+            Some(Err(())),
+        );
+        assert_eq!(
+            controller
+                .inner
+                .consecutive_failures
+                .load(Ordering::Acquire),
+            u8::MAX
+        );
+        assert_eq!(
+            controller.status().connectivity,
+            ConnectivityState::Unreachable(u8::MAX)
+        );
+
+        // Additional failures past 255 must stay saturated instead of wrapping to 0.
+        Arc::clone(&controller.inner).finish_poll(controller.inner.gen(), Ok(snap), Some(Err(())));
+        assert_eq!(
+            controller
+                .inner
+                .consecutive_failures
+                .load(Ordering::Acquire),
+            u8::MAX
+        );
+        assert_eq!(
+            controller.status().connectivity,
+            ConnectivityState::Unreachable(u8::MAX)
+        );
+    }
+}

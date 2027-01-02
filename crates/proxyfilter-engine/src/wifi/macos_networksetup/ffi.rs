@@ -12,7 +12,6 @@ use super::{
     visible_network_rows, ActionOutcome, AdapterSnapshot, AdapterState, UnavailableReason,
     WifiSnapshot,
 };
-use crate::wifi::MAX_NETWORKS_PER_ADAPTER;
 use std::ffi::{c_char, c_void, CStr};
 use std::ptr;
 
@@ -32,7 +31,10 @@ extern "C" {}
 #[link(name = "CoreLocation", kind = "framework")]
 extern "C" {}
 
-const MAX_NETWORKS: usize = MAX_NETWORKS_PER_ADAPTER;
+/// Upper bound when traversing `CWConfiguration.networkProfiles` or a CoreWLAN
+/// scan `NSSet` (aligned with the Windows scan bound); final adapter snapshots
+/// are still truncated to `MAX_NETWORKS_PER_ADAPTER` (64) by `bounded_adapter`.
+const MAX_COLLECTION_NETWORKS: usize = 4096;
 use super::valid_ssid_data_len;
 
 fn class(name: &'static core::ffi::CStr) -> Option<Id> {
@@ -178,6 +180,13 @@ pub(crate) fn collection_call_shape(call: CollectionCall) -> &'static str {
     }
 }
 
+fn collection_limit(call: CollectionCall) -> usize {
+    match call {
+        CollectionCall::Interfaces => crate::wifi::MAX_ADAPTERS,
+        CollectionCall::SavedProfiles | CollectionCall::ScannedNetworks => MAX_COLLECTION_NETWORKS,
+    }
+}
+
 unsafe fn collection_objects(collection: Id, call: CollectionCall) -> Vec<Id> {
     if collection.is_null() {
         return Vec::new();
@@ -194,16 +203,29 @@ unsafe fn collection_objects(collection: Id, call: CollectionCall) -> Vec<Id> {
     if array.is_null() {
         return Vec::new();
     }
-    let limit = if call == CollectionCall::Interfaces {
-        crate::wifi::MAX_ADAPTERS
-    } else {
-        MAX_NETWORKS
-    };
-    let count = send_usize(array, sel(c"count")).min(limit);
+    let count = send_usize(array, sel(c"count")).min(collection_limit(call));
     (0..count)
         .map(|i| send_id_index(array, sel(c"objectAtIndex:"), i))
         .filter(|id| !id.is_null())
         .collect()
+}
+
+/// Follow the Apple Cocoa `NSError **` contract: only inspect `error` when the
+/// returned `NSSet *` is `nil`. A `(nil, nil)` result is a failed scan
+/// (`InvalidOutput`), never an empty scan list.
+fn scan_result_or_error(
+    networks: Id,
+    error: Id,
+    decode_error: impl FnOnce(Id) -> UnavailableReason,
+) -> Result<Id, UnavailableReason> {
+    if networks.is_null() {
+        return Err(if error.is_null() {
+            UnavailableReason::InvalidOutput
+        } else {
+            decode_error(error)
+        });
+    }
+    Ok(networks)
 }
 
 unsafe fn error_reason(error: Id) -> UnavailableReason {
@@ -357,12 +379,7 @@ unsafe fn visible_networks(
         sel(c"scanForNetworksWithSSID:includeHidden:error:"),
         filter,
     );
-    if !error.is_null() {
-        return Err(error_reason(error));
-    }
-    if networks.is_null() {
-        return Ok(Vec::new());
-    }
+    let networks = scan_result_or_error(networks, error, |err| unsafe { error_reason(err) })?;
     let mut out = Vec::new();
     for network in collection_objects(networks, CollectionCall::ScannedNetworks) {
         let Some(bytes) = ns_data(objc_msgSend(network, sel(c"ssidData"))) else {
@@ -462,12 +479,7 @@ unsafe fn find_network_object(interface: Id, wanted: &[u8]) -> Result<Id, Unavai
         sel(c"scanForNetworksWithSSID:includeHidden:error:"),
         filter,
     );
-    if !error.is_null() {
-        return Err(error_reason(error));
-    }
-    if networks.is_null() {
-        return Err(UnavailableReason::ProfileMissing);
-    }
+    let networks = scan_result_or_error(networks, error, |err| unsafe { error_reason(err) })?;
     for network in collection_objects(networks, CollectionCall::ScannedNetworks) {
         let Some(bytes) = ns_data(objc_msgSend(network, sel(c"ssidData"))) else {
             continue;
@@ -533,4 +545,69 @@ pub(super) fn disconnect(adapter_id: &str) -> ActionOutcome {
         send_void(interface, sel(c"disassociate"));
     }
     ActionOutcome::Accepted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        collection_limit, scan_result_or_error, CollectionCall, Id, UnavailableReason,
+        MAX_COLLECTION_NETWORKS,
+    };
+    use std::ptr;
+
+    #[test]
+    fn cocoa_scan_error_convention_checks_return_value_before_error() {
+        let mut net_sentinel = 0u8;
+        let mut err_sentinel = 0u8;
+        let non_null_net: Id = ptr::addr_of_mut!(net_sentinel).cast();
+        let non_null_err: Id = ptr::addr_of_mut!(err_sentinel).cast();
+
+        // Non-null return succeeds even if `*error` is non-null (indeterminate per Cocoa).
+        assert_eq!(
+            scan_result_or_error(non_null_net, ptr::null_mut(), |_| {
+                panic!("must not read error when return value is non-nil")
+            }),
+            Ok(non_null_net)
+        );
+        assert_eq!(
+            scan_result_or_error(non_null_net, non_null_err, |_| {
+                panic!("must not read error when return value is non-nil")
+            }),
+            Ok(non_null_net)
+        );
+
+        // `(nil, error)` decodes the NSError.
+        assert_eq!(
+            scan_result_or_error(ptr::null_mut(), non_null_err, |err| {
+                assert_eq!(err, non_null_err);
+                UnavailableReason::Timeout
+            }),
+            Err(UnavailableReason::Timeout)
+        );
+
+        // `(nil, nil)` fails with InvalidOutput rather than pretending the scan was empty.
+        assert_eq!(
+            scan_result_or_error(ptr::null_mut(), ptr::null_mut(), |_| {
+                panic!("must not decode a null error pointer")
+            }),
+            Err(UnavailableReason::InvalidOutput)
+        );
+    }
+
+    #[test]
+    fn collection_limits_allow_large_profiles_and_scans_while_bounding_interfaces() {
+        assert_eq!(
+            collection_limit(CollectionCall::Interfaces),
+            crate::wifi::MAX_ADAPTERS
+        );
+        assert_eq!(
+            collection_limit(CollectionCall::SavedProfiles),
+            MAX_COLLECTION_NETWORKS
+        );
+        assert_eq!(
+            collection_limit(CollectionCall::ScannedNetworks),
+            MAX_COLLECTION_NETWORKS
+        );
+        assert_eq!(MAX_COLLECTION_NETWORKS, 4096);
+    }
 }

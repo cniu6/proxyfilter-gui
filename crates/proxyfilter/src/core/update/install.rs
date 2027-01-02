@@ -218,6 +218,19 @@ fn installed_path(exe: &Path) -> bool {
     )
 }
 
+/// Elevated installs are rejected on Unix and on Windows portable builds:
+/// only the Windows installer branch pins the staged file (`FILE_SHARE_READ`)
+/// and steps down to the signed-in user before spawning it.
+fn elevated_install_policy(elevated: bool, is_windows: bool, kind: Kind) -> Result<(), Fault> {
+    if !elevated {
+        return Ok(());
+    }
+    if !is_windows || kind == Kind::Portable {
+        return Err(Fault::Elevated);
+    }
+    Ok(())
+}
+
 impl Download {
     /// An empty private directory for `asset`, removed with the value.
     pub(super) fn stage(asset: super::Asset) -> Result<Self, Fault> {
@@ -245,10 +258,9 @@ impl Download {
     pub(super) fn install(self, restart: Option<&Restart>) -> Result<(), Fault> {
         let elevated = proxyfilter_engine::probe_host(None).is_elevated;
         // Root writing into a user's folders, or opening packages, is not done
-        // here; Windows steps down to the signed-in user below.
-        if elevated && !cfg!(windows) {
-            return Err(Fault::Elevated);
-        }
+        // here; Windows only allows elevated updates through the pinned,
+        // de-elevated installer branch (never elevated portable replacement).
+        elevated_install_policy(elevated, cfg!(windows), self.asset.kind)?;
         let target = target()?;
         // An AppImage asset only replaces an AppImage, and a raw binary only a raw binary.
         if target.kind != self.asset.kind
@@ -428,5 +440,40 @@ fn verify(path: &Path, asset: &super::Asset) -> Result<(), Fault> {
         Ok(())
     } else {
         Err(Fault::InvalidAsset)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{elevated_install_policy, Fault, Kind};
+
+    #[test]
+    fn elevated_windows_portable_install_is_rejected_while_installer_is_allowed() {
+        assert_eq!(
+            elevated_install_policy(true, true, Kind::Portable),
+            Err(Fault::Elevated)
+        );
+        assert_eq!(elevated_install_policy(true, true, Kind::Installer), Ok(()));
+        assert_eq!(
+            elevated_install_policy(true, false, Kind::Portable),
+            Err(Fault::Elevated)
+        );
+        assert_eq!(
+            elevated_install_policy(true, false, Kind::Installer),
+            Err(Fault::Elevated)
+        );
+        assert_eq!(elevated_install_policy(false, true, Kind::Portable), Ok(()));
+        assert_eq!(
+            elevated_install_policy(false, true, Kind::Installer),
+            Ok(())
+        );
+        assert_eq!(
+            elevated_install_policy(false, false, Kind::Portable),
+            Ok(())
+        );
+        assert_eq!(
+            elevated_install_policy(false, false, Kind::Installer),
+            Ok(())
+        );
     }
 }

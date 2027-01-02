@@ -356,12 +356,16 @@ fn derive_file_key(
     file_salt: &[u8],
     kind: DocKind,
 ) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
-    let hk = Hkdf::<Sha256>::new(Some(file_salt), master_key);
-    let mut info = [0u8; HKDF_INFO_PREFIX.len() + 1];
+    let (mut prk_raw, _) = Hkdf::<Sha256>::extract(Some(file_salt), master_key);
+    let mut prk = Zeroizing::new([0u8; 32]);
+    prk.copy_from_slice(prk_raw.as_slice());
+    prk_raw.as_mut_slice().zeroize();
+    let hk = Hkdf::<Sha256>::from_prk(prk.as_slice()).map_err(|_| CryptoError::AuthFailed)?;
+    let mut info = Zeroizing::new([0u8; HKDF_INFO_PREFIX.len() + 1]);
     info[..HKDF_INFO_PREFIX.len()].copy_from_slice(HKDF_INFO_PREFIX);
     info[HKDF_INFO_PREFIX.len()] = kind as u8;
     let mut file_key = Zeroizing::new([0u8; 32]);
-    hk.expand(&info, &mut *file_key)
+    hk.expand(info.as_slice(), file_key.as_mut_slice())
         .map_err(|_| CryptoError::AuthFailed)?;
     Ok(file_key)
 }
@@ -481,4 +485,29 @@ pub fn unlock_from_bytes(
 #[cfg(test)]
 pub(crate) fn inspect_params(raw: &[u8]) -> Result<Argon2Params, CryptoError> {
     Ok(parse_header(raw)?.params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{derive_file_key, DocKind, Hkdf, Sha256, HKDF_INFO_PREFIX};
+
+    #[test]
+    fn derive_file_key_matches_rfc5869_and_separates_domains() {
+        let master = [0x42u8; 32];
+        let salt = [0x17u8; 32];
+        let mut keys = Vec::new();
+        for kind in [DocKind::Config, DocKind::Profile, DocKind::Cache] {
+            let derived = derive_file_key(&master, &salt, kind).unwrap();
+            let hk = Hkdf::<Sha256>::new(Some(&salt), &master);
+            let mut info = Vec::from(HKDF_INFO_PREFIX);
+            info.push(kind as u8);
+            let mut expected = [0u8; 32];
+            hk.expand(&info, &mut expected).unwrap();
+            assert_eq!(*derived, expected);
+            keys.push(*derived);
+        }
+        assert_ne!(keys[0], keys[1]);
+        assert_ne!(keys[1], keys[2]);
+        assert_ne!(keys[0], keys[2]);
+    }
 }

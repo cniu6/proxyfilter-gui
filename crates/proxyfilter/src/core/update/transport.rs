@@ -154,7 +154,7 @@ fn is_private_or_local_ipv4(ip: Ipv4Addr) -> bool {
 
 fn is_private_or_local_ipv6(ip: Ipv6Addr) -> bool {
     let seg = ip.segments();
-    if seg[0] == 0 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0 && seg[4] == 0 && seg[5] == 0xffff {
+    if seg[..6] == [0u16, 0, 0, 0, 0, 0xffff] {
         let v4 = Ipv4Addr::new(
             (seg[6] >> 8) as u8,
             (seg[6] & 0xff) as u8,
@@ -164,19 +164,20 @@ fn is_private_or_local_ipv6(ip: Ipv6Addr) -> bool {
         return is_private_or_local_ipv4(v4);
     }
     // NAT64 well-known prefix 64:ff9b::/96 and local-use NAT64 64:ff9b:1::/48.
-    let is_nat64 = (seg[0] == 0x0064
-        && seg[1] == 0xff9b
-        && seg[2] == 0
-        && seg[3] == 0
-        && seg[4] == 0
-        && seg[5] == 0)
+    let is_nat64 = (seg[..6] == [0x0064u16, 0xff9b, 0, 0, 0, 0])
         || (seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0x0001);
-    is_nat64
-        || ip.is_loopback()
-        || ip.is_unspecified()
-        || ip.is_multicast()
+    // Non-global, deprecated, documentation, discard, and tunneling prefixes:
+    // ::/96 (IPv4-compatible), 0100::/64 (discard-only), 2001::/32 (Teredo),
+    // 2001:db8::/32 (documentation), 2002::/16 (6to4), fc00::/7 (ULA),
+    // fe80::/10 (link-local), fec0::/10 (deprecated site-local).
+    let is_special = seg[..6] == [0u16; 6]
+        || seg[..4] == [0x0100u16, 0, 0, 0]
+        || (seg[0] == 0x2001 && (seg[1] == 0x0000 || seg[1] == 0x0db8))
+        || seg[0] == 0x2002
         || (seg[0] & 0xfe00) == 0xfc00
         || (seg[0] & 0xffc0) == 0xfe80
+        || (seg[0] & 0xffc0) == 0xfec0;
+    is_nat64 || is_special || ip.is_loopback() || ip.is_unspecified() || ip.is_multicast()
 }
 
 pub(super) fn is_private_or_local_ip(ip: IpAddr) -> bool {
@@ -203,13 +204,17 @@ fn is_disallowed_mirror_host(url: &Url) -> bool {
     let Some(bare) = bare_host(url) else {
         return true;
     };
-    if let Ok(ip) = bare.parse::<IpAddr>() {
+    let trimmed = bare.trim_end_matches('.');
+    if trimmed.is_empty() {
+        return true;
+    }
+    if let Ok(ip) = trimmed.parse::<IpAddr>() {
         return match ip {
             IpAddr::V4(v4) => is_private_or_local_ipv4(v4),
             IpAddr::V6(v6) => is_private_or_local_ipv6(v6),
         };
     }
-    let lower = bare.to_ascii_lowercase();
+    let lower = trimmed.to_ascii_lowercase();
     lower == "localhost"
         || lower.ends_with(".localhost")
         || lower.ends_with(".local")
@@ -658,23 +663,23 @@ async fn fetch_download_via(
     receive(response, asset, transfer, floor).await
 }
 
-pub(super) async fn download(
-    proxy: &str,
-    asset: Asset,
-    preferred: Option<UpdateRoute>,
+async fn download_with_slow_fallback<T, F, Fut>(
+    candidates: Vec<Candidate>,
     transfer: &Transfer,
-) -> Result<(Download, UpdateRoute), Fault> {
-    let spec = parse_route(proxy)?;
-    let candidates = candidates_for(&spec, &asset.url, preferred.as_ref());
+    mut attempt: F,
+) -> Result<(T, UpdateRoute), Fault>
+where
+    F: FnMut(Candidate, AttemptTimeouts, std::sync::Arc<AtomicBool>) -> Fut,
+    Fut: Future<Output = Result<T, Fault>>,
+{
     // The first route given up for being slow still works, if nothing better does.
     let slowest = parking_lot::Mutex::new(None);
     let outcome = try_candidates(candidates, true, |candidate, timeouts| {
-        let asset = asset.clone();
         let slowest = &slowest;
+        let slow = std::sync::Arc::new(AtomicBool::new(false));
+        let fut = attempt(candidate.clone(), timeouts, std::sync::Arc::clone(&slow));
         async move {
-            let slow = AtomicBool::new(false);
-            let result =
-                fetch_download_via(candidate.clone(), timeouts, asset, transfer, &slow).await;
+            let result = fut.await;
             if slow.load(Ordering::Relaxed) {
                 transfer.left.fetch_add(1, Ordering::Relaxed);
                 slowest.lock().get_or_insert(candidate);
@@ -684,18 +689,30 @@ pub(super) async fn download(
     })
     .await;
     match (outcome, slowest.into_inner()) {
-        (Err(Fault::Network), Some(candidate)) => {
+        (Err(fault), Some(candidate)) if !matches!(fault, Fault::Storage) => {
             try_candidates(vec![candidate], true, |candidate, timeouts| {
-                let asset = asset.clone();
-                async move {
-                    let slow = AtomicBool::new(false);
-                    fetch_download_via(candidate, timeouts, asset, transfer, &slow).await
-                }
+                let slow = std::sync::Arc::new(AtomicBool::new(false));
+                attempt(candidate, timeouts, slow)
             })
             .await
         }
         (outcome, _) => outcome,
     }
+}
+
+pub(super) async fn download(
+    proxy: &str,
+    asset: Asset,
+    preferred: Option<UpdateRoute>,
+    transfer: &Transfer,
+) -> Result<(Download, UpdateRoute), Fault> {
+    let spec = parse_route(proxy)?;
+    let candidates = candidates_for(&spec, &asset.url, preferred.as_ref());
+    download_with_slow_fallback(candidates, transfer, |candidate, timeouts, slow| {
+        let asset = asset.clone();
+        async move { fetch_download_via(candidate, timeouts, asset, transfer, &slow).await }
+    })
+    .await
 }
 
 /// The least a route has to deliver in each window to be kept.
@@ -768,4 +785,152 @@ pub(super) async fn receive(
     file.flush().await.map_err(|_| Fault::Storage)?;
     file.sync_all().await.map_err(|_| Fault::Storage)?;
     Ok(staged)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        candidates_for, download_with_slow_fallback, is_disallowed_mirror_host,
+        is_private_or_local_ip, parse_route, Fault, Transfer, UpdateRoute,
+    };
+    use reqwest::Url;
+    use std::net::IpAddr;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn trailing_dot_and_empty_mirror_hosts_are_rejected() {
+        for bad in [
+            "https://localhost./",
+            "https://sub.localhost./",
+            "https://router.local./",
+            "https://service.internal./",
+            "https://intranet./",
+            "https://./",
+            "https://127.0.0.1./",
+        ] {
+            let url = Url::parse(bad).unwrap();
+            assert!(
+                is_disallowed_mirror_host(&url),
+                "expected disallowed mirror host for {bad}"
+            );
+            assert!(
+                matches!(parse_route(bad), Err(Fault::Proxy)),
+                "expected parse_route rejection for {bad}"
+            );
+        }
+        for good in ["https://gh-proxy.com/", "https://gh-proxy.com./"] {
+            let url = Url::parse(good).unwrap();
+            assert!(
+                !is_disallowed_mirror_host(&url),
+                "expected allowed public mirror host for {good}"
+            );
+        }
+    }
+
+    #[test]
+    fn special_and_tunnel_ipv6_prefixes_are_rejected() {
+        for blocked in [
+            "fec0::1",
+            "feff::1",
+            "::127.0.0.1",
+            "::10.0.0.1",
+            "::8.8.8.8",
+            "2002:7f00:1::1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "2001:db8::1",
+            "100::1",
+        ] {
+            let ip: IpAddr = blocked.parse().unwrap();
+            assert!(
+                is_private_or_local_ip(ip),
+                "expected non-public IPv6 rejection for {blocked}"
+            );
+            let route = format!("https://[{blocked}]/");
+            assert!(
+                matches!(parse_route(&route), Err(Fault::Proxy)),
+                "expected parse_route rejection for {route}"
+            );
+        }
+        for allowed in [
+            "2606:4700::1",
+            "2001:4860:4860::8888",
+            "100:0:0:1::1",
+            "::ffff:1.1.1.1",
+        ] {
+            let ip: IpAddr = allowed.parse().unwrap();
+            assert!(
+                !is_private_or_local_ip(ip),
+                "expected public IPv6 to stay allowed for {allowed}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn slow_candidate_fallback_retries_after_rate_limit_and_invalid_asset_but_not_storage() {
+        let spec = parse_route("https://gh-proxy.com/, https://ghproxy.net/").unwrap();
+        let asset_url = "https://github.com/cniu6/proxyfilter-gui/releases/download/v1.0.0/app.exe";
+
+        for trailing_fault in [Fault::RateLimit(Some(999)), Fault::InvalidAsset] {
+            let transfer = Transfer::default();
+            let candidates = candidates_for(&spec, asset_url, None);
+            let mut calls = Vec::new();
+            let (value, route) =
+                download_with_slow_fallback(candidates, &transfer, |candidate, timeouts, slow| {
+                    let route = candidate.route();
+                    calls.push((route.clone(), timeouts.fallback));
+                    async move {
+                        match route {
+                            UpdateRoute::Mirror(ref host)
+                                if host == "gh-proxy.com" && timeouts.fallback =>
+                            {
+                                slow.store(true, Ordering::Relaxed);
+                                Err(Fault::Network)
+                            }
+                            UpdateRoute::Mirror(ref host) if host == "gh-proxy.com" => {
+                                Ok("from-slow-fallback")
+                            }
+                            _ => Err(trailing_fault),
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+            assert_eq!(value, "from-slow-fallback");
+            assert_eq!(route, UpdateRoute::Mirror("gh-proxy.com".into()));
+            assert_eq!(transfer.left.load(Ordering::Relaxed), 1);
+            assert_eq!(
+                calls,
+                vec![
+                    (UpdateRoute::Mirror("gh-proxy.com".into()), true),
+                    (UpdateRoute::Mirror("ghproxy.net".into()), false),
+                    (UpdateRoute::Mirror("gh-proxy.com".into()), false),
+                ]
+            );
+        }
+
+        // Local storage failure aborts immediately without retrying the slow candidate.
+        let transfer = Transfer::default();
+        let candidates = candidates_for(&spec, asset_url, None);
+        let mut storage_calls = 0usize;
+        let err =
+            download_with_slow_fallback(candidates, &transfer, |candidate, timeouts, slow| {
+                storage_calls += 1;
+                let route = candidate.route();
+                async move {
+                    match route {
+                        UpdateRoute::Mirror(ref host)
+                            if host == "gh-proxy.com" && timeouts.fallback =>
+                        {
+                            slow.store(true, Ordering::Relaxed);
+                            Err(Fault::Network)
+                        }
+                        _ => Err::<&'static str, _>(Fault::Storage),
+                    }
+                }
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err, Fault::Storage);
+        assert_eq!(storage_calls, 2);
+    }
 }
