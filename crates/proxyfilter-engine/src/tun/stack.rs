@@ -2124,6 +2124,7 @@ fn start_udp_flow_with_dns(
     }
     let reply_tx = reply_tx.clone();
     let req = UpstreamTarget {
+        forwarded: None,
         ctx: Arc::clone(ctx),
         dst,
         domain: target_domain,
@@ -2333,6 +2334,7 @@ pub(super) fn decide_tcp(
     let named = by_name && domain.is_none() && matches!(outcome.action, RuleAction::Proxy(_));
     let domain = domain.or_else(|| announced.filter(|_| named).map(str::to_owned));
     Some(TcpRoute::Relay(Box::new(UpstreamTarget {
+        forwarded: None,
         ctx: Arc::clone(ctx),
         dst,
         domain,
@@ -4314,6 +4316,7 @@ mod tests {
         let (from_up_tx, from_up_rx) = mpsc::channel::<Vec<u8>>(4);
 
         let req = UpstreamTarget {
+            forwarded: None,
             ctx: Arc::clone(&ctx),
             dst: peer_addr,
             domain: None,

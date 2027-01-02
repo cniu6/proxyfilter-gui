@@ -226,6 +226,17 @@ fn value<'a>(snapshot: &'a KdeProxySnapshot, key: &str) -> Option<&'a str> {
         .and_then(|(_, value)| value.as_deref())
 }
 
+/// Whether any proxy key already names `target`.
+pub(crate) fn points_at(target: &SystemProxyTarget, snapshot: &KdeProxySnapshot) -> bool {
+    let Ok(desired) = desired_values(target) else {
+        return false;
+    };
+    desired.iter().any(|(key, expected)| {
+        matches!(key.as_str(), "httpProxy" | "httpsProxy" | "socksProxy")
+            && value(snapshot, key) == expected.as_deref()
+    })
+}
+
 pub fn snapshot_matches_target(target: &SystemProxyTarget, snapshot: &KdeProxySnapshot) -> bool {
     let Ok(desired) = desired_values(target) else {
         return false;

@@ -15,7 +15,13 @@ pub(crate) fn restrict_file_owner_only(file: &File) -> io::Result<()> {
     }
     #[cfg(windows)]
     {
-        restrict_windows_handle(file)
+        let sid = current_user_sid_string()?;
+        let sddl = if sid == "S-1-5-18" || sid == "S-1-5-32-544" {
+            ADMIN_ONLY_SDDL.to_owned()
+        } else {
+            format!("{ADMIN_ONLY_SDDL}(A;;FA;;;{sid})")
+        };
+        restrict_windows_handle(file, &sddl)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -23,6 +29,24 @@ pub(crate) fn restrict_file_owner_only(file: &File) -> io::Result<()> {
         Ok(())
     }
 }
+
+/// Like [`restrict_file_owner_only`], but for a file that a run with
+/// administrator rights will execute: on Windows the signed-in user's ordinary
+/// programs get no access either. On Unix the owner of such a file is root.
+pub(crate) fn restrict_file_admin_only(file: &File) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        restrict_windows_handle(file, ADMIN_ONLY_SDDL)
+    }
+    #[cfg(not(windows))]
+    {
+        restrict_file_owner_only(file)
+    }
+}
+
+/// SYSTEM and Administrators only, without inherited entries.
+#[cfg(windows)]
+const ADMIN_ONLY_SDDL: &str = "D:P(A;;FA;;;SY)(A;;FA;;;BA)";
 
 #[cfg(windows)]
 fn current_user_sid_string() -> io::Result<String> {
@@ -77,7 +101,7 @@ fn current_user_sid_string() -> io::Result<String> {
 }
 
 #[cfg(windows)]
-fn restrict_windows_handle(file: &File) -> io::Result<()> {
+fn restrict_windows_handle(file: &File, sddl: &str) -> io::Result<()> {
     use std::os::windows::io::AsRawHandle;
     use std::ptr::null_mut;
     use windows_sys::Win32::Foundation::{LocalFree, HANDLE};
@@ -90,12 +114,6 @@ fn restrict_windows_handle(file: &File) -> io::Result<()> {
         PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
     };
 
-    let sid = current_user_sid_string()?;
-    let sddl = if sid == "S-1-5-18" || sid == "S-1-5-32-544" {
-        "D:P(A;;FA;;;SY)(A;;FA;;;BA)".to_owned()
-    } else {
-        format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{sid})")
-    };
     let sddl_w: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
 
     unsafe {
@@ -404,6 +422,22 @@ mod win_private_file_tests {
             LocalFree(str_ptr.cast());
             out
         }
+    }
+
+    #[test]
+    fn a_file_for_an_elevated_run_grants_nothing_to_the_signed_in_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run.ps1");
+        let file = super::private_options()
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        super::restrict_file_admin_only(&file).unwrap();
+        drop(file);
+        let sddl = read_dacl_sddl(&path);
+        assert!(sddl.starts_with("D:P"), "got {sddl}");
+        assert_eq!(sddl.matches('(').count(), 2, "got {sddl}");
+        assert!(sddl.contains(";SY)") && sddl.contains(";BA)"), "got {sddl}");
     }
 
     #[test]

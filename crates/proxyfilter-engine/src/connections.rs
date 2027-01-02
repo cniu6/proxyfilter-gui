@@ -118,8 +118,8 @@ pub(crate) struct OwnedSocket {
 }
 
 /// TCP listeners and UDP sockets with their owners, without the 8192-row display cap. Sockets whose owner this user
-/// cannot see are left out.
-pub(crate) fn owned_sockets() -> Vec<OwnedSocket> {
+/// cannot see are left out. `None` when the system's table could not be read.
+pub(crate) fn owned_sockets() -> Option<Vec<OwnedSocket>> {
     #[cfg(windows)]
     {
         windows_table::owned_sockets()
@@ -135,39 +135,36 @@ pub(crate) fn owned_sockets() -> Vec<OwnedSocket> {
         });
         let inodes = rows.iter().map(|r| r.inode).collect();
         let owners = linux_procfs::inode_owners(root, Some(&inodes), None);
-        rows.into_iter()
-            .filter_map(|r| {
-                Some(OwnedSocket {
-                    protocol: r.protocol,
-                    local: r.local,
-                    listening: r.protocol == TransportProtocol::Tcp,
-                    pid: *owners.get(&r.inode)?,
-                })
+        let sockets = rows.into_iter().filter_map(|r| {
+            Some(OwnedSocket {
+                protocol: r.protocol,
+                local: r.local,
+                listening: r.protocol == TransportProtocol::Tcp,
+                pid: *owners.get(&r.inode)?,
             })
-            .collect()
+        });
+        Some(sockets.collect())
     }
     #[cfg(target_os = "macos")]
     {
         use crate::process::macos_libproc::{self, SockProto};
-        macos_libproc::sockets()
-            .into_iter()
-            .map(|(pid, sock)| {
-                let protocol = match sock.proto {
-                    SockProto::Tcp => TransportProtocol::Tcp,
-                    SockProto::Udp => TransportProtocol::Udp,
-                };
-                OwnedSocket {
-                    protocol,
-                    local: sock.local,
-                    listening: sock.tcp_state == Some(1),
-                    pid,
-                }
-            })
-            .collect()
+        let sockets = macos_libproc::sockets().into_iter().map(|(pid, sock)| {
+            let protocol = match sock.proto {
+                SockProto::Tcp => TransportProtocol::Tcp,
+                SockProto::Udp => TransportProtocol::Udp,
+            };
+            OwnedSocket {
+                protocol,
+                local: sock.local,
+                listening: sock.tcp_state == Some(1),
+                pid,
+            }
+        });
+        Some(sockets.collect())
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
-        Vec::new()
+        Some(Vec::new())
     }
 }
 

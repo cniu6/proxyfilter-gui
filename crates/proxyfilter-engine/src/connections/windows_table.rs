@@ -177,11 +177,11 @@ pub(super) fn udp_rows(words: &[u32], family: u32) -> Vec<RawRow> {
 /// u32-aligned buffer with size-probe retries, mirroring `windows_peer::table`.
 fn table_bytes(family: u32, udp: bool) -> Option<Vec<u32>> {
     let mut words = Vec::<u32>::new();
-    let mut bytes = 0;
     for _ in 0..4 {
+        let mut bytes = (words.len() * size_of::<u32>()) as u32;
         let buf = (!words.is_empty()).then_some(words.as_mut_ptr().cast());
         // A null probe returns the required size. Connections can change before
-        // the next call, so the buffer may be retried with a fresh size.
+        // the next call, so the buffer gets room to spare.
         let result = unsafe {
             if udp {
                 GetExtendedUdpTable(buf, &mut bytes, false, family, UDP_TABLE_OWNER_PID, 0)
@@ -195,7 +195,8 @@ fn table_bytes(family: u32, udp: bool) -> Option<Vec<u32>> {
         if result != ERROR_INSUFFICIENT_BUFFER.0 || !(4..=8 * 1024 * 1024).contains(&bytes) {
             return None;
         }
-        words.resize((bytes as usize).div_ceil(size_of::<u32>()), 0);
+        let spare = (bytes as usize / 4).max(4096);
+        words.resize((bytes as usize + spare).div_ceil(size_of::<u32>()), 0);
     }
     None
 }
@@ -244,9 +245,9 @@ pub(super) fn collect(read: impl Fn(u32, bool) -> Option<Vec<u32>>) -> Result<Ve
     Ok(raw)
 }
 
-pub(super) fn owned_sockets() -> Vec<super::OwnedSocket> {
-    collect(table_bytes)
-        .unwrap_or_default()
+pub(super) fn owned_sockets() -> Option<Vec<super::OwnedSocket>> {
+    let sockets = collect(table_bytes)
+        .ok()?
         .into_iter()
         .filter(|row| {
             row.protocol == TransportProtocol::Udp || row.state == Some(SocketState::Listen)
@@ -256,8 +257,8 @@ pub(super) fn owned_sockets() -> Vec<super::OwnedSocket> {
             local: row.local,
             listening: row.state == Some(SocketState::Listen),
             pid: row.pid,
-        })
-        .collect()
+        });
+    Some(sockets.collect())
 }
 
 pub(super) fn list() -> Result<ConnectionTable> {

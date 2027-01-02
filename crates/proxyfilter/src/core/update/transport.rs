@@ -171,7 +171,14 @@ fn is_private_or_local_ipv6(ip: Ipv6Addr) -> bool {
         && seg[4] == 0
         && seg[5] == 0)
         || (seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0x0001);
+    // Not a public host: ::/96, discard-only, Teredo, documentation, 6to4, site-local.
+    let is_special = seg[..6] == [0u16; 6]
+        || seg[..4] == [0x0100, 0, 0, 0]
+        || (seg[0] == 0x2001 && matches!(seg[1], 0 | 0x0db8))
+        || seg[0] == 0x2002
+        || (seg[0] & 0xffc0) == 0xfec0;
     is_nat64
+        || is_special
         || ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
@@ -209,7 +216,8 @@ fn is_disallowed_mirror_host(url: &Url) -> bool {
             IpAddr::V6(v6) => is_private_or_local_ipv6(v6),
         };
     }
-    let lower = bare.to_ascii_lowercase();
+    // `localhost.` is the same name as `localhost`.
+    let lower = bare.trim_end_matches('.').to_ascii_lowercase();
     lower == "localhost"
         || lower.ends_with(".localhost")
         || lower.ends_with(".local")
@@ -684,7 +692,9 @@ pub(super) async fn download(
     })
     .await;
     match (outcome, slowest.into_inner()) {
-        (Err(Fault::Network), Some(candidate)) => {
+        // Any failure of the routes left over, such as a stale mirror, is a
+        // reason to go back. A full disk is not.
+        (Err(fault), Some(candidate)) if !matches!(fault, Fault::Storage) => {
             try_candidates(vec![candidate], true, |candidate, timeouts| {
                 let asset = asset.clone();
                 async move {

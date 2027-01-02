@@ -127,6 +127,7 @@ fn target(proxy: SocketAddr, id: &str, dst: SocketAddr, udp: bool) -> UpstreamTa
     );
     let flow = ctx.telemetry.begin_flow(record, 0, &action, true);
     UpstreamTarget {
+        forwarded: None,
         ctx,
         dst,
         domain: Some("site.example".into()),

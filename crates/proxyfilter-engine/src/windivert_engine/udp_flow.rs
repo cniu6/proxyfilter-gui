@@ -82,6 +82,7 @@ impl DivertedFlow {
             return None;
         }
         Some(UpstreamTarget {
+            forwarded: None,
             ctx: Arc::clone(ctx),
             dst: self.orig_dst,
             domain: self.host.filter(|_| self.named),

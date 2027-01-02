@@ -34,7 +34,19 @@ pub(super) fn dropped_udp_reply_count() -> u64 {
     DROPPED_UDP_REPLIES.load(Ordering::Relaxed)
 }
 
+/// How the address a port forward resolves is checked. A forward has no app
+/// whose name the rules could be asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Forwarded {
+    /// The user chose the exit of this port, so the rules are not consulted.
+    Pinned,
+    /// The rules chose it, asked as the forwarder itself.
+    ByRules,
+}
+
 pub(crate) struct UpstreamTarget {
+    /// Set for port forwards only.
+    pub forwarded: Option<Forwarded>,
     pub ctx: Arc<EngineContext>,
     pub dst: SocketAddr,
     pub domain: Option<String>,
@@ -58,10 +70,15 @@ fn direct_ip_allowed_by_rules(
     addr: SocketAddr,
     protocol: TransportProtocol,
 ) -> bool {
+    let process_name = match req.forwarded {
+        Some(Forwarded::Pinned) => return true,
+        Some(Forwarded::ByRules) => crate::forward::RULES_NAME,
+        None => &req.process_name,
+    };
     direct_ip_allowed_for(
         &req.ctx,
         &req.action,
-        &req.process_name,
+        process_name,
         &req.process_path,
         req.domain.as_deref(),
         addr,
@@ -244,7 +261,8 @@ pub(super) async fn run_tcp(
                         break;
                     }
                 };
-                if writer.write_all(&ready).await.is_err() {
+                // Flush too: an encrypting upstream may still hold the bytes.
+                if writer.write_all(&ready).await.is_err() || writer.flush().await.is_err() {
                     break;
                 }
                 flow.add_bytes(ready.len() as u64, 0);
@@ -254,7 +272,7 @@ pub(super) async fn run_tcp(
             // otherwise coalesce consecutive ready chunks up to 64 KiB into one write syscall.
             match to_upstream.try_recv() {
                 Err(_) => {
-                    if writer.write_all(&chunk).await.is_err() {
+                    if writer.write_all(&chunk).await.is_err() || writer.flush().await.is_err() {
                         break;
                     }
                     flow.add_bytes(chunk.len() as u64, 0);
@@ -272,7 +290,7 @@ pub(super) async fn run_tcp(
                         name.stream(flow, &more);
                         batch.extend_from_slice(&more);
                     }
-                    if writer.write_all(&batch).await.is_err() {
+                    if writer.write_all(&batch).await.is_err() || writer.flush().await.is_err() {
                         break;
                     }
                     flow.add_bytes(batch.len() as u64, 0);
@@ -1247,13 +1265,20 @@ pub(crate) async fn run_udp(
     {
         let dns = req.ctx.dns_cfg.load_full();
         let app_is_v4 = src.is_ipv4();
+        // A port forward hands back bare payloads, so the server's family may
+        // differ from the app's. The app's own family is still tried first.
+        let either = dst.ip().is_unspecified() && matches!(reply, UdpReply::Payload(_));
         let real = crate::dns::resolve_direct(domain, dst.port())
             .await
             .ok()
             .and_then(|all| {
+                let mut all: Vec<SocketAddr> = all.into_iter().map(canonical).collect();
+                all.sort_by_key(|a| a.is_ipv4() != app_is_v4);
                 all.into_iter()
-                    .map(canonical)
-                    .filter(|a| direct_fake_candidate_allowed(*a, app_is_v4, req.guard))
+                    .filter(|a| {
+                        let family = if either { a.is_ipv4() } else { app_is_v4 };
+                        direct_fake_candidate_allowed(*a, family, req.guard)
+                    })
                     .take(8)
                     .find(|a| {
                         let ip_str = a.ip().to_string();

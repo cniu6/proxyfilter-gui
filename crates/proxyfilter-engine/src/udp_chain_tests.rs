@@ -49,6 +49,16 @@ async fn read_target(stream: &mut TcpStream, atyp: u8) -> (String, u16) {
     (host, stream.read_u16().await.unwrap())
 }
 
+/// The fixtures send from IPv4 sockets, and a name like `localhost` may list
+/// its IPv6 address first.
+async fn lookup(host: &str, port: u16) -> SocketAddr {
+    let found: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
+        .await
+        .unwrap()
+        .collect();
+    *found.iter().find(|a| a.is_ipv4()).unwrap_or(&found[0])
+}
+
 /// The relay of one UDP association: the first sender is the client.
 async fn relay(socket: UdpSocket, forwarded: Arc<AtomicUsize>) {
     let mut client = None;
@@ -57,7 +67,7 @@ async fn relay(socket: UdpSocket, forwarded: Arc<AtomicUsize>) {
         if *client.get_or_insert(from) == from {
             let frame = Datagram::parse_raw(&buf[..n]).unwrap();
             forwarded.fetch_add(1, Ordering::SeqCst);
-            let to = (frame.target.host.as_str(), frame.target.port);
+            let to = lookup(&frame.target.host, frame.target.port).await;
             socket.send_to(frame.payload, to).await.unwrap();
         } else {
             let mut reply = wire::header(from);
@@ -147,10 +157,8 @@ pub(crate) fn shadowsocks_relay(socket: UdpSocket, node: &ProxyNode) -> Arc<Atom
             if *client.get_or_insert(from) == from {
                 let ((host, port), payload) = session.open(&buf[..n]).unwrap();
                 count.fetch_add(1, Ordering::SeqCst);
-                socket
-                    .send_to(&payload, (host.as_str(), port))
-                    .await
-                    .unwrap();
+                let to = lookup(&host, port).await;
+                socket.send_to(&payload, to).await.unwrap();
             } else {
                 let source = from.ip().to_string();
                 let reply = session.seal(&source, from.port(), &buf[..n]).unwrap();

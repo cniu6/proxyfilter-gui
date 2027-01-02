@@ -12,7 +12,6 @@ use super::{
     visible_network_rows, ActionOutcome, AdapterSnapshot, AdapterState, UnavailableReason,
     WifiSnapshot,
 };
-use crate::wifi::MAX_NETWORKS_PER_ADAPTER;
 use std::ffi::{c_char, c_void, CStr};
 use std::ptr;
 
@@ -32,7 +31,9 @@ extern "C" {}
 #[link(name = "CoreLocation", kind = "framework")]
 extern "C" {}
 
-const MAX_NETWORKS: usize = MAX_NETWORKS_PER_ADAPTER;
+/// Bound on what is read from CoreWLAN before saved and in-range networks are
+/// matched; the result is cut to `MAX_NETWORKS_PER_ADAPTER` afterwards.
+const MAX_NETWORKS: usize = 4096;
 use super::valid_ssid_data_len;
 
 fn class(name: &'static core::ffi::CStr) -> Option<Id> {
@@ -357,11 +358,13 @@ unsafe fn visible_networks(
         sel(c"scanForNetworksWithSSID:includeHidden:error:"),
         filter,
     );
-    if !error.is_null() {
-        return Err(error_reason(error));
-    }
+    // The error is meaningful only when no result came back.
     if networks.is_null() {
-        return Ok(Vec::new());
+        return if error.is_null() {
+            Ok(Vec::new())
+        } else {
+            Err(error_reason(error))
+        };
     }
     let mut out = Vec::new();
     for network in collection_objects(networks, CollectionCall::ScannedNetworks) {
@@ -462,11 +465,12 @@ unsafe fn find_network_object(interface: Id, wanted: &[u8]) -> Result<Id, Unavai
         sel(c"scanForNetworksWithSSID:includeHidden:error:"),
         filter,
     );
-    if !error.is_null() {
-        return Err(error_reason(error));
-    }
     if networks.is_null() {
-        return Err(UnavailableReason::ProfileMissing);
+        return Err(if error.is_null() {
+            UnavailableReason::ProfileMissing
+        } else {
+            error_reason(error)
+        });
     }
     for network in collection_objects(networks, CollectionCall::ScannedNetworks) {
         let Some(bytes) = ns_data(objc_msgSend(network, sel(c"ssidData"))) else {

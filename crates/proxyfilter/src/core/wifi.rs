@@ -728,10 +728,12 @@ impl Inner {
                         self.consecutive_failures.store(0, Ordering::Release);
                     }
                     Some(Err(())) => {
-                        let count = self
-                            .consecutive_failures
-                            .fetch_add(1, Ordering::AcqRel)
-                            .saturating_add(1);
+                        let (Ok(previous) | Err(previous)) = self.consecutive_failures.try_update(
+                            Ordering::AcqRel,
+                            Ordering::Acquire,
+                            |count| Some(count.saturating_add(1)),
+                        );
+                        let count = previous.saturating_add(1);
                         *self.connectivity.lock() = ConnectivityState::Unreachable(count);
                         force_failover = count >= 2;
                     }

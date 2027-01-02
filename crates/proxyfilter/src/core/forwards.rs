@@ -245,6 +245,12 @@ impl Plan {
                 old_w.stop();
             }
         }
+        // The old listeners are gone, so the new ones may take over.
+        for entry in self.next.values() {
+            if let Some(worker) = &entry.worker {
+                worker.activate();
+            }
+        }
         lifecycle.forwards.0.store(Arc::new(self.next));
     }
 }

@@ -21,6 +21,7 @@ ProxyFilter 桥接（Rust，redirect/ne/bridge.rs）
 - 程序归属由系统直接给出（审计令牌），比按端口反查更准。
 - ProxyFilter 自己的连接（按 PID 识别）和回环地址不经过扩展，所以不会绕圈。
 - 桥接口令每次启动随机生成，经标准输入交给启动器，不出现在命令行里。
+- `ProxyFilterApp ne start` 只接受本 App 里的 `proxyfilter` 调用（签名版本还要求同一开发者团队），扩展启动时对发起方再核对一次，别的本机程序不能借它把流量接走。这两项核对没有在签名环境里实测过。
 - 停止引擎时只停止代理配置，扩展保留，下次启动不用再批准；`ProxyFilterApp ne uninstall` 会连扩展一起卸载。
 
 协议格式写在 `Extension/Wire.swift` 和 `redirect/ne/wire.rs` 的开头，两边必须一致。

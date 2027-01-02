@@ -71,7 +71,9 @@ pub(crate) fn desktop_exec_arg(arg: &str) -> String {
         out.push(c);
     }
     out.push('"');
-    out
+    // The value is a string first: readers undo its backslash escapes before
+    // they look at the quoting, so each backslash is written twice.
+    out.replace('\\', "\\\\")
 }
 
 /// The program and arguments started at sign-in on Linux and macOS.

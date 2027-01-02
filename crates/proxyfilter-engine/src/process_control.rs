@@ -212,8 +212,7 @@ fn relaunch_command(_pid: u32, exe: &Path) -> Result<std::process::Command> {
     let mut command = if crate::is_process_elevated() {
         // The shell starts it with the signed-in user's rights (and asks for
         // elevation itself if the program's manifest wants it).
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let mut shell = std::process::Command::new(Path::new(&root).join("explorer.exe"));
+        let mut shell = std::process::Command::new(windows_dir()?.join("explorer.exe"));
         // Unquoted, Explorer splits the path at ',' and '=' and opens a folder
         // instead. A Windows path cannot contain a quote.
         shell.raw_arg(format!("\"{}\"", exe.display()));
@@ -223,6 +222,19 @@ fn relaunch_command(_pid: u32, exe: &Path) -> Result<std::process::Command> {
     };
     command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     Ok(command)
+}
+
+/// The Windows folder, asked from the system: the `SystemRoot` variable can be
+/// set by the signed-in user, and this path is run with full rights.
+#[cfg(windows)]
+fn windows_dir() -> Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+    let mut dir = [0u16; 260];
+    // SAFETY: the API writes at most the buffer's length.
+    let len = unsafe { GetSystemWindowsDirectoryW(Some(&mut dir)) } as usize;
+    ensure!(len > 0 && len < dir.len(), "找不到系统目录");
+    Ok(std::ffi::OsString::from_wide(&dir[..len]).into())
 }
 
 #[cfg(target_os = "linux")]

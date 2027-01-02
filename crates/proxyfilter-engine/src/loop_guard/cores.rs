@@ -112,9 +112,13 @@ impl LocalCores {
         }
     }
 
-    fn store(state: &mut State, generation: u64, owners: HashMap<u32, String>) {
+    /// `None` means the socket table could not be read: the processes known so
+    /// far stay, rather than a proxy core being sent back into the proxy.
+    fn store(state: &mut State, generation: u64, owners: Option<HashMap<u32, String>>) {
         if state.generation == generation {
-            state.owners = owners;
+            if let Some(owners) = owners {
+                state.owners = owners;
+            }
             state.loaded_at = Some(Instant::now());
         }
     }
@@ -181,9 +185,10 @@ impl LocalCores {
         if let Some((endpoints, generation)) = job {
             let owners = tokio::task::spawn_blocking(move || scan(&endpoints)).await;
             if let Ok(owners) = owners {
+                let read = owners.is_some();
                 let mut state = self.state.lock();
                 Self::store(&mut state, generation, owners);
-                if state.generation == generation && pid != 0 {
+                if read && state.generation == generation && pid != 0 {
                     if state.vetted.len() >= MAX_VETTED {
                         state.vetted.clear();
                     }
@@ -210,23 +215,13 @@ impl LocalCores {
             return false;
         }
         let stale = state.loaded_at.is_none_or(|at| at.elapsed() >= REFRESH);
-        if stale && !state.refreshing {
-            if state.loaded_at.is_none() {
-                // First look after a change: answer from fresh data while
-                // preventing concurrent callers from issuing duplicate scans.
-                let endpoints = state.all_endpoints();
-                let generation = state.generation;
-                state.refreshing = true;
-                drop(state);
-                let _reset = Refreshing {
-                    state: Arc::clone(&self.state),
-                    generation,
-                };
-                let owners = scan(&endpoints);
-                let mut state = self.state.lock();
-                Self::store(&mut state, generation, owners);
-                return state.serves(pid, path);
-            }
+        if state.loaded_at.is_none() {
+            // First look after a change: the lock is held across the scan, so
+            // other callers wait for its answer instead of reading an empty one.
+            let owners = scan(&state.all_endpoints());
+            let generation = state.generation;
+            Self::store(&mut state, generation, owners);
+        } else if stale && !state.refreshing {
             self.spawn_refresh(&mut state);
         }
         state.serves(pid, path)
@@ -245,12 +240,13 @@ impl LocalCores {
 }
 
 /// One look at the machine: the processes serving `endpoints`. Our own process
-/// is left out; it is our Mixed port, never a separate core.
-fn scan(endpoints: &[Endpoint]) -> HashMap<u32, String> {
+/// is left out; it is our Mixed port, never a separate core. `None` when the
+/// socket table could not be read.
+fn scan(endpoints: &[Endpoint]) -> Option<HashMap<u32, String>> {
     if endpoints.is_empty() {
-        return HashMap::new();
+        return Some(HashMap::new());
     }
-    let sockets = crate::connections::owned_sockets();
+    let sockets = crate::connections::owned_sockets()?;
     let procs = crate::process::list_process_nodes()
         .into_iter()
         .map(|node| {
@@ -261,7 +257,12 @@ fn scan(endpoints: &[Endpoint]) -> HashMap<u32, String> {
             (node.pid, process)
         })
         .collect();
-    chain::serving(&sockets, &procs, endpoints, std::process::id())
+    Some(chain::serving(
+        &sockets,
+        &procs,
+        endpoints,
+        std::process::id(),
+    ))
 }
 
 fn local_node_endpoints(
