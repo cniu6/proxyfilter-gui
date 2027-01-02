@@ -584,6 +584,13 @@ impl Filters {
         if !self.meets_transport(rule.protocol, query) {
             return false;
         }
+        if !self.any_host
+            && self.has_addresses()
+            && self.address_sets.is_empty()
+            && query.dst_ip.is_none()
+        {
+            return false;
+        }
         if !rule.processes.is_empty() {
             let known: Vec<String> = rule
                 .processes

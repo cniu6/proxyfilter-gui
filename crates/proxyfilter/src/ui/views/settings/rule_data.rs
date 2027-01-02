@@ -129,9 +129,8 @@ impl ProxyFilterApp {
             cx.notify();
             return;
         }
-        self.rule_data.name.set_text("", window, cx);
-        self.rule_data.url.set_text("", window, cx);
         let url = list.url;
+        let window_handle = window.window_handle();
         self.apply_async(
             frame,
             cfg,
@@ -140,6 +139,15 @@ impl ProxyFilterApp {
             cx,
             move |app, ok, cx| {
                 if ok {
+                    let name = app.rule_data.name.entity();
+                    let url_field = app.rule_data.url.entity();
+                    cx.spawn(async move |_, cx| {
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            name.update(cx, |state, cx| state.set_value("", window, cx));
+                            url_field.update(cx, |state, cx| state.set_value("", window, cx));
+                        });
+                    })
+                    .detach();
                     app.fetch_rule_list(url, cx);
                 }
             },
@@ -153,11 +161,19 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.rule_data.busy {
+            return;
+        }
         let mut cfg = self.core.config.read().clone();
         let Some(at) = cfg.rule_lists.iter().position(|list| list.name == name) else {
             return;
         };
         let url = cfg.rule_lists.remove(at).url;
+        let file = rulesets::list_file(&url);
+        let shared = cfg
+            .rule_lists
+            .iter()
+            .any(|list| list.url == url || rulesets::list_file(&list.url) == file);
         self.apply_async(
             frame,
             cfg,
@@ -165,7 +181,7 @@ impl ProxyFilterApp {
             window,
             cx,
             move |app, ok, _| {
-                if ok {
+                if ok && !shared {
                     app.core.forget_rule_list(&url);
                 }
             },

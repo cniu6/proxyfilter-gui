@@ -314,7 +314,9 @@ impl DnsService {
                 LocalDecision::Answered(Some(self.answer(&query, wire::RCODE_REFUSED, &[])))
             }
             wire::TYPE_A | wire::TYPE_AAAA if self.fakes(&query) => {
-                if self.needs_lookup(&query.name) {
+                if query.qtype == wire::TYPE_AAAA && !self.pool.has_v6() {
+                    LocalDecision::Answered(Some(self.nodata(&query)))
+                } else if self.needs_lookup(&query.name) {
                     LocalDecision::Forward(query)
                 } else {
                     LocalDecision::Answered(Some(self.fake_answer(&query)))
@@ -344,7 +346,9 @@ impl DnsService {
     pub(super) async fn forward(&self, packet: &[u8], query: &Query) -> Vec<u8> {
         // A FakeIP question only gets here to be looked up for the rules first.
         if self.fakes(query) {
-            super::learn_address(self, &query.name).await;
+            if !resolved::settled(&query.name) {
+                super::learn_address(self, &query.name).await;
+            }
             return self.fake_answer(query);
         }
         for resolver in &self.resolvers {

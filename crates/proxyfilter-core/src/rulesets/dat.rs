@@ -15,6 +15,9 @@ fn varint(data: &mut &[u8]) -> Option<u64> {
     for shift in (0..64).step_by(7) {
         let (&byte, rest) = data.split_first()?;
         *data = rest;
+        if shift == 63 && byte > 1 {
+            return None;
+        }
         out |= u64::from(byte & 0x7f) << shift;
         if byte < 0x80 {
             return Some(out);
@@ -90,11 +93,15 @@ pub(super) fn geosite(data: &[u8], code: &str, attribute: Option<&str>) -> Optio
         };
         let mut kind = 0;
         let mut value = "";
+        let mut valid_utf8 = true;
         let mut tagged = attribute.is_none();
         for f in fields(domain) {
             match f {
                 (1, Value::Number(number)) => kind = number,
-                (2, Value::Bytes(bytes)) => value = std::str::from_utf8(bytes).ok()?,
+                (2, Value::Bytes(bytes)) => match std::str::from_utf8(bytes) {
+                    Ok(text) => value = text,
+                    Err(_) => valid_utf8 = false,
+                },
                 (3, Value::Bytes(tag)) => {
                     tagged |= attribute
                         .is_some_and(|a| code_of(tag).is_some_and(|k| k.eq_ignore_ascii_case(a)));
@@ -102,7 +109,7 @@ pub(super) fn geosite(data: &[u8], code: &str, attribute: Option<&str>) -> Optio
                 _ => {}
             }
         }
-        if !tagged || value.is_empty() {
+        if !valid_utf8 || !tagged || value.is_empty() {
             continue;
         }
         match kind {

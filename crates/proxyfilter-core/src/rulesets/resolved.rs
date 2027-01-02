@@ -68,11 +68,24 @@ fn insert(table: &mut Table, name: String, address: Option<IpAddr>, now: Instant
     if table.len() >= ENTRIES && !table.contains_key(name.as_str()) {
         table.retain(|_, (at, a)| now.saturating_duration_since(*at) < lifetime(*a));
         if table.len() >= ENTRIES {
-            // Drop the oldest quarter, so a busy table is not pruned each time.
+            // Drop the oldest quarter by count, so a coarse clock cannot clear the table.
+            let drop_count = (ENTRIES / 4).max(1).min(table.len());
             let mut ages: Vec<Instant> = table.values().map(|(at, _)| *at).collect();
-            let (_, cut, _) = ages.select_nth_unstable(ENTRIES / 4);
+            let (_, cut, _) = ages.select_nth_unstable(drop_count - 1);
             let cut = *cut;
-            table.retain(|_, (at, _)| *at > cut);
+            let before = table.len();
+            table.retain(|_, (at, _)| *at >= cut);
+            let mut tied = drop_count.saturating_sub(before - table.len());
+            if tied > 0 {
+                table.retain(|_, (at, _)| {
+                    if tied > 0 && *at == cut {
+                        tied -= 1;
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
         }
     }
     table.insert(name.into(), (now, address));
