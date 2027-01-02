@@ -55,6 +55,15 @@ pub(super) fn render(
         })
 }
 
+/// Level filter, label, count, accent colour and footnote of one counter tile.
+type StatTile = (
+    Option<MemLogLevel>,
+    &'static str,
+    usize,
+    Hsla,
+    Option<String>,
+);
+
 fn level_strip(
     app: &ProxyFilterApp,
     summary: &LogSummary,
@@ -62,13 +71,7 @@ fn level_strip(
 ) -> Div {
     let theme = cx.theme();
     let total_note = (summary.folded_total > 0).then(|| tr::folded_total(summary.folded_total));
-    let items: [(
-        Option<MemLogLevel>,
-        &'static str,
-        usize,
-        Hsla,
-        Option<String>,
-    ); 4] = [
+    let items: [StatTile; 4] = [
         (
             None,
             tr::stat_total(),
