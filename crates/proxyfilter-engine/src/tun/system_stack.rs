@@ -314,7 +314,10 @@ impl SystemUdpState {
             crate::limits::note_limit_reached(ctx, "TUN", limit);
             return;
         }
-        if dns_cfg.bypass_lan_multicast && is_multicast_or_link_local(dst.ip()) {
+        if dns_cfg.bypass_lan_multicast
+            && (is_multicast_or_link_local(dst.ip())
+                || super::broadcast::is_local_broadcast(dst.ip()))
+        {
             return;
         }
         self.pending.insert(key, vec![dgram]);
@@ -460,7 +463,10 @@ fn handle_packet(
         return;
     }
     let dst_ip = meta.dst.ip().to_canonical();
-    if dst_ip.is_multicast() || dst_ip.is_unspecified() {
+    if dst_ip.is_multicast()
+        || dst_ip.is_unspecified()
+        || super::broadcast::is_tun_broadcast(dst_ip, cfg.ipv4_addr, cfg.ipv4_prefix)
+    {
         return;
     }
 
@@ -500,7 +506,10 @@ fn handle_packet(
             // Leg 1: outbound packet from an app entering Wintun.
             let is_syn = is_valid_tcp_syn(meta.tcp_flags, pkt);
             let nat_port = if is_syn {
-                if dns_cfg.bypass_lan_multicast && is_multicast_or_link_local(meta.dst.ip()) {
+                if dns_cfg.bypass_lan_multicast
+                    && (is_multicast_or_link_local(meta.dst.ip())
+                        || super::broadcast::is_local_broadcast(meta.dst.ip()))
+                {
                     return;
                 }
                 let dns_svc = crate::dns::current();
@@ -679,18 +688,22 @@ async fn relay_tcp_connection(
                             crate::sniff::NameProbe::new(&req.flow).stream(&req.flow, &first[..n]);
                         }
                         let proxied = matches!(req.action, RuleAction::Proxy(_));
-                        req.flow.fail_with(crate::failure::classify(&err, proxied));
+                        let route = crate::failure::route_tag(&req.action);
+                        let reason = crate::failure::classify(&err, proxied);
+                        req.flow.fail_with(reason);
                         let label = if req.process_name.is_empty() {
                             "tun"
                         } else {
                             &req.process_name
                         };
-                        crate::failure::log_dial_failure(
+                        crate::failure::log_dial_failure_with(
                             ctx.telemetry.mem_logs(),
                             label,
                             req.dst,
+                            route,
                             proxied,
-                            format!("TUN TCP dial failed -> {}: {err}", req.dst),
+                            reason,
+                            format!("TUN TCP dial failed -> {} [{route}]: {err}", req.dst),
                         );
                         transparent::reset(&client);
                         return;

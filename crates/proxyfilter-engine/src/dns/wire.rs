@@ -227,6 +227,16 @@ pub fn error_response(id: u16, rcode: u8) -> Vec<u8> {
     header(id, false, rcode, 0, 0)
 }
 
+/// Build an RFC 1035 `REFUSED` reply for a client DNS query so local resolvers
+/// back off instead of retrying silently dropped packets in a tight loop.
+/// Returns `None` for responses (`QR=1`) or packets too short to hold a header ID.
+pub fn build_refused(packet: &[u8]) -> Option<Vec<u8>> {
+    match parse_query(packet) {
+        Ok(query) => Some(build_response(&query, RCODE_REFUSED, &[], 0)),
+        Err(reject) => reject.id.map(|id| error_response(id, RCODE_REFUSED)),
+    }
+}
+
 pub fn build_query(id: u16, name: &str, qtype: u16) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(32);
     out.extend_from_slice(&id.to_be_bytes());
@@ -567,5 +577,25 @@ mod tests {
             Some("fdfe:dcba:9876::1".parse().unwrap())
         );
         assert_eq!(ptr_ipv6("1.2.3.ip6.arpa"), None);
+    }
+
+    #[test]
+    fn build_refused_answers_queries_and_skips_responses() {
+        let query = build_query(0x1234, "example.com", TYPE_A).unwrap();
+        let refused = build_refused(&query).expect("refused reply");
+        assert_eq!(response_id(&refused), Some(0x1234));
+        assert_eq!(refused[3] & 0x0F, RCODE_REFUSED);
+        assert_eq!(refused[2] & 0x80, 0x80);
+
+        // Truncated packet with a header ID gets a header-only REFUSED reply.
+        let truncated = [0xab, 0xcd, 0x01, 0x00];
+        let short = build_refused(&truncated).expect("header-only refused");
+        assert_eq!(response_id(&short), Some(0xabcd));
+        assert_eq!(short[3] & 0x0F, RCODE_REFUSED);
+
+        // Responses (QR=1) and <2-byte packets must never be answered.
+        assert!(build_refused(&refused).is_none());
+        assert!(build_refused(&[0x01]).is_none());
+        assert!(build_refused(&[]).is_none());
     }
 }

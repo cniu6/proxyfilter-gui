@@ -2,6 +2,7 @@
 //! x64/ARM64/x86, `/dev/net/tun` on Linux, `utun` on macOS) + `smoltcp 0.14`
 //! user-space IPv4/IPv6 TCP+UDP stack.
 
+pub(crate) mod broadcast;
 pub mod buffer;
 pub mod device;
 pub(crate) mod eim;

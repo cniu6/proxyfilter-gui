@@ -97,6 +97,18 @@ fn egress_identity(snap: EgressSnapshot) -> (EgressPart, Option<EgressPart>) {
     (part(snap.v4), snap.v6.map(part))
 }
 
+/// Retain the previous source IP during a transient route/DHCP gap instead of
+/// flipping `source` to `None` and triggering spurious egress-switch churn.
+pub(crate) fn fallback_egress(prev: PhysicalEgress, live_source: Option<IpAddr>) -> PhysicalEgress {
+    match live_source {
+        Some(source) => PhysicalEgress {
+            source: Some(source),
+            ..prev
+        },
+        None => prev,
+    }
+}
+
 fn sanitize_mtu(raw: u32) -> Option<u16> {
     u16::try_from(raw).ok().filter(|&m| m >= 576)
 }
@@ -267,15 +279,18 @@ pub(crate) fn refresh_if_needed() -> Option<EgressSnapshot> {
 
     let live_v4 = discover_live_default(AF_INET, ours_index, ours_luid);
     let v4_live_ok = live_v4.is_some();
-    let v4 = live_v4.unwrap_or(PhysicalEgress {
-        source: source_ip_for(prev.v4.if_index, IpAddr::V4(PROBE_V4)),
-        ..prev.v4
-    });
+    let v4_fallback_src = (!v4_live_ok)
+        .then(|| source_ip_for(prev.v4.if_index, IpAddr::V4(PROBE_V4)))
+        .flatten();
+    // During a transient DHCP drop or interface handoff, avoid clearing `source`
+    // to `None` and bumping `EGRESS_GEN` toward a dead adapter; keep re-probing
+    // every 250 ms until a live egress (with a usable source IP) appears.
+    let v4 = live_v4.unwrap_or_else(|| fallback_egress(prev.v4, v4_fallback_src));
     let v6 = if ipv6_enabled {
         discover_live_default(AF_INET6, ours_index, ours_luid).or_else(|| {
-            prev.v6.map(|old| PhysicalEgress {
-                source: source_ip_for(old.if_index, IpAddr::V6(PROBE_V6)),
-                ..old
+            prev.v6.map(|old| {
+                let src = source_ip_for(old.if_index, IpAddr::V6(PROBE_V6));
+                fallback_egress(old, src)
             })
         })
     } else {
@@ -283,7 +298,7 @@ pub(crate) fn refresh_if_needed() -> Option<EgressSnapshot> {
     };
 
     let updated = EgressSnapshot { v4, v6 };
-    let v4_missing_source = !v4_live_ok && updated.v4.source.is_none();
+    let v4_missing_source = !v4_live_ok && v4_fallback_src.is_none();
     let mut active = ACTIVE.write();
     if let Some(state) = active.as_mut().filter(|a| a.owner == owner) {
         if egress_identity(state.snapshot) != egress_identity(updated) {

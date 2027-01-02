@@ -1,8 +1,10 @@
 //! Pure in-memory live diagnostic log stream sub-tab inside Settings (~10 MiB cap,
 //! written to disk only when the user exports it).
 mod actions;
+mod groups;
 mod pick;
 mod row;
+mod summary;
 
 pub(in crate::ui) use actions::{escape, shortcut};
 pub(in crate::ui) use pick::LogPick;
@@ -28,10 +30,12 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use proxyfilter_core::mem_log::analysis;
 use proxyfilter_core::{MemLogCategory, MemLogLevel};
 use std::rc::Rc;
 
 const RENDER_LIMIT: usize = 250;
+const ANALYSIS_LIMIT: usize = 2_000;
 
 /// The key that picks several lines, as the hint names it.
 const PICK_KEY: &str = if cfg!(target_os = "macos") {
@@ -61,12 +65,32 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     let query = app.mem_log_search.text(cx);
     let held = actions::held(app);
     let picked = held.map_or(0, |_| app.log_pick.len());
+    let filters = actions::extra_filters(app);
     let snap = app.core.telemetry.mem_logs().snapshot_upto(
         &query,
         app.mem_log_category,
-        RENDER_LIMIT,
+        ANALYSIS_LIMIT,
         held,
     );
+    let analysis_capped = snap.entries.len() == ANALYSIS_LIMIT;
+    let base_summary = analysis::summarize(&snap.entries);
+    let filtered_entries: Vec<_> = if filters.is_empty() {
+        snap.entries
+    } else {
+        snap.entries
+            .into_iter()
+            .filter(|entry| filters.matches(entry))
+            .collect()
+    };
+    let group_summary = if filters.is_empty() {
+        None
+    } else {
+        Some(analysis::summarize(&filtered_entries))
+    };
+    let groups_ref = group_summary
+        .as_ref()
+        .map_or(&base_summary.groups, |s| &s.groups);
+    let visible_count = filtered_entries.len().min(RENDER_LIMIT);
 
     let mut summary = tr::live_logs_summary(
         format_bytes(snap.used_bytes as u64),
@@ -86,6 +110,9 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .on_click(cx.listener(|this, _, _, cx| {
             this.core.telemetry.mem_logs().clear();
             this.log_pick.clear();
+            this.mem_log_level = None;
+            this.mem_log_app_filter = None;
+            this.mem_log_group_key = None;
             cx.notify();
         }));
 
@@ -131,13 +158,18 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .child(clear)
         .into_any_element();
 
-    let mut note = if picked > 0 {
+    let mut note = if app.mem_log_grouped {
+        copy_tr::group_hint().to_owned()
+    } else if picked > 0 {
         copy_tr::picked_hint(picked)
     } else {
         copy_tr::pick_hint(PICK_KEY)
     };
-    if snap.entries.len() == RENDER_LIMIT {
+    if !app.mem_log_grouped && visible_count == RENDER_LIMIT {
         note = format!("{note} {}", copy_tr::shown_limit(RENDER_LIMIT));
+    }
+    if analysis_capped {
+        note = format!("{note} {}", copy_tr::analysis_limit(ANALYSIS_LIMIT));
     }
 
     let header = card(cx)
@@ -157,6 +189,19 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                     &app.mem_log_search.entity(),
                     tr::live_logs_search_placeholder(),
                 )))
+                .child(segmented_wrap(
+                    "live-log-view-mode",
+                    &[
+                        (false, copy_tr::view_stream()),
+                        (true, copy_tr::view_grouped()),
+                    ],
+                    app.mem_log_grouped,
+                    |this, grouped, _, _| {
+                        this.mem_log_grouped = grouped;
+                        this.log_pick.clear();
+                    },
+                    cx,
+                ))
                 .child(segmented_wrap(
                     "live-log-cat",
                     &[
@@ -179,17 +224,24 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         )
         .child(hint(note, cx));
 
-    let list_body = if snap.entries.is_empty() {
+    let overview = (base_summary.total_entries > 0 || !filters.is_empty())
+        .then(|| summary::render(app, &base_summary, filters, cx));
+
+    let list_body = if filtered_entries.is_empty() {
         card(cx)
             .py_8()
             .items_center()
             .child(hint(tr::live_logs_empty(), cx))
+    } else if app.mem_log_grouped {
+        groups::render(groups_ref, cx)
     } else {
+        let mut shown = filtered_entries;
+        shown.truncate(RENDER_LIMIT);
         let listed = row::Listed {
-            newest: snap.entries[0].seq,
+            newest: shown[0].seq,
             picked,
         };
-        let entries = Rc::new(snap.entries);
+        let entries = Rc::new(shown);
         let count = entries.len();
         let rows = uniform_list(
             "mem-logs-list",
@@ -211,7 +263,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 .id("mem-logs-scroll")
                 .relative()
                 .w_full()
-                .h(px(460.))
+                .h(px(420.))
                 .rounded(SUBCARD_RADIUS)
                 .bg(palette::track(cx))
                 .overflow_hidden()
@@ -220,5 +272,9 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         )
     };
 
-    v_flex().gap_3().child(header).child(list_body)
+    v_flex()
+        .gap_3()
+        .child(header)
+        .when_some(overview, |col, card| col.child(card))
+        .child(list_body)
 }
