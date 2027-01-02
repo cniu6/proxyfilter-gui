@@ -83,6 +83,7 @@ fn target(proxy: SocketAddr, id: &str, dst: SocketAddr, udp: bool) -> UpstreamTa
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         supports_udp: udp,
         bind_nic_id: None,
         dns: vec!["10.53.53.53".into()],

@@ -141,6 +141,7 @@ pub(super) fn print(endpoint: &Endpoint) -> String {
             &endpoint.ipsec_psk,
             endpoint.cipher,
             endpoint.tls_skip_verify,
+            endpoint.tls_fragment,
             &endpoint.nic,
         )
     );

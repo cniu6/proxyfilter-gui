@@ -163,6 +163,13 @@ impl ProxyProtocol {
     pub fn uses_tls(&self) -> bool {
         matches!(self, Self::Https)
     }
+
+    /// Whether this protocol carries application payloads in plaintext over TCP,
+    /// so splitting the first outgoing TLS ClientHello across two TCP writes can
+    /// bypass middleboxes that reset single-packet SNI.
+    pub fn supports_tls_fragment(&self) -> bool {
+        matches!(self, Self::Socks5 | Self::Socks4a | Self::Http)
+    }
 }
 
 impl std::fmt::Display for ProxyProtocol {
@@ -302,6 +309,12 @@ pub struct ProxyNode {
     /// unverified proxy can read every credential and request.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tls_skip_verify: bool,
+    /// Split the first outgoing TLS ClientHello on each proxied TCP flow into
+    /// two TCP writes (5-byte record header first, remainder next). Only valid
+    /// on plaintext TCP proxy protocols (`Socks5`, `Socks4a`, `Http`); off by
+    /// default and not encryption.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tls_fragment: bool,
     /// IPsec pre-shared key of an L2TP server that asks for one. Only valid
     /// with `L2tp`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -374,6 +387,9 @@ impl ProxyNode {
             return Some(Issue::Credentials);
         }
         if self.tls_skip_verify && !self.protocol.uses_tls() {
+            return Some(Issue::ProxyTls);
+        }
+        if self.tls_fragment && !self.protocol.supports_tls_fragment() {
             return Some(Issue::ProxyTls);
         }
         None

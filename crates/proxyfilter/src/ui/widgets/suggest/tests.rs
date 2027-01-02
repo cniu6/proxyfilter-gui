@@ -17,6 +17,7 @@ fn sample_node(id: &str, name: &str, host: &str, port: u16, proto: ProxyProtocol
         password: Some("super-secret-pass".into()),
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         supports_udp: true,
         bind_nic_id: None,
         dns: Vec::new(),

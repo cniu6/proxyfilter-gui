@@ -31,6 +31,7 @@ fn node(id: &str, healthy: bool, latency: Option<u32>) -> ProxyNode {
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         supports_udp: false,
         bind_nic_id: None,
         dns: Vec::new(),
@@ -298,4 +299,34 @@ fn ipv6_node_targets_get_one_pair_of_brackets() {
     );
     let targets: Vec<_> = rows.iter().map(|r| r.target.as_str()).collect();
     assert_eq!(targets, ["[::1]:1080", "[2001:db8::1]:1080"]);
+}
+
+#[test]
+fn tls_fragment_flag_shows_only_for_plaintext_tcp_nodes() {
+    let default_node = node("a", true, None);
+    let mut socks = node("b", true, None);
+    socks.tls_fragment = true;
+    let mut http = node("c", true, None);
+    http.protocol = ProxyProtocol::Http;
+    http.tls_fragment = true;
+    let mut https = node("d", true, None);
+    https.protocol = ProxyProtocol::Https;
+    https.tls_fragment = true;
+    let nics = HashMap::new();
+    let rows = build(
+        &[default_node, socks, http, https],
+        &[],
+        ProxyKindFilter::Nodes,
+        &nics,
+        &usage(),
+        no_lookups(),
+    );
+    let flags: Vec<_> = rows
+        .iter()
+        .map(|r| (r.id.as_str(), r.tls_fragment))
+        .collect();
+    assert_eq!(
+        flags,
+        [("a", false), ("b", true), ("c", true), ("d", false)]
+    );
 }

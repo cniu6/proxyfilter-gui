@@ -425,6 +425,7 @@ async fn pmtud_ipv6_udp_probe_emits_icmpv6_packet_too_big() {
         password: None,
         cipher: None,
         tls_skip_verify: false,
+        tls_fragment: false,
         supports_udp: true,
         bind_nic_id: None,
         dns: Vec::new(),

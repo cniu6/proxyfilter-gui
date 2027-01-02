@@ -52,18 +52,77 @@ pub fn check_route(route: &UpstreamRoute) -> Result<()> {
 
 /// Walk a stream that is connected to `route.entry()` through every front
 /// hop until it is a tunnel to the exit node's own address. The caller then
-/// runs the exit's handshake with [`tunnel`]. A route with no front hops
-/// returns the stream unchanged.
+/// runs the exit's handshake with [`tunnel_with_tls_fragment`] (using
+/// [`exit_tls_fragment_flags`]). A route with no front hops returns the stream
+/// unchanged.
 pub async fn reach_exit(
     mut stream: UpstreamStream,
     route: &UpstreamRoute,
 ) -> Result<UpstreamStream> {
     let mut current = route.entry();
+    let mut prev_fragment = false;
     for next in route.onward() {
-        stream = tunnel(stream, current, bare_host(&next.host), next.port).await?;
+        let split_before = prev_fragment && current.protocol.uses_tls();
+        stream = tunnel_with_tls_fragment(
+            stream,
+            current,
+            bare_host(&next.host),
+            next.port,
+            split_before,
+        )
+        .await?;
+        prev_fragment = next_tls_fragment(prev_fragment, current);
         current = next;
     }
     Ok(stream)
+}
+
+/// Update whether subsequent outgoing TLS ClientHello handshakes travel in
+/// plaintext behind a hop that requested TCP segmentation. Encrypting and VPN
+/// hops shield payloads from links before them, so the flag resets there.
+pub(crate) fn next_tls_fragment(prev: bool, node: &ProxyNode) -> bool {
+    if node.protocol.supports_tls_fragment() {
+        prev || node.tls_fragment
+    } else {
+        false
+    }
+}
+
+/// Returns `(split_before_exit, split_after_exit)` for `route`: whether a
+/// preceding plaintext hop requested ClientHello segmentation before an `Https`
+/// exit's TLS handshake, and whether the final application stream leaving the
+/// exit should be wrapped in `TlsFragmentIo`.
+pub fn exit_tls_fragment_flags(route: &UpstreamRoute) -> (bool, bool) {
+    let before_exit = route.via.iter().fold(false, next_tls_fragment);
+    let after_exit = next_tls_fragment(before_exit, &route.exit);
+    (before_exit && route.exit.protocol.uses_tls(), after_exit)
+}
+
+/// Whether `route` applies initial TLS ClientHello segmentation on any hop or
+/// on the final application stream.
+pub fn route_uses_tls_fragment(route: &UpstreamRoute) -> bool {
+    let mut prev = false;
+    for node in route.via.iter().chain(std::iter::once(&route.exit)) {
+        if prev && node.protocol.uses_tls() {
+            return true;
+        }
+        prev = next_tls_fragment(prev, node);
+    }
+    prev
+}
+
+/// Wrap `stream` so its first outgoing TLS ClientHello is split across two
+/// TCP writes. Enables `TCP_NODELAY` when backed by a raw TCP socket.
+pub fn wrap_tls_fragment(mut stream: UpstreamStream) -> UpstreamStream {
+    if let Some(tcp) = stream.tcp_mut() {
+        let _ = tcp.set_nodelay(true);
+    }
+    let (io, local, peer) = stream.into_parts();
+    UpstreamStream::from_parts(
+        Box::new(crate::upstream::tls_fragment::TlsFragmentIo::new(io)),
+        local,
+        peer,
+    )
 }
 
 /// Complete a whole route: every front hop, then the exit's tunnel to
@@ -75,7 +134,14 @@ pub async fn connect_route(
     port: u16,
 ) -> Result<UpstreamStream> {
     let stream = reach_exit(stream, route).await?;
-    tunnel(stream, &route.exit, bare_host(host), port).await
+    let (split_before, split_after) = exit_tls_fragment_flags(route);
+    let stream =
+        tunnel_with_tls_fragment(stream, &route.exit, bare_host(host), port, split_before).await?;
+    if split_after {
+        Ok(wrap_tls_fragment(stream))
+    } else {
+        Ok(stream)
+    }
 }
 
 /// Ask the proxy `via`, already connected on `stream`, to open a TCP tunnel to
@@ -88,7 +154,20 @@ pub async fn tunnel(
     host: &str,
     port: u16,
 ) -> Result<UpstreamStream> {
-    tokio::time::timeout(HOP_TIMEOUT, hop(stream, via, host, port))
+    tunnel_with_tls_fragment(stream, via, host, port, false).await
+}
+
+/// Like [`tunnel`], but when `split_before_tls` is `true` and `via` uses TLS
+/// (`Https`), splits that hop's own outgoing TLS ClientHello across two TCP
+/// writes before running `tls::connect`.
+pub async fn tunnel_with_tls_fragment(
+    stream: UpstreamStream,
+    via: &ProxyNode,
+    host: &str,
+    port: u16,
+    split_before_tls: bool,
+) -> Result<UpstreamStream> {
+    tokio::time::timeout(HOP_TIMEOUT, hop(stream, via, host, port, split_before_tls))
         .await
         .context("proxy chain hop timed out")?
 }
@@ -98,6 +177,7 @@ async fn hop(
     via: &ProxyNode,
     host: &str,
     port: u16,
+    split_before_tls: bool,
 ) -> Result<UpstreamStream> {
     // Without TLS or a cipher the socket stays a plain socket: its halves
     // need no lock, and Linux can splice it.
@@ -108,8 +188,16 @@ async fn hop(
             return Ok(stream);
         }
     }
+    if split_before_tls && via.protocol.uses_tls() {
+        if let Some(tcp) = stream.tcp_mut() {
+            let _ = tcp.set_nodelay(true);
+        }
+    }
     let (mut io, local, peer) = stream.into_parts();
     if via.protocol.uses_tls() {
+        if split_before_tls {
+            io = Box::new(crate::upstream::tls_fragment::TlsFragmentIo::new(io));
+        }
         io = tls::connect(io, bare_host(&via.host), via.tls_skip_verify).await?;
     }
     if via.protocol == ProxyProtocol::Shadowsocks {

@@ -96,6 +96,7 @@ fn context(default: RuleAction, proxy_port: u16) -> Arc<EngineContext> {
             password: None,
             cipher: None,
             tls_skip_verify: false,
+            tls_fragment: false,
             supports_udp: false,
             bind_nic_id: None,
             dns: Vec::new(),
