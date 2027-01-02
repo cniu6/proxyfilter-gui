@@ -10,7 +10,7 @@ pub struct DestSet {
     full: HashSet<Box<str>>,
     suffix: HashSet<Box<str>>,
     keywords: Vec<Box<str>>,
-    regex: Option<RegexSet>,
+    regex: Vec<RegexSet>,
     /// Sorted and merged, so that a binary search answers.
     v4: Vec<(u32, u32)>,
     v6: Vec<(u128, u128)>,
@@ -73,17 +73,37 @@ impl Builder {
             .collect();
         let mut unusable = patterns.len() - usable.len();
         if !usable.is_empty() {
-            set.regex = matcher(&usable);
-            match set.regex {
-                Some(_) => set.entries += usable.len(),
-                // Together they are over the size limit.
-                None => unusable += usable.len(),
-            }
+            compile_chunks(&usable, &mut set.regex, &mut set.entries, &mut unusable);
         }
         merge(&mut set.v4, |end| end.checked_add(1));
         merge(&mut set.v6, |end| end.checked_add(1));
         (set, unusable)
     }
+}
+
+/// Compile `patterns` into one or more bounded `RegexSet`s instead of dropping
+/// the whole group when their combined size exceeds the per-set limit.
+fn compile_chunks(
+    patterns: &[String],
+    out: &mut Vec<RegexSet>,
+    entries: &mut usize,
+    unusable: &mut usize,
+) {
+    if patterns.is_empty() {
+        return;
+    }
+    if let Some(compiled) = matcher(patterns) {
+        *entries += patterns.len();
+        out.push(compiled);
+        return;
+    }
+    if patterns.len() == 1 {
+        *unusable += 1;
+        return;
+    }
+    let mid = patterns.len() / 2;
+    compile_chunks(&patterns[..mid], out, entries, unusable);
+    compile_chunks(&patterns[mid..], out, entries, unusable);
 }
 
 fn matcher(patterns: &[String]) -> Option<RegexSet> {
@@ -145,7 +165,7 @@ impl DestSet {
             }
         }
         self.keywords.iter().any(|k| host.contains(&**k))
-            || self.regex.as_ref().is_some_and(|r| r.is_match(host))
+            || self.regex.iter().any(|r| r.is_match(host))
     }
 
     pub fn matches_ip(&self, ip: IpAddr) -> bool {
