@@ -284,9 +284,7 @@
     const mirrorBar = MIRRORS.map(([id, label]) => `<button type="button" data-mirror="${id}" aria-pressed="${id === activeMirror[0]}">${esc(label)}</button>`).join('');
     const mirrorNote = mirror === 'github'
       ? ''
-      : cloneOnly
-        ? `<p class="note">${L('gitclone.com 仅用于 git clone；上方安装包下载链接仍指向 GitHub。', 'gitclone.com is for git clone only; the installer links above point directly to GitHub.')}</p>`
-        : `<p class="note">${L('使用镜像下载后，请务必对照 GitHub 的 SHA256SUMS.txt 核对校验值。', 'Verify mirror downloads against SHA256SUMS.txt from GitHub.')}</p>`;
+      : `<p class="note">${L('使用镜像下载后，请务必对照 GitHub 的 SHA256SUMS.txt 核对校验值。', 'Verify mirror downloads against SHA256SUMS.txt from GitHub.')}</p>`;
     const downloadHead = `<p><b>${L('下载 0.03 正式版：', 'Download version 0.03:')}</b> <a class="more" href="${RELEASE_URL}" target="_blank" rel="noopener">GitHub Releases</a> · <a class="more" href="${DL_BASE}/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a></p><div class="row" style="justify-content:flex-start;margin:10px 0">${buttons}</div><p class="note">${usual}</p><p class="note">${L('镜像：', 'Mirror:')}</p><div class="seg" id="mirror-seg" role="group" aria-label="Mirror" style="margin:6px 0 8px;flex-wrap:wrap">${mirrorBar}</div>${mirrorNote}<p><b>${L('或从源码构建：', 'Or build from source:')}</b></p>`;
     let body = downloadHead;
     if (build === 'windows') {
