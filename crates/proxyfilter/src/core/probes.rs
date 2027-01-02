@@ -752,10 +752,10 @@ impl UnifiedCore {
                 endpoint,
                 supports_udp: node.supports_udp,
             };
-            if matches!(
-                ctx.probes.udp_states.read().get(&id),
-                Some(UdpStatus::Running(_, _))
-            ) {
+            // Held until the task is on record, so that one that ends at once
+            // still finds its own entry.
+            let mut states = ctx.probes.udp_states.write();
+            if matches!(states.get(&id), Some(UdpStatus::Running(_, _))) {
                 continue;
             }
             let ctx_c = ctx.clone();
@@ -778,10 +778,7 @@ impl UnifiedCore {
                     states.insert(id_c, UdpStatus::Finished(outcome));
                 }
             });
-            ctx.probes
-                .udp_states
-                .write()
-                .insert(id, UdpStatus::Running(task.abort_handle(), key));
+            states.insert(id, UdpStatus::Running(task.abort_handle(), key));
             started += 1;
         }
         Ok(started)

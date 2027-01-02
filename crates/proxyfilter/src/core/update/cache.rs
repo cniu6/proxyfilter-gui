@@ -13,17 +13,27 @@ pub(super) fn keep(data_dir: &Path, download: &Download) -> io::Result<()> {
     let folder = folder(data_dir);
     fs::create_dir_all(&folder)?;
     clear(data_dir);
-    // Never a half-written file under the final name.
-    let part = folder.join("package.part");
-    fs::copy(download.path(), &part)?;
-    fs::rename(&part, folder.join(&download.asset.name))
+    // Never a half-written file under the final name. The temporary one gets a
+    // fresh name, so nothing planted in the folder is written through.
+    let mut part = tempfile::NamedTempFile::new_in(&folder)?;
+    io::copy(&mut fs::File::open(download.path())?, part.as_file_mut())?;
+    part.as_file().sync_all()?;
+    part.persist(folder.join(&download.asset.name))
+        .map_err(|err| err.error)?;
+    Ok(())
 }
 
 /// A staged copy of the kept package, when its size and SHA-256 are still what
 /// GitHub publishes for `asset`. One that no longer matches is removed.
 pub(super) fn reuse(data_dir: &Path, asset: &Asset) -> Option<Download> {
     let kept = folder(data_dir).join(&asset.name);
-    if !fs::symlink_metadata(&kept).is_ok_and(|m| m.is_file()) {
+    let found = fs::symlink_metadata(&kept).ok()?;
+    if !found.is_file() {
+        return None;
+    }
+    // Not worth copying when even the size is wrong.
+    if found.len() != asset.size {
+        let _ = fs::remove_file(&kept);
         return None;
     }
     // Installed from a private directory of its own, like a fresh download.

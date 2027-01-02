@@ -92,14 +92,42 @@ fn choose(body: &str, want: Language) -> String {
     }
 }
 
+/// The length of the code span `text` starts with, or of its backticks alone
+/// when nothing closes them.
+fn code_span(text: &str) -> usize {
+    let ticks = text.len() - text.trim_start_matches('`').len();
+    let mut at = ticks;
+    while let Some(next) = text[at..].find('`') {
+        let start = at + next;
+        let run = text[start..].len() - text[start..].trim_start_matches('`').len();
+        at = start + run;
+        if run == ticks {
+            return at;
+        }
+    }
+    ticks
+}
+
+/// Whether the line opens or closes a fenced code block.
+fn fence(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("```") || line.starts_with("~~~")
+}
+
 /// Markdown links become their words, images their description, and HTML tags
-/// disappear.
+/// outside code disappear.
 fn inline(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
-    while let Some(at) = rest.find(['[', '<']) {
+    while let Some(at) = rest.find(['`', '[', '<']) {
         out.push_str(&rest[..at]);
         let tail = &rest[at..];
+        if tail.starts_with('`') {
+            let (code, after) = tail.split_at(code_span(tail));
+            out.push_str(code);
+            rest = after;
+            continue;
+        }
         if let Some(inside) = tail.strip_prefix('<') {
             let tag = inside.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!');
             match inside.find('>').filter(|_| tag) {
@@ -163,8 +191,15 @@ pub(super) fn readable(body: &str, chinese: bool) -> String {
         .collect();
     let mut kept: Vec<String> = Vec::with_capacity(lines.len());
     let mut index = 0;
+    let mut fenced = false;
     while index < lines.len() {
         let line = lines[index];
+        if fenced || fence(line) {
+            fenced ^= fence(line);
+            kept.push(line.trim_end().to_owned());
+            index += 1;
+            continue;
+        }
         // A table whose rows were all download links is only its head.
         if line.starts_with('|')
             && lines.get(index + 1).is_some_and(|next| table_rule(next))
@@ -239,5 +274,14 @@ mod tests {
         let cut = "<details><summary>English</summary>\n\nHello ![logo](https://example.invalid/x.png) <br> there";
         assert_eq!(readable(cut, false), "Hello logo  there");
         assert_eq!(readable(cut, true), "Hello logo  there");
+    }
+
+    #[test]
+    fn code_keeps_its_angle_brackets() {
+        let body = "Use `--listen <port>` <b>now</b>, ``a ` <x>``.\n```\nVec<String>\n# <not a tag>\n```\nA lone ` <br>end";
+        assert_eq!(
+            readable(body, false),
+            "Use `--listen <port>` now, ``a ` <x>``.\n```\nVec<String>\n# <not a tag>\n```\nA lone ` end"
+        );
     }
 }
