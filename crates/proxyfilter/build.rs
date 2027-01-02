@@ -176,6 +176,12 @@ END
         "cargo:rustc-link-arg-bin=proxyfilter={}",
         res_path.display()
     );
+    if !gnu {
+        // Windows defaults the main thread to a 1 MiB stack reserve; match
+        // Linux/macOS (8 MiB virtual reserve, zero extra RAM unless touched)
+        // so deep debug GPUI frames never overflow `main`.
+        println!("cargo:rustc-link-arg-bin=proxyfilter=/STACK:8388608");
+    }
 }
 
 fn short_project_suffix(version: &str) -> Option<&str> {

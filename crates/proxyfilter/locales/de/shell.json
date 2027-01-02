@@ -56,5 +56,12 @@
   "caption_maximize": "Fenster maximieren oder wiederherstellen",
   "caption_restore": "Fenster wiederherstellen",
   "caption_close": "Fenster schließen",
-  "navigation": "Hauptnavigation"
+  "navigation": "Hauptnavigation",
+  "tray_restart_gui": "Oberfläche neu starten",
+  "tray_gui_hung_tip": "ProxyFilterGUI · Fenster reagiert nicht (Kern läuft)",
+  "tray_gui_crashed_title": "Fenster unerwartet geschlossen",
+  "tray_gui_crashed_body": "Der Proxy-Kern läuft im Hintergrund weiter. Klicken Sie auf das Tray-Symbol, um das Fenster erneut zu öffnen.",
+  "tray_gui_hung_title": "Fenster reagiert nicht",
+  "tray_gui_hung_body": "Der Proxy-Kern läuft im Hintergrund weiter. Klicken Sie auf das Tray-Symbol oder wählen Sie „Oberfläche neu starten“.",
+  "tray_gui_recovered_notice": "Das Fenster wurde neu gestartet, während der Proxy-Kern ohne Unterbrechung weiterlief."
 }

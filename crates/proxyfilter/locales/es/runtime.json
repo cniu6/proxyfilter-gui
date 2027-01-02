@@ -62,5 +62,7 @@
   "chain_unusable": "Un salto de esta cadena no está disponible ahora.",
   "chain_hop_failed": "Un proxy de la cadena rechazó o cortó la conexión.",
   "leftovers_cleared": "La última ejecución no se cerró correctamente. Se eliminaron las reglas de red que dejó y la red vuelve a funcionar.",
-  "system_proxy_recovered": "El proxy del sistema de la última ejecución no se había revertido. Se restauró tu configuración de proxy anterior."
+  "system_proxy_recovered": "El proxy del sistema de la última ejecución no se había revertido. Se restauró tu configuración de proxy anterior.",
+  "gui_crashed": "El proceso de la ventana se cerró inesperadamente mientras el núcleo proxy siguió activo.",
+  "gui_hung": "La ventana dejó de responder y se reinició desde la bandeja sin interrumpir el núcleo proxy."
 }

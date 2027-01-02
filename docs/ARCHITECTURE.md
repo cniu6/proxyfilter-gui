@@ -4,6 +4,13 @@
 
 ## 从入口到转发
 
+Windows 与 Linux 桌面端默认以**单一可执行文件的双进程隔离模式**运行（[gui_bridge/](../crates/proxyfilter/src/gui_bridge/mod.rs)）：长驻 **Core + Tray 宿主进程** 持有 `UnifiedCore`、唯一 `WifiController` 轮询、`TrayHandle`、私有 UI 桥服务端与子进程看门狗；独立 **GPUI 窗口子进程**（`--ui-client`；加密配置解锁阶段为短命 `--ui-unlock`）仅负责渲染界面与编辑草稿，通过 `UiCore::Remote` 访问宿主。前端卡顿、GPU 重置或崩溃不会中断流量转发或拖死系统托盘。macOS 仍运行于同进程 `UiCore::Local`，但共享全部非阻塞界面修复；`--headless`、`--service`、`--ipc-status`、命令行子命令、`web-shell` 与 `proxyfilter-web` 保持原有行为不变。
+
+- **私有桥与认证**：复用 [proxyfilter-engine/src/ipc](../crates/proxyfilter-engine/src/ipc.rs) 的加固本地传输（Windows Named Pipe `\\.\pipe\ProxyFilterGUI-ui-<哈希>-<pid>-<随机数>` 带 SDDL 与 `PIPE_REJECT_REMOTE_CLIENTS`，Linux `0600` Unix socket 校验父目录与对端 UID），与无头控制通道端点隔离。256 位随机会话令牌仅经子进程 `stdin` 首行 JSON 传递（不进命令行或磁盘），并做常量时间校验。
+- **双保险防残留**：Windows 用仅容纳 GUI 子进程的 `GuiJob`（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`，用户从界面打开的浏览器/外部程序自动脱离），Linux 用 `PR_SET_PDEATHSIG(SIGTERM)`；同时子进程持续监听 `stdin` EOF，宿主无论正常退出或被强杀都会立即回收窗口子进程。
+- **卡死/崩溃检测与托盘救援**：GPUI 前台定时器在隐藏/最小化前仍递增 `ui_tick_seq` 心跳；宿主结合心跳停滞与 Win32 `IsHungAppWindow` 识别卡死（`PF1116`），捕获非预期退出（`PF1115`），保留内核与托盘运行，并通过气泡/提示和托盘“重启界面”（`TrayEvent::RestartGui`）或二次启动唤醒重建窗口；无视觉托盘时限制 60 秒内自动重启最多 3 次。
+- **主线程防阻塞与栈空间**：[ui/app_icons.rs](../crates/proxyfilter/src/ui/app_icons.rs) 将图标定位与提取迁至有界后台工作线程；启动与切页时的服务/自启查询及 `trim_working_set()` 均脱离 UI 线程；[tray/win.rs](../crates/proxyfilter/src/tray/win.rs) 在退出时先发 `WM_CANCELMODE` 再做 2 秒有界 `Condvar` 等待，避免托盘菜单模态循环死锁；[build.rs](../crates/proxyfilter/build.rs) 为 Windows MSVC 设置 `/STACK:8388608`（8 MiB 虚拟栈保留）防止调试构建深层 GPUI 帧溢出默认 1 MiB 主线程栈。
+
 ```mermaid
 flowchart TD
     UI["GPUI 窗口或无窗口入口"] --> Core["UnifiedCore 配置与生命周期"]

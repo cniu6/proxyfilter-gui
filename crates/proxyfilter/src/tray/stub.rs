@@ -17,6 +17,8 @@ impl TrayHandle {
 
     pub(crate) fn update_labels(&self, _: TrayLabels) {}
     pub(crate) fn update_status(&self, _: TrayStatus) {}
+    pub(crate) fn set_tip(&self, _: Option<&str>) {}
+    pub(crate) fn notify_balloon(&self, _: &str, _: &str) {}
     pub(crate) fn repaint(&self) {}
 }
 

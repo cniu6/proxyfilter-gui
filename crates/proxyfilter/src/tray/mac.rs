@@ -296,6 +296,12 @@ impl TrayHandle {
         self.repaint();
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn set_tip(&self, _tip: Option<&str>) {}
+
+    #[allow(dead_code)]
+    pub(crate) fn notify_balloon(&self, _title: &str, _body: &str) {}
+
     /// Re-render the glyph at the current status; the menu bar tone tracks
     /// the system appearance even when the engine status does not move.
     pub(crate) fn repaint(&self) {

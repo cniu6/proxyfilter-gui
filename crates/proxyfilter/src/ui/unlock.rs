@@ -22,7 +22,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-type OnUnlocked = Box<dyn Fn(Arc<UnifiedCore>, &mut Window, &mut App) + 'static>;
+type Verifier = Arc<dyn Fn(&str) -> anyhow::Result<Option<Arc<UnifiedCore>>> + Send + Sync>;
+type OnUnlocked = Box<dyn Fn(Option<Arc<UnifiedCore>>, &mut Window, &mut App) + 'static>;
 
 /// Passphrase unlock screen displayed before `UnifiedCore` opens the main window.
 pub(crate) struct UnlockView {
@@ -34,16 +35,18 @@ pub(crate) struct UnlockView {
     busy: bool,
     error: Option<(Problem, Option<String>)>,
     title_drag: bool,
+    verify: Verifier,
     on_unlocked: OnUnlocked,
 }
 
 impl UnlockView {
-    pub(crate) fn new(
+    fn build(
         data_dir: PathBuf,
         prefs: prefs::UiPrefs,
         window: &mut Window,
         cx: &mut Context<Self>,
-        on_unlocked: impl Fn(Arc<UnifiedCore>, &mut Window, &mut App) + 'static,
+        verify: Verifier,
+        on_unlocked: OnUnlocked,
     ) -> Self {
         let passphrase = cx.new(|cx| {
             InputState::new(window, cx)
@@ -72,8 +75,47 @@ impl UnlockView {
             busy: false,
             error: None,
             title_drag: false,
-            on_unlocked: Box::new(on_unlocked),
+            verify,
+            on_unlocked,
         }
+    }
+
+    #[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
+    pub(crate) fn new(
+        data_dir: PathBuf,
+        prefs: prefs::UiPrefs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_unlocked: impl Fn(Arc<UnifiedCore>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let verify_dir = data_dir.clone();
+        let verify: Verifier = Arc::new(move |pw: &str| {
+            let core = UnifiedCore::boot_desktop_with_passphrase(verify_dir.clone(), Some(pw))?;
+            Ok(Some(core))
+        });
+        let done: OnUnlocked = Box::new(move |core, win, cx| {
+            if let Some(core) = core {
+                on_unlocked(core, win, cx);
+            }
+        });
+        Self::build(data_dir, prefs, window, cx, verify, done)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn new_remote(
+        data_dir: PathBuf,
+        prefs: prefs::UiPrefs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        verify_remote: impl Fn(&str) -> anyhow::Result<()> + Send + Sync + 'static,
+        on_unlocked: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        let verify: Verifier = Arc::new(move |pw: &str| {
+            verify_remote(pw)?;
+            Ok(None)
+        });
+        let done: OnUnlocked = Box::new(move |_, win, cx| on_unlocked(win, cx));
+        Self::build(data_dir, prefs, window, cx, verify, done)
     }
 
     fn toggle_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -106,9 +148,9 @@ impl UnlockView {
         }
         self.busy = true;
         self.error = None;
-        let data_dir = self.data_dir.clone();
+        let verify = Arc::clone(&self.verify);
         let task = cx.background_executor().spawn(async move {
-            let result = UnifiedCore::boot_desktop_with_passphrase(data_dir, Some(pw.as_str()));
+            let result = (verify)(pw.as_str());
             drop(pw);
             result
         });

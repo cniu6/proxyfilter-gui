@@ -62,5 +62,7 @@
   "chain_unusable": "A hop of this chain is unavailable right now.",
   "chain_hop_failed": "A proxy in the chain refused or dropped the connection.",
   "leftovers_cleared": "The last run did not stop cleanly. Its leftover network rules were removed and the network works again.",
-  "system_proxy_recovered": "The system proxy from the last run was not undone. Your previous proxy settings are back."
+  "system_proxy_recovered": "The system proxy from the last run was not undone. Your previous proxy settings are back.",
+  "gui_crashed": "The window process exited unexpectedly while the proxy core kept running.",
+  "gui_hung": "The window stopped responding and was restarted from the tray while the proxy core kept running."
 }

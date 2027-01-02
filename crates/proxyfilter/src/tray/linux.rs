@@ -178,6 +178,7 @@ fn ksni_icon(status: TrayStatus, dark_bar: bool) -> Vec<ksni::Icon> {
 struct LinuxTray {
     events: mpsc::Sender<TrayEvent>,
     labels: Arc<Mutex<TrayLabels>>,
+    tip_override: Arc<Mutex<Option<String>>>,
     status: Arc<Mutex<TrayStatus>>,
     dark_bar: Arc<AtomicBool>,
     watcher_available: Arc<AtomicBool>,
@@ -192,8 +193,18 @@ impl LinuxTray {
                 tip: "ProxyFilterGUI",
                 open: "Open",
                 hide: "Hide to tray",
+                restart_gui: "",
                 exit: "Exit",
             })
+    }
+
+    fn current_tip(&self) -> String {
+        if let Ok(over) = self.tip_override.lock() {
+            if let Some(tip) = over.as_ref() {
+                return tip.clone();
+            }
+        }
+        self.current_labels().tip.to_owned()
     }
 
     fn current_status(&self) -> TrayStatus {
@@ -224,11 +235,11 @@ impl ksni::Tray for LinuxTray {
     }
 
     fn title(&self) -> String {
-        self.current_labels().tip.to_owned()
+        self.current_tip()
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
-        let title = self.current_labels().tip.to_owned();
+        let title = self.current_tip();
         ksni::ToolTip {
             title: title.clone(),
             description: title,
@@ -260,7 +271,7 @@ impl ksni::Tray for LinuxTray {
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::StandardItem;
         let labels = self.current_labels();
-        vec![
+        let mut items: Vec<ksni::MenuItem<Self>> = vec![
             StandardItem {
                 label: labels.open.to_owned(),
                 icon_name: "window-new".into(),
@@ -280,7 +291,22 @@ impl ksni::Tray for LinuxTray {
                 ..Default::default()
             }
             .into(),
-            ksni::MenuItem::Separator,
+        ];
+        if !labels.restart_gui.is_empty() {
+            items.push(
+                StandardItem {
+                    label: labels.restart_gui.to_owned(),
+                    icon_name: "view-refresh".into(),
+                    activate: Box::new(|tray: &mut LinuxTray| {
+                        let _ = tray.events.send(TrayEvent::RestartGui);
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+        items.push(ksni::MenuItem::Separator);
+        items.push(
             StandardItem {
                 label: labels.exit.to_owned(),
                 icon_name: "application-exit".into(),
@@ -290,12 +316,14 @@ impl ksni::Tray for LinuxTray {
                 ..Default::default()
             }
             .into(),
-        ]
+        );
+        items
     }
 }
 
 pub(crate) struct TrayHandle {
     labels: Arc<Mutex<TrayLabels>>,
+    tip_override: Arc<Mutex<Option<String>>>,
     status: Arc<Mutex<TrayStatus>>,
     dark_bar: Arc<AtomicBool>,
     appearance_checking: Arc<AtomicBool>,
@@ -320,6 +348,7 @@ impl TrayHandle {
         let stop = Arc::new(AtomicBool::new(false));
         let wake_thread = spawn_wake_listener(tag.clone(), events.clone(), Arc::clone(&stop)).ok();
         let labels = Arc::new(Mutex::new(initial));
+        let tip_override = Arc::new(Mutex::new(None));
         let status = Arc::new(Mutex::new(TrayStatus::Idle));
         let initial_dark = std::env::var("GTK_THEME")
             .ok()
@@ -334,6 +363,7 @@ impl TrayHandle {
         let tray = LinuxTray {
             events,
             labels: Arc::clone(&labels),
+            tip_override: Arc::clone(&tip_override),
             status: Arc::clone(&status),
             dark_bar: Arc::clone(&dark_bar),
             watcher_available: Arc::clone(&watcher_available),
@@ -368,6 +398,7 @@ impl TrayHandle {
         });
         let handle = Self {
             labels,
+            tip_override,
             status,
             dark_bar,
             appearance_checking,
@@ -443,6 +474,15 @@ impl TrayHandle {
         }
         self.repaint_now();
     }
+
+    pub(crate) fn set_tip(&self, tip: Option<&str>) {
+        if let Ok(mut slot) = self.tip_override.lock() {
+            *slot = tip.map(str::to_owned);
+        }
+        self.repaint_now();
+    }
+
+    pub(crate) fn notify_balloon(&self, _title: &str, _body: &str) {}
 
     fn refresh_appearance_async(&self) {
         let Some(service) = self.service.clone() else {
@@ -573,8 +613,10 @@ mod tests {
                 tip: "tip",
                 open: "open",
                 hide: "hide",
+                restart_gui: "",
                 exit: "exit",
             })),
+            tip_override: std::sync::Arc::new(std::sync::Mutex::new(None)),
             status: std::sync::Arc::new(std::sync::Mutex::new(crate::tray::TrayStatus::Idle)),
             dark_bar: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             watcher_available: available.clone(),

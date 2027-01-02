@@ -140,6 +140,7 @@ fn tray_icon(core: &Arc<UnifiedCore>, data_dir: &Path) -> Option<crate::tray::Tr
         open: crate::i18n::shell::tray_open(),
         // The window belongs to the browser, which closes it itself.
         hide: "",
+        restart_gui: "",
         exit: crate::i18n::shell::tray_exit(),
     };
     let handle = TrayHandle::spawn(labels, crate::tray::instance_tag(data_dir), events)?;
@@ -153,7 +154,7 @@ fn tray_icon(core: &Arc<UnifiedCore>, data_dir: &Path) -> Option<crate::tray::Tr
                     break;
                 };
                 match event {
-                    TrayEvent::Show(_) => {
+                    TrayEvent::Show(_) | TrayEvent::RestartGui => {
                         let shown = crate::web::cli::sign_in_link(&data_dir)
                             .and_then(|(link, _)| show_window(&core, &data_dir, &link, true));
                         if let Err(error) = shown {

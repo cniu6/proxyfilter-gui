@@ -10,11 +10,16 @@ mod render;
 mod rows;
 
 use crate::core::net_check::DEFAULT_CHECK_TARGET;
-use crate::core::wifi::{SaveError, WifiController};
+use crate::core::wifi::SaveError;
+#[cfg(target_arch = "wasm32")]
+use crate::core::wifi::WifiController;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::gui_bridge::client_wifi::UiWifiController as WifiController;
 use crate::i18n::wifi as tr;
 use crate::ui::fields::Field;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::*;
+#[cfg(target_arch = "wasm32")]
 use std::path::PathBuf;
 
 /// 设置写入成功后才显示已保存。
@@ -133,11 +138,19 @@ impl ProxyFilterApp {
                 return;
             }
             self.wifi.loading = true;
-            let data_dir: PathBuf = self.core.data_dir.clone();
-            let loop_guard = self.core.loop_guard.clone();
-            let load = cx
-                .background_executor()
-                .spawn(async move { WifiController::new(&data_dir, loop_guard) });
+            #[cfg(target_arch = "wasm32")]
+            let load = {
+                let data_dir: PathBuf = self.core.data_dir.clone();
+                let loop_guard = self.core.loop_guard.clone();
+                cx.background_executor()
+                    .spawn(async move { WifiController::new(&data_dir, loop_guard) })
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let load = {
+                let core = std::sync::Arc::clone(&self.core);
+                cx.background_executor()
+                    .spawn(async move { core.create_wifi_controller() })
+            };
             cx.spawn(async move |this, cx| {
                 let controller = load.await;
                 let _ = this.update(cx, |app, cx| {

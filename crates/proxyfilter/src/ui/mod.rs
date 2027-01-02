@@ -45,7 +45,11 @@ mod widgets;
 pub(crate) mod window_open;
 pub(crate) mod zoom;
 
-use crate::core::{AppCommand, CommandState, UnifiedCore};
+use crate::core::{AppCommand, CommandState};
+#[cfg(target_arch = "wasm32")]
+pub(in crate::ui) type UiCore = crate::core::UnifiedCore;
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::ui) type UiCore = crate::gui_bridge::client::UiCore;
 use crate::{
     i18n::{common, desk as desk_tr, settings as settings_tr},
     problem::Problem,
@@ -186,7 +190,7 @@ enum Confirm {
     },
 }
 
-pub(crate) fn initial_prefs(core: &UnifiedCore) -> prefs::UiPrefs {
+pub(crate) fn initial_prefs(core: &UiCore) -> prefs::UiPrefs {
     prefs::UiPrefs::load(&core.data_dir)
 }
 
@@ -246,7 +250,7 @@ const CONNECTIONS_READ: usize = 1000;
 
 /// Window-local drafts survive sampling, resizing, navigation and failed saves.
 pub struct ProxyFilterApp {
-    core: Arc<UnifiedCore>,
+    core: Arc<UiCore>,
     gate: Gate,
     active_tab: NavTab,
     page_epoch: u64,
@@ -413,7 +417,6 @@ pub struct ProxyFilterApp {
     crash_log_count: usize,
     pending_crash_scan: bool,
     pending_interfaces_load: bool,
-    #[cfg(target_arch = "wasm32")]
     pending_service_refresh: bool,
     settings_tab: SettingsTab,
     settings_page: views::settings::Screen,
@@ -618,7 +621,7 @@ fn open_hidden_window(
 impl ProxyFilterApp {
     /// Build the persistent input entities on the window's foreground thread.
     pub fn new(
-        core: Arc<UnifiedCore>,
+        core: Arc<UiCore>,
         auto_activate: Option<crate::elevation::ElevationTarget>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -648,11 +651,12 @@ impl ProxyFilterApp {
         if first_trim {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_secs(8)).await;
-                let _ = this.update(cx, |app, _| {
-                    if app.trim_memory {
-                        crate::system::trim_working_set();
-                    }
-                });
+                let should_trim = this.update(cx, |app, _| app.trim_memory).unwrap_or(false);
+                if should_trim {
+                    cx.background_executor()
+                        .spawn(async move { crate::system::trim_working_set() })
+                        .await;
+                }
             })
             .detach();
         }
@@ -821,8 +825,8 @@ impl ProxyFilterApp {
             overlay_open: false,
             trim_memory: ui_prefs.trim_memory,
             system_frame: ui_prefs.system_frame,
-            autostart: crate::system::autostart_enabled(),
-            service_state: crate::service::query_status(),
+            autostart: false,
+            service_state: crate::service::ServiceState::Unknown,
             service_pending: false,
             elevated: crate::system::is_elevated(),
             drivers_downloading: false,
@@ -839,8 +843,7 @@ impl ProxyFilterApp {
             crash_log_count: 0,
             pending_crash_scan: false,
             pending_interfaces_load: false,
-            #[cfg(target_arch = "wasm32")]
-            pending_service_refresh: false,
+            pending_service_refresh: true,
             settings_tab: SettingsTab::default(),
             settings_page: views::settings::Screen::new(window, cx),
             license_open: false,
@@ -875,6 +878,10 @@ impl ProxyFilterApp {
         app.refresh_crash_logs(cx);
         app.refresh_startup_scripts_async(false, cx);
         app.warm_running_app_icons(cx);
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.core.take_recovered_fault().is_some() {
+            app.warn(crate::i18n::shell::tray_gui_recovered_notice());
+        }
         if let Some(target) = auto_activate {
             app.run_post_elevation_target(target, window, cx);
         } else {
@@ -946,11 +953,16 @@ impl ProxyFilterApp {
         }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
-            let _ = this.update_in(cx, |app, window, _| {
-                if app.trim_memory && !window.is_window_active() {
-                    crate::system::trim_working_set();
-                }
-            });
+            let should_trim = this
+                .update_in(cx, |app, window, _| {
+                    app.trim_memory && !window.is_window_active()
+                })
+                .unwrap_or(false);
+            if should_trim {
+                cx.background_executor()
+                    .spawn(async move { crate::system::trim_working_set() })
+                    .await;
+            }
         })
         .detach();
     }
@@ -1131,19 +1143,12 @@ impl ProxyFilterApp {
                 }
             }
             if next == NavTab::Settings {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    self.autostart = crate::system::autostart_enabled();
-                    self.refresh_service_state();
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    self.pending_service_refresh = true;
-                }
+                self.pending_service_refresh = true;
                 crate::i18n::reload_external(Some(&self.core.data_dir));
                 self.pending_crash_scan = true;
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(not(target_arch = "wasm32"))]
+            self.core.set_wants_connections(next == NavTab::Connections);
             if next == NavTab::Connections {
                 self.core.request_poll();
             }
@@ -1370,12 +1375,26 @@ impl ProxyFilterApp {
         }
     }
 
-    fn set_trim_memory(&mut self, enabled: bool) {
+    fn set_trim_memory(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.trim_memory = enabled;
         self.save_ui_prefs();
         if enabled {
-            crate::system::trim_working_set();
+            cx.background_executor()
+                .spawn(async move { crate::system::trim_working_set() })
+                .detach();
         }
+    }
+
+    pub(super) fn has_dirty_drafts(&self, cx: &App) -> bool {
+        self.rule.as_ref().is_some_and(|d| d.is_dirty(cx))
+            || self.node.as_ref().is_some_and(|d| d.is_dirty(cx))
+            || self.group.as_ref().is_some_and(|d| d.is_dirty(cx))
+            || self.chain.as_ref().is_some_and(|d| d.is_dirty(cx))
+            || self.profile_modal.as_ref().is_some_and(|m| m.dirty)
+            || self.batch_io.is_some()
+            || self.pending_bundle.is_some()
+            || self.startup_scripts.has_draft()
+            || self.listener.text(cx) != self.core.config.read().mixed_listen_addr
     }
 
     fn finish_onboarding(&mut self) {
@@ -1729,7 +1748,14 @@ impl ProxyFilterApp {
     }
 
     fn refresh_dns_stats(&mut self) {
-        self.dns_stats = proxyfilter_engine::dns::current().map(|dns| dns.stats());
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.dns_stats = proxyfilter_engine::dns::current().map(|dns| dns.stats());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.dns_stats = self.core.dns_stats();
+        }
     }
 
     pub(in crate::ui) fn conn_hover_frozen(&self) -> bool {

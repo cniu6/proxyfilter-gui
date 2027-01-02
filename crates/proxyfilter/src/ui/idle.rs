@@ -20,20 +20,31 @@ impl ProxyFilterApp {
             let mut away = 0u32;
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
+                let mut should_trim = false;
                 let tick = weak.update(cx, |app, cx| {
                     #[cfg(target_os = "linux")]
                     app.sync_portal_accent(cx);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if app.core.is_remote() && app.hidden_in_tray {
+                        app.core
+                            .record_ui_heartbeat(0, true, app.has_dirty_drafts(cx));
+                    }
                     app.tick_wifi(cx);
                     app.sync_tray_status();
                     let idle = app.trim_memory && (app.hidden_in_tray || app.minimized);
                     away = if idle { away + 1 } else { 0 };
                     if away >= IDLE_TRIM_SECS {
                         away = 0;
-                        crate::system::trim_working_set();
+                        should_trim = true;
                     }
                 });
                 if tick.is_err() {
                     break;
+                }
+                if should_trim {
+                    cx.background_executor()
+                        .spawn(async move { crate::system::trim_working_set() })
+                        .await;
                 }
             }
         })
@@ -97,11 +108,14 @@ impl ProxyFilterApp {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
                 .await;
-            let _ = weak.update(cx, |app, _| {
-                if app.hidden_in_tray {
-                    crate::system::trim_working_set();
-                }
-            });
+            let should_trim = weak
+                .update(cx, |app, _| app.hidden_in_tray)
+                .unwrap_or(false);
+            if should_trim {
+                cx.background_executor()
+                    .spawn(async move { crate::system::trim_working_set() })
+                    .await;
+            }
         })
         .detach();
     }

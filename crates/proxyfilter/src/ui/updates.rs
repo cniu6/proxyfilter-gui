@@ -5,7 +5,11 @@ mod view;
 pub(super) use view::panel;
 
 use super::{NavTab, ProxyFilterApp, SettingsTab};
-use crate::core::update::{Cancel, Check, Download, Fault, Kind, Release, Transfer, UpdateRoute};
+#[cfg(target_arch = "wasm32")]
+use crate::core::update::Download;
+use crate::core::update::{Cancel, Check, Fault, Kind, Release, Transfer, UpdateRoute};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::gui_bridge::client::UiDownload as Download;
 use gpui_kit::component::WindowExt;
 use gpui_kit::*;
 use proxyfilter_engine::EngineStatus;

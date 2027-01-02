@@ -2,6 +2,34 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## GUI 与 Core/托盘双进程隔离及防卡死修复（2027-01-03）
+
+分支 `feat/isolate-gui-from-core-tray`（基于 `c24c2f2f`），Windows 11 Build 26300 x64，rustc 1.100.1。针对桌面端 `AppHangB1`（`Event ID 1002`）导致整个进程卡死闪退、短暂断流的问题，在不改动 `Cargo.toml` / `Cargo.lock`、保持单可执行文件的前提下完成核心/托盘与原生 GPUI 窗口进程隔离：
+
+- **双进程隔离与防残留**：新增 `crates/proxyfilter/src/gui_bridge/`，在 Windows 与 Linux 上由宿主进程持有 `UnifiedCore`、`WifiController`、`TrayHandle` 与看门狗，窗口子进程（`--ui-client` / `--ui-unlock`）经私有本地桥（复用 `proxyfilter-engine::ipc` 新增的 `start_raw` / `call_raw_bytes`）与 `stdin` 传递的 256 位令牌通信；Windows `GuiJob`（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`）、Linux `PR_SET_PDEATHSIG(SIGTERM)` 与 `stdin` EOF 监听双重防止孤儿进程。
+- **卡死/闪退恢复与托盘救援**：新增 `PF1115`（`GUI_CRASHED`）、`PF1116`（`GUI_HUNG`）及 14 种语言文案；托盘新增“重启界面”菜单项、临时提示文本与 Win32 警告气泡，并修复 `tray/win.rs` `Drop` 未发 `WM_CANCELMODE` 且无界 `join()` 的潜在死锁（改为 2 秒有界 `Condvar` 等待）。
+- **主线程非阻塞与栈溢出修复**：`ui/app_icons.rs` 改为有界后台线程异步加载图标；启动与设置页的 `service::query_status()`、`autostart_enabled()`、`trim_working_set()` 均脱离 UI 线程；隔离实测捕获调试构建下 `--ui-client` 在 Windows 默认 1 MiB 主线程栈下于 `ProxyFilterApp::new` 处溢出，已将 `gui_bridge::run_hidden_command` 前移至 `main()` 并在 `build.rs` 为 Windows MSVC 设置 `/STACK:8388608`。
+- **兼容与跨端**：`proxyfilter-web`（`wasm32`）补充 `tray.rs` 桩项；`main.rs` 保留 macOS `UiCore::Local`、`--headless`、`--service`、`--ipc-status` 与 `web-shell` 行为。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `python -I scripts/gen-third-party-notices.py --check` | 通过 |
+| `python -I scripts/check-build-metadata.py` | 通过（`0.04` / `0.0.4`） |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | 通过（0 告警） |
+| `cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings` | 通过（0 告警） |
+| `cargo check --locked -p proxyfilter --no-default-features --features web-shell` | 通过（含 1 项既有 `core/ip_info.rs` 未使用导入告警） |
+| `cargo check --locked --target wasm32-unknown-unknown -p proxyfilter-web` | 通过（含既有 `wasm32` dead-code 告警） |
+| `node --test site/test/*.test.js` | 23 通过，0 失败 |
+| `cargo test --locked -p proxyfilter-core` | 282 通过，0 失败，1 忽略 |
+| `cargo test --locked -p proxyfilter-engine --lib` | 533 通过，6 忽略，4 失败（`forward::tests::a_successor_takes_over_an_address_that_is_still_open` 单独复跑通过；2 项 `windows_wintun` 测试因宿主机 `ProxyFiter-TUN` 在运行命中 `172.31.255.253`；1 项未改动 `vpn::pptp::tests::signs_in_and_carries_traffic_encrypted` 超时，均为既有环境/测试问题） |
+| `cargo test --locked -p proxyfilter --bin proxyfilter` | 838 通过，0 失败（含 14 种语言检查、`literals`、`gui_bridge::{protocol,transport,supervisor,client}`、`tray/win` 收尾与截断、`ui/app_icons` 异步加载） |
+| `cargo test --locked -p proxyfilter --test distribution` | 18 通过，0 失败 |
+| `cargo test --locked -p proxyfilter --no-default-features` | 212 通过（bin）+ 18 通过（distribution），0 失败 |
+| 隔离多进程 Windows 冒烟实测（`target/debug/proxyfilter.exe` + 临时 `--data-dir` + 回环 `MixedInbound`） | 通过：① 双进程启动（Host + `--ui-client` + `--cleanup-guard`）且 `CONNECT` 回显正常；② 仅强杀 `--ui-client` 后 Host 存活、`CONNECT` 回显持续正常、日志记录 `PF1115`；③ 二次启动同 `--data-dir` 唤醒并拉起新 `--ui-client` PID；④ `--quit-installed` 返回 `0` 且零残留 |
+
+- **未覆盖**：Linux（X11/Wayland、`PR_SET_PDEATHSIG` 与 `ksni` 托盘）和 macOS 原生编译与运行时验收；真实卡死注入与气泡通知、点击托盘“重启界面”的桌面实窗截图验收；加密配置 `--ui-unlock` 交互解锁流程实窗验收；Release / `quick` 构建实测。
+
 ## 高级防护默认跟随规则、节点 UDP/NAT 检测、NDIS/WinDivert 加固与规则页完善（2027-01-02）
 
 分支 `feat/udp-probe-defaults-ndis-rules-ui`（基于 `008f8203`），Windows 11 x64，rustc 1.100.1。在 `008f8203` 四项引擎修复之上，补齐默认防护策略迁移、真实 UDP/Full-Cone 探测、NDIS/WinDivert 稳定性与规则页快捷操作：

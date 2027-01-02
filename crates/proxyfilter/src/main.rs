@@ -13,6 +13,8 @@ pub mod core;
 mod elevation;
 #[cfg(feature = "desktop")]
 mod format;
+#[cfg(feature = "desktop")]
+mod gui_bridge;
 mod i18n;
 mod ipc;
 mod journal;
@@ -54,6 +56,17 @@ fn main() -> ExitCode {
     #[cfg(windows)]
     if let Some(code) = quit::run_command(&args) {
         return code;
+    }
+    #[cfg(feature = "desktop")]
+    if let Some(result) = gui_bridge::run_hidden_command(&args) {
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                let problem = Problem::from_error(&error);
+                eprintln!("{problem} · {}", problem.code());
+                ExitCode::from(ipc::exit_status(problem.code()))
+            }
+        };
     }
     #[cfg(all(
         windows,
@@ -189,6 +202,13 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
                 {
                     return desktop_remote(options.data_dir, report, options.minimized);
                 }
+                #[cfg(any(windows, target_os = "linux"))]
+                return gui_bridge::run_unlock_host(
+                    options.data_dir,
+                    options.minimized,
+                    options.auto_activate,
+                );
+                #[cfg(not(any(windows, target_os = "linux")))]
                 return desktop_unlock(options.data_dir, options.minimized, options.auto_activate);
             }
             let data_dir = options.data_dir.clone();
@@ -196,12 +216,19 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
                 waited_boot.unwrap_or_else(|| UnifiedCore::boot_desktop(options.data_dir.clone()));
             match boot {
                 Ok(core) => {
-                    desktop(
-                        Ok(std::sync::Arc::clone(&core)),
-                        options.minimized,
-                        options.auto_activate,
-                    )?;
-                    core.shutdown()?;
+                    #[cfg(any(windows, target_os = "linux"))]
+                    gui_bridge::run_host(core, options.minimized, options.auto_activate)?;
+                    #[cfg(not(any(windows, target_os = "linux")))]
+                    {
+                        desktop(
+                            Ok(gui_bridge::client::UiCore::local(std::sync::Arc::clone(
+                                &core,
+                            ))),
+                            options.minimized,
+                            options.auto_activate,
+                        )?;
+                        core.shutdown()?;
+                    }
                 }
                 Err(error)
                     if Problem::from_error(&error).code() == "PF1040"
@@ -212,6 +239,13 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
                     {
                         return desktop_remote(data_dir, report, options.minimized);
                     }
+                    #[cfg(any(windows, target_os = "linux"))]
+                    return gui_bridge::run_unlock_host(
+                        data_dir,
+                        options.minimized,
+                        options.auto_activate,
+                    );
+                    #[cfg(not(any(windows, target_os = "linux")))]
                     return desktop_unlock(data_dir, options.minimized, options.auto_activate);
                 }
                 Err(error) => {
@@ -306,6 +340,13 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
         if let Ok(report) = ipc::status(&options.data_dir, std::time::Duration::from_millis(500)) {
             return desktop_remote(options.data_dir, report, options.minimized);
         }
+        #[cfg(any(windows, target_os = "linux"))]
+        return gui_bridge::run_unlock_host(
+            options.data_dir,
+            options.minimized,
+            options.auto_activate,
+        );
+        #[cfg(not(any(windows, target_os = "linux")))]
         return desktop_unlock(options.data_dir, options.minimized, options.auto_activate);
     }
     #[cfg(feature = "desktop")]
@@ -367,12 +408,19 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
     #[cfg(feature = "desktop")]
     match boot {
         Ok(core) => {
-            desktop(
-                Ok(std::sync::Arc::clone(&core)),
-                options.minimized,
-                options.auto_activate,
-            )?;
-            core.shutdown()?;
+            #[cfg(any(windows, target_os = "linux"))]
+            gui_bridge::run_host(core, options.minimized, options.auto_activate)?;
+            #[cfg(not(any(windows, target_os = "linux")))]
+            {
+                desktop(
+                    Ok(gui_bridge::client::UiCore::local(std::sync::Arc::clone(
+                        &core,
+                    ))),
+                    options.minimized,
+                    options.auto_activate,
+                )?;
+                core.shutdown()?;
+            }
         }
         Err(error) => {
             // A boot service that started first may hold files this user
@@ -421,6 +469,7 @@ fn single_window_wake(
         tip: "ProxyFilterGUI",
         open: i18n::shell::tray_open(),
         hide: i18n::shell::tray_hide(),
+        restart_gui: "",
         exit: i18n::shell::tray_exit(),
     };
     let wake = WindowWake::new(std::cell::RefCell::new(tray::TrayHandle::spawn(
@@ -439,6 +488,14 @@ fn single_window_wake(
                         system::show_hwnd(hwnd);
                     }
                     system::activate_window(window, token.as_deref());
+                });
+            }
+            Ok(tray::TrayEvent::RestartGui) => {
+                let _ = window.update(cx, |_, window, _| {
+                    if let Some(hwnd) = system::hwnd_of(window) {
+                        system::show_hwnd(hwnd);
+                    }
+                    system::activate_window(window, None);
                 });
             }
             Ok(tray::TrayEvent::Hide) => {
@@ -545,6 +602,7 @@ fn desktop_remote(
                 tip: "ProxyFilterGUI",
                 open: i18n::shell::tray_open(),
                 hide: i18n::shell::tray_hide(),
+                restart_gui: "",
                 exit: i18n::ipc::tray_exit_client(),
             };
             let icon = Rc::new(RefCell::new(tray::TrayHandle::spawn(
@@ -661,6 +719,16 @@ fn desktop_remote(
                                     system::activate_app();
                                 });
                             }
+                        }
+                        tray::TrayEvent::RestartGui => {
+                            if let Some(handle) = current {
+                                let _ = handle.update(cx, |_, window, _| window.remove_window());
+                            }
+                            cx.update(|cx| {
+                                open(false, cx);
+                                #[cfg(target_os = "macos")]
+                                system::activate_app();
+                            });
                         }
                         tray::TrayEvent::Hide => {
                             if let Some(handle) = current {
@@ -871,7 +939,7 @@ fn unlock_window_bounds(cx: &gpui_kit::App) -> gpui_kit::Bounds<gpui_kit::Pixels
 
 #[cfg(feature = "desktop")]
 fn open_main_window(
-    core: std::sync::Arc<UnifiedCore>,
+    core: std::sync::Arc<gui_bridge::client::UiCore>,
     prefs: ui::prefs::UiPrefs,
     minimized: bool,
     auto_activate: Option<crate::elevation::ElevationTarget>,
@@ -880,20 +948,22 @@ fn open_main_window(
 ) {
     use gpui_kit::*;
     use ui::ProxyFilterApp;
-    #[cfg(unix)]
-    core.stop_on_signal();
-    #[cfg(windows)]
-    core.stop_on_session_end();
-    let on_quit = std::sync::Arc::clone(&core);
-    cx.on_app_quit(move |_| {
-        let _ = on_quit.shutdown();
-        std::future::ready(())
-    })
-    .detach();
+    if let Some(local) = core.local_core().cloned() {
+        #[cfg(unix)]
+        local.stop_on_signal();
+        #[cfg(windows)]
+        local.stop_on_session_end();
+        cx.on_app_quit(move |_| {
+            let _ = local.shutdown();
+            std::future::ready(())
+        })
+        .detach();
+    }
     // Before the window opens, so its first frame is already zoomed.
     ui::zoom::set(prefs.ui_scale);
     let options = main_window_options(&prefs, cx);
-    let boot_scripts_dir = minimized.then(|| core.data_dir.clone());
+    let boot_scripts_dir =
+        (minimized && core.local_core().is_some()).then(|| core.data_dir.clone());
     let title = "ProxyFilterGUI";
     let build = move |window: &mut Window, cx: &mut App| {
         let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
@@ -924,7 +994,7 @@ fn open_main_window(
     });
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(all(feature = "desktop", not(any(windows, target_os = "linux"))))]
 fn desktop_unlock(
     data_dir: std::path::PathBuf,
     minimized: bool,
@@ -1011,8 +1081,10 @@ fn desktop_unlock(
                             let slot = Rc::clone(&slot);
                             let unlock_failure = Rc::clone(&unlock_failure);
                             wake.borrow_mut().take();
+                            let ui_core =
+                                gui_bridge::client::UiCore::local(std::sync::Arc::clone(&core));
                             open_main_window(
-                                std::sync::Arc::clone(&core),
+                                ui_core,
                                 main_prefs.clone(),
                                 minimized,
                                 auto_activate,
@@ -1059,9 +1131,109 @@ fn desktop_unlock(
     Ok(())
 }
 
+/// Entrypoint for the isolated `--ui-client` GPUI window process.
+#[cfg(feature = "desktop")]
+pub(crate) fn desktop_client(
+    core: std::sync::Arc<gui_bridge::client::UiCore>,
+    auto_activate: Option<crate::elevation::ElevationTarget>,
+) -> Result<()> {
+    let report = std::sync::Arc::clone(&core);
+    let result = desktop(Ok(core), false, auto_activate);
+    if result.is_err() {
+        report.report_exit_intent(gui_bridge::GuiExitIntent::GraphicsInitFailed);
+    }
+    result
+}
+
+/// Entrypoint for the short-lived `--ui-unlock` window process talking to Host.
+#[cfg(feature = "desktop")]
+pub(crate) fn desktop_unlock_remote(
+    bootstrap: gui_bridge::protocol::UnlockBootstrap,
+) -> Result<()> {
+    use gpui_kit::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let launch_error = Rc::new(RefCell::new(None));
+    let failure = Rc::clone(&launch_error);
+    let data_dir = bootstrap.data_dir.clone();
+    let application = ui::zoom::application()
+        .with_assets(ui::assets::ProductAssets)
+        .with_quit_mode(gpui_kit::QuitMode::Explicit);
+    application.on_reopen(|_| crate::tray::request_show());
+    let run_result = ui::d3d_guard::run_with_graphics_guard(|| {
+        application.run(move |cx| {
+            gpui_kit::init(cx);
+            ui::appearance::keep_left_to_right(cx);
+            ui::appearance::install_surface(cx);
+            gpui_kit::component::set_locale(crate::i18n::current().tag());
+            let prefs = ui::prefs::UiPrefs::load(&data_dir);
+            ui::appearance::apply(prefs.theme, None, cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+
+            let title = "ProxyFilterGUI";
+            ui::zoom::set(prefs.ui_scale);
+            let mut options = main_window_options(&prefs, cx);
+            options.window_bounds = Some(WindowBounds::Windowed(unlock_window_bounds(cx)));
+            small_title_row(&mut options);
+            options.window_min_size = Some(size(px(460.), px(360.)));
+            let view_prefs = prefs.clone();
+            let view_dir = data_dir.clone();
+            let unlock_failure = Rc::clone(&failure);
+            let build = move |window: &mut Window, cx: &mut App| {
+                let dark = ui::appearance::apply(view_prefs.theme, Some(window), cx);
+                ui::appearance::apply_backdrop(window, view_prefs.backdrop, cx);
+                ui::appearance::frame(window, dark);
+                ui::appearance::apply_window_icon(window);
+                ui::zoom::apply(view_prefs.ui_scale, window, cx);
+                window.set_window_title(title);
+                #[cfg(target_os = "linux")]
+                ui::claim_x11_frame(window, view_prefs.system_frame);
+                let wake = single_window_wake(&view_dir, window.window_handle(), cx);
+                let boot = bootstrap.clone();
+                cx.new(|cx| {
+                    ui::unlock::UnlockView::new_remote(
+                        view_dir,
+                        view_prefs,
+                        window,
+                        cx,
+                        move |passphrase| gui_bridge::client::unlock_over_bridge(&boot, passphrase),
+                        move |win, cx| {
+                            wake.borrow_mut().take();
+                            let _ = unlock_failure;
+                            win.remove_window();
+                            cx.quit();
+                        },
+                    )
+                })
+            };
+            ui::window_open::open_then(options, cx, build, move |opened, cx| {
+                if opened.is_err() {
+                    *failure.borrow_mut() = Some(anyhow::Error::new(Problem::new(
+                        crate::i18n::cli::window_error,
+                        "PF1107",
+                    )));
+                    cx.quit();
+                }
+            });
+        });
+    });
+    run_result?;
+    if let Some(error) = launch_error.take() {
+        ui::d3d_guard::notify_window_error(&error);
+        return Err(error);
+    }
+    Ok(())
+}
+
 #[cfg(feature = "desktop")]
 fn desktop(
-    boot: Result<std::sync::Arc<UnifiedCore>, ui::startup_error::StartupFailure>,
+    boot: Result<std::sync::Arc<gui_bridge::client::UiCore>, ui::startup_error::StartupFailure>,
     minimized: bool,
     auto_activate: Option<crate::elevation::ElevationTarget>,
 ) -> Result<()> {

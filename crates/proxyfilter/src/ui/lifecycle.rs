@@ -44,6 +44,7 @@ impl ProxyFilterApp {
             tip: "ProxyFilterGUI",
             open: shell_tr::tray_open(),
             hide: shell_tr::tray_hide(),
+            restart_gui: "",
             exit: shell_tr::tray_exit(),
         }
     }
@@ -91,6 +92,14 @@ impl ProxyFilterApp {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             if weak
                 .update_in(cx, |app, window, cx| {
+                    // Emit UI-thread heartbeat even while minimized or hidden in tray.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        let hwnd = crate::system::hwnd_of(window).unwrap_or(0);
+                        let dirty = app.has_dirty_drafts(cx);
+                        app.core
+                            .record_ui_heartbeat(hwnd, app.hidden_in_tray, dirty);
+                    }
                     // Stay quiet while minimized or hidden in tray so CPU stays ~0% and memory trimmed.
                     let now_minimized = crate::system::is_window_hidden_or_minimized(window);
                     if now_minimized && !app.minimized {
@@ -130,7 +139,6 @@ impl ProxyFilterApp {
                             app.retain_connections(cx);
                         }
                     }
-                    #[cfg(target_arch = "wasm32")]
                     if app.pending_service_refresh {
                         app.pending_service_refresh = false;
                         app.refresh_service_state_async_silent(cx);
@@ -144,7 +152,8 @@ impl ProxyFilterApp {
                         app.pending_interfaces_load = false;
                         app.ensure_interfaces_loaded(cx);
                     }
-                    if due || crash_scan {
+                    let icon_updated = super::app_icons::take_updated();
+                    if due || crash_scan || icon_updated {
                         cx.notify();
                     }
                 })
@@ -169,6 +178,70 @@ impl ProxyFilterApp {
     }
 
     pub(super) fn spawn_tray(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.core.is_remote() {
+            if let Some(rx) = self.core.take_control_rx() {
+                cx.spawn(async move |weak, cx| loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(100))
+                        .await;
+                    let mut cmds = Vec::new();
+                    let mut disconnected = false;
+                    loop {
+                        match rx.try_recv() {
+                            Ok(cmd) => cmds.push(cmd),
+                            Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                                disconnected = true;
+                                break;
+                            }
+                        }
+                    }
+                    for cmd in cmds {
+                        let seq = cmd.seq();
+                        let is_quit = matches!(cmd, crate::gui_bridge::HostToGuiCmd::Quit { .. });
+                        let ok = weak
+                            .update_in(cx, |app, window, cx| {
+                                app.core.ack_control(seq);
+                                match cmd {
+                                    crate::gui_bridge::HostToGuiCmd::Show { token, .. } => {
+                                        app.restore_from_tray(window, cx, token);
+                                    }
+                                    crate::gui_bridge::HostToGuiCmd::Hide { .. } => {
+                                        app.enter_tray(window, cx);
+                                    }
+                                    crate::gui_bridge::HostToGuiCmd::Quit { .. } => {
+                                        // Host initiated quit (e.g. tray exit/restart): save
+                                        // prefs and exit without reporting ExitApp intent.
+                                        app.exiting = true;
+                                        cx.default_global::<super::MainWindowState>()
+                                            .set_hidden_in_tray(false);
+                                        app.save_ui_prefs();
+                                        window.remove_window();
+                                        cx.quit();
+                                    }
+                                }
+                            })
+                            .is_ok();
+                        if !ok {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.core.ack_control(seq);
+                                if is_quit {
+                                    app.exiting = true;
+                                    app.save_ui_prefs();
+                                    cx.quit();
+                                }
+                            });
+                        }
+                    }
+                    if disconnected {
+                        break;
+                    }
+                })
+                .detach();
+            }
+            return;
+        }
         if !crate::tray::tray_supported() {
             return;
         }
@@ -236,6 +309,7 @@ impl ProxyFilterApp {
         match event {
             TrayEvent::Show(token) => self.restore_from_tray(window, cx, token),
             TrayEvent::Hide => self.enter_tray(window, cx),
+            TrayEvent::RestartGui => self.restore_from_tray(window, cx, None),
             TrayEvent::Exit => self.exit_application(window, cx),
         }
     }
@@ -253,6 +327,7 @@ impl ProxyFilterApp {
                 cx.defer(move |cx| crate::ui::reopen_main_window(entity, token, cx));
             }
             TrayEvent::Hide => {}
+            TrayEvent::RestartGui => {}
             TrayEvent::Exit => {
                 self.exiting = true;
                 cx.default_global::<super::MainWindowState>()
@@ -285,12 +360,27 @@ impl ProxyFilterApp {
     }
 
     pub(super) fn has_visual_tray(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.core.is_remote() {
+            return self.core.host_has_visual_tray();
+        }
         self.tray.as_ref().is_some_and(TrayHandle::visual)
     }
 
     pub(super) fn enter_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.has_visual_tray() {
             window.minimize_window();
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.core.is_remote() && self.trim_memory && !self.has_dirty_drafts(cx) {
+            self.hidden_in_tray = true;
+            self.exiting = true;
+            self.save_ui_prefs();
+            self.core
+                .report_exit_intent(crate::gui_bridge::GuiExitIntent::HideToTray);
+            window.remove_window();
+            cx.quit();
             return;
         }
         self.hidden_in_tray = true;
@@ -303,9 +393,14 @@ impl ProxyFilterApp {
         let wayland = crate::system::is_wayland_window(window);
         #[cfg(not(target_os = "linux"))]
         let wayland = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let remote = self.core.is_remote();
+        #[cfg(target_arch = "wasm32")]
+        let remote = false;
         // Wayland has no unminimize, so its window is always destroyed.
-        // Windows and X11 destroy it to give its memory back.
-        if wayland || (self.trim_memory && !crate::core::os_is("macos")) {
+        // Windows and X11 destroy it to give its memory back (remote keeps the
+        // window hidden when dirty drafts prevented HideToTray exit).
+        if !remote && (wayland || (self.trim_memory && !crate::core::os_is("macos"))) {
             self.destroy_window(window, cx);
         } else if let Some(hwnd) = crate::system::hwnd_of(window) {
             #[cfg(target_os = "linux")]
@@ -319,7 +414,9 @@ impl ProxyFilterApp {
             window.minimize_window();
         }
         if self.trim_memory {
-            crate::system::trim_working_set();
+            cx.background_executor()
+                .spawn(async move { crate::system::trim_working_set() })
+                .detach();
         }
         cx.notify();
     }
@@ -371,6 +468,11 @@ impl ProxyFilterApp {
             cx.default_global::<super::MainWindowState>()
                 .set_hidden_in_tray(false);
             self.save_ui_prefs();
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.core.is_remote() {
+                self.core
+                    .report_exit_intent(crate::gui_bridge::GuiExitIntent::ExitApp);
+            }
             self.tray = None;
             cx.quit();
             true
@@ -382,6 +484,11 @@ impl ProxyFilterApp {
         cx.default_global::<super::MainWindowState>()
             .set_hidden_in_tray(false);
         self.save_ui_prefs();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.core.is_remote() {
+            self.core
+                .report_exit_intent(crate::gui_bridge::GuiExitIntent::ExitApp);
+        }
         self.tray = None;
         // In a browser, closing the page's window would leave the program
         // running.
@@ -487,34 +594,51 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
-    pub(in crate::ui) fn refresh_service_state(&mut self) {
-        self.elevated = crate::system::is_elevated();
-        self.service_state = crate::service::query_status();
-    }
-
     /// Re-read service state in the background, holding the refresh icon in a
-    /// visible busy state for at least [`SERVICE_REFRESH_MIN_MS`]. The synchronous
-    /// [`Self::refresh_service_state`] stays for startup, where a spinner would
-    /// never be seen. Repeated clicks while busy are ignored.
-    /// Non-blocking refresh of service and autostart flags when Settings opens on wasm32.
-    #[cfg(target_arch = "wasm32")]
+    /// visible busy state for at least [`SERVICE_REFRESH_MIN_MS`]. Repeated
+    /// clicks while busy are ignored.
+    /// Non-blocking refresh of service and autostart flags when Settings opens.
     pub(in crate::ui) fn refresh_service_state_async_silent(&mut self, cx: &mut Context<Self>) {
         if self.service_pending {
             return;
         }
-        cx.spawn(async move |weak, cx| {
-            let state_fut = crate::service::query_status_async();
-            let auto_fut = crate::system::autostart_enabled_async();
-            let (state, autostart) = (state_fut.await, auto_fut.await);
-            let _ = weak.update(cx, |app, cx| {
-                app.service_state = state;
-                app.autostart = autostart;
-                app.elevated = crate::system::is_elevated();
-                app.refresh_startup_boot_status(cx);
-                cx.notify();
+        #[cfg(target_arch = "wasm32")]
+        {
+            cx.spawn(async move |weak, cx| {
+                let state_fut = crate::service::query_status_async();
+                let auto_fut = crate::system::autostart_enabled_async();
+                let (state, autostart) = (state_fut.await, auto_fut.await);
+                let _ = weak.update(cx, |app, cx| {
+                    app.service_state = state;
+                    app.autostart = autostart;
+                    app.elevated = crate::system::is_elevated();
+                    app.refresh_startup_boot_status(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let task = cx.background_executor().spawn(async move {
+                (
+                    crate::service::query_status(),
+                    crate::system::autostart_enabled(),
+                    crate::system::is_elevated(),
+                )
             });
-        })
-        .detach();
+            cx.spawn(async move |weak, cx| {
+                let (state, autostart, elevated) = task.await;
+                let _ = weak.update(cx, |app, cx| {
+                    app.service_state = state;
+                    app.autostart = autostart;
+                    app.elevated = elevated;
+                    app.refresh_startup_boot_status(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     pub(in crate::ui) fn refresh_service_state_async(
@@ -617,14 +741,18 @@ impl ProxyFilterApp {
             let data_dir = self.core.data_dir.clone();
             let task = cx.background_executor().spawn(async move {
                 let done = crate::service::set_boot_start(on, &data_dir);
-                (done, crate::service::query_status())
+                (
+                    done,
+                    crate::service::query_status(),
+                    crate::system::autostart_enabled(),
+                )
             });
             cx.spawn(async move |weak, cx| {
-                let (done, state) = task.await;
+                let (done, state, autostart) = task.await;
                 let _ = weak.update(cx, |app, cx| {
                     app.service_pending = false;
                     app.service_state = state;
-                    app.autostart = crate::system::autostart_enabled();
+                    app.autostart = autostart;
                     app.refresh_startup_boot_status(cx);
                     match done {
                         // This window holds the profile, so the service waits.
@@ -670,6 +798,10 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.core.is_remote() {
+            self.start_elevation_flow_remote(window, cx);
+            return;
+        }
         let Some(Confirm::Elevate(modal)) = &mut self.confirm else {
             return;
         };
@@ -842,9 +974,9 @@ impl ProxyFilterApp {
         .detach();
     }
 
-    /// Trigger OS elevation on the local host behind the Web console (including Windows 7 web-shell).
-    #[cfg(target_arch = "wasm32")]
-    pub(in crate::ui) fn start_elevation_flow(
+    /// Trigger OS elevation on the Host behind either the isolated GUI client
+    /// or the local Web console (including Windows 7 web-shell).
+    pub(in crate::ui) fn start_elevation_flow_remote(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -879,6 +1011,18 @@ impl ProxyFilterApp {
                     });
                     return;
                 }
+                Err(_) => {
+                    let _ = weak.update(cx, |app, cx| {
+                        if let Some(Confirm::Elevate(m)) = &mut app.confirm {
+                            if m.generation == gen {
+                                m.phase =
+                                    ElevationPhase::Failed(eng_tr::elevate_err_exited().to_owned());
+                            }
+                        }
+                        cx.notify();
+                    });
+                    return;
+                }
             };
             loop {
                 cx.background_executor()
@@ -900,6 +1044,7 @@ impl ProxyFilterApp {
                     .and_then(|v| v.as_str())
                     .map(str::to_owned);
                 let mut done = false;
+                let mut verified = false;
                 let _ = weak.update(cx, |app, cx| {
                     if let Some(Confirm::Elevate(m)) = &mut app.confirm {
                         if m.generation != gen {
@@ -911,6 +1056,7 @@ impl ProxyFilterApp {
                             "verifying" => m.phase = ElevationPhase::Verifying,
                             "verified" => {
                                 m.phase = ElevationPhase::Verified;
+                                verified = true;
                                 done = true;
                             }
                             "cancelled" => {
@@ -931,12 +1077,31 @@ impl ProxyFilterApp {
                     }
                     cx.notify();
                 });
+                if verified {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if core.is_remote() {
+                        core.report_exit_intent(crate::gui_bridge::GuiExitIntent::ElevationHandoff);
+                        let _ = weak.update(cx, |app, cx| {
+                            app.exiting = true;
+                            cx.quit();
+                        });
+                    }
+                }
                 if done {
                     return;
                 }
             }
         })
         .detach();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(in crate::ui) fn start_elevation_flow(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_elevation_flow_remote(window, cx);
     }
 
     /// Elevation is only supported on Windows, Linux and macOS desktops and the local Web console.

@@ -27,7 +27,7 @@ pub struct ConnectionHistoryEntry {
 }
 
 /// Read-only snapshot returned to the UI or diagnostics without disk I/O.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ConnectionHistorySnapshot {
     pub recording: bool,
     pub ttl_secs: u64,

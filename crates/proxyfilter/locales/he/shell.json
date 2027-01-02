@@ -56,5 +56,12 @@
   "caption_maximize": "הגדלה או שחזור של החלון",
   "caption_restore": "שחזור החלון",
   "caption_close": "סגירת החלון",
-  "navigation": "ניווט ראשי"
+  "navigation": "ניווט ראשי",
+  "tray_restart_gui": "הפעל מחדש את הממשק",
+  "tray_gui_hung_tip": "ProxyFilterGUI · החלון אינו מגיב (הליבה פועלת)",
+  "tray_gui_crashed_title": "החלון נסגר באופן בלתי צפוי",
+  "tray_gui_crashed_body": "ליבת הפרוקסי ממשיכה לפעול ברקע. לחץ על סמל המגש כדי לפתוח מחדש.",
+  "tray_gui_hung_title": "החלון אינו מגיב",
+  "tray_gui_hung_body": "ליבת הפרוקסי ממשיכה לפעול ברקע. לחץ על הסמל או בחר בהפעל מחדש את הממשק כדי לשחזר.",
+  "tray_gui_recovered_notice": "החלון הופעל מחדש בעוד ליבת הפרוקסי המשיכה לפעול ללא הפסקה."
 }

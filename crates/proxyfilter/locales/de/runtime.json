@@ -62,5 +62,7 @@
   "chain_unusable": "Ein Hop dieser Kette ist derzeit nicht verfügbar.",
   "chain_hop_failed": "Ein Proxy der Kette hat die Verbindung abgelehnt oder getrennt.",
   "leftovers_cleared": "Der letzte Lauf wurde nicht sauber beendet. Übrig gebliebene Netzwerkregeln wurden entfernt, das Netz funktioniert wieder.",
-  "system_proxy_recovered": "Der Systemproxy des letzten Laufs wurde nicht zurückgesetzt. Ihre vorherigen Proxy-Einstellungen gelten wieder."
+  "system_proxy_recovered": "Der Systemproxy des letzten Laufs wurde nicht zurückgesetzt. Ihre vorherigen Proxy-Einstellungen gelten wieder.",
+  "gui_crashed": "Der Fensterprozess wurde unerwartet beendet, während der Proxy-Kern weiterlief.",
+  "gui_hung": "Das Fenster reagierte nicht mehr und wurde über das Tray neu gestartet; der Proxy-Kern lief weiter."
 }
