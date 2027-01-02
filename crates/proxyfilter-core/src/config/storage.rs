@@ -183,6 +183,12 @@ impl<T: Default> Document<T> {
             let plain = decrypt_bytes(raw, DocKind::Config, key)?;
             self.parse(&plain)
         } else {
+            // Once a session key is active, refuse unencrypted primary or backup bytes
+            // so a missing file, damaged magic header, or downgrade cannot fall back to plaintext.
+            // Reported as damage, so that a good encrypted backup still loads.
+            if key.is_some() {
+                return Err(Corrupt("未加密").into());
+            }
             ensure!(raw.len() <= self.limit, "文件过大，拒绝读写");
             self.parse(raw)
         }

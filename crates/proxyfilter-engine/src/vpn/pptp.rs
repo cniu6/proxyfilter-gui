@@ -299,7 +299,8 @@ impl Pptp {
         if frame.is_empty() {
             return Taken::Nothing;
         }
-        let (at, len) = (n - packet.len() + (packet.len() - frame.len()), frame.len());
+        // Where it really is: bytes may follow it.
+        let (at, len) = (frame.as_ptr() as usize - buf.as_ptr() as usize, frame.len());
         buf.copy_within(at..at + len, 0);
         Taken::Frame(len)
     }

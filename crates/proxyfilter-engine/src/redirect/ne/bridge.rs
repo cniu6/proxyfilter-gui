@@ -213,7 +213,20 @@ async fn udp(
     let mut hub = UdpHub::new(relay, Arc::new(Framed(tx.clone())));
     let mut dns_cache: HashMap<(String, u16), (SocketAddr, Instant)> = HashMap::new();
     let rt = tokio::runtime::Handle::current();
-    while let Ok((ep, payload)) = wire::read_frame(&mut rd).await {
+    loop {
+        let (ep, payload) = match wire::read_frame_aligned(&mut rd).await {
+            Ok(wire::Frame::Datagram(ep, payload)) => (ep, payload),
+            Ok(wire::Frame::InvalidDestination(ep)) => {
+                tracing::debug!(?ep, %src, "dropping NE UDP bridge frame with invalid destination");
+                continue;
+            }
+            Err(err) => {
+                if err.kind() != io::ErrorKind::UnexpectedEof {
+                    tracing::debug!(%err, %src, "NE UDP bridge stream closed");
+                }
+                break;
+            }
+        };
         let Some((mut dst, domain)) = parse_destination(&ep) else {
             continue;
         };

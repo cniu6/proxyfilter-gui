@@ -32,6 +32,7 @@
   "all_confirm_tun_ipv6": "TUN IPv6 캡처가 활성화되어 있습니다.",
   "all_confirm_listen": "수신 주소 {listen}, 그 밖의 프록시 포트 {ports}개.",
   "all_confirm_nonloopback": "주의: 수신기 {count}개가 루프백 외 주소에 바인딩됩니다.",
+  "all_confirm_forwards": "포트 포워딩: {count}개 사용, 그중 {exposed}개는 루프백 외 주소에서 수신합니다.",
   "all_confirm_on": "사용",
   "all_confirm_off": "사용 안 함",
   "all_confirm_auth": "기본 수신기 인증: {state}.",

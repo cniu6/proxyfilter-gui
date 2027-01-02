@@ -105,6 +105,13 @@ impl Tunnel {
         }
     }
 
+    fn answered(&self) -> bool {
+        match self {
+            Self::L2tp(l2tp) => l2tp.answered(),
+            Self::Direct => true,
+        }
+    }
+
     fn failure(&self) -> Option<l2tp::Failure> {
         match self {
             Self::L2tp(l2tp) => l2tp.failure(),
@@ -348,7 +355,9 @@ async fn drive(
                 let gone = leaving_link
                     .is_some_and(|since| inner.link.settled() || since.elapsed() >= HANG_UP_STEP);
                 // A link ending is what was asked for, not a fault.
-                inner.dead = gone.then(|| "VPN 连接已关闭".into());
+                if gone && inner.dead.is_none() {
+                    inner.dead = Some("VPN 连接已关闭".into());
+                }
             }
             if !up {
                 if let Some(lease) = inner.ppp.as_ref().and_then(Ppp::lease) {
@@ -392,6 +401,9 @@ async fn drive(
                 Ok(n) => {
                     let mut inner = shared.inner.lock();
                     inner.receive(&buf[..n]);
+                    if inner.link.answered() {
+                        carrier.settle_peer();
+                    }
                     // Drain a burst before answering it.
                     for _ in 0..64 {
                         match carrier.try_recv(&mut buf) {

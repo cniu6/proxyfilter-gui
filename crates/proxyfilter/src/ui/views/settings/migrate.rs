@@ -151,6 +151,12 @@ fn format_review(summary: &BundleSummary) -> String {
     if non_loopback > 0 {
         lines.push(tr::all_confirm_nonloopback(non_loopback));
     }
+    if summary.port_forwards > 0 {
+        lines.push(tr::all_confirm_forwards(
+            summary.port_forwards,
+            summary.non_loopback_forwards,
+        ));
+    }
     let auth_state = if summary.mixed_auth {
         tr::all_confirm_on()
     } else {

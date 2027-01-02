@@ -123,6 +123,15 @@ fn geoip_ranges_merge_and_match_both_families() {
 }
 
 #[test]
+fn domain_list_attributes_are_not_part_of_the_name() {
+    let parsed = list::parse("full:a.test:@cn\ndomain:b.test @ads @cn\nkeyword:zz @ads\n");
+    assert_eq!(parsed.skipped, 0);
+    for host in ["a.test", "x.b.test", "has-zz.test"] {
+        assert!(parsed.set.matches_host(host), "{host}");
+    }
+}
+
+#[test]
 fn a_list_reads_clash_and_plain_forms() {
     let parsed = list::parse(
         "# comment\npayload:\n  - '+.suffix.test'\n  - exact.test\n  - 198.51.100.0/24\n\

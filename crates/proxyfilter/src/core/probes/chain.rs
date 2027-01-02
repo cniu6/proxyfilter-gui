@@ -140,6 +140,9 @@ pub(super) async fn measure_chain(
     let Some(route) = route.filter(|r| check_route(r).is_ok()) else {
         return (false, None, unusable());
     };
+    if route.via.is_empty() && route.exit.protocol.is_vpn() {
+        return measure_vpn(&route.exit, guard, url).await;
+    }
     let hops = route.via.len() as u32 + 1;
     let start = Instant::now();
     let result = timeout(TIMEOUT * hops, async {

@@ -64,7 +64,9 @@ const GETPEERNAME6: u32 = 30;
 /// ULA/global source address that would mismatch `SO_BINDTODEVICE("lo")`.
 const SLOT6_ROUTE: &str = "fd70:6672:6f78::7f00:0/104";
 
-struct SlotRoute;
+struct SlotRoute {
+    guard: Option<crate::kill_guard::Guard>,
+}
 
 impl SlotRoute {
     fn install() -> Result<Self> {
@@ -84,7 +86,27 @@ impl SlotRoute {
                 "local",
             ],
         )?;
-        Ok(Self)
+        let guard = crate::os_compat::find_in_path("ip").and_then(|ip| {
+            let undo = [(
+                ip.as_path(),
+                vec![
+                    "-6".to_owned(),
+                    "route".to_owned(),
+                    "del".to_owned(),
+                    "local".to_owned(),
+                    SLOT6_ROUTE.to_owned(),
+                    "dev".to_owned(),
+                    "lo".to_owned(),
+                    "table".to_owned(),
+                    "local".to_owned(),
+                ],
+            )];
+            crate::kill_guard::Guard::arm(&undo)
+        });
+        if guard.is_none() {
+            tracing::warn!("eBPF IPv6 slot route stays until cleanup if this process is killed");
+        }
+        Ok(Self { guard })
     }
 }
 
@@ -104,6 +126,9 @@ impl Drop for SlotRoute {
                 "local",
             ],
         );
+        if let Some(guard) = self.guard.take() {
+            guard.disarm();
+        }
     }
 }
 
@@ -478,36 +503,66 @@ async fn udp6_loop(
     ctx: Arc<ArcSwap<EngineContext>>,
     mut stop: watch::Receiver<bool>,
 ) {
+    const UDP6_BATCH_MAX: usize = 64;
     let Ok(local @ SocketAddr::V6(local6)) = sock.local_addr() else {
         return;
     };
     let mut hub = UdpHub::new(RELAY, Arc::new(FromV6Socket(Arc::clone(&sock))));
     let rt = tokio::runtime::Handle::current();
     let mut buf = vec![0u8; 65_535];
+    let mut batch: Vec<(std::net::SocketAddrV6, Vec<u8>)> = Vec::with_capacity(UDP6_BATCH_MAX);
+    let mut unique_peers: Vec<std::net::SocketAddrV6> = Vec::with_capacity(16);
     loop {
         tokio::select! {
             _ = runner::stopped(&mut stop) => return,
             ready = sock.readable() => if ready.is_err() { return },
         }
-        while let Ok((len, peer)) = sock.try_recv_from(&mut buf) {
-            let SocketAddr::V6(peer6) = peer else {
+        batch.clear();
+        unique_peers.clear();
+        while batch.len() < UDP6_BATCH_MAX {
+            match sock.try_recv_from(&mut buf) {
+                Ok((len, SocketAddr::V6(peer6))) => {
+                    if !unique_peers.contains(&peer6) {
+                        unique_peers.push(peer6);
+                    }
+                    batch.push((peer6, buf[..len].to_vec()));
+                }
+                Ok(_) => continue,
+                Err(_) => break,
+            }
+        }
+        if batch.is_empty() {
+            continue;
+        }
+        // Query NETLINK_SOCK_DIAG fresh per wakeup batch in a single dump so a
+        // reused ephemeral port never inherits a stale cookie while avoiding
+        // per-datagram blocking pool hops and repeated full-table dumps.
+        let query_peers = unique_peers.clone();
+        let Ok(cookies) = tokio::task::spawn_blocking(move || {
+            linux_sock::socket_cookies_v6_batch(&query_peers, local6, libc::IPPROTO_UDP)
+        })
+        .await
+        else {
+            continue;
+        };
+        let cur_ctx = ctx.load_full();
+        for (peer6, payload) in batch.drain(..) {
+            let Some(pos) = unique_peers.iter().position(|p| *p == peer6) else {
                 continue;
             };
-            // Query NETLINK_SOCK_DIAG fresh per datagram so a reused ephemeral
-            // port never inherits a previous socket's cookie/destination.
-            let Some(cookie) = tokio::task::spawn_blocking(move || {
-                linux_sock::socket_cookie_v6(peer6, local6, libc::IPPROTO_UDP)
-            })
-            .await
-            .ok()
-            .flatten() else {
+            let Some(cookie) = cookies.get(pos).copied().flatten() else {
                 continue;
             };
-            let Some(flow) = identify_v6(&map6, cookie, peer, local, libc::IPPROTO_UDP as u32)
-            else {
+            let Some(flow) = identify_v6(
+                &map6,
+                cookie,
+                SocketAddr::V6(peer6),
+                local,
+                libc::IPPROTO_UDP as u32,
+            ) else {
                 continue;
             };
-            hub.dispatch(&ctx.load_full(), flow, buf[..len].to_vec(), &rt);
+            hub.dispatch(&cur_ctx, flow, payload, &rt);
         }
     }
 }

@@ -126,6 +126,39 @@ pub(crate) fn is_window_hidden_or_minimized(window: &gpui_kit::Window) -> bool {
     imp::is_window_hidden_or_minimized(window)
 }
 
+#[cfg(windows)]
+pub(crate) fn windows_explorer_path() -> std::path::PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+
+    let mut buf = vec![0u16; 260];
+    loop {
+        // SAFETY: `buf` is writable for `buf.len()` UTF-16 code units.
+        let len = unsafe { GetSystemWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) };
+        if len == 0 {
+            break;
+        }
+        if (len as usize) < buf.len() {
+            let root = std::ffi::OsString::from_wide(&buf[..len as usize]);
+            return std::path::PathBuf::from(root).join("explorer.exe");
+        }
+        buf.resize(len as usize + 1, 0);
+    }
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        return std::path::PathBuf::from(root).join("explorer.exe");
+    }
+    std::path::PathBuf::from(r"C:\Windows\explorer.exe")
+}
+
+#[cfg(not(windows))]
+pub(super) fn reap_child(mut child: std::process::Child) {
+    let _ = std::thread::Builder::new()
+        .name("pf-reap-child".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+}
+
 /// Open a folder in the file manager. Failure is reported, never panics.
 pub(crate) fn open_folder(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
@@ -136,7 +169,7 @@ pub(crate) fn open_folder(path: &Path) -> io::Result<()> {
         if path.as_os_str().as_encoded_bytes().contains(&b'"') {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        std::process::Command::new("explorer")
+        std::process::Command::new(windows_explorer_path())
             .raw_arg(format!("\"{}\"", path.display()))
             .spawn()
             .map(|_| ())
@@ -151,7 +184,7 @@ pub(crate) fn open_folder(path: &Path) -> io::Result<()> {
         std::process::Command::new(opener)
             .arg(path)
             .spawn()
-            .map(|_| ())
+            .map(reap_child)
     }
 }
 
@@ -193,7 +226,7 @@ pub(crate) fn request_location_access() -> LocationAccessOutcome {
 pub(crate) fn open_location_privacy() -> io::Result<()> {
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer")
+        std::process::Command::new(windows_explorer_path())
             .arg("ms-settings:privacy-location")
             .spawn()
             .map(|_| ())
@@ -203,7 +236,7 @@ pub(crate) fn open_location_privacy() -> io::Result<()> {
         std::process::Command::new("/usr/bin/open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")
             .spawn()
-            .map(|_| ())
+            .map(reap_child)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -246,7 +279,7 @@ fn open_in_browser(url: &str) -> io::Result<()> {
         use std::os::windows::process::CommandExt;
         // Explorer splits an unquoted argument at '=' and ',', and then opens
         // a folder instead. Neither caller lets a quote through.
-        std::process::Command::new("explorer")
+        std::process::Command::new(windows_explorer_path())
             .raw_arg(format!("\"{url}\""))
             .spawn()
             .map(|_| ())
@@ -261,7 +294,7 @@ fn open_in_browser(url: &str) -> io::Result<()> {
         std::process::Command::new(opener)
             .arg(url)
             .spawn()
-            .map(|_| ())
+            .map(reap_child)
     }
 }
 

@@ -655,15 +655,14 @@ pub(crate) fn socket_cookie_v6(
     if state.fd.is_none() {
         state.fd = open_sock_diag_fd();
     }
-    let fd = state.fd.as_ref()?.as_raw_fd();
-    let sport_be = peer.port().to_be();
-    let dport_be = local.port().to_be();
-    let peer_octets = peer.ip().octets();
-    let local_octets = local.ip().octets();
-    let mut buf = [0u8; 8192];
-    let mut broken_socket = false;
-
     if protocol == libc::IPPROTO_TCP {
+        let fd = state.fd.as_ref()?.as_raw_fd();
+        let sport_be = peer.port().to_be();
+        let dport_be = local.port().to_be();
+        let peer_octets = peer.ip().octets();
+        let local_octets = local.ip().octets();
+        let mut buf = [0u8; 8192];
+        let mut broken_socket = false;
         state.seq = state.seq.wrapping_add(1);
         let exact = InetDiagSockId {
             idiag_sport: sport_be,
@@ -678,10 +677,13 @@ pub(crate) fn socket_cookie_v6(
             let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
             if n < 0 {
                 broken_socket = true;
-            } else if n >= (size_of::<NlMsgHdr>() + size_of::<InetDiagMsg>()) as isize {
+            } else if n >= size_of::<NlMsgHdr>() as isize {
                 // SAFETY: bounds checked above; unaligned reads handle arbitrary packing.
                 let hdr: NlMsgHdr = unsafe { std::ptr::read_unaligned(buf.as_ptr().cast()) };
-                if hdr.nlmsg_type == SOCK_DIAG_BY_FAMILY
+                if hdr.nlmsg_seq != state.seq {
+                    broken_socket = true;
+                } else if hdr.nlmsg_type == SOCK_DIAG_BY_FAMILY
+                    && n >= (size_of::<NlMsgHdr>() + size_of::<InetDiagMsg>()) as isize
                     && (hdr.nlmsg_len as usize) >= size_of::<NlMsgHdr>() + size_of::<InetDiagMsg>()
                 {
                     let msg: InetDiagMsg = unsafe {
@@ -697,14 +699,60 @@ pub(crate) fn socket_cookie_v6(
         } else {
             broken_socket = true;
         }
+        if broken_socket {
+            state.fd = None;
+            return None;
+        }
     }
 
-    if broken_socket {
-        state.fd = None;
-        return None;
+    dump_socket_cookies_v6(state, &[peer], local, protocol)
+        .into_iter()
+        .next()
+        .flatten()
+}
+
+/// Resolve 64-bit socket cookies for a batch of client IPv6 peers talking to
+/// `local` in a single `NETLINK_SOCK_DIAG` dump.
+pub(crate) fn socket_cookies_v6_batch(
+    peers: &[SocketAddrV6],
+    local: SocketAddrV6,
+    protocol: libc::c_int,
+) -> Vec<Option<u64>> {
+    if peers.is_empty() {
+        return Vec::new();
     }
+    let Ok(mut guard) = SOCK_DIAG.lock() else {
+        return vec![None; peers.len()];
+    };
+    let state = guard.get_or_insert_with(SockDiagState::new);
+    if state.fd.is_none() {
+        state.fd = open_sock_diag_fd();
+    }
+    if state.fd.is_none() {
+        return vec![None; peers.len()];
+    }
+    dump_socket_cookies_v6(state, peers, local, protocol)
+}
+
+fn dump_socket_cookies_v6(
+    state: &mut SockDiagState,
+    peers: &[SocketAddrV6],
+    local: SocketAddrV6,
+    protocol: libc::c_int,
+) -> Vec<Option<u64>> {
+    let Some(fd) = state.fd.as_ref().map(AsRawFd::as_raw_fd) else {
+        return vec![None; peers.len()];
+    };
+    let dport_be = local.port().to_be();
+    let local_octets = local.ip().octets();
+    let targets: Vec<(u16, u16, [u8; 16])> = peers
+        .iter()
+        .map(|p| (p.port(), p.port().to_be(), p.ip().octets()))
+        .collect();
+    let mut best: Vec<Option<(u8, u64)>> = vec![None; peers.len()];
 
     state.seq = state.seq.wrapping_add(1);
+    let expected_seq = state.seq;
     let dump_id = InetDiagSockId {
         idiag_sport: 0,
         idiag_dport: 0,
@@ -713,12 +761,19 @@ pub(crate) fn socket_cookie_v6(
         idiag_if: 0,
         idiag_cookie: [u32::MAX, u32::MAX],
     };
-    if !send_diag_query(fd, protocol, NLM_F_REQUEST | NLM_F_DUMP, dump_id, state.seq) {
+    if !send_diag_query(
+        fd,
+        protocol,
+        NLM_F_REQUEST | NLM_F_DUMP,
+        dump_id,
+        expected_seq,
+    ) {
         state.fd = None;
-        return None;
+        return vec![None; peers.len()];
     }
 
-    let mut best: Option<(u8, u64)> = None;
+    let mut buf = [0u8; 8192];
+    let mut broken_socket = false;
     loop {
         // SAFETY: `buf` is writable for `buf.len()` bytes.
         let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
@@ -739,6 +794,11 @@ pub(crate) fn socket_cookie_v6(
                 finished = true;
                 break;
             }
+            if hdr.nlmsg_seq != expected_seq {
+                broken_socket = true;
+                finished = true;
+                break;
+            }
             if hdr.nlmsg_type == NLMSG_DONE || hdr.nlmsg_type == NLMSG_ERROR {
                 finished = true;
                 break;
@@ -750,31 +810,41 @@ pub(crate) fn socket_cookie_v6(
                 let msg: InetDiagMsg = unsafe {
                     std::ptr::read_unaligned(buf.as_ptr().add(off + size_of::<NlMsgHdr>()).cast())
                 };
-                if !(protocol == libc::IPPROTO_TCP && msg.idiag_state == TCP_LISTEN)
-                    && msg.id.idiag_sport == sport_be
-                {
-                    let src_ok = msg.id.idiag_src == [0u8; 16] || msg.id.idiag_src == peer_octets;
-                    let exact_dst =
-                        msg.id.idiag_dport == dport_be && msg.id.idiag_dst == local_octets;
-                    let wild_udp = protocol == libc::IPPROTO_UDP
-                        && msg.id.idiag_dport == 0
-                        && msg.id.idiag_dst == [0u8; 16]
-                        && !(peer.port() == local.port() && msg.id.idiag_src == local_octets);
-                    let score = if src_ok && exact_dst {
-                        2
-                    } else if src_ok && wild_udp {
-                        1
-                    } else {
-                        0
-                    };
-                    if score > 0 {
-                        let cookie = u64::from(msg.id.idiag_cookie[0])
-                            | (u64::from(msg.id.idiag_cookie[1]) << 32);
-                        if cookie != 0
-                            && cookie != u64::MAX
-                            && best.is_none_or(|(prev, _)| score > prev)
-                        {
-                            best = Some((score, cookie));
+                if !(protocol == libc::IPPROTO_TCP && msg.idiag_state == TCP_LISTEN) {
+                    let cookie = u64::from(msg.id.idiag_cookie[0])
+                        | (u64::from(msg.id.idiag_cookie[1]) << 32);
+                    if cookie != 0 && cookie != u64::MAX {
+                        let exact_dst =
+                            msg.id.idiag_dport == dport_be && msg.id.idiag_dst == local_octets;
+                        let wild_dst = protocol == libc::IPPROTO_UDP
+                            && msg.id.idiag_dport == 0
+                            && msg.id.idiag_dst == [0u8; 16];
+                        if exact_dst || wild_dst {
+                            for (idx, &(peer_port, sport_be, peer_octets)) in
+                                targets.iter().enumerate()
+                            {
+                                if msg.id.idiag_sport != sport_be {
+                                    continue;
+                                }
+                                let src_ok = msg.id.idiag_src == [0u8; 16]
+                                    || msg.id.idiag_src == peer_octets;
+                                if !src_ok {
+                                    continue;
+                                }
+                                let wild_udp = wild_dst
+                                    && !(peer_port == local.port()
+                                        && msg.id.idiag_src == local_octets);
+                                let score = if exact_dst {
+                                    2
+                                } else if wild_udp {
+                                    1
+                                } else {
+                                    0
+                                };
+                                if score > 0 && best[idx].is_none_or(|(prev, _)| score > prev) {
+                                    best[idx] = Some((score, cookie));
+                                }
+                            }
                         }
                     }
                 }
@@ -788,7 +858,9 @@ pub(crate) fn socket_cookie_v6(
     if broken_socket {
         state.fd = None;
     }
-    best.map(|(_, c)| c)
+    best.into_iter()
+        .map(|entry| entry.map(|(_, c)| c))
+        .collect()
 }
 
 /// A socket that sends replies which appear to come from `from`, the app's
@@ -985,6 +1057,13 @@ mod tests {
         assert_eq!(
             socket_cookie_v6(conn_peer, udp_local, libc::IPPROTO_UDP),
             Some(so_cookie(connected.as_raw_fd()))
+        );
+        assert_eq!(
+            socket_cookies_v6_batch(&[udp_peer, conn_peer], udp_local, libc::IPPROTO_UDP),
+            vec![
+                Some(so_cookie(unconnected.as_raw_fd())),
+                Some(so_cookie(connected.as_raw_fd())),
+            ]
         );
     }
 }

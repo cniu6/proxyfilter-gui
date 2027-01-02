@@ -14,7 +14,7 @@ pub mod forward;
 pub mod ipc;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod kernel_routes;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod kill_guard;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod latency;

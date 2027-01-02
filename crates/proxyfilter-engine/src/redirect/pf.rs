@@ -36,6 +36,7 @@ mod running {
     struct Running {
         runner: Runner,
         token: String,
+        guard: Option<crate::kill_guard::Guard>,
     }
 
     pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
@@ -68,7 +69,30 @@ mod running {
             }
         })?;
         match rules::install(ports) {
-            Ok(token) => Ok(Box::new(Running { runner, token })),
+            Ok(token) => {
+                let pfctl = std::path::Path::new(rules::PFCTL);
+                let mut undo = vec![(
+                    pfctl,
+                    vec![
+                        "-a".to_owned(),
+                        rules::ANCHOR.to_owned(),
+                        "-F".to_owned(),
+                        "all".to_owned(),
+                    ],
+                )];
+                if !token.is_empty() {
+                    undo.push((pfctl, vec!["-X".to_owned(), token.clone()]));
+                }
+                let guard = crate::kill_guard::Guard::arm(&undo);
+                if guard.is_none() {
+                    tracing::warn!("could not start the pf cleanup watcher; a killed process leaves its anchor until the next start");
+                }
+                Ok(Box::new(Running {
+                    runner,
+                    token,
+                    guard,
+                }))
+            }
             Err(err) => {
                 let _ = runner.stop();
                 Err(err.context("安装 pf 重定向规则失败"))
@@ -121,8 +145,16 @@ mod running {
         }
 
         fn stop(self: Box<Self>) -> Result<()> {
-            rules::remove(Some(&self.token));
-            self.runner.stop()
+            let Self {
+                runner,
+                token,
+                guard,
+            } = *self;
+            rules::remove(Some(&token));
+            if let Some(guard) = guard {
+                guard.disarm();
+            }
+            runner.stop()
         }
     }
 }

@@ -419,7 +419,7 @@ impl Wire<'_> {
         Ok(())
     }
 
-    /// Send `packet` until `wanted` answers it.
+    /// Send `packet` until `wanted` answers it. `packet` starts with our cookie.
     async fn exchange(
         &self,
         packet: &[u8],
@@ -447,8 +447,12 @@ impl Wire<'_> {
                 let Some(head) = header(data) else {
                     continue;
                 };
-                if let Some(why) = refusal(&head) {
-                    bail!("IPsec：{why}");
+                // Only one that quotes our cookie: anything else did not see
+                // what we sent.
+                if head.cookies.get(..8) == packet.get(..8) {
+                    if let Some(why) = refusal(&head) {
+                        bail!("IPsec：{why}");
+                    }
                 }
                 if wanted(&head) {
                     return Ok(data.to_vec());

@@ -32,6 +32,7 @@
   "all_confirm_tun_ipv6": "TUN の IPv6 キャプチャが有効です。",
   "all_confirm_listen": "待ち受けアドレスは {listen}、ほかにプロキシポートが {ports} 個あります。",
   "all_confirm_nonloopback": "注意：{count} 件の待ち受けがループバック以外のアドレスにバインドされます。",
+  "all_confirm_forwards": "ポート転送：有効 {count} 件、うち {exposed} 件がループバック以外で待ち受けます。",
   "all_confirm_on": "有効",
   "all_confirm_off": "無効",
   "all_confirm_auth": "メイン待ち受けの認証：{state}。",
