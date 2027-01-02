@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 use tokio::task::JoinSet;
 
 const MAX_UDP_CLIENTS: usize = 4096;
@@ -32,19 +32,66 @@ const UDP_CHANNEL_CAPACITY: usize = 256;
 /// Wait after a socket error that is not the peer's fault, so it cannot spin.
 const ERROR_PAUSE: Duration = Duration::from_millis(50);
 
+struct Gate {
+    live: watch::Sender<bool>,
+}
+
+impl Gate {
+    fn staged() -> Self {
+        let (live, _) = watch::channel(false);
+        Self { live }
+    }
+
+    fn activate(&self) {
+        let _ = self.live.send_replace(true);
+    }
+
+    fn is_live(&self) -> bool {
+        *self.live.borrow()
+    }
+
+    async fn wait(&self) {
+        let mut rx = self.live.subscribe();
+        let _ = rx.wait_for(|&live| live).await;
+    }
+}
+
+struct ForwardState {
+    config: PortForward,
+    context: Arc<EngineContext>,
+}
+
+struct ListenerGuard {
+    guard: Arc<crate::LoopGuard>,
+    listen: SocketAddr,
+}
+
+impl ListenerGuard {
+    fn register(guard: Arc<crate::LoopGuard>, listen: SocketAddr) -> Self {
+        guard.register_listener(listen);
+        Self { guard, listen }
+    }
+}
+
+impl Drop for ListenerGuard {
+    fn drop(&mut self) {
+        self.guard.unregister_listener(self.listen);
+    }
+}
+
 struct Shared {
     listen: SocketAddr,
     clients: Arc<Vec<IpNet>>,
-    config: Arc<ArcSwap<PortForward>>,
-    context: Arc<ArcSwap<EngineContext>>,
+    state: ArcSwap<ForwardState>,
     meter: Arc<PortMeter>,
+    gate: Gate,
+    reload: Notify,
+    registration: Mutex<Option<ListenerGuard>>,
 }
 
 /// Runtime handle for one active `PortForward` entry.
 pub struct PortForwardWorker {
-    config: Arc<ArcSwap<PortForward>>,
-    context: Arc<ArcSwap<EngineContext>>,
-    meter: Arc<PortMeter>,
+    shared: Arc<Shared>,
     running: Arc<AtomicBool>,
     shutdown: watch::Sender<bool>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -62,17 +109,22 @@ struct Sockets {
 
 impl PortForwardWorker {
     /// Reserves the requested TCP and/or UDP sockets synchronously, then runs
-    /// forwarding on a dedicated background runtime thread.
+    /// forwarding on a dedicated background runtime thread and opens admission
+    /// immediately.
     pub fn start(
         forward: PortForward,
         ctx: Arc<EngineContext>,
         meter: Arc<PortMeter>,
     ) -> Result<Self> {
-        Self::start_after(forward, ctx, meter, None)
+        let worker = Self::start_after(forward, ctx, meter, None)?;
+        worker.activate();
+        Ok(worker)
     }
 
     /// Like [`Self::start`], taking over the sockets `previous` already holds on
-    /// the same address. `previous` keeps serving until it is stopped.
+    /// the same address. The returned worker stays staged behind an admission
+    /// gate until [`Self::activate`] is called, so it does not steal connections
+    /// or datagrams from `previous` before the transaction commits.
     pub fn start_after(
         forward: PortForward,
         ctx: Arc<EngineContext>,
@@ -115,17 +167,21 @@ impl PortForwardWorker {
             tcp: tcp.as_ref().map(|s| s.try_clone()).transpose()?,
             udp: udp.as_ref().map(|s| s.try_clone()).transpose()?,
         };
-        let config = Arc::new(ArcSwap::from_pointee(forward));
-        let context = Arc::new(ArcSwap::from(ctx));
         let running = Arc::new(AtomicBool::new(true));
         let (shutdown, rx) = watch::channel(false);
         let shared = Arc::new(Shared {
             listen,
             clients,
-            config: Arc::clone(&config),
-            context: Arc::clone(&context),
-            meter: Arc::clone(&meter),
+            state: ArcSwap::from_pointee(ForwardState {
+                config: forward,
+                context: ctx,
+            }),
+            meter,
+            gate: Gate::staged(),
+            reload: Notify::new(),
+            registration: Mutex::new(None),
         });
+        let shared_t = Arc::clone(&shared);
         let running_t = Arc::clone(&running);
         let thread = std::thread::Builder::new()
             .name(format!("pf-fwd-{}", listen.port()))
@@ -134,16 +190,21 @@ impl PortForwardWorker {
                     .enable_all()
                     .build()
                 else {
+                    let mut reg = shared_t.registration.lock();
                     running_t.store(false, Ordering::Release);
+                    reg.take();
                     return;
                 };
-                rt.block_on(serve(shared, tcp, udp, rx));
-                running_t.store(false, Ordering::Release);
+                rt.block_on(serve(Arc::clone(&shared_t), tcp, udp, rx));
+                {
+                    let mut reg = shared_t.registration.lock();
+                    running_t.store(false, Ordering::Release);
+                    reg.take();
+                }
+                rt.shutdown_timeout(Duration::from_secs(1));
             })?;
         Ok(Self {
-            config,
-            context,
-            meter,
+            shared,
             running,
             shutdown,
             thread: Mutex::new(Some(thread)),
@@ -152,18 +213,46 @@ impl PortForwardWorker {
         })
     }
 
+    /// Opens admission and registers the listener address with `LoopGuard`
+    /// after transaction commit and predecessor teardown. Idempotent.
+    pub fn activate(&self) {
+        let mut reg = self.shared.registration.lock();
+        if *self.shutdown.borrow() || !self.running.load(Ordering::Acquire) {
+            return;
+        }
+        if !self.shared.gate.is_live() {
+            let guard = Arc::clone(&self.shared.state.load().context.loop_guard);
+            *reg = Some(ListenerGuard::register(guard, self.listen));
+            self.shared.gate.activate();
+        }
+    }
+
     pub fn running(&self) -> bool {
         self.running.load(Ordering::Acquire)
     }
 
     pub fn meter(&self) -> &Arc<PortMeter> {
-        &self.meter
+        &self.shared.meter
     }
 
-    /// Hot-replaces rule/proxy/NIC configuration without rebinding the socket.
+    /// Hot-replaces rule/proxy/NIC configuration and context atomically without
+    /// rebinding the socket. If the underlying `LoopGuard` instance changed,
+    /// registers on the new guard before releasing the old registration.
     pub fn replace(&self, forward: PortForward, ctx: Arc<EngineContext>) {
-        self.config.store(Arc::new(forward));
-        self.context.store(ctx);
+        let next_guard = Arc::clone(&ctx.loop_guard);
+        let mut reg = self.shared.registration.lock();
+        self.shared.state.store(Arc::new(ForwardState {
+            config: forward,
+            context: ctx,
+        }));
+        if let Some(current) = reg.as_ref() {
+            if !Arc::ptr_eq(&current.guard, &next_guard) {
+                let next = ListenerGuard::register(next_guard, self.listen);
+                *reg = Some(next);
+            }
+        }
+        drop(reg);
+        self.shared.reload.notify_one();
     }
 
     /// Stops accepting new flows and joins the worker thread.
@@ -172,6 +261,7 @@ impl PortForwardWorker {
         if let Some(handle) = self.thread.lock().take() {
             let _ = handle.join();
         }
+        self.shared.registration.lock().take();
         // Frees the address unless a successor holds its own handles.
         *self.sockets.lock() = Sockets::default();
     }
@@ -226,6 +316,19 @@ async fn serve(
     udp: Option<std::net::UdpSocket>,
     mut stop: watch::Receiver<bool>,
 ) {
+    if *stop.borrow_and_update() {
+        return;
+    }
+    if !shared.gate.is_live() {
+        tokio::select! {
+            biased;
+            _ = stop.changed() => return,
+            _ = shared.gate.wait() => {}
+        }
+    }
+    if *stop.borrow_and_update() {
+        return;
+    }
     let tcp_task = tcp
         .and_then(|std_l| TcpListener::from_std(std_l).ok())
         .map(|listener| {
@@ -234,11 +337,15 @@ async fn serve(
             tokio::spawn(async move {
                 // Dropped with this task, which closes every relay on stop.
                 let mut sessions = JoinSet::new();
-                loop {
+                while !*stop.borrow_and_update() {
                     tokio::select! {
                         biased;
-                        _ = stop.changed() => break,
-                        Some(_) = sessions.join_next() => {}
+                        changed = stop.changed() => {
+                            if changed.is_err() || *stop.borrow_and_update() {
+                                break;
+                            }
+                        }
+                        Some(_) = sessions.join_next(), if !sessions.is_empty() => {}
                         accepted = listener.accept() => {
                             let Ok((client, peer)) = accepted else {
                                 // A reset connection or a full descriptor table
@@ -252,19 +359,19 @@ async fn serve(
                                 continue;
                             }
                             let _ = client.set_nodelay(true);
-                            let fwd = shared.config.load_full();
-                            let snap_ctx = shared.context.load_full();
-                            let limit = crate::limits::flow_limit(&snap_ctx);
+                            let state = shared.state.load_full();
+                            let limit = crate::limits::flow_limit(&state.context);
                             if sessions.len() >= limit {
-                                crate::limits::note_limit_reached(&snap_ctx, "port-forward", limit);
+                                crate::limits::note_limit_reached(&state.context, "port-forward", limit);
                                 transparent::reset(&client);
                                 continue;
                             }
                             let m = Arc::clone(&shared.meter);
-                            sessions.spawn(handle_tcp(client, peer, fwd, snap_ctx, m));
+                            sessions.spawn(handle_tcp(client, peer, state, m));
                         }
                     }
                 }
+                sessions.shutdown().await;
             })
         });
     let udp_task = udp
@@ -276,12 +383,16 @@ async fn serve(
                 serve_udp(shared, Arc::new(socket), &mut stop).await;
             })
         });
-    let _ = stop.changed().await;
+    while !*stop.borrow_and_update() {
+        if stop.changed().await.is_err() {
+            break;
+        }
+    }
     if let Some(t) = tcp_task {
-        t.abort();
+        let _ = t.await;
     }
     if let Some(u) = udp_task {
-        u.abort();
+        let _ = u.await;
     }
 }
 
@@ -409,11 +520,12 @@ fn decide_target(
         );
         return None;
     }
+    let named = domain.is_some();
     Some(UpstreamTarget {
         ctx: Arc::clone(ctx),
         dst,
         domain,
-        named: false,
+        named,
         pid: 0,
         process_name: format!("forward:{}", fwd.name),
         process_path: String::new(),
@@ -429,11 +541,12 @@ fn decide_target(
 async fn handle_tcp(
     mut client: TcpStream,
     peer: SocketAddr,
-    fwd: Arc<PortForward>,
-    ctx: Arc<EngineContext>,
+    state: Arc<ForwardState>,
     meter: Arc<PortMeter>,
 ) {
-    let Some(req) = decide_target(&fwd, &ctx, peer, TransportProtocol::Tcp, &meter) else {
+    let fwd = &state.config;
+    let ctx = &state.context;
+    let Some(req) = decide_target(fwd, ctx, peer, TransportProtocol::Tcp, &meter) else {
         transparent::reset(&client);
         return;
     };
@@ -467,22 +580,54 @@ async fn handle_tcp(
 }
 
 /// What the open and refused UDP sessions were decided under.
-type Policy = (Arc<PortForward>, Arc<EngineContext>, u64);
+type Policy = (Arc<ForwardState>, u64);
 
 async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch::Receiver<bool>) {
-    let mut sessions: HashMap<SocketAddr, mpsc::Sender<Vec<u8>>> = HashMap::new();
+    let mut sessions: HashMap<SocketAddr, (u64, mpsc::Sender<Vec<u8>>)> = HashMap::new();
+    let mut tasks: JoinSet<(u64, SocketAddr)> = JoinSet::new();
+    let mut next_session_id: u64 = 0;
     let mut refused: HashMap<SocketAddr, Instant> = HashMap::new();
     let mut policy: Option<Policy> = None;
     let mut buf = vec![0u8; 65_535];
-    loop {
+    while !*stop.borrow_and_update() {
         let (n, peer) = tokio::select! {
             biased;
-            _ = stop.changed() => break,
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow_and_update() {
+                    break;
+                }
+                continue;
+            }
+            _ = shared.reload.notified() => {
+                let state = shared.state.load_full();
+                let version = state.context.rules.version();
+                if !policy
+                    .as_ref()
+                    .is_some_and(|(s, v)| Arc::ptr_eq(s, &state) && *v == version)
+                {
+                    sessions.clear();
+                    refused.clear();
+                    tasks.shutdown().await;
+                    policy = Some((state, version));
+                }
+                continue;
+            }
+            Some(joined) = tasks.join_next(), if !tasks.is_empty() => {
+                if let Ok((done_id, done_peer)) = joined {
+                    if sessions
+                        .get(&done_peer)
+                        .is_some_and(|(id, _)| *id == done_id)
+                    {
+                        sessions.remove(&done_peer);
+                    }
+                }
+                continue;
+            }
             recv = socket.recv_from(&mut buf) => match recv {
                 Ok(pair) => pair,
                 Err(err) if crate::udp_socket::is_transient_udp_error(&err) => {
-                    let ctx = shared.context.load();
-                    ctx.telemetry.mem_logs().push_sampled(
+                    let state = shared.state.load();
+                    state.context.telemetry.mem_logs().push_sampled(
                         MemLogLevel::Warn,
                         MemLogCategory::Error,
                         "port-forward",
@@ -494,8 +639,8 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
                     continue;
                 }
                 Err(err) => {
-                    let ctx = shared.context.load();
-                    ctx.telemetry.mem_logs().push_sampled(
+                    let state = shared.state.load();
+                    state.context.telemetry.mem_logs().push_sampled(
                         MemLogLevel::Error,
                         MemLogCategory::Error,
                         "port-forward",
@@ -510,21 +655,22 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
             shared.meter.record_rejected();
             continue;
         }
-        let fwd = shared.config.load_full();
-        let ctx = shared.context.load_full();
+        let state = shared.state.load_full();
+        let ctx = &state.context;
         let version = ctx.rules.version();
         // A client that never pauses would otherwise keep the old target and
         // the old rule for as long as it sends.
         if !policy
             .as_ref()
-            .is_some_and(|(f, c, v)| Arc::ptr_eq(f, &fwd) && Arc::ptr_eq(c, &ctx) && *v == version)
+            .is_some_and(|(s, v)| Arc::ptr_eq(s, &state) && *v == version)
         {
             sessions.clear();
             refused.clear();
-            policy = Some((Arc::clone(&fwd), Arc::clone(&ctx), version));
+            tasks.shutdown().await;
+            policy = Some((Arc::clone(&state), version));
         }
         let mut payload = buf[..n].to_vec();
-        if let Some(tx) = sessions.get(&peer) {
+        if let Some((_, tx)) = sessions.get(&peer) {
             match tx.try_send(payload) {
                 Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => continue,
                 Err(mpsc::error::TrySendError::Closed(returned)) => {
@@ -539,22 +685,44 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
         {
             continue;
         }
-        if sessions.len() >= MAX_UDP_CLIENTS {
-            sessions.retain(|_, tx| !tx.is_closed());
-            if sessions.len() >= MAX_UDP_CLIENTS {
+        let limit = MAX_UDP_CLIENTS.min(crate::limits::flow_limit(ctx).max(1));
+        if sessions.len().max(tasks.len()) >= limit {
+            while let Some(joined) = tasks.try_join_next() {
+                if let Ok((done_id, done_peer)) = joined {
+                    if sessions
+                        .get(&done_peer)
+                        .is_some_and(|(id, _)| *id == done_id)
+                    {
+                        sessions.remove(&done_peer);
+                    }
+                }
+            }
+            sessions.retain(|_, (_, tx)| !tx.is_closed());
+            if sessions.len().max(tasks.len()) >= limit {
+                crate::limits::note_limit_reached(ctx, "port-forward", limit);
                 continue;
             }
         }
-        match spawn_udp(&socket, peer, payload, &fwd, &ctx, &shared.meter) {
+        next_session_id = next_session_id.wrapping_add(1);
+        match spawn_udp(
+            &mut tasks,
+            (next_session_id, peer),
+            &socket,
+            payload,
+            &state,
+            &shared.meter,
+        ) {
             Some(tx) => {
                 refused.remove(&peer);
-                sessions.insert(peer, tx);
+                sessions.insert(peer, (next_session_id, tx));
             }
             None => {
                 record_refused(&mut refused, peer, Instant::now());
             }
         }
     }
+    sessions.clear();
+    tasks.shutdown().await;
 }
 
 fn record_refused(refused: &mut HashMap<SocketAddr, Instant>, peer: SocketAddr, now: Instant) {
@@ -570,13 +738,15 @@ fn record_refused(refused: &mut HashMap<SocketAddr, Instant>, peer: SocketAddr, 
 }
 
 fn spawn_udp(
+    tasks: &mut JoinSet<(u64, SocketAddr)>,
+    (session_id, peer): (u64, SocketAddr),
     socket: &Arc<UdpSocket>,
-    peer: SocketAddr,
     first: Vec<u8>,
-    fwd: &PortForward,
-    ctx: &Arc<EngineContext>,
+    state: &ForwardState,
     meter: &Arc<PortMeter>,
 ) -> Option<mpsc::Sender<Vec<u8>>> {
+    let fwd = &state.config;
+    let ctx = &state.context;
     let req = decide_target(fwd, ctx, peer, TransportProtocol::Udp, meter)?;
     let proxied = matches!(req.action, RuleAction::Proxy(_));
     if proxied && !req.node.as_ref().is_some_and(UpstreamRoute::carries_udp) {
@@ -598,37 +768,39 @@ fn spawn_udp(
     let (tx, rx) = mpsc::channel::<Vec<u8>>(UDP_CHANNEL_CAPACITY);
     let (reply_tx, mut reply_rx) = mpsc::channel::<Vec<u8>>(UDP_CHANNEL_CAPACITY);
     let _ = tx.try_send(first);
-    tokio::spawn(upstream::run_udp(
-        req,
-        peer,
-        idle,
-        rx,
-        UdpReply::Payload(reply_tx),
-    ));
     let sock = Arc::clone(socket);
     let log_ctx = Arc::clone(ctx);
     let fwd_name = fwd.name.clone();
-    tokio::spawn(async move {
-        while let Some(datagram) = reply_rx.recv().await {
-            if let Err(err) = sock.send_to(&datagram, peer).await {
-                if crate::udp_socket::is_transient_udp_error(&err) {
+    tasks.spawn(async move {
+        let reply_pump = async move {
+            while let Some(datagram) = reply_rx.recv().await {
+                if let Err(err) = sock.send_to(&datagram, peer).await {
+                    if crate::udp_socket::is_transient_udp_error(&err) {
+                        log_ctx.telemetry.mem_logs().push_sampled(
+                            MemLogLevel::Warn,
+                            MemLogCategory::Error,
+                            "port-forward",
+                            format!(
+                                "Forward {fwd_name} UDP reply transient error -> {peer}: {err}"
+                            ),
+                        );
+                        continue;
+                    }
                     log_ctx.telemetry.mem_logs().push_sampled(
-                        MemLogLevel::Warn,
+                        MemLogLevel::Error,
                         MemLogCategory::Error,
                         "port-forward",
-                        format!("Forward {fwd_name} UDP reply transient error -> {peer}: {err}"),
+                        format!("Forward {fwd_name} UDP reply closed -> {peer}: {err}"),
                     );
-                    continue;
+                    break;
                 }
-                log_ctx.telemetry.mem_logs().push_sampled(
-                    MemLogLevel::Error,
-                    MemLogCategory::Error,
-                    "port-forward",
-                    format!("Forward {fwd_name} UDP reply closed -> {peer}: {err}"),
-                );
-                break;
             }
-        }
+        };
+        tokio::join!(
+            upstream::run_udp(req, peer, idle, rx, UdpReply::Payload(reply_tx)),
+            reply_pump,
+        );
+        (session_id, peer)
     });
     Some(tx)
 }
@@ -861,12 +1033,16 @@ mod tests {
         both.protocol = PortForwardProtocol::Both;
         let first = PortForwardWorker::start(tcp_only, Arc::clone(&ctx), Arc::default()).unwrap();
         let second =
-            PortForwardWorker::start_after(both, ctx, Arc::default(), Some(&first)).unwrap();
+            PortForwardWorker::start_after(both, Arc::clone(&ctx), Arc::default(), Some(&first))
+                .unwrap();
         first.stop();
+        second.activate();
+        assert!(ctx.loop_guard.targets_listener("127.0.0.1", port));
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         assert_eq!(answer_to(&client, port).await, b"udp");
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_ok());
         second.stop();
+        assert!(!ctx.loop_guard.targets_listener("127.0.0.1", port));
         assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok());
     }
 
@@ -990,5 +1166,81 @@ mod tests {
         assert!(!refused.contains_key(&expired_peer));
         assert!(refused.contains_key(&another));
         assert!(refused.contains_key(&newcomer));
+    }
+
+    #[tokio::test]
+    async fn direct_domain_udp_forward_sets_named_and_resolves_target() {
+        let target = udp_answering(b"domain-ok").await;
+        let port = free_port();
+        let ctx = test_ctx();
+        let fwd = PortForward {
+            id: "f-dom".into(),
+            name: "dom".into(),
+            enabled: true,
+            listen_addr: format!("127.0.0.1:{port}"),
+            protocol: PortForwardProtocol::Udp,
+            target_host: "localhost".into(),
+            target_port: target.port(),
+            ..Default::default()
+        };
+        let meter = Arc::new(PortMeter::default());
+        let peer: SocketAddr = "127.0.0.1:50001".parse().unwrap();
+        let decided = decide_target(&fwd, &ctx, peer, TransportProtocol::Udp, &meter).unwrap();
+        assert!(decided.named);
+        assert_eq!(decided.domain.as_deref(), Some("localhost"));
+        assert!(decided.dst.ip().is_unspecified());
+        drop(decided);
+
+        let ip_fwd = udp_forward(port, target);
+        let ip_decided =
+            decide_target(&ip_fwd, &ctx, peer, TransportProtocol::Udp, &meter).unwrap();
+        assert!(!ip_decided.named);
+        assert!(ip_decided.domain.is_none());
+        drop(ip_decided);
+
+        let worker = PortForwardWorker::start(fwd, ctx, meter).unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        assert_eq!(answer_to(&client, port).await, b"domain-ok");
+        worker.stop();
+    }
+
+    #[tokio::test]
+    async fn staged_successor_waits_for_activate_and_migrates_loop_guard_on_replace() {
+        let (one, two) = (udp_answering(b"one").await, udp_answering(b"two").await);
+        let port = free_port();
+        let ctx1 = test_ctx();
+        let first =
+            PortForwardWorker::start(udp_forward(port, one), Arc::clone(&ctx1), Arc::default())
+                .unwrap();
+        assert!(ctx1.loop_guard.targets_listener("127.0.0.1", port));
+
+        // Staged successor must not steal UDP datagrams while predecessor is live.
+        let staged = PortForwardWorker::start_after(
+            udp_forward(port, two),
+            Arc::clone(&ctx1),
+            Arc::default(),
+            Some(&first),
+        )
+        .unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        for _ in 0..8 {
+            assert_eq!(answer_to(&client, port).await, b"one");
+        }
+        // Rolling back a staged successor keeps the predecessor's LoopGuard entry intact.
+        staged.stop();
+        assert!(ctx1.loop_guard.targets_listener("127.0.0.1", port));
+        assert_eq!(answer_to(&client, port).await, b"one");
+
+        // Migrating EngineContext to a new LoopGuard registers on the new guard and
+        // unregisters from the old one.
+        let ctx2 = test_ctx();
+        assert!(!ctx2.loop_guard.targets_listener("127.0.0.1", port));
+        first.replace(udp_forward(port, two), Arc::clone(&ctx2));
+        assert!(ctx2.loop_guard.targets_listener("127.0.0.1", port));
+        assert!(!ctx1.loop_guard.targets_listener("127.0.0.1", port));
+        assert_eq!(answer_to(&client, port).await, b"two");
+
+        first.stop();
+        assert!(!ctx2.loop_guard.targets_listener("127.0.0.1", port));
     }
 }

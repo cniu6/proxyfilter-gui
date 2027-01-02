@@ -194,22 +194,41 @@ pub(crate) fn inode_owners(
     owners
 }
 
-/// Executable metadata for a PID: the `exe` link when readable, otherwise the
-/// kernel's short command name with no path.
+/// Executable metadata for a PID used in routing and auto-bypass decisions.
+/// Fail-closed: only `/proc/<pid>/exe` is trusted. When `exe` is unreadable
+/// (e.g. `EACCES`, `PR_SET_DUMPABLE=0`, or cross-namespace), returns `None`
+/// instead of falling back to attacker-controlled `/proc/<pid>/comm`.
 pub(crate) fn process(root: &Path, pid: u32) -> Option<RunningProcessInfo> {
-    let dir = root.join(pid.to_string());
-    if let Ok(exe) = fs::read_link(dir.join("exe")) {
-        let path = exe.to_string_lossy();
-        let path = path.strip_suffix(" (deleted)").unwrap_or(&path);
-        if let Some(info) = process_info(pid, path.to_owned()) {
-            return Some(info);
-        }
+    let exe = fs::read_link(root.join(pid.to_string()).join("exe")).ok()?;
+    let path = exe.to_string_lossy();
+    let path = path.strip_suffix(" (deleted)").unwrap_or(&path);
+    if !path.starts_with('/') {
+        return None;
     }
-    let comm = fs::read_to_string(dir.join("comm")).ok()?;
+    process_info(pid, path.to_owned())
+}
+
+/// UI-only display metadata: prefers `/proc/<pid>/exe` and falls back to
+/// `/proc/<pid>/comm` with an empty path and `is_proxy_core = false`. Never
+/// used for routing or auto-bypass decisions.
+fn process_for_display(root: &Path, pid: u32) -> Option<RunningProcessInfo> {
+    if let Some(info) = process(root, pid) {
+        return Some(info);
+    }
+    if pid == 0 {
+        return None;
+    }
+    let comm = fs::read_to_string(root.join(pid.to_string()).join("comm")).ok()?;
     let comm = comm.trim();
-    let mut info = process_info(pid, comm.to_owned())?;
-    info.path.clear();
-    Some(info)
+    if comm.is_empty() {
+        return None;
+    }
+    Some(RunningProcessInfo {
+        pid,
+        name: comm.to_owned(),
+        path: String::new(),
+        is_proxy_core: false,
+    })
 }
 
 fn canonical(addr: SocketAddr) -> SocketAddr {
@@ -359,7 +378,7 @@ pub(crate) fn udp_owner(
 pub(crate) fn running_processes(root: &Path) -> Vec<RunningProcessInfo> {
     let mut by_path: HashMap<String, RunningProcessInfo> = HashMap::new();
     for pid in pids(root) {
-        let Some(info) = process(root, pid) else {
+        let Some(info) = process_for_display(root, pid) else {
             continue;
         };
         // Kernel threads have no exe link and no command line.
@@ -392,7 +411,7 @@ pub(crate) fn nodes(root: &Path) -> Vec<super::ProcessNode> {
     pids(root)
         .into_iter()
         .filter_map(|pid| {
-            let info = process(root, pid)?;
+            let info = process_for_display(root, pid)?;
             let dir = root.join(pid.to_string());
             if info.path.is_empty() && !fs::read(dir.join("cmdline")).is_ok_and(|b| !b.is_empty()) {
                 return None;
@@ -595,6 +614,7 @@ mod tests {
             let pdir = root.join(pid.to_string());
             fs::create_dir_all(pdir.join("fd")).unwrap();
             fs::write(pdir.join("comm"), format!("{name}\n")).unwrap();
+            symlink(format!("/usr/bin/{name}"), pdir.join("exe")).unwrap();
             symlink(format!("socket:[{inode}]"), pdir.join("fd/3")).unwrap();
         }
 
@@ -670,5 +690,71 @@ mod tests {
         let local = sock.local_addr().unwrap();
         let me = udp_owner(Path::new("/proc"), local, "127.0.0.1:9".parse().unwrap()).unwrap();
         assert_eq!(me.pid, std::process::id());
+    }
+
+    #[test]
+    fn unreadable_exe_fails_closed_for_routing_and_never_marks_comm_as_proxy_core() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("net")).unwrap();
+        let uid = unsafe { libc::geteuid() };
+
+        // 127.0.0.1:40000 (9C40) -> 127.0.0.1:7890 (1ED2)
+        let tcp_table = format!(
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+               0: 0100007F:9C40 0100007F:1ED2 01 00000000:00000000 00:00000000 00000000 {uid} 0 80001 1 0000000000000000 100 0 0 10 0\n"
+        );
+        let udp_table = format!(
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+               0: 0100007F:9C41 00000000:0000 07 00000000:00000000 00:00000000 00000000 {uid} 0 80002 2 0000000000000000 0\n"
+        );
+        fs::write(root.join("net/tcp"), tcp_table).unwrap();
+        fs::write(root.join("net/udp"), udp_table).unwrap();
+
+        // Process 501 has spoofed `comm = mihomo` but no readable `exe` link.
+        let pdir = root.join("501");
+        fs::create_dir_all(pdir.join("fd")).unwrap();
+        fs::write(pdir.join("comm"), "mihomo\n").unwrap();
+        fs::write(pdir.join("cmdline"), b"mihomo\0").unwrap();
+        fs::write(pdir.join("stat"), "501 (mihomo) S 1 501 501 0\n").unwrap();
+        symlink("socket:[80001]", pdir.join("fd/3")).unwrap();
+        symlink("socket:[80002]", pdir.join("fd/4")).unwrap();
+
+        let tcp_local: SocketAddr = "127.0.0.1:40000".parse().unwrap();
+        let tcp_remote: SocketAddr = "127.0.0.1:7890".parse().unwrap();
+        let udp_local: SocketAddr = "127.0.0.1:40001".parse().unwrap();
+        let udp_remote: SocketAddr = "1.1.1.1:53".parse().unwrap();
+
+        assert!(process(root, 501).is_none());
+        assert!(tcp_owner(root, tcp_local, tcp_remote).is_none());
+        assert!(udp_owner(root, udp_local, udp_remote).is_none());
+        assert_eq!(
+            owners_batch(
+                root,
+                &[
+                    (TransportProtocol::Tcp, tcp_local, tcp_remote),
+                    (TransportProtocol::Udp, udp_local, udp_remote),
+                ],
+            )
+            .into_iter()
+            .filter(Option::is_some)
+            .count(),
+            0
+        );
+
+        // Display-only lists may show `comm`, but with empty path and `is_proxy_core = false`.
+        let list = running_processes(root);
+        let displayed = list.iter().find(|p| p.pid == 501).unwrap();
+        assert_eq!(displayed.name, "mihomo");
+        assert!(displayed.path.is_empty());
+        assert!(!displayed.is_proxy_core);
+
+        let tree = nodes(root);
+        let node = tree.iter().find(|n| n.pid == 501).unwrap();
+        assert_eq!(node.name, "mihomo");
+        assert!(node.path.is_empty());
+        assert_eq!(node.parent, 1);
     }
 }

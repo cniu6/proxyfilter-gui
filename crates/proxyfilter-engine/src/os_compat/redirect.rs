@@ -83,6 +83,39 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
     })
 }
 
+/// Fixed trusted system `PATH` used for privileged shell invocations.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) const TRUSTED_SYSTEM_PATH: &str = "/usr/sbin:/sbin:/usr/bin:/bin";
+
+/// Fixed trusted system directories searched for privileged tool execution
+/// without consulting the caller's `PATH` environment variable.
+const TRUSTED_SYSTEM_DIRS: [&str; 4] = ["/usr/sbin", "/sbin", "/usr/bin", "/bin"];
+
+fn is_executable_file(p: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        p.is_file()
+    }
+}
+
+/// Resolve `bin` strictly inside fixed trusted system directories without
+/// consulting the `PATH` environment variable. Used for privileged invocations.
+pub fn find_system_tool(bin: &str) -> Option<PathBuf> {
+    if bin.is_empty() || bin == "." || bin == ".." || bin.contains(['/', '\\', '\0']) {
+        return None;
+    }
+    TRUSTED_SYSTEM_DIRS
+        .into_iter()
+        .map(|dir| Path::new(dir).join(bin))
+        .find(|p| is_executable_file(p))
+}
+
 /// First match of `bin` on `PATH`, plus the sbin directories root shells use.
 pub fn find_in_path(bin: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -90,16 +123,7 @@ pub fn find_in_path(bin: &str) -> Option<PathBuf> {
         .filter(|dir| dir.is_absolute())
         .chain(["/usr/sbin", "/sbin", "/usr/bin"].map(PathBuf::from))
         .map(|dir| dir.join(bin))
-        .find(|p| {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                p.metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            }
-            #[cfg(not(unix))]
-            p.is_file()
-        })
+        .find(|p| is_executable_file(p))
 }
 
 /// `ip` from iproute2. BusyBox ships its own `ip`, which has none of the
@@ -153,6 +177,7 @@ mod tests {
             os_version: String::new(),
             windows_build: None,
             is_elevated: elevated,
+            is_root: elevated,
             secure_boot: None,
             hvci_enabled: None,
             test_signing: None,
@@ -192,5 +217,27 @@ mod tests {
         let tun = super::super::assess_engine(EngineMode::Tun, &env("linux", true));
         assert_eq!(tun.level, ReadinessLevel::MissingComponent);
         assert_eq!(tun.search_hint.as_deref(), Some("/dev/net/tun"));
+    }
+
+    #[test]
+    fn find_system_tool_rejects_path_traversal_and_stays_in_trusted_dirs() {
+        assert!(find_system_tool("").is_none());
+        assert!(find_system_tool(".").is_none());
+        assert!(find_system_tool("..").is_none());
+        assert!(find_system_tool("../bin/sh").is_none());
+        assert!(find_system_tool("/bin/sh").is_none());
+        assert!(find_system_tool("foo\\bar").is_none());
+        assert!(find_system_tool("sh\0evil").is_none());
+        assert_eq!(TRUSTED_SYSTEM_PATH, TRUSTED_SYSTEM_DIRS.join(":"));
+        #[cfg(unix)]
+        {
+            let sh = find_system_tool("sh").expect("sh must resolve from trusted system dirs");
+            assert!(
+                TRUSTED_SYSTEM_DIRS
+                    .iter()
+                    .any(|dir| sh.parent() == Some(Path::new(dir))),
+                "resolved tool must live directly inside a trusted system dir: {sh:?}"
+            );
+        }
     }
 }

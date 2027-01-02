@@ -164,7 +164,7 @@ pub(super) fn install_button(
                 _ if busy => Confirm::InstallConsole,
                 Fix::Packages => Confirm::InstallDependencies(InstallRequest::new(
                     missing_dependencies(&app.host_env),
-                    app.host_env.is_elevated,
+                    app.host_env.is_root,
                 )),
                 Fix::Drivers => Confirm::InstallDrivers,
                 Fix::Ndis => Confirm::InstallNdis,

@@ -275,7 +275,7 @@ fn encrypt_and_verify(
 }
 
 impl PersistenceStore {
-    /// Returns `true` if `config.toml` (or, when absent, `config.toml.bak`) is an
+    /// Returns `true` if either `config.toml` or `config.toml.bak` is an
     /// encrypted envelope. Never modifies disk state.
     pub fn is_encrypted(&self) -> Result<bool> {
         let _guard = ACCESS.lock();
@@ -283,23 +283,30 @@ impl PersistenceStore {
     }
 
     pub(super) fn is_encrypted_locked(&self) -> Result<bool> {
-        if let Some(bytes) = read(&self.config_path, MAX_ENCRYPTED_BYTES)? {
-            return Ok(is_encrypted_bytes(&bytes));
+        let primary = read(&self.config_path, MAX_ENCRYPTED_BYTES)?;
+        if primary.as_deref().is_some_and(is_encrypted_bytes) {
+            return Ok(true);
         }
-        if let Some(bytes) = read(&backup_path(&self.config_path), MAX_ENCRYPTED_BYTES)? {
-            return Ok(is_encrypted_bytes(&bytes));
+        let bak_path = backup_path(&self.config_path);
+        match read(&bak_path, MAX_ENCRYPTED_BYTES) {
+            Ok(Some(bytes)) if is_encrypted_bytes(&bytes) => Ok(true),
+            Ok(_) => Ok(false),
+            // If primary exists and is readable plaintext, an unreadable/non-regular
+            // backup (for example a directory obstacle) is not an encrypted backup.
+            Err(_) if primary.is_some() => Ok(false),
+            Err(err) => Err(err),
         }
-        Ok(false)
     }
 
     /// Derive and install the in-memory session key by verifying decryption of
-    /// `config.toml` (or `config.toml.bak` when primary is missing).
+    /// `config.toml` (or `config.toml.bak` when primary is missing, lacks the
+    /// encrypted envelope prefix, or has a corrupted header/body).
     /// Fails with [`CryptoError::AuthFailed`] on wrong passphrase without touching disk.
     pub fn unlock(&self, passphrase: &str) -> Result<()> {
         validate_passphrase(passphrase)?;
         let _guard = ACCESS.lock();
         let primary = read(&self.config_path, MAX_ENCRYPTED_BYTES)?;
-        if let Some(ref bytes) = primary {
+        if let Some(bytes) = primary.as_deref() {
             if is_encrypted_bytes(bytes) {
                 match unlock_from_bytes(bytes, DocKind::Config, passphrase) {
                     Ok((_, key)) => {
@@ -309,8 +316,8 @@ impl PersistenceStore {
                     Err(CryptoError::AuthFailed | CryptoError::InvalidHeader) => {
                         // Also try an encrypted backup with the same passphrase in case
                         // primary was corrupted or truncated on disk; a wrong passphrase fails both.
-                        if let Some(bak) =
-                            read(&backup_path(&self.config_path), MAX_ENCRYPTED_BYTES)?
+                        if let Ok(Some(bak)) =
+                            read(&backup_path(&self.config_path), MAX_ENCRYPTED_BYTES)
                         {
                             if is_encrypted_bytes(&bak) {
                                 if let Ok((_, key)) =
@@ -326,14 +333,16 @@ impl PersistenceStore {
                     Err(err) => return Err(err.into()),
                 }
             }
-            return Err(CryptoError::NotEncrypted.into());
         }
-        if let Some(bak) = read(&backup_path(&self.config_path), MAX_ENCRYPTED_BYTES)? {
-            if is_encrypted_bytes(&bak) {
+        match read(&backup_path(&self.config_path), MAX_ENCRYPTED_BYTES) {
+            Ok(Some(bak)) if is_encrypted_bytes(&bak) => {
                 let (_, key) = unlock_from_bytes(&bak, DocKind::Config, passphrase)?;
                 self.session_key.set(key);
                 return Ok(());
             }
+            Ok(_) => {}
+            Err(_) if primary.is_some() => {}
+            Err(err) => return Err(err),
         }
         Err(CryptoError::NotEncrypted.into())
     }
@@ -543,4 +552,92 @@ fn verify_passphrase_against_targets(
         return Ok(key);
     }
     Err(CryptoError::NotEncrypted.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AppConfig, Argon2Params, CryptoError, PersistenceStore};
+    use std::fs;
+    use tempfile::tempdir;
+
+    fn fast_params() -> Argon2Params {
+        Argon2Params {
+            mem_kib: 1024,
+            iterations: 1,
+            parallelism: 1,
+        }
+    }
+
+    #[test]
+    fn plaintext_primary_with_encrypted_backup_still_reports_encrypted_and_unlocks_from_backup() {
+        let dir = tempdir().unwrap();
+        let store = PersistenceStore::new(dir.path());
+        store.save_config(&AppConfig::default()).unwrap();
+        store.save_config(&AppConfig::default()).unwrap();
+        store
+            .enable_encryption_with_params("vault-bak-pw", fast_params())
+            .unwrap();
+
+        let plain = toml::to_string_pretty(&AppConfig::default()).unwrap();
+        fs::write(dir.path().join("config.toml"), plain.as_bytes()).unwrap();
+
+        let fresh = PersistenceStore::new(dir.path());
+        assert!(fresh.is_encrypted().unwrap());
+        assert_eq!(
+            fresh
+                .unlock("wrong-pw")
+                .unwrap_err()
+                .downcast_ref::<CryptoError>(),
+            Some(&CryptoError::AuthFailed)
+        );
+        fresh.unlock("vault-bak-pw").unwrap();
+        assert!(fresh.session_key().is_set());
+    }
+
+    #[test]
+    fn truncated_primary_without_magic_recovers_unlock_from_encrypted_backup() {
+        let dir = tempdir().unwrap();
+        let store = PersistenceStore::new(dir.path());
+        store.save_config(&AppConfig::default()).unwrap();
+        store.save_config(&AppConfig::default()).unwrap();
+        store
+            .enable_encryption_with_params("vault-trunc-pw", fast_params())
+            .unwrap();
+
+        for truncated in [
+            b"".as_slice(),
+            b"PFE".as_slice(),
+            b"corrupt-prefix".as_slice(),
+        ] {
+            fs::write(dir.path().join("config.toml"), truncated).unwrap();
+            let fresh = PersistenceStore::new(dir.path());
+            assert!(fresh.is_encrypted().unwrap());
+            assert_eq!(
+                fresh
+                    .unlock("wrong-pw")
+                    .unwrap_err()
+                    .downcast_ref::<CryptoError>(),
+                Some(&CryptoError::AuthFailed)
+            );
+            fresh.unlock("vault-trunc-pw").unwrap();
+            assert!(fresh.session_key().is_set());
+        }
+    }
+
+    #[test]
+    fn plaintext_primary_and_backup_remain_not_encrypted() {
+        let dir = tempdir().unwrap();
+        let store = PersistenceStore::new(dir.path());
+        store.save_config(&AppConfig::default()).unwrap();
+        store.save_config(&AppConfig::default()).unwrap();
+
+        assert!(!store.is_encrypted().unwrap());
+        assert_eq!(
+            store
+                .unlock("any-passphrase")
+                .unwrap_err()
+                .downcast_ref::<CryptoError>(),
+            Some(&CryptoError::NotEncrypted)
+        );
+    }
 }

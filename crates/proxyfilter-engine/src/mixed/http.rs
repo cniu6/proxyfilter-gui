@@ -250,6 +250,10 @@ pub(super) async fn request(
         matches!(version, "HTTP/1.0" | "HTTP/1.1") && fields.next().is_none(),
         "invalid HTTP request line"
     );
+    ensure!(
+        !raw_target.is_empty() && raw_target.bytes().all(|b| b.is_ascii_graphic()),
+        "invalid HTTP request target"
+    );
 
     if auth.is_some_and(|auth| !authorized(&headers, auth)) {
         return Err(Unauthorized.into());
@@ -302,5 +306,44 @@ mod tests {
         assert!(authorized(&ok, &auth));
         let trailing = vec![format!("Proxy-Authorization: Basic {token} extra")];
         assert!(!authorized(&trailing, &auth));
+    }
+
+    #[tokio::test]
+    async fn request_rejects_tab_and_non_graphic_bytes_in_raw_target() {
+        use tokio::io::{AsyncWriteExt, BufReader};
+        use tokio::net::{TcpListener, TcpStream};
+
+        async fn parse_raw(raw: &[u8]) -> super::Result<super::Request> {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            let (server, _) = listener.accept().await.unwrap();
+            client.write_all(raw).await.unwrap();
+            drop(client);
+            let mut reader = BufReader::new(server);
+            super::request(&mut reader, None).await
+        }
+
+        for bad in [
+            b"GET http://example.com/a\tb HTTP/1.1\r\nHost: example.com\r\n\r\n".as_slice(),
+            b"CONNECT example.com\t:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n".as_slice(),
+            b"GET http://example.com/\xc3\xa9 HTTP/1.1\r\nHost: example.com\r\n\r\n".as_slice(),
+            b"GET  HTTP/1.1\r\nHost: example.com\r\n\r\n".as_slice(),
+        ] {
+            assert!(
+                parse_raw(bad).await.is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+
+        // Tabs remain valid inside ordinary header values when request-target is clean.
+        let ok = parse_raw(
+            b"GET http://example.com/ok?a=1 HTTP/1.1\r\nHost: example.com\r\nX-Note: a\tb\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok.target.host, "example.com");
+        assert_eq!(ok.target.port, 80);
     }
 }

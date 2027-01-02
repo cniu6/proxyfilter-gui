@@ -340,16 +340,27 @@ mod tests {
     fn linux_autostart_entry_quotes_paths_safely() {
         let exe = PathBuf::from("/opt/Proxy Filter/proxyfilter");
         let dir = PathBuf::from("/home/me/50% \"data\"");
-        let entry = desktop_entry(&autostart_args(&exe, Some(&dir)));
+        let entry = desktop_entry(&autostart_args(&exe, Some(&dir))).unwrap();
         assert!(entry.starts_with("[Desktop Entry]\nType=Application\n"));
         assert!(entry.contains(
-            "Exec=\"/opt/Proxy Filter/proxyfilter\" --minimized --data-dir \"/home/me/50%% \\\"data\\\"\"\n"
+            "Exec=\"/opt/Proxy Filter/proxyfilter\" --minimized --data-dir \"/home/me/50%% \\\\\"data\\\\\"\"\n"
         ));
         assert_eq!(
-            desktop_exec_arg("/usr/bin/proxyfilter"),
+            desktop_exec_arg("/usr/bin/proxyfilter").unwrap(),
             "/usr/bin/proxyfilter"
         );
-        assert_eq!(desktop_exec_arg("$HOME"), "\"\\$HOME\"");
+        assert_eq!(desktop_exec_arg("$HOME").unwrap(), r#""\\$HOME""#);
+        assert_eq!(
+            desktop_exec_arg(r"/home/u/a\b").unwrap(),
+            r#""/home/u/a\\\\b""#
+        );
+        assert_eq!(desktop_exec_arg("a`id`b").unwrap(), r#""a\\`id\\`b""#);
+        assert_eq!(desktop_exec_arg(r#"a"b"#).unwrap(), r#""a\\"b""#);
+
+        for bad in ["line1\nExec=evil", "a\rb", "a\0b"] {
+            assert!(desktop_exec_arg(bad).is_err());
+            assert!(desktop_entry(&[bad.to_owned()]).is_err());
+        }
     }
 
     #[test]

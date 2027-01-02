@@ -10,7 +10,9 @@ pub use deps::{
     terminal_command, Dependency, InstallError, InstallProgress, PackageManager,
 };
 use proxyfilter_core::EngineMode;
-pub use redirect::{bundled_system_extension, cgroup2_root, find_in_path, find_iproute2};
+pub use redirect::{
+    bundled_system_extension, cgroup2_root, find_in_path, find_iproute2, find_system_tool,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -24,6 +26,11 @@ pub struct HostEnvironment {
     pub os_version: String,
     pub windows_build: Option<u32>,
     pub is_elevated: bool,
+    /// True when the process actually runs as root (`geteuid() == 0` on Unix)
+    /// or Administrator (on Windows). Remains `false` for non-root Linux
+    /// processes that only possess `CAP_NET_ADMIN`.
+    #[serde(default)]
+    pub is_root: bool,
     pub secure_boot: Option<bool>,
     pub hvci_enabled: Option<bool>,
     pub test_signing: Option<bool>,
@@ -48,6 +55,7 @@ impl HostEnvironment {
             os_version: String::new(),
             windows_build: None,
             is_elevated: false,
+            is_root: false,
             secure_boot: None,
             hvci_enabled: None,
             test_signing: None,
@@ -207,6 +215,7 @@ pub fn probe_host_compat(extra_data_dir: Option<&Path>) -> HostCompat {
     let env = probe_host(extra_data_dir);
     let mut admin = env.clone();
     admin.is_elevated = true;
+    admin.is_root = true;
     let readiness = ALL_ENGINE_MODES
         .into_iter()
         .map(|mode| assess_engine(mode, &env))
@@ -249,6 +258,7 @@ pub fn probe_host(extra_data_dir: Option<&Path>) -> HostEnvironment {
             os_version: std::env::consts::OS.to_owned(),
             windows_build: None,
             is_elevated: false,
+            is_root: false,
             secure_boot: None,
             hvci_enabled: None,
             test_signing: None,
@@ -630,6 +640,7 @@ mod windows_probe {
             os_version: format_windows_version(major, minor, build),
             windows_build: (build > 0).then_some(build),
             is_elevated,
+            is_root: is_elevated,
             secure_boot,
             hvci_enabled,
             test_signing,
@@ -661,7 +672,8 @@ mod linux_probe {
         let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")
             .map(|s| s.trim().to_owned())
             .unwrap_or_else(|_| "Linux".to_owned());
-        let is_elevated = unsafe { libc::geteuid() == 0 }
+        let is_root = unsafe { libc::geteuid() == 0 };
+        let is_elevated = is_root
             || std::fs::read_to_string("/proc/self/status")
                 .is_ok_and(|text| has_cap_net_admin(&text));
         HostEnvironment {
@@ -670,6 +682,7 @@ mod linux_probe {
             os_version: format!("Linux {release}"),
             windows_build: None,
             is_elevated,
+            is_root,
             secure_boot: None,
             hvci_enabled: None,
             test_signing: None,
@@ -688,22 +701,26 @@ mod macos_probe {
     use super::*;
 
     pub(super) fn probe() -> HostEnvironment {
-        let version = std::process::Command::new("sw_vers")
-            .arg("-productVersion")
-            .output()
-            .ok()
+        let version = find_system_tool("sw_vers")
+            .and_then(|bin| {
+                std::process::Command::new(bin)
+                    .arg("-productVersion")
+                    .output()
+                    .ok()
+            })
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
             .filter(|s| !s.is_empty())
             .map(|v| format!("macOS {v}"))
             .unwrap_or_else(|| "macOS".to_owned());
-        let is_elevated = unsafe { libc::geteuid() == 0 };
+        let is_root = unsafe { libc::geteuid() == 0 };
         HostEnvironment {
             os_family: "macos",
             arch: std::env::consts::ARCH,
             os_version: version,
             windows_build: None,
-            is_elevated,
+            is_elevated: is_root,
+            is_root,
             secure_boot: None,
             hvci_enabled: None,
             test_signing: None,
@@ -729,6 +746,7 @@ mod tests {
             os_version: String::new(),
             windows_build: None,
             is_elevated: false,
+            is_root: false,
             secure_boot: None,
             hvci_enabled: None,
             test_signing: None,
@@ -798,6 +816,7 @@ mod tests {
             os_version: "Windows 11 24H2+ (Build 26100)".into(),
             windows_build: Some(26100),
             is_elevated: true,
+            is_root: true,
             secure_boot: Some(true),
             hvci_enabled: Some(true),
             test_signing: Some(false),
@@ -824,6 +843,7 @@ mod tests {
         let win11_x64_std = HostEnvironment {
             arch: "x86_64",
             is_elevated: false,
+            is_root: false,
             wintun_dll: None,
             ..win11_arm
         };
@@ -846,6 +866,7 @@ mod tests {
             os_version: "Windows 11 26H2 (Build 26300)".into(),
             windows_build: Some(26300),
             is_elevated: true,
+            is_root: true,
             secure_boot: Some(true),
             hvci_enabled: Some(true),
             test_signing: Some(false),
@@ -873,6 +894,7 @@ mod tests {
             os_version: String::new(),
             windows_build: Some(26100),
             is_elevated: true,
+            is_root: true,
             secure_boot: Some(false),
             hvci_enabled: Some(false),
             test_signing: Some(false),
@@ -906,5 +928,28 @@ mod tests {
                 ReadinessLevel::MissingDriver
             );
         }
+    }
+
+    #[test]
+    fn host_environment_deserializes_legacy_json_with_is_root_defaulting_false() {
+        let legacy = serde_json::json!({
+            "os_family": "linux",
+            "arch": "x86_64",
+            "os_version": "Linux 6.8",
+            "windows_build": null,
+            "is_elevated": true,
+            "secure_boot": null,
+            "hvci_enabled": null,
+            "test_signing": null,
+            "wintun_dll": null,
+            "windivert_dll": null,
+            "windivert_sys": null,
+            "linux_tun_device": true,
+            "linux_btf": true
+        });
+        let env: HostEnvironment = serde_json::from_value(legacy).unwrap();
+        assert!(env.is_elevated);
+        assert!(!env.is_root);
+        assert!(!env.embedded_drivers);
     }
 }

@@ -92,8 +92,68 @@ fn map_code(code: u32) -> UnavailableReason {
 /// Windows declares a single trailing item in the ABI; the allocated buffer
 /// contains `count` items. The allocation must remain live for the whole slice.
 unsafe fn entries<'a, T>(first: *const T, count: usize) -> &'a [T] {
+    if count == 0 {
+        return &[];
+    }
     // SAFETY: callers pass the first item and the count from the same WLAN allocation.
     unsafe { std::slice::from_raw_parts(first, count) }
+}
+
+/// Borrow the trailing variable-length array from a raw `WLAN_INTERFACE_INFO_LIST`
+/// pointer without materializing `&WLAN_INTERFACE_INFO_LIST` over the `[T; 1]` ABI stub.
+unsafe fn interface_list_entries<'a>(
+    ptr: *const WLAN_INTERFACE_INFO_LIST,
+    max: usize,
+) -> &'a [WiFi::WLAN_INTERFACE_INFO] {
+    // SAFETY: caller ensures `ptr` is valid for the header and `dwNumberOfItems` items.
+    let count = unsafe { (*ptr).dwNumberOfItems as usize }.min(max);
+    if count == 0 {
+        return &[];
+    }
+    unsafe {
+        entries(
+            std::ptr::addr_of!((*ptr).InterfaceInfo).cast::<WiFi::WLAN_INTERFACE_INFO>(),
+            count,
+        )
+    }
+}
+
+/// Borrow the trailing variable-length array from a raw `WLAN_AVAILABLE_NETWORK_LIST`
+/// pointer without materializing `&WLAN_AVAILABLE_NETWORK_LIST` over the `[T; 1]` ABI stub.
+unsafe fn available_network_list_entries<'a>(
+    ptr: *const WiFi::WLAN_AVAILABLE_NETWORK_LIST,
+    max: usize,
+) -> &'a [WLAN_AVAILABLE_NETWORK] {
+    // SAFETY: caller ensures `ptr` is valid for the header and `dwNumberOfItems` items.
+    let count = unsafe { (*ptr).dwNumberOfItems as usize }.min(max);
+    if count == 0 {
+        return &[];
+    }
+    unsafe {
+        entries(
+            std::ptr::addr_of!((*ptr).Network).cast::<WLAN_AVAILABLE_NETWORK>(),
+            count,
+        )
+    }
+}
+
+/// Borrow the trailing variable-length array from a raw `WLAN_PROFILE_INFO_LIST`
+/// pointer without materializing `&WLAN_PROFILE_INFO_LIST` over the `[T; 1]` ABI stub.
+unsafe fn profile_list_entries<'a>(
+    ptr: *const WiFi::WLAN_PROFILE_INFO_LIST,
+    max: usize,
+) -> &'a [WiFi::WLAN_PROFILE_INFO] {
+    // SAFETY: caller ensures `ptr` is valid for the header and `dwNumberOfItems` items.
+    let count = unsafe { (*ptr).dwNumberOfItems as usize }.min(max);
+    if count == 0 {
+        return &[];
+    }
+    unsafe {
+        entries(
+            std::ptr::addr_of!((*ptr).ProfileInfo).cast::<WiFi::WLAN_PROFILE_INFO>(),
+            count,
+        )
+    }
 }
 
 /// Reject a null allocation pointer even if a `Wlan*` call returned `ERROR_SUCCESS`.
@@ -110,16 +170,10 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
         return Err(map_code(code));
     }
     let list = unsafe { require_wlan_list(raw.assume_init()) }?;
-    let header = unsafe { list.as_ref() };
-    let count = header.dwNumberOfItems as usize;
+    let ptr = list.0.as_ptr();
     let mut adapters = Vec::new();
-    // SAFETY: WlanEnumInterfaces returned this array; `list` owns the buffer.
-    let entries = unsafe {
-        entries(
-            std::ptr::addr_of!(header.InterfaceInfo).cast::<WiFi::WLAN_INTERFACE_INFO>(),
-            count.min(super::MAX_ADAPTERS),
-        )
-    };
+    // SAFETY: WlanEnumInterfaces returned this variable-length array; `list` owns the buffer.
+    let entries = unsafe { interface_list_entries(ptr, super::MAX_ADAPTERS) };
     for info in entries {
         let id = guid_key(&info.InterfaceGuid);
         let label = utf16(&info.strInterfaceDescription);
@@ -239,17 +293,11 @@ fn available_networks(
         return Err(map_code(code));
     }
     let list = unsafe { require_wlan_list(raw.assume_init()) }?;
-    let header = unsafe { list.as_ref() };
-    let count = header.dwNumberOfItems as usize;
+    let ptr = list.0.as_ptr();
     let mut saved_out = Vec::new();
     let mut visible_out = Vec::new();
     // SAFETY: WlanGetAvailableNetworkList owns a contiguous variable-sized array.
-    let entries = unsafe {
-        entries(
-            std::ptr::addr_of!(header.Network).cast::<WLAN_AVAILABLE_NETWORK>(),
-            count.min(4096),
-        )
-    };
+    let entries = unsafe { available_network_list_entries(ptr, 4096) };
     let mut seen_saved = std::collections::HashSet::new();
     for net in entries {
         if net.uNumberOfBssids == 0 {
@@ -302,15 +350,9 @@ fn profile_names(client: &Client, guid: &GUID) -> Vec<String> {
     let Some(list) = (unsafe { WlanBox::from_raw(raw.assume_init()) }) else {
         return Vec::new();
     };
-    let header = unsafe { list.as_ref() };
-    let count = header.dwNumberOfItems as usize;
+    let ptr = list.0.as_ptr();
     // SAFETY: WlanGetProfileList owns a contiguous variable-sized array.
-    let items = unsafe {
-        entries(
-            std::ptr::addr_of!(header.ProfileInfo).cast::<WiFi::WLAN_PROFILE_INFO>(),
-            count.min(super::MAX_NETWORKS_PER_ADAPTER),
-        )
-    };
+    let items = unsafe { profile_list_entries(ptr, super::MAX_NETWORKS_PER_ADAPTER) };
     items
         .iter()
         .map(|info| utf16(&info.strProfileName))
@@ -576,12 +618,6 @@ impl<T> WlanBox<T> {
     unsafe fn from_raw(ptr: *mut T) -> Option<Self> {
         std::ptr::NonNull::new(ptr).map(Self)
     }
-
-    /// Shared reference to the allocation header.
-    unsafe fn as_ref(&self) -> &T {
-        // SAFETY: caller ensures `self.0` points to a valid, initialized `T`.
-        unsafe { self.0.as_ref() }
-    }
 }
 
 impl<T> Drop for WlanBox<T> {
@@ -749,5 +785,77 @@ mod tests {
     fn null_wlan_list_after_error_success_maps_to_invalid_output() {
         let res = unsafe { super::require_wlan_list::<u8>(std::ptr::null_mut()) };
         assert!(matches!(res, Err(UnavailableReason::InvalidOutput)));
+    }
+
+    #[test]
+    fn raw_pointer_list_helpers_read_zero_and_multi_item_allocations() {
+        use super::WiFi::{
+            WLAN_AVAILABLE_NETWORK, WLAN_AVAILABLE_NETWORK_LIST, WLAN_INTERFACE_INFO,
+            WLAN_INTERFACE_INFO_LIST, WLAN_PROFILE_INFO, WLAN_PROFILE_INFO_LIST,
+        };
+
+        #[allow(dead_code)]
+        #[repr(C)]
+        struct TwoInterfaces {
+            count: u32,
+            index: u32,
+            items: [WLAN_INTERFACE_INFO; 2],
+        }
+        #[allow(dead_code)]
+        #[repr(C)]
+        struct TwoNetworks {
+            count: u32,
+            index: u32,
+            items: [WLAN_AVAILABLE_NETWORK; 2],
+        }
+        #[allow(dead_code)]
+        #[repr(C)]
+        struct TwoProfiles {
+            count: u32,
+            index: u32,
+            items: [WLAN_PROFILE_INFO; 2],
+        }
+
+        let mut ifaces = TwoInterfaces {
+            count: 2,
+            index: 0,
+            items: [WLAN_INTERFACE_INFO::default(); 2],
+        };
+        ifaces.items[1].isState = super::STATE_CONNECTED;
+        let iface_ptr = std::ptr::addr_of!(ifaces).cast::<WLAN_INTERFACE_INFO_LIST>();
+        let slice = unsafe { super::interface_list_entries(iface_ptr, 16) };
+        assert_eq!(slice.len(), 2);
+        assert_eq!(slice[1].isState, super::STATE_CONNECTED);
+        ifaces.count = 0;
+        let iface_ptr = std::ptr::addr_of!(ifaces).cast::<WLAN_INTERFACE_INFO_LIST>();
+        assert!(unsafe { super::interface_list_entries(iface_ptr, 16) }.is_empty());
+
+        let mut nets = TwoNetworks {
+            count: 2,
+            index: 0,
+            items: [WLAN_AVAILABLE_NETWORK::default(); 2],
+        };
+        nets.items[1].wlanSignalQuality = 88;
+        let net_ptr = std::ptr::addr_of!(nets).cast::<WLAN_AVAILABLE_NETWORK_LIST>();
+        let slice = unsafe { super::available_network_list_entries(net_ptr, 4096) };
+        assert_eq!(slice.len(), 2);
+        assert_eq!(slice[1].wlanSignalQuality, 88);
+        nets.count = 0;
+        let net_ptr = std::ptr::addr_of!(nets).cast::<WLAN_AVAILABLE_NETWORK_LIST>();
+        assert!(unsafe { super::available_network_list_entries(net_ptr, 4096) }.is_empty());
+
+        let mut profs = TwoProfiles {
+            count: 2,
+            index: 0,
+            items: [WLAN_PROFILE_INFO::default(); 2],
+        };
+        profs.items[1].dwFlags = 7;
+        let prof_ptr = std::ptr::addr_of!(profs).cast::<WLAN_PROFILE_INFO_LIST>();
+        let slice = unsafe { super::profile_list_entries(prof_ptr, 64) };
+        assert_eq!(slice.len(), 2);
+        assert_eq!(slice[1].dwFlags, 7);
+        profs.count = 0;
+        let prof_ptr = std::ptr::addr_of!(profs).cast::<WLAN_PROFILE_INFO_LIST>();
+        assert!(unsafe { super::profile_list_entries(prof_ptr, 64) }.is_empty());
     }
 }

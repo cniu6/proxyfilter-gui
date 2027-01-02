@@ -229,6 +229,39 @@ pub fn snapshot_matches_target(target: &SystemProxyTarget, snapshot: &GnomeProxy
         && port_equal(&snapshot.socks_port, &port)
         && same_values(
             parse_gvariant_list(&snapshot.ignore_hosts),
-            bypass_hosts(bypass),
+            gnome_ignore_host_entries(bypass),
         )
+}
+
+/// Whether `current` is a valid intermediate or final GNOME state while
+/// transitioning from `base` to `target` (for write-ahead crash recovery).
+pub fn snapshot_matches_pending(
+    base: &GnomeProxySnapshot,
+    target: &SystemProxyTarget,
+    current: &GnomeProxySnapshot,
+) -> bool {
+    let SystemProxyTarget::Manual { server, bypass } = target;
+    let Ok((host, port)) = split_host_port(server) else {
+        return false;
+    };
+    let port = port.to_string();
+    let desired_ignore = gnome_ignore_host_entries(bypass);
+    let cur_ignore = parse_gvariant_list(&current.ignore_hosts);
+    let base_ignore = parse_gvariant_list(&base.ignore_hosts);
+    (current.mode == base.mode || current.mode == "manual")
+        && (host_equal(&current.http_host, &base.http_host)
+            || host_equal(&current.http_host, &host))
+        && (port_equal(&current.http_port, &base.http_port)
+            || port_equal(&current.http_port, &port))
+        && (host_equal(&current.https_host, &base.https_host)
+            || host_equal(&current.https_host, &host))
+        && (port_equal(&current.https_port, &base.https_port)
+            || port_equal(&current.https_port, &port))
+        && (host_equal(&current.socks_host, &base.socks_host)
+            || host_equal(&current.socks_host, &host))
+        && (port_equal(&current.socks_port, &base.socks_port)
+            || port_equal(&current.socks_port, &port))
+        && current.autoconfig_url == base.autoconfig_url
+        && (same_values(cur_ignore.iter(), base_ignore.iter())
+            || same_values(cur_ignore.iter(), desired_ignore.iter()))
 }

@@ -314,6 +314,7 @@ fn native_ipv6_udp_owner_resolves_from_synthetic_procfs() {
     let pdir = root.join("43");
     std::fs::create_dir_all(pdir.join("fd")).unwrap();
     std::fs::write(pdir.join("comm"), "v6-udp-app\n").unwrap();
+    symlink("/usr/bin/v6-udp-app", pdir.join("exe")).unwrap();
     symlink("socket:[71001]", pdir.join("fd/3")).unwrap();
 
     let owner = crate::process::linux_procfs::udp_owner(

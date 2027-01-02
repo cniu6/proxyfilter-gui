@@ -107,14 +107,65 @@ pub(crate) fn bypass_hosts(bypass: &str) -> Vec<String> {
     hosts
 }
 
+/// Normalized GNOME `ignore-hosts` items with GVariant-breaking `'` and `\` stripped.
+#[cfg(target_os = "linux")]
+pub(crate) fn gnome_ignore_host_entries(bypass: &str) -> Vec<String> {
+    let mut cleaned = Vec::new();
+    for host in bypass_hosts(bypass) {
+        let sanitized = host.replace(['\\', '\''], "");
+        push_unique(&mut cleaned, sanitized);
+    }
+    cleaned
+}
+
 /// A GVariant string list for GNOME `ignore-hosts`.
 #[cfg(target_os = "linux")]
 pub(crate) fn gnome_ignore_hosts(bypass: &str) -> String {
-    let quoted: Vec<String> = bypass_hosts(bypass)
+    let quoted: Vec<String> = gnome_ignore_host_entries(bypass)
         .iter()
-        .map(|host| format!("'{}'", host.replace(['\\', '\''], "")))
+        .map(|host| format!("'{host}'"))
         .collect();
     format!("[{}]", quoted.join(", "))
+}
+
+/// Whether `current` is a valid intermediate or final KDE state while
+/// transitioning from `base` to `target` (for write-ahead crash recovery).
+#[cfg(target_os = "linux")]
+pub(crate) fn kde_matches_pending(
+    base: &kde::KdeProxySnapshot,
+    target: &SystemProxyTarget,
+    current: &kde::KdeProxySnapshot,
+) -> bool {
+    let SystemProxyTarget::Manual { server, bypass } = target;
+    let Ok((host, port)) = split_host_port(server) else {
+        return false;
+    };
+    let http = kde::proxy_url("http", &host, port);
+    let socks = kde::proxy_url("socks", &host, port);
+    let no_proxy = bypass_hosts(bypass).join(",");
+    let desired: [(&str, Option<&str>); 7] = [
+        ("ProxyType", Some("1")),
+        ("httpProxy", Some(http.as_str())),
+        ("httpsProxy", Some(http.as_str())),
+        ("socksProxy", Some(socks.as_str())),
+        ("NoProxyFor", Some(no_proxy.as_str())),
+        ("ReversedException", Some("false")),
+        ("Proxy Config Script", Some("")),
+    ];
+    fn lookup<'a>(snap: &'a kde::KdeProxySnapshot, key: &str) -> Option<&'a str> {
+        snap.values
+            .iter()
+            .find(|(k, _)| k == key)
+            .and_then(|(_, v)| v.as_deref())
+    }
+    for (key, expected) in desired {
+        let cur_val = lookup(current, key);
+        let base_val = lookup(base, key);
+        if cur_val != base_val && cur_val != expected {
+            return false;
+        }
+    }
+    true
 }
 
 /// macOS bypass domains keep wildcards (`127.*`) instead of Linux CIDRs.

@@ -237,6 +237,7 @@ impl Policy {
         None
     }
 
+    #[cfg(test)]
     fn rejects(&self, port: u16, proxied: bool) -> bool {
         self.reject_detail_for(port, proxied, None).is_some()
     }
@@ -623,14 +624,7 @@ impl Policy {
                 if effective_nic != fp.effective_nic {
                     return false;
                 }
-                if session.loop_check(&node.host, node.port).is_some()
-                    || session
-                        .published
-                        .ctx
-                        .loop_guard
-                        .check_upstream_loop(&target.host, target.port, &node.host, node.port)
-                        .is_some()
-                {
+                if route_loop_check(session, target, &route).is_some() {
                     return false;
                 }
                 if !auto_bypass
@@ -657,7 +651,7 @@ impl Policy {
         source: &Target,
         upstream_ip: IpAddr,
     ) -> bool {
-        self.permits_proxy_reply(session, source, upstream_ip, true)
+        self.permits_proxy_reply(session, source, upstream_ip, true, None)
     }
 
     /// Safety gate for a domain-to-IP fallback match on a single named flow:
@@ -669,8 +663,9 @@ impl Policy {
         session: &Session,
         source: &Target,
         upstream_ip: IpAddr,
+        is_quic: bool,
     ) -> bool {
-        self.permits_proxy_reply(session, source, upstream_ip, false)
+        self.permits_proxy_reply(session, source, upstream_ip, false, Some(is_quic))
     }
 
     fn permits_proxy_reply(
@@ -679,6 +674,7 @@ impl Policy {
         source: &Target,
         upstream_ip: IpAddr,
         block_on_default: bool,
+        is_quic: Option<bool>,
     ) -> bool {
         let Some(ip) = source.ip() else {
             return false;
@@ -706,8 +702,29 @@ impl Policy {
         {
             return false;
         }
-        !self.rejects(source.port, true)
+        self.reject_detail_for(source.port, true, is_quic).is_none()
     }
+}
+
+fn route_loop_check(
+    session: &Session,
+    target: &Target,
+    route: &UpstreamRoute,
+) -> Option<&'static str> {
+    route
+        .via
+        .iter()
+        .chain(std::iter::once(&route.exit))
+        .find_map(|hop| {
+            session.loop_check(&hop.host, hop.port).or_else(|| {
+                session.published.ctx.loop_guard.check_upstream_loop(
+                    &target.host,
+                    target.port,
+                    &hop.host,
+                    hop.port,
+                )
+            })
+        })
 }
 
 impl Session {
@@ -900,15 +917,7 @@ impl Route {
                         None,
                     );
                 }
-                let entry = route.entry();
-                if let Some(reason) = session.loop_check(&entry.host, entry.port).or_else(|| {
-                    session.published.ctx.loop_guard.check_upstream_loop(
-                        &target.host,
-                        target.port,
-                        &entry.host,
-                        entry.port,
-                    )
-                }) {
+                if let Some(reason) = route_loop_check(session, target, &route) {
                     return blocked(guard_reason(reason), None);
                 }
                 Some(route)
@@ -992,5 +1001,184 @@ impl Route {
             fingerprint,
             transport_key,
         })
+    }
+}
+
+#[cfg(test)]
+mod policy_regression_tests {
+    use super::super::super::{ClientProcess, Published};
+    use super::*;
+    use arc_swap::ArcSwap;
+    use proxyfilter_core::{DefaultRulePolicy, EngineMode, ProxyChain, ProxyProtocol, Tables};
+
+    fn make_session(ctx: Arc<EngineContext>, listener: SocketAddr) -> Session {
+        let published = Arc::new(Published {
+            mode: EngineMode::MixedInbound,
+            ctx,
+        });
+        Session {
+            active: Arc::new(ArcSwap::from(Arc::clone(&published))),
+            published,
+            process: ClientProcess::default(),
+            listener,
+            relay: "127.0.0.1:40001".parse().unwrap(),
+            client: "127.0.0.1:40002".parse().unwrap(),
+        }
+    }
+
+    fn udp_node(id: &str, host: &str, port: u16) -> ProxyNode {
+        ProxyNode {
+            ipsec_psk: None,
+            id: id.into(),
+            name: id.into(),
+            host: host.into(),
+            port,
+            protocol: ProxyProtocol::Socks5,
+            supports_udp: true,
+            username: None,
+            password: None,
+            cipher: None,
+            tls_skip_verify: false,
+            bind_nic_id: None,
+            dns: Vec::new(),
+            latency_ms: None,
+            healthy: true,
+            tags: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn permits_named_reply_allows_non_quic_udp_443_under_quic_policies() {
+        let ctx = crate::transparent::tests::ctx(RuleAction::Block);
+        let session = make_session(Arc::clone(&ctx), "127.0.0.1:17890".parse().unwrap());
+        let source = Target {
+            host: "203.0.113.9".into(),
+            port: 443,
+        };
+        let upstream_ip: IpAddr = "203.0.113.1".parse().unwrap();
+
+        for (udp_policy, quic_policy) in [
+            (
+                UdpPolicy::FollowRules,
+                QuicFallbackPolicy::DropUdp443ToForceTcp,
+            ),
+            (
+                UdpPolicy::BlockQuic443OnRuleMatch,
+                QuicFallbackPolicy::FollowRules,
+            ),
+        ] {
+            let policy = Policy {
+                protection: Arc::new(AdvancedProtectionConfig {
+                    udp_policy,
+                    ..Default::default()
+                }),
+                dns: Arc::new(DnsAndLeakConfig {
+                    quic_policy,
+                    ..Default::default()
+                }),
+                rules: ctx.rules.snapshot(),
+            };
+            assert!(
+                policy.permits_named_reply(&session, &source, upstream_ip, false),
+                "non-QUIC UDP:443 reply must pass under ({udp_policy:?}, {quic_policy:?})"
+            );
+            assert!(
+                !policy.permits_named_reply(&session, &source, upstream_ip, true),
+                "QUIC UDP:443 reply must stay blocked under ({udp_policy:?}, {quic_policy:?})"
+            );
+            assert!(
+                !policy.permits_eif_reply(&session, &source, upstream_ip),
+                "unsolicited EIF UDP:443 reply remains blocked"
+            );
+        }
+    }
+
+    #[test]
+    fn chain_loop_check_blocks_exit_hop_loop_in_select_and_revalidate() {
+        let listener: SocketAddr = "127.0.0.1:17891".parse().unwrap();
+        let ctx = crate::transparent::tests::ctx(RuleAction::Proxy("ch".into()));
+        let entry = udp_node("hop1", "203.0.113.10", 1080);
+        let safe_exit = udp_node("hop2", "203.0.113.20", 1080);
+        let chain = ProxyChain {
+            id: "ch".into(),
+            name: "ch".into(),
+            hops: vec!["hop1".into(), "hop2".into()],
+            notes: String::new(),
+            latency_ms: None,
+            healthy: true,
+        };
+        ctx.rules.hot_reload_with_chains(
+            Tables {
+                rules: Vec::new(),
+                proxies: vec![entry.clone(), safe_exit.clone()],
+                groups: Vec::new(),
+                chains: vec![chain.clone()],
+            },
+            RuleAction::Proxy("ch".into()),
+            DefaultRulePolicy::default(),
+        );
+        let session = make_session(Arc::clone(&ctx), listener);
+        let policy = Policy::load(&ctx);
+
+        // 1. Target matching exit hop (203.0.113.20:1080) must be blocked in Route::select.
+        let loop_target = Target {
+            host: "203.0.113.20".into(),
+            port: 1080,
+        };
+        let packet_to_exit = Datagram {
+            target: loop_target.clone(),
+            payload: b"ping",
+        };
+        assert!(Route::select(&session, &policy, &packet_to_exit, None).is_none());
+
+        // 2. Normal target succeeds initially, then fails revalidation if exit hop
+        //    later points to our own listener.
+        let normal_target = Target {
+            host: "198.51.100.5".into(),
+            port: 5353,
+        };
+        let normal_packet = Datagram {
+            target: normal_target.clone(),
+            payload: b"ping",
+        };
+        let selected = Route::select(&session, &policy, &normal_packet, None).unwrap();
+        assert!(policy.revalidate_flow(
+            &session,
+            &normal_target,
+            None,
+            Some("203.0.113.10".parse().unwrap()),
+            &selected.fingerprint,
+        ));
+
+        // Register the exit hop's address as a local listener (keeping the same
+        // route_endpoint_sig) so revalidate_flow specifically hits route_loop_check
+        // on the exit hop, and Route::select also rejects it.
+        ctx.loop_guard
+            .register_listener("203.0.113.20:1080".parse().unwrap());
+        assert!(Route::select(&session, &policy, &normal_packet, None).is_none());
+        assert!(!policy.revalidate_flow(
+            &session,
+            &normal_target,
+            None,
+            Some("203.0.113.10".parse().unwrap()),
+            &selected.fingerprint,
+        ));
+        ctx.loop_guard
+            .unregister_listener("203.0.113.20:1080".parse().unwrap());
+
+        // Also verify a reloaded chain whose exit hop matches session.listener is blocked.
+        let listener_exit = udp_node("hop2", "127.0.0.1", listener.port());
+        ctx.rules.hot_reload_with_chains(
+            Tables {
+                rules: Vec::new(),
+                proxies: vec![entry, listener_exit],
+                groups: Vec::new(),
+                chains: vec![chain],
+            },
+            RuleAction::Proxy("ch".into()),
+            DefaultRulePolicy::default(),
+        );
+        let reloaded = Policy::load(&ctx);
+        assert!(Route::select(&session, &reloaded, &normal_packet, None).is_none());
     }
 }

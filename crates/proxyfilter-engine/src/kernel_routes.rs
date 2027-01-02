@@ -2,8 +2,36 @@
 //! a killed run of the retired NIC-pinning mode left on any system. Nothing
 //! here adds a route.
 
+/// Reject high-risk prefixes (default routes `0.0.0.0/0` / `::/0`, unspecified
+/// networks such as `0.0.0.0/1` or `::/1`, loopback, multicast, broadcast) so a
+/// tampered leftovers JSON file can never delete host default or loopback routes.
+#[cfg_attr(
+    not(any(windows, target_os = "linux", target_os = "macos", test)),
+    allow(dead_code)
+)]
+pub(crate) fn is_safe_route_prefix(prefix: &ipnet::IpNet) -> bool {
+    let len = prefix.prefix_len();
+    if len == 0 || len > prefix.max_prefix_len() {
+        return false;
+    }
+    match prefix {
+        ipnet::IpNet::V4(v4) => {
+            let net = v4.network();
+            !net.is_unspecified()
+                && !net.is_loopback()
+                && !net.is_multicast()
+                && !net.is_broadcast()
+        }
+        ipnet::IpNet::V6(v6) => {
+            let net = v6.network();
+            !net.is_unspecified() && !net.is_loopback() && !net.is_multicast()
+        }
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 pub(crate) mod unix {
+    use super::is_safe_route_prefix;
     use ipnet::IpNet;
     use std::net::IpAddr;
 
@@ -65,6 +93,38 @@ pub(crate) mod unix {
         argv
     }
 
+    /// Interface names as the kernel allows them; rejects empty names, option
+    /// flags starting with `-`, and unexpected characters.
+    pub(crate) fn plain_if_name(name: &str) -> bool {
+        (1..=15).contains(&name.len())
+            && !name.starts_with('-')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    }
+
+    pub(crate) fn valid_gateway(text: &str) -> bool {
+        if text.is_empty() || text.starts_with('-') {
+            return false;
+        }
+        if let Some((ip, zone)) = text.split_once('%') {
+            ip.parse::<std::net::Ipv6Addr>().is_ok() && plain_if_name(zone)
+        } else {
+            text.parse::<IpAddr>().is_ok()
+        }
+    }
+
+    /// Validate a persisted Unix route entry before passing it to `ip` / `route`.
+    pub(crate) fn is_safe_entry(entry: &crate::leftovers::RouteEntry) -> bool {
+        if !is_safe_route_prefix(&entry.prefix) || !plain_if_name(&entry.nic) {
+            return false;
+        }
+        match entry.gateway.as_deref() {
+            None => true,
+            Some(gw) => valid_gateway(gw) && same_family(&entry.prefix, Some(gw)).is_some(),
+        }
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) use runtime::*;
 
@@ -75,23 +135,6 @@ pub(crate) mod unix {
 
         /// Name of the saved route list a killed run leaves for the next start.
         const SAVED: &str = "directnic-routes";
-
-        /// Interface names as the kernel allows them; nothing else reaches argv.
-        fn plain_if_name(name: &str) -> bool {
-            (1..=15).contains(&name.len())
-                && !name.starts_with('-')
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-        }
-
-        fn valid_gateway(text: &str) -> bool {
-            if let Some((ip, zone)) = text.split_once('%') {
-                ip.parse::<std::net::Ipv6Addr>().is_ok() && plain_if_name(zone)
-            } else {
-                text.parse::<IpAddr>().is_ok()
-            }
-        }
 
         fn route_missing(stderr: &[u8]) -> bool {
             let lower = String::from_utf8_lossy(stderr).to_ascii_lowercase();
@@ -111,13 +154,11 @@ pub(crate) mod unix {
             let mut removed = false;
             let mut remaining = Vec::new();
             for entry in saved {
-                if !plain_if_name(&entry.nic) {
-                    continue;
-                }
-                if entry.gateway.as_deref().is_some_and(|g| !valid_gateway(g)) {
+                if !is_safe_entry(&entry) {
                     tracing::warn!(
                         prefix = %entry.prefix,
-                        "leftover route skipped due to invalid gateway"
+                        nic = %entry.nic,
+                        "refusing to delete unsafe or malformed leftover route"
                     );
                     continue;
                 }
@@ -241,16 +282,52 @@ pub(crate) mod windows {
 
     const SAVED: &str = "directnic-routes";
 
+    fn parse_windows_gateway(prefix: &IpNet, gateway: Option<&str>) -> Option<Option<IpAddr>> {
+        let Some(raw) = gateway else {
+            return Some(None);
+        };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') {
+            return None;
+        }
+        let ip = if let Some((addr, scope)) = trimmed.split_once('%') {
+            if scope.is_empty()
+                || scope.starts_with('-')
+                || !scope
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            {
+                return None;
+            }
+            IpAddr::V6(addr.parse::<Ipv6Addr>().ok()?)
+        } else {
+            trimmed.parse::<IpAddr>().ok()?
+        };
+        match (prefix, ip) {
+            (IpNet::V4(_), IpAddr::V4(_)) | (IpNet::V6(_), IpAddr::V6(_)) => Some(Some(ip)),
+            _ => None,
+        }
+    }
+
+    fn parse_windows_luid(nic: &str) -> Option<u64> {
+        if nic.is_empty() || nic.starts_with('-') || !nic.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        nic.parse::<u64>().ok().filter(|&l| l != 0)
+    }
+
     /// The route row that `entry` describes, with the key fields a delete matches.
+    /// Explicitly rejects default/high-risk prefixes, invalid LUIDs, and malformed
+    /// or cross-family gateways.
     pub(crate) fn row_of(entry: &crate::leftovers::RouteEntry) -> Option<MIB_IPFORWARD_ROW2> {
-        let luid: u64 = entry.nic.parse().ok().filter(|&l| l != 0)?;
+        if !super::is_safe_route_prefix(&entry.prefix) {
+            return None;
+        }
+        let luid = parse_windows_luid(&entry.nic)?;
+        let gw_ip = parse_windows_gateway(&entry.prefix, entry.gateway.as_deref())?;
         let mut row = MIB_IPFORWARD_ROW2::default();
         unsafe { InitializeIpForwardEntry(&mut row) };
         row.InterfaceLuid = NET_LUID_LH { Value: luid };
-        let gw_ip = entry
-            .gateway
-            .as_deref()
-            .and_then(|g| g.split('%').next()?.parse::<IpAddr>().ok());
         match entry.prefix {
             IpNet::V4(v4) => {
                 row.DestinationPrefix.Prefix = sockaddr_v4(v4.network());
@@ -282,18 +359,24 @@ pub(crate) mod windows {
         let mut removed = false;
         let mut remaining = Vec::new();
         for entry in saved {
-            if let Some(row) = row_of(&entry) {
-                let rc = unsafe { DeleteIpForwardEntry2(&row) };
-                if rc == ERROR_SUCCESS {
-                    removed = true;
-                } else if rc != ERROR_NOT_FOUND {
-                    tracing::warn!(
-                        prefix = %entry.prefix,
-                        code = rc.0,
-                        "leftover Windows route kept for retry"
-                    );
-                    remaining.push(entry);
-                }
+            let Some(row) = row_of(&entry) else {
+                tracing::warn!(
+                    prefix = %entry.prefix,
+                    nic = %entry.nic,
+                    "refusing to delete unsafe or malformed leftover Windows route"
+                );
+                continue;
+            };
+            let rc = unsafe { DeleteIpForwardEntry2(&row) };
+            if rc == ERROR_SUCCESS {
+                removed = true;
+            } else if rc != ERROR_NOT_FOUND {
+                tracing::warn!(
+                    prefix = %entry.prefix,
+                    code = rc.0,
+                    "leftover Windows route kept for retry"
+                );
+                remaining.push(entry);
             }
         }
         crate::leftovers::routes::record(name, &remaining);
@@ -340,5 +423,92 @@ mod tests {
             argv.join(" "),
             "route -n delete -inet6 -net 2001:db8::/32 -interface utun5"
         );
+    }
+
+    #[test]
+    fn unsafe_default_loopback_and_malformed_leftover_routes_are_rejected() {
+        use super::is_safe_route_prefix;
+        use super::unix::is_safe_entry;
+        use crate::leftovers::RouteEntry;
+
+        for dangerous in [
+            "0.0.0.0/0",
+            "::/0",
+            "0.0.0.0/1",
+            "::/1",
+            "127.0.0.0/8",
+            "127.0.0.1/32",
+            "::1/128",
+            "224.0.0.0/4",
+            "ff00::/8",
+            "255.255.255.255/32",
+        ] {
+            assert!(
+                !is_safe_route_prefix(&net(dangerous)),
+                "must reject dangerous prefix {dangerous}"
+            );
+        }
+        for safe in [
+            "10.20.0.0/16",
+            "1.1.1.1/32",
+            "2001:db8::/32",
+            "2606:4700::1/128",
+        ] {
+            assert!(
+                is_safe_route_prefix(&net(safe)),
+                "must allow valid prefix {safe}"
+            );
+        }
+
+        let entry = |prefix: &str, nic: &str, gateway: Option<&str>| RouteEntry {
+            prefix: net(prefix),
+            nic: nic.into(),
+            gateway: gateway.map(str::to_owned),
+        };
+        assert!(is_safe_entry(&entry(
+            "10.20.0.0/16",
+            "wlan1",
+            Some("192.168.42.1")
+        )));
+        assert!(is_safe_entry(&entry(
+            "2001:db8::/32",
+            "en0",
+            Some("fe80::1%en0")
+        )));
+        assert!(!is_safe_entry(&entry(
+            "0.0.0.0/0",
+            "eth0",
+            Some("192.168.1.1")
+        )));
+        assert!(!is_safe_entry(&entry("::/0", "eth0", None)));
+        assert!(!is_safe_entry(&entry("10.20.0.0/16", "-eth0", None)));
+        assert!(!is_safe_entry(&entry(
+            "10.20.0.0/16",
+            "eth0",
+            Some("not-an-ip")
+        )));
+        assert!(!is_safe_entry(&entry(
+            "10.20.0.0/16",
+            "eth0",
+            Some("2001:db8::1")
+        )));
+
+        #[cfg(windows)]
+        {
+            use super::windows::row_of;
+            assert!(row_of(&entry(
+                "1.1.1.1/32",
+                "1689399632855040",
+                Some("192.168.1.1")
+            ))
+            .is_some());
+            assert!(row_of(&entry("0.0.0.0/0", "1689399632855040", Some("192.168.1.1"))).is_none());
+            assert!(row_of(&entry("::/0", "1689399632855040", None)).is_none());
+            assert!(row_of(&entry("1.1.1.1/32", "-1", None)).is_none());
+            assert!(row_of(&entry("1.1.1.1/32", "+123", None)).is_none());
+            assert!(row_of(&entry("1.1.1.1/32", "0", None)).is_none());
+            assert!(row_of(&entry("1.1.1.1/32", "1689399632855040", Some("bad-gw"))).is_none());
+            assert!(row_of(&entry("1.1.1.1/32", "1689399632855040", Some("::1"))).is_none());
+        }
     }
 }

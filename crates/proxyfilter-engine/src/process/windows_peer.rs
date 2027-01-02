@@ -11,8 +11,8 @@ use windows::core::{s, w, Owned, PWSTR};
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, FILETIME};
 use windows::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID,
-    MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_ESTAB, MIB_TCP_STATE_SYN_SENT,
-    TCP_TABLE_OWNER_PID_CONNECTIONS,
+    MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_CLOSE_WAIT, MIB_TCP_STATE_ESTAB, MIB_TCP_STATE_FIN_WAIT1,
+    MIB_TCP_STATE_FIN_WAIT2, MIB_TCP_STATE_SYN_SENT, TCP_TABLE_OWNER_PID_CONNECTIONS,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -24,14 +24,12 @@ use windows::Win32::System::Threading::{
 use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
 
 const MAX_PID_CACHE: usize = 1024;
-/// Skip `OpenProcess` + `GetProcessTimes` when the same PID was verified moments ago.
-const PID_CACHE_FRESH_TTL: Duration = Duration::from_millis(250);
 const SYSTEM_PROCESS_ID_INFORMATION: u32 = 0x58;
 const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
 const DOS_DEVICE_CACHE_TTL: Duration = Duration::from_secs(10);
 const DOS_DEVICE_MISS_REFRESH: Duration = Duration::from_secs(1);
 
-type PidCacheMap = HashMap<u32, (u64, Instant, RunningProcessInfo)>;
+type PidCacheMap = HashMap<u32, (u64, RunningProcessInfo)>;
 static PID_CACHE: Mutex<Option<PidCacheMap>> = Mutex::new(None);
 type DosDeviceCache = Option<(Instant, Vec<(String, String)>)>;
 static DOS_DEVICE_CACHE: Mutex<DosDeviceCache> = Mutex::new(None);
@@ -204,31 +202,18 @@ fn query(pid: u32, path: &mut [u16]) -> Option<RunningProcessInfo> {
     if pid == 0 {
         return None;
     }
-    let now = Instant::now();
-    {
-        let guard = PID_CACHE.lock();
-        if let Some(map) = guard.as_ref() {
-            if let Some((_, checked_at, info)) = map.get(&pid) {
-                if now.saturating_duration_since(*checked_at) < PID_CACHE_FRESH_TTL {
-                    return Some(info.clone());
-                }
-            }
-        }
-    }
-    // Only image metadata is needed. The handle is owned even on query failure.
+    // Always open the process and verify its 64-bit creation timestamp before
+    // reusing cached metadata so fast PID reuse can never return stale info.
     let raw_handle = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
         Ok(handle) => handle,
         Err(_) => {
-            let nt_path = query_nt_image_path(pid, path)?;
-            let info = process_info(pid, nt_to_win32_path(&nt_path))?;
-            let mut guard = PID_CACHE.lock();
-            let map = guard.get_or_insert_with(|| HashMap::with_capacity(64));
-            if map.len() >= MAX_PID_CACHE {
-                map.clear();
+            if let Some(map) = PID_CACHE.lock().as_mut() {
+                map.remove(&pid);
             }
-            // Stamp `0` disables post-TTL creation-time reuse while keeping the 250ms fresh cache.
-            map.insert(pid, (0, now, info.clone()));
-            return Some(info);
+            // Fallback for protected processes where `OpenProcess` is denied.
+            // Never cache this result because no creation timestamp can be verified.
+            let nt_path = query_nt_image_path(pid, path)?;
+            return process_info(pid, nt_to_win32_path(&nt_path));
         }
     };
     let handle = unsafe { Owned::new(raw_handle) };
@@ -245,11 +230,10 @@ fn query(pid: u32, path: &mut [u16]) -> Option<RunningProcessInfo> {
             .unwrap_or(0)
     };
     if stamp != 0 {
-        let mut guard = PID_CACHE.lock();
-        if let Some(map) = guard.as_mut() {
-            if let Some((cached_stamp, checked_at, info)) = map.get_mut(&pid) {
+        let guard = PID_CACHE.lock();
+        if let Some(map) = guard.as_ref() {
+            if let Some((cached_stamp, info)) = map.get(&pid) {
                 if *cached_stamp == stamp {
-                    *checked_at = now;
                     return Some(info.clone());
                 }
             }
@@ -272,7 +256,7 @@ fn query(pid: u32, path: &mut [u16]) -> Option<RunningProcessInfo> {
         if map.len() >= MAX_PID_CACHE {
             map.clear();
         }
-        map.insert(pid, (stamp, now, info.clone()));
+        map.insert(pid, (stamp, info.clone()));
     }
     Some(info)
 }
@@ -378,6 +362,9 @@ pub(super) unsafe fn rows<T>(words: &[u32], offset: usize) -> Option<&[T]> {
 
 fn tcp_state_matches(state: u32, allow_syn_sent: bool) -> bool {
     state == MIB_TCP_STATE_ESTAB.0 as u32
+        || state == MIB_TCP_STATE_FIN_WAIT1.0 as u32
+        || state == MIB_TCP_STATE_FIN_WAIT2.0 as u32
+        || state == MIB_TCP_STATE_CLOSE_WAIT.0 as u32
         || (allow_syn_sent && state == MIB_TCP_STATE_SYN_SENT.0 as u32)
 }
 
@@ -551,7 +538,9 @@ mod tests {
     use crate::process::lookup_tcp_peer;
     use std::net::{TcpListener, TcpStream};
     use windows::Win32::NetworkManagement::IpHelper::{
-        MIB_TCP_STATE_LISTEN, MIB_TCP_STATE_TIME_WAIT,
+        MIB_TCP_STATE_CLOSED, MIB_TCP_STATE_CLOSING, MIB_TCP_STATE_DELETE_TCB,
+        MIB_TCP_STATE_LAST_ACK, MIB_TCP_STATE_LISTEN, MIB_TCP_STATE_SYN_RCVD,
+        MIB_TCP_STATE_TIME_WAIT,
     };
 
     #[test]
@@ -769,5 +758,59 @@ mod tests {
             std::fs::canonicalize(win32).unwrap(),
             current.canonicalize().unwrap()
         );
+    }
+
+    #[test]
+    fn tcp_state_matches_allows_active_half_closed_and_rejects_inactive_states() {
+        for allowed in [
+            MIB_TCP_STATE_ESTAB.0 as u32,
+            MIB_TCP_STATE_FIN_WAIT1.0 as u32,
+            MIB_TCP_STATE_FIN_WAIT2.0 as u32,
+            MIB_TCP_STATE_CLOSE_WAIT.0 as u32,
+        ] {
+            assert!(tcp_state_matches(allowed, false));
+            assert!(tcp_state_matches(allowed, true));
+        }
+        assert!(!tcp_state_matches(MIB_TCP_STATE_SYN_SENT.0 as u32, false));
+        assert!(tcp_state_matches(MIB_TCP_STATE_SYN_SENT.0 as u32, true));
+
+        for rejected in [
+            MIB_TCP_STATE_CLOSED.0 as u32,
+            MIB_TCP_STATE_LISTEN.0 as u32,
+            MIB_TCP_STATE_SYN_RCVD.0 as u32,
+            MIB_TCP_STATE_CLOSING.0 as u32,
+            MIB_TCP_STATE_LAST_ACK.0 as u32,
+            MIB_TCP_STATE_TIME_WAIT.0 as u32,
+            MIB_TCP_STATE_DELETE_TCB.0 as u32,
+        ] {
+            assert!(!tcp_state_matches(rejected, false));
+            assert!(!tcp_state_matches(rejected, true));
+        }
+    }
+
+    #[test]
+    fn pid_cache_always_verifies_creation_timestamp_and_rejects_zero_stamp() {
+        let pid = std::process::id();
+        let fake = RunningProcessInfo {
+            pid,
+            name: "mihomo.exe".into(),
+            path: r"C:\fake\mihomo.exe".into(),
+            is_proxy_core: true,
+        };
+        for bogus_stamp in [0u64, 1u64] {
+            {
+                let mut guard = PID_CACHE.lock();
+                let map = guard.get_or_insert_with(HashMap::new);
+                map.insert(pid, (bogus_stamp, fake.clone()));
+            }
+            let actual = query_pid(pid).expect("current process must resolve");
+            let current = std::env::current_exe().unwrap();
+            assert_eq!(
+                std::fs::canonicalize(&actual.path).unwrap(),
+                current.canonicalize().unwrap(),
+                "stale PID cache entry with stamp {bogus_stamp} must never bypass GetProcessTimes"
+            );
+            assert_ne!(actual.path, fake.path);
+        }
     }
 }

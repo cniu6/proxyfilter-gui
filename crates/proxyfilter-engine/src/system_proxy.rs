@@ -160,7 +160,7 @@ impl SystemProxyManager {
             return Ok(SystemProxyRecovery::Nothing);
         };
         let _guard = self.state.lock();
-        let outcome = journal::recover(path, platform_capture_snapshot, platform_restore);
+        let outcome = journal::recover(path, platform_capture_for_snapshot, platform_restore);
         if let (false, Some(hook)) = (path.exists(), &self.on_hold) {
             hook(false);
         }
@@ -193,8 +193,16 @@ impl SystemProxyManager {
     pub fn apply(&self, target: SystemProxyTarget) -> Result<()> {
         validate_target(&target)?;
         let mut guard = self.state.lock();
-        let result = guard.apply(
+        let result = guard.apply_with_wal(
             platform_capture_snapshot,
+            |wal_original, wal_written| {
+                if let Some(path) = &self.journal {
+                    journal::save_pending(path, wal_original, wal_written, &target);
+                }
+                if let Some(hook) = &self.on_hold {
+                    hook(true);
+                }
+            },
             |before| platform_apply(&target, before),
             platform_restore,
         );
@@ -249,6 +257,58 @@ fn platform_read_status() -> Result<SystemProxyStatus> {
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         anyhow::bail!("当前平台不支持系统代理读取")
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_capture_for_reference<R: unix::CommandRunner>(
+    runner: &R,
+    reference: &SystemProxySnapshot,
+    desktop: Option<&str>,
+    session: Option<&str>,
+) -> Result<SystemProxySnapshot> {
+    let want_kde = reference.linux_kde.is_some();
+    let want_gnome = reference.linux_gnome.is_some();
+    if want_kde || want_gnome {
+        let mut snap = SystemProxySnapshot::default();
+        if want_kde {
+            snap.linux_kde = Some(unix::kde::capture(runner)?);
+        }
+        if want_gnome {
+            snap.linux_gnome = Some(unix::gnome::capture(runner)?);
+        }
+        return Ok(snap);
+    }
+    if unix::linux::is_kde(desktop, session) {
+        Ok(SystemProxySnapshot {
+            linux_kde: Some(unix::kde::capture(runner)?),
+            ..Default::default()
+        })
+    } else {
+        Ok(SystemProxySnapshot {
+            linux_gnome: Some(unix::gnome::capture(runner)?),
+            ..Default::default()
+        })
+    }
+}
+
+/// Capture live proxy state using the same Linux backend(s) recorded in `reference`
+/// so recovery succeeds even from a daemon or terminal without desktop env vars.
+fn platform_capture_for_snapshot(reference: &SystemProxySnapshot) -> Result<SystemProxySnapshot> {
+    #[cfg(target_os = "linux")]
+    {
+        let (desktop, session) = desktop();
+        linux_capture_for_reference(
+            &unix::RealRunner,
+            reference,
+            desktop.as_deref(),
+            session.as_deref(),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = reference;
+        platform_capture_snapshot()
     }
 }
 
@@ -443,6 +503,90 @@ mod tests {
             super::unix::gnome_ignore_hosts("*.corp.example;'x"),
             "['*.corp.example', 'x']"
         );
+        // Write-side sanitization and readback verification must agree on quotes/backslashes.
+        let target = SystemProxyTarget::Manual {
+            server: "127.0.0.1:17890".into(),
+            bypass: "*.corp.example;'x;a\\b;'".into(),
+        };
+        let written = super::unix::gnome::GnomeProxySnapshot {
+            mode: "manual".into(),
+            http_host: "127.0.0.1".into(),
+            http_port: "17890".into(),
+            https_host: "127.0.0.1".into(),
+            https_port: "17890".into(),
+            socks_host: "127.0.0.1".into(),
+            socks_port: "17890".into(),
+            autoconfig_url: String::new(),
+            ignore_hosts: super::unix::gnome_ignore_hosts("*.corp.example;'x;a\\b;'"),
+        };
+        assert!(super::unix::gnome::snapshot_matches_target(
+            &target, &written
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_recovery_capture_follows_journal_backend_without_desktop_env() {
+        struct BackendProbe;
+        impl super::unix::CommandRunner for BackendProbe {
+            fn run(&self, program: &str, args: &[String]) -> Result<super::unix::CommandOutput> {
+                if program == "kreadconfig6" {
+                    let key = args
+                        .iter()
+                        .position(|a| a == "--key")
+                        .and_then(|i| args.get(i + 1))
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    let val = if key == "ProxyType" { "0" } else { "" };
+                    return Ok(super::unix::CommandOutput {
+                        success: true,
+                        stdout: format!("{val}\n"),
+                        stderr: String::new(),
+                    });
+                }
+                if program == "gsettings" {
+                    let val = match args.get(2).map(String::as_str) {
+                        Some("ignore-hosts") => "[]",
+                        Some("port") => "8080",
+                        Some("mode") => "'none'",
+                        _ => "''",
+                    };
+                    return Ok(super::unix::CommandOutput {
+                        success: true,
+                        stdout: format!("{val}\n"),
+                        stderr: String::new(),
+                    });
+                }
+                anyhow::bail!("unexpected {program}")
+            }
+
+            fn find(&self, names: &[&str]) -> Option<String> {
+                names
+                    .iter()
+                    .find(|n| **n == "kreadconfig6" || **n == "kwriteconfig6")
+                    .map(|n| (*n).to_owned())
+            }
+        }
+
+        let kde_ref = SystemProxySnapshot {
+            linux_kde: Some(super::unix::kde::KdeProxySnapshot::default()),
+            ..Default::default()
+        };
+        // Even with XDG_CURRENT_DESKTOP/KDE_FULL_SESSION unset, KDE journal captures KDE.
+        let captured = linux_capture_for_reference(&BackendProbe, &kde_ref, None, None).unwrap();
+        assert!(captured.linux_kde.is_some());
+        assert!(captured.linux_gnome.is_none());
+
+        let gnome_ref = SystemProxySnapshot {
+            linux_gnome: Some(super::unix::gnome::GnomeProxySnapshot::default()),
+            ..Default::default()
+        };
+        // Even under KDE env vars, a GNOME journal captures GNOME.
+        let captured =
+            linux_capture_for_reference(&BackendProbe, &gnome_ref, Some("KDE"), Some("true"))
+                .unwrap();
+        assert!(captured.linux_gnome.is_some());
+        assert!(captured.linux_kde.is_none());
     }
 
     #[cfg(target_os = "linux")]

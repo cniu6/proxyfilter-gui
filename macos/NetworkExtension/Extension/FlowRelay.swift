@@ -22,7 +22,9 @@ protocol ManagedRelay: AnyObject {
 final class TCPRelay: ManagedRelay {
     private let flow: NEAppProxyTCPFlow
     private let conn: NWConnection
+    private let relayQueue = DispatchQueue(label: "proxyfilter.ne.flow", target: queue)
     private let header: Data?
+    private let onBridgeConnectFailure: (() -> Void)?
     private var closed = false
     private var ready = false
     private var appEOF = false
@@ -31,8 +33,14 @@ final class TCPRelay: ManagedRelay {
     private var onClose: (() -> Void)?
     private let lock = NSLock()
 
-    init(flow: NEAppProxyTCPFlow, bridge: BridgeConfig, app: AppIdentity) {
+    init(
+        flow: NEAppProxyTCPFlow,
+        bridge: BridgeConfig,
+        app: AppIdentity,
+        onBridgeConnectFailure: (() -> Void)? = nil
+    ) {
         self.flow = flow
+        self.onBridgeConnectFailure = onBridgeConnectFailure
         conn = bridge.connect()
         // A TCP flow reports no local endpoint before it is opened.
         header = Wire.header(token: bridge.token, kind: Wire.kindTCP, pid: app.pid, path: app.path,
@@ -64,12 +72,29 @@ final class TCPRelay: ManagedRelay {
             switch state {
             case .ready:
                 guard self.markReady() else { return }
-                self.flow.open(withLocalEndpoint: nil) { [weak self] error in
-                    guard let self else { return }
+                let flow = self.flow
+                flow.open(withLocalEndpoint: nil) { [weak self, flow] error in
+                    guard let self else {
+                        flow.closeReadWithError(error)
+                        flow.closeWriteWithError(error)
+                        return
+                    }
+                    self.lock.lock()
+                    let isClosed = self.closed
+                    self.lock.unlock()
+                    if isClosed {
+                        flow.closeReadWithError(error)
+                        flow.closeWriteWithError(error)
+                        return
+                    }
                     if error != nil { return self.close(error) }
                     self.conn.send(content: header, completion: .contentProcessed { [weak self] e in
                         guard let self else { return }
                         if e != nil { return self.close(e) }
+                        self.lock.lock()
+                        let closedNow = self.closed
+                        self.lock.unlock()
+                        guard !closedNow else { return }
                         self.appToBridge()
                         self.bridgeToApp()
                     })
@@ -77,6 +102,7 @@ final class TCPRelay: ManagedRelay {
             case .waiting(let error):
                 self.handleWaiting(error)
             case .failed(let error):
+                self.notifyConnectFailureIfNotReady()
                 self.close(error)
             case .cancelled:
                 self.close(nil)
@@ -84,11 +110,20 @@ final class TCPRelay: ManagedRelay {
                 break
             }
         }
-        conn.start(queue: queue)
+        conn.start(queue: relayQueue)
     }
 
     func cancel() {
         close(nil)
+    }
+
+    private func notifyConnectFailureIfNotReady() {
+        lock.lock()
+        let shouldNotify = !closed && !ready
+        lock.unlock()
+        if shouldNotify {
+            onBridgeConnectFailure?()
+        }
     }
 
     private func markReady() -> Bool {
@@ -107,6 +142,7 @@ final class TCPRelay: ManagedRelay {
 
     private func handleWaiting(_ error: NWError) {
         if case .posix(.ECONNREFUSED) = error {
+            notifyConnectFailureIfNotReady()
             close(error)
             return
         }
@@ -122,12 +158,13 @@ final class TCPRelay: ManagedRelay {
             self.waitTimer = nil
             self.lock.unlock()
             if shouldClose {
+                self.onBridgeConnectFailure?()
                 self.close(error)
             }
         }
         waitTimer = work
         lock.unlock()
-        queue.asyncAfter(deadline: .now() + 3, execute: work)
+        relayQueue.asyncAfter(deadline: .now() + 3, execute: work)
     }
 
     private func appToBridge() {
@@ -206,7 +243,9 @@ final class TCPRelay: ManagedRelay {
 final class UDPRelay: ManagedRelay {
     private let flow: NEAppProxyUDPFlow
     private let conn: NWConnection
+    private let relayQueue = DispatchQueue(label: "proxyfilter.ne.flow", target: queue)
     private let header: Data?
+    private let onBridgeConnectFailure: (() -> Void)?
     private var buffer = Data()
     private var closed = false
     private var ready = false
@@ -214,8 +253,14 @@ final class UDPRelay: ManagedRelay {
     private var onClose: (() -> Void)?
     private let lock = NSLock()
 
-    init(flow: NEAppProxyUDPFlow, bridge: BridgeConfig, app: AppIdentity) {
+    init(
+        flow: NEAppProxyUDPFlow,
+        bridge: BridgeConfig,
+        app: AppIdentity,
+        onBridgeConnectFailure: (() -> Void)? = nil
+    ) {
         self.flow = flow
+        self.onBridgeConnectFailure = onBridgeConnectFailure
         conn = bridge.connect()
         header = Wire.header(token: bridge.token, kind: Wire.kindUDP, pid: app.pid, path: app.path,
                              src: flow.localEndpoint as? NWHostEndpoint, dst: nil)
@@ -246,12 +291,29 @@ final class UDPRelay: ManagedRelay {
             switch state {
             case .ready:
                 guard self.markReady() else { return }
-                self.flow.open(withLocalEndpoint: nil) { [weak self] error in
-                    guard let self else { return }
+                let flow = self.flow
+                flow.open(withLocalEndpoint: nil) { [weak self, flow] error in
+                    guard let self else {
+                        flow.closeReadWithError(error)
+                        flow.closeWriteWithError(error)
+                        return
+                    }
+                    self.lock.lock()
+                    let isClosed = self.closed
+                    self.lock.unlock()
+                    if isClosed {
+                        flow.closeReadWithError(error)
+                        flow.closeWriteWithError(error)
+                        return
+                    }
                     if error != nil { return self.close(error) }
                     self.conn.send(content: header, completion: .contentProcessed { [weak self] e in
                         guard let self else { return }
                         if e != nil { return self.close(e) }
+                        self.lock.lock()
+                        let closedNow = self.closed
+                        self.lock.unlock()
+                        guard !closedNow else { return }
                         self.appToBridge()
                         self.bridgeToApp()
                     })
@@ -259,6 +321,7 @@ final class UDPRelay: ManagedRelay {
             case .waiting(let error):
                 self.handleWaiting(error)
             case .failed(let error):
+                self.notifyConnectFailureIfNotReady()
                 self.close(error)
             case .cancelled:
                 self.close(nil)
@@ -266,11 +329,20 @@ final class UDPRelay: ManagedRelay {
                 break
             }
         }
-        conn.start(queue: queue)
+        conn.start(queue: relayQueue)
     }
 
     func cancel() {
         close(nil)
+    }
+
+    private func notifyConnectFailureIfNotReady() {
+        lock.lock()
+        let shouldNotify = !closed && !ready
+        lock.unlock()
+        if shouldNotify {
+            onBridgeConnectFailure?()
+        }
     }
 
     private func markReady() -> Bool {
@@ -289,6 +361,7 @@ final class UDPRelay: ManagedRelay {
 
     private func handleWaiting(_ error: NWError) {
         if case .posix(.ECONNREFUSED) = error {
+            notifyConnectFailureIfNotReady()
             close(error)
             return
         }
@@ -304,12 +377,13 @@ final class UDPRelay: ManagedRelay {
             self.waitTimer = nil
             self.lock.unlock()
             if shouldClose {
+                self.onBridgeConnectFailure?()
                 self.close(error)
             }
         }
         waitTimer = work
         lock.unlock()
-        queue.asyncAfter(deadline: .now() + 3, execute: work)
+        relayQueue.asyncAfter(deadline: .now() + 3, execute: work)
     }
 
     private func appToBridge() {
@@ -357,16 +431,13 @@ final class UDPRelay: ManagedRelay {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, done, error in
             guard let data, !data.isEmpty, error == nil else { return close(error) }
             buffer.append(data)
-            var payloads: [Data] = []
-            var sources: [NWHostEndpoint] = []
+            let frames: ([NWHostEndpoint], [Data])
             do {
-                while let (source, payload) = try Wire.takeFrame(&buffer) {
-                    payloads.append(payload)
-                    sources.append(source)
-                }
+                frames = try Wire.takeFrames(&buffer)
             } catch {
                 return close(error)
             }
+            let (sources, payloads) = frames
             let next = { [self] in done ? close(nil) : bridgeToApp() }
             guard !payloads.isEmpty else { return next() }
             flow.writeDatagrams(payloads, sentBy: sources) { [self] e in

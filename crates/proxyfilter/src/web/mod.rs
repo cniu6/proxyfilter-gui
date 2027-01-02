@@ -181,19 +181,22 @@ impl WebControl {
     ) -> Result<WebStatus, WebError> {
         settings = kept(settings);
         settings.entry = settings::parse_entry(&settings.entry).map_err(WebError::Invalid)?;
+        let plan = settings::plan(&settings, &adapters(&settings)).map_err(WebError::Invalid)?;
+        let keep_token = !settings.token.is_empty();
+        let mut state = self.state.lock();
         // The page never sees the password's hash: only `set_password` changes
         // it. Nor does every page see the token, which can only be renewed.
-        let saved = settings::load(data_dir).unwrap_or_else(|_| self.settings());
+        // Merge secrets under `state` after `adapters()`/`plan()` finish so a
+        // concurrent `set_password` cannot be overwritten by a stale snapshot.
+        let saved = settings::load(data_dir).unwrap_or_else(|_| state.settings.clone());
         settings.password = saved.password;
-        if !settings.token.is_empty() {
+        if keep_token {
             settings.token = saved.token;
         }
-        let plan = settings::plan(&settings, &adapters(&settings)).map_err(WebError::Invalid)?;
         if settings.enabled {
             settings::complete(&mut settings)
                 .map_err(|error| WebError::Start(error.to_string()))?;
         }
-        let mut state = self.state.lock();
         settings::save(data_dir, &settings).map_err(|error| WebError::Save(error.to_string()))?;
         state.settings = settings;
         state.open(plan, &self.sessions, &self.closed, api)?;
@@ -620,6 +623,56 @@ mod tests {
         let entry = control.settings().entry;
         assert_eq!(entry.len(), 16);
         assert_eq!(settings::load(dir.path()).unwrap().entry, entry);
+        control.stop();
+    }
+
+    #[test]
+    fn concurrent_apply_preserves_password_set_in_parallel() {
+        let dir = tempfile::tempdir().unwrap();
+        let control = Arc::new(WebControl::default());
+        let initial = WebSettings {
+            enabled: true,
+            ports: free_port().to_string(),
+            ..WebSettings::default()
+        };
+        control
+            .apply(dir.path(), initial, Arc::new(Nothing))
+            .unwrap();
+
+        let chosen = made_up();
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let mut updated = control.settings().public(false);
+        updated.entry = "parallel-entry01".into();
+
+        let c_pw = control.clone();
+        let d_pw = dir.path().to_path_buf();
+        let b_pw = barrier.clone();
+        let chosen_pw = chosen.clone();
+        let t_pw = std::thread::spawn(move || {
+            b_pw.wait();
+            c_pw.set_password(&d_pw, None, &chosen_pw).unwrap();
+        });
+
+        let c_apply = control.clone();
+        let d_apply = dir.path().to_path_buf();
+        let t_apply = std::thread::spawn(move || {
+            barrier.wait();
+            c_apply.apply(&d_apply, updated, Arc::new(Nothing)).unwrap();
+        });
+
+        t_pw.join().unwrap();
+        t_apply.join().unwrap();
+
+        let in_mem = control.settings().password;
+        let on_disk = settings::load(dir.path()).unwrap().password;
+        assert!(
+            proxyfilter_core::password::verify_password(&chosen, &in_mem),
+            "in-memory password lost: {in_mem}"
+        );
+        assert!(
+            proxyfilter_core::password::verify_password(&chosen, &on_disk),
+            "on-disk password lost: {on_disk}"
+        );
         control.stop();
     }
 }

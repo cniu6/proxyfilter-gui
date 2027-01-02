@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 use wasm_bindgen::closure::Closure;
@@ -14,8 +15,21 @@ use web_sys::{FileReader, HtmlAnchorElement, HtmlInputElement};
 
 /// The profile and bundle limits are far below this.
 const MAX_PICKED: f64 = 16.0 * 1024.0 * 1024.0;
+/// Delay before revoking download object URLs so Safari/Firefox finish starting downloads.
+const BLOB_REVOKE_DELAY_MS: i32 = 5_000;
 
+static NEXT_PICK: AtomicU64 = AtomicU64::new(1);
 static PICKED: Mutex<Option<HashMap<PathBuf, Arc<[u8]>>>> = Mutex::new(None);
+
+fn synthetic_pick_path(file_name: &str) -> PathBuf {
+    let id = NEXT_PICK.fetch_add(1, Ordering::Relaxed);
+    let clean = file_name
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+        .unwrap_or("file");
+    PathBuf::from(format!("/picked/{id}")).join(clean)
+}
 
 /// Hand `bytes` to the browser as a download called like `path`.
 pub(crate) fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -27,9 +41,8 @@ pub(crate) fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
-    let document = web_sys::window()
-        .and_then(|window| window.document())
-        .ok_or(JsValue::NULL)?;
+    let window = web_sys::window().ok_or(JsValue::NULL)?;
+    let document = window.document().ok_or(JsValue::NULL)?;
     let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
     let blob = web_sys::Blob::new_with_u8_array_sequence(&parts)?;
     let address = web_sys::Url::create_object_url_with_blob(&blob)?;
@@ -37,7 +50,20 @@ fn download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
     link.set_href(&address);
     link.set_download(name);
     link.click();
-    web_sys::Url::revoke_object_url(&address)
+    let revoke_url = address.clone();
+    let revoke = Closure::once_into_js(move || {
+        let _ = web_sys::Url::revoke_object_url(&revoke_url);
+    });
+    if window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(
+            revoke.unchecked_ref(),
+            BLOB_REVOKE_DELAY_MS,
+        )
+        .is_err()
+    {
+        let _ = web_sys::Url::revoke_object_url(&address);
+    }
+    Ok(())
 }
 
 type Answer = Arc<Mutex<Option<oneshot::Sender<Option<PathBuf>>>>>;
@@ -74,25 +100,38 @@ fn show_picker(answered: Answer) -> Result<(), JsValue> {
         let Some(done) = on_change.lock().take() else {
             return;
         };
-        let path = PathBuf::from(file.name());
+        if file.size() > MAX_PICKED {
+            let _ = done.send(None);
+            return;
+        }
         let Ok(reader) = FileReader::new() else {
             let _ = done.send(None);
             return;
         };
-        if file.size() > MAX_PICKED || reader.read_as_array_buffer(&file).is_err() {
-            // The name alone: reading it then reports the failure.
-            let _ = done.send(Some(path));
+        if reader.read_as_array_buffer(&file).is_err() {
+            let _ = done.send(None);
             return;
         }
+        let path = synthetic_pick_path(&file.name());
         let finished = reader.clone();
         let loaded = Closure::once_into_js(move || {
-            if let Ok(buffer) = finished.result() {
-                let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
-                PICKED
-                    .lock()
-                    .get_or_insert_with(HashMap::new)
-                    .insert(path.clone(), bytes.into());
-            }
+            let bytes = finished
+                .result()
+                .ok()
+                .and_then(|value| value.dyn_into::<js_sys::ArrayBuffer>().ok())
+                .map(|buffer| {
+                    let buffer: JsValue = buffer.into();
+                    js_sys::Uint8Array::new(&buffer).to_vec()
+                })
+                .filter(|bytes| (bytes.len() as f64) <= MAX_PICKED);
+            let Some(bytes) = bytes else {
+                let _ = done.send(None);
+                return;
+            };
+            PICKED
+                .lock()
+                .get_or_insert_with(HashMap::new)
+                .insert(path.clone(), bytes.into());
             let _ = done.send(Some(path));
         });
         reader.set_onloadend(Some(loaded.unchecked_ref()));
@@ -129,12 +168,12 @@ fn show_picker(answered: Answer) -> Result<(), JsValue> {
     Ok(())
 }
 
-/// Read a file the browser handed over.
+/// Read a file the browser handed over, releasing its buffer once consumed.
 pub(crate) fn open(path: &Path) -> io::Result<io::Cursor<Arc<[u8]>>> {
     PICKED
         .lock()
-        .as_ref()
-        .and_then(|picked| picked.get(path).cloned())
+        .as_mut()
+        .and_then(|picked| picked.remove(path))
         .map(io::Cursor::new)
         .ok_or_else(|| io::ErrorKind::NotFound.into())
 }
