@@ -407,6 +407,17 @@ fn macos_restore_reports_partial_failure_and_still_visits_later_keys() {
 }
 
 #[test]
+fn gnome_accepts_a_bypass_entry_with_characters_it_cannot_store() {
+    let mock = MockRunner::gnome();
+    let target = SystemProxyTarget::Manual {
+        server: "127.0.0.1:17890".into(),
+        bypass: "it's.example;localhost".into(),
+    };
+    let after = gnome::apply(&mock, &target).unwrap();
+    assert!(gnome::snapshot_matches_target(&target, &after));
+}
+
+#[test]
 fn gnome_applies_all_keys_and_reads_them_back() {
     let mock = MockRunner::gnome();
     gnome::apply(&mock, &target()).unwrap();

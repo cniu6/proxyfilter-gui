@@ -237,6 +237,7 @@ impl Policy {
         None
     }
 
+    #[cfg(test)]
     fn rejects(&self, port: u16, proxied: bool) -> bool {
         self.reject_detail_for(port, proxied, None).is_some()
     }
@@ -657,7 +658,7 @@ impl Policy {
         source: &Target,
         upstream_ip: IpAddr,
     ) -> bool {
-        self.permits_proxy_reply(session, source, upstream_ip, true)
+        self.permits_proxy_reply(session, source, upstream_ip, true, None)
     }
 
     /// Safety gate for a domain-to-IP fallback match on a single named flow:
@@ -669,8 +670,10 @@ impl Policy {
         session: &Session,
         source: &Target,
         upstream_ip: IpAddr,
+        is_quic: bool,
     ) -> bool {
-        self.permits_proxy_reply(session, source, upstream_ip, false)
+        // The flow is known, so a port-443 reply is judged by what it carries.
+        self.permits_proxy_reply(session, source, upstream_ip, false, Some(is_quic))
     }
 
     fn permits_proxy_reply(
@@ -679,6 +682,7 @@ impl Policy {
         source: &Target,
         upstream_ip: IpAddr,
         block_on_default: bool,
+        is_quic: Option<bool>,
     ) -> bool {
         let Some(ip) = source.ip() else {
             return false;
@@ -706,7 +710,7 @@ impl Policy {
         {
             return false;
         }
-        !self.rejects(source.port, true)
+        self.reject_detail_for(source.port, true, is_quic).is_none()
     }
 }
 

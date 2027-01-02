@@ -468,6 +468,10 @@ impl<S: AsyncRead + Unpin> AsyncRead for ShadowsocksStream<S> {
                     if dec_len == 0 {
                         empty_chunks = empty_chunks.saturating_add(1);
                         if empty_chunks >= 8 {
+                            // Bytes already copied out would be lost with `Pending`.
+                            if buf.filled().len() > start_filled {
+                                return Poll::Ready(Ok(()));
+                            }
                             cx.waker().wake_by_ref();
                             return Poll::Pending;
                         }

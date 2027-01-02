@@ -110,13 +110,16 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
         return Err(map_code(code));
     }
     let list = unsafe { require_wlan_list(raw.assume_init()) }?;
-    let header = unsafe { list.as_ref() };
-    let count = header.dwNumberOfItems as usize;
+    // Read through the raw pointer: a reference to the header type would not
+    // cover the items that follow its one declared element.
+    let header = list.0.as_ptr();
+    // SAFETY: `list` owns an initialized allocation.
+    let count = unsafe { (*header).dwNumberOfItems } as usize;
     let mut adapters = Vec::new();
     // SAFETY: WlanEnumInterfaces returned this array; `list` owns the buffer.
     let entries = unsafe {
         entries(
-            std::ptr::addr_of!(header.InterfaceInfo).cast::<WiFi::WLAN_INTERFACE_INFO>(),
+            std::ptr::addr_of!((*header).InterfaceInfo).cast::<WiFi::WLAN_INTERFACE_INFO>(),
             count.min(super::MAX_ADAPTERS),
         )
     };
@@ -239,14 +242,15 @@ fn available_networks(
         return Err(map_code(code));
     }
     let list = unsafe { require_wlan_list(raw.assume_init()) }?;
-    let header = unsafe { list.as_ref() };
-    let count = header.dwNumberOfItems as usize;
+    let header = list.0.as_ptr();
+    // SAFETY: `list` owns an initialized allocation.
+    let count = unsafe { (*header).dwNumberOfItems } as usize;
     let mut saved_out = Vec::new();
     let mut visible_out = Vec::new();
     // SAFETY: WlanGetAvailableNetworkList owns a contiguous variable-sized array.
     let entries = unsafe {
         entries(
-            std::ptr::addr_of!(header.Network).cast::<WLAN_AVAILABLE_NETWORK>(),
+            std::ptr::addr_of!((*header).Network).cast::<WLAN_AVAILABLE_NETWORK>(),
             count.min(4096),
         )
     };
@@ -302,13 +306,15 @@ fn profile_names(client: &Client, guid: &GUID) -> Vec<String> {
     let Some(list) = (unsafe { WlanBox::from_raw(raw.assume_init()) }) else {
         return Vec::new();
     };
-    let header = unsafe { list.as_ref() };
-    let count = header.dwNumberOfItems as usize;
+    let header = list.0.as_ptr();
+    // SAFETY: `list` owns an initialized allocation.
+    let count = unsafe { (*header).dwNumberOfItems } as usize;
     // SAFETY: WlanGetProfileList owns a contiguous variable-sized array.
     let items = unsafe {
         entries(
-            std::ptr::addr_of!(header.ProfileInfo).cast::<WiFi::WLAN_PROFILE_INFO>(),
-            count.min(super::MAX_NETWORKS_PER_ADAPTER),
+            std::ptr::addr_of!((*header).ProfileInfo).cast::<WiFi::WLAN_PROFILE_INFO>(),
+            // `merge_profiles` bounds the result after removing duplicates.
+            count.min(4096),
         )
     };
     items
@@ -575,12 +581,6 @@ impl<T> WlanBox<T> {
     /// Wrap a pointer returned by a `Wlan*` API; returns `None` if null.
     unsafe fn from_raw(ptr: *mut T) -> Option<Self> {
         std::ptr::NonNull::new(ptr).map(Self)
-    }
-
-    /// Shared reference to the allocation header.
-    unsafe fn as_ref(&self) -> &T {
-        // SAFETY: caller ensures `self.0` points to a valid, initialized `T`.
-        unsafe { self.0.as_ref() }
     }
 }
 

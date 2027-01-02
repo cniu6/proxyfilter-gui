@@ -129,9 +129,21 @@ pub fn install_script(missing: &[Dependency], manager: Option<PackageManager>) -
     (!steps.is_empty()).then(|| steps.join(" && "))
 }
 
+/// Whether a root command can run as it is. On Linux `elevated` also covers a
+/// process that only holds `CAP_NET_ADMIN`, which may not install anything.
+fn is_root(elevated: bool) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: `geteuid` takes no arguments and cannot fail.
+        elevated && unsafe { libc::geteuid() } == 0
+    }
+    #[cfg(not(target_os = "linux"))]
+    elevated
+}
+
 /// The same work as one line to paste into a terminal.
 pub fn terminal_command(script: &str, elevated: bool) -> String {
-    if elevated {
+    if is_root(elevated) {
         script.to_owned()
     } else {
         // Alpine and Void installs often ship `doas` and no `sudo`.
@@ -148,7 +160,7 @@ pub fn terminal_command(script: &str, elevated: bool) -> String {
 /// Whether this process can run a root command: it is root already, or the
 /// desktop can ask for authorization through Polkit.
 pub fn can_run_as_root(elevated: bool) -> bool {
-    elevated || find_in_path("pkexec").is_some()
+    is_root(elevated) || find_in_path("pkexec").is_some()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -245,8 +257,12 @@ fn run_install(
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    let mut command = if elevated {
-        Command::new("/bin/sh")
+    let root = is_root(elevated);
+    let mut command = if root {
+        let mut command = Command::new("/bin/sh");
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        command.env("PATH", super::redirect::root_path(&path));
+        command
     } else {
         let pkexec = find_in_path("pkexec").ok_or(InstallError::Failed(None))?;
         let mut command = Command::new(pkexec);
@@ -262,7 +278,7 @@ fn run_install(
     match status.code() {
         Some(0) => Ok(()),
         // pkexec: 126 is a dismissed prompt, 127 a refused authorization.
-        Some(126 | 127) if !elevated => Err(InstallError::Denied),
+        Some(126 | 127) if !root => Err(InstallError::Denied),
         code => Err(InstallError::Failed(code)),
     }
 }

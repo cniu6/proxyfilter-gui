@@ -27,9 +27,8 @@ pub(crate) fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
-    let document = web_sys::window()
-        .and_then(|window| window.document())
-        .ok_or(JsValue::NULL)?;
+    let window = web_sys::window().ok_or(JsValue::NULL)?;
+    let document = window.document().ok_or(JsValue::NULL)?;
     let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
     let blob = web_sys::Blob::new_with_u8_array_sequence(&parts)?;
     let address = web_sys::Url::create_object_url_with_blob(&blob)?;
@@ -37,7 +36,12 @@ fn download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
     link.set_href(&address);
     link.set_download(name);
     link.click();
-    web_sys::Url::revoke_object_url(&address)
+    // Some browsers only start reading the address after `click` returns.
+    let revoke = Closure::once_into_js(move || {
+        let _ = web_sys::Url::revoke_object_url(&address);
+    });
+    window.set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 5000)?;
+    Ok(())
 }
 
 type Answer = Arc<Mutex<Option<oneshot::Sender<Option<PathBuf>>>>>;

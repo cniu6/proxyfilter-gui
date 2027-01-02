@@ -1,7 +1,9 @@
 // Installs the system extension and drives the NETransparentProxyManager.
 
+import Darwin
 import Foundation
 import NetworkExtension
+import Security
 import SystemExtensions
 
 final class ProxyControl: NSObject, OSSystemExtensionRequestDelegate {
@@ -28,13 +30,22 @@ final class ProxyControl: NSObject, OSSystemExtensionRequestDelegate {
     func start() {
         let input = FileHandle.standardInput.readData(ofLength: 4097)
         guard input.count <= 4096, let json = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
-              let port = json["port"] as? NSNumber, let token = json["token"] as? String,
-              let pid = json["pid"] as? NSNumber,
+              let port = Self.strictNumber(json["port"]), let token = json["token"] as? String,
+              let pid = Self.strictNumber(json["pid"]),
               let portNumber = UInt16(port.stringValue), portNumber > 0,
-              let process = UInt32(pid.stringValue), process > 0,
+              let process = UInt32(pid.stringValue), process > 0, process <= UInt32(pid_t.max),
               token.utf8.count == 64, token.allSatisfy({ $0.isASCII && $0.isHexDigit })
         else { Self.fail("启动参数无效 / Invalid startup options", code: 64) }
-        let options: [String: NSObject] = ["port": port, "token": token as NSString, "pid": pid]
+        let targetPid = pid_t(bitPattern: process)
+        let parentPid = getppid()
+        guard Self.verifyAuthorizedProcess(parentPid),
+              (targetPid == parentPid || Self.verifyAuthorizedProcess(targetPid))
+        else { Self.fail("调用方身份校验失败 / Caller verification failed", code: 77) }
+        let options: [String: NSObject] = [
+            "port": NSNumber(value: portNumber),
+            "token": token as NSString,
+            "pid": NSNumber(value: process),
+        ]
         activate { [self] in
             withManager(create: true) { manager in
                 manager.isEnabled = true
@@ -42,12 +53,26 @@ final class ProxyControl: NSObject, OSSystemExtensionRequestDelegate {
                     guard error == nil else { Self.fail("无法保存代理配置，请检查授权 / Could not save the proxy configuration. Check permissions.") }
                     manager.loadFromPreferences { error in
                         guard error == nil else { Self.fail("无法重新读取代理配置 / Could not reload the proxy configuration") }
-                        do {
-                            try manager.connection.startVPNTunnel(options: options)
-                        } catch {
-                            Self.fail("无法启动透明代理，请检查系统授权 / Could not start the proxy. Check system approval.")
+                        let launch = {
+                            do {
+                                try manager.connection.startVPNTunnel(options: options)
+                            } catch {
+                                Self.fail("无法启动透明代理，请检查系统授权 / Could not start the proxy. Check system approval.")
+                            }
+                            self.wait(for: manager, until: .connected, seconds: 20)
                         }
-                        self.wait(for: manager, until: .connected, seconds: 20)
+                        let currentStatus = manager.connection.status
+                        if currentStatus != .disconnected && currentStatus != .invalid {
+                            manager.connection.stopVPNTunnel()
+                            self.waitForDisconnect(of: manager, seconds: 5) { disconnected in
+                                guard disconnected else {
+                                    Self.fail("旧代理会话未能及时停止，请重试 / Previous proxy session did not disconnect in time.")
+                                }
+                                launch()
+                            }
+                        } else {
+                            launch()
+                        }
                     }
                 }
             }
@@ -143,12 +168,138 @@ final class ProxyControl: NSObject, OSSystemExtensionRequestDelegate {
                 Self.fail("代理启动后断开，请检查系统扩展 / Proxy disconnected during startup. Check the system extension.")
             }
             if Date() > deadline {
-                if wanted == .connected { manager.connection.stopVPNTunnel() }
+                if wanted == .connected {
+                    manager.connection.stopVPNTunnel()
+                    self.waitForDisconnect(of: manager, seconds: 1.5) { _ in
+                        Self.fail("等待代理状态超时 / Timed out waiting for the proxy")
+                    }
+                    return
+                }
                 Self.fail("等待代理状态超时 / Timed out waiting for the proxy")
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: check)
         }
         check()
+    }
+
+    private func waitForDisconnect(
+        of manager: NETransparentProxyManager,
+        seconds: Double,
+        completion: @escaping (Bool) -> Void
+    ) {
+        let deadline = Date().addingTimeInterval(seconds)
+        func check() {
+            if manager.connection.status == .disconnected {
+                completion(true)
+                return
+            }
+            if Date() >= deadline {
+                completion(false)
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100), execute: check)
+        }
+        check()
+    }
+
+    private static func strictNumber(_ value: Any?) -> NSNumber? {
+        guard let number = value as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID()
+        else { return nil }
+        return number
+    }
+
+    private static func processPath(for pid: pid_t) -> String? {
+        guard pid > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0, Int(length) <= buffer.count,
+              let raw = String(bytes: buffer[..<Int(length)], encoding: .utf8),
+              !raw.isEmpty, !raw.contains("\0")
+        else { return nil }
+        return URL(fileURLWithPath: raw).resolvingSymlinksInPath().path
+    }
+
+    private static func allowedCallerPaths() -> Set<String> {
+        var allowed = Set<String>()
+        if let exeURL = Bundle.main.executableURL?.resolvingSymlinksInPath() {
+            allowed.insert(
+                exeURL.deletingLastPathComponent()
+                    .appendingPathComponent("proxyfilter")
+                    .resolvingSymlinksInPath().path
+            )
+        }
+        allowed.insert(
+            Bundle.main.bundleURL.resolvingSymlinksInPath()
+                .appendingPathComponent("Contents/MacOS/proxyfilter")
+                .resolvingSymlinksInPath().path
+        )
+        return allowed
+    }
+
+    private static func teamIdentifier(of code: SecCode) -> String? {
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess,
+              let staticCode else { return nil }
+        var info: CFDictionary?
+        let flags = SecCSFlags(rawValue: UInt32(kSecCSSigningInformation))
+        guard SecCodeCopySigningInformation(staticCode, flags, &info) == errSecSuccess,
+              let dict = info as? [String: Any],
+              let team = dict[kSecCodeInfoTeamIdentifier as String] as? String,
+              !team.isEmpty
+        else { return nil }
+        return team
+    }
+
+    private static func selfTeamIdentifier() -> String? {
+        var selfCode: SecCode?
+        guard SecCodeCopySelf([], &selfCode) == errSecSuccess,
+              let selfCode,
+              SecCodeCheckValidity(selfCode, [], nil) == errSecSuccess
+        else { return nil }
+        return teamIdentifier(of: selfCode)
+    }
+
+    private static func verifyAuthorizedProcess(_ pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0,
+              size == MemoryLayout<kinfo_proc>.stride,
+              info.kp_proc.p_pid == pid,
+              info.kp_proc.p_stat != SZOMB,
+              info.kp_eproc.e_ucred.cr_uid == geteuid(),
+              info.kp_eproc.e_pcred.p_ruid == getuid()
+        else { return false }
+
+        guard let resolvedPath = processPath(for: pid),
+              allowedCallerPaths().contains(resolvedPath)
+        else { return false }
+
+        guard let myTeam = selfTeamIdentifier() else {
+            // Unsigned development build: UID and host-bundle/executable-dir path
+            // checks above already ran.
+            return true
+        }
+
+        var guestCode: SecCode?
+        let attrs = [kSecGuestAttributePid as String: NSNumber(value: pid)] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &guestCode) == errSecSuccess,
+              let guestCode,
+              SecCodeCheckValidity(guestCode, [], nil) == errSecSuccess,
+              teamIdentifier(of: guestCode) == myTeam
+        else { return false }
+
+        var staticCode: SecStaticCode?
+        var url: CFURL?
+        guard SecCodeCopyStaticCode(guestCode, [], &staticCode) == errSecSuccess,
+              let staticCode,
+              SecCodeCopyPath(staticCode, [], &url) == errSecSuccess,
+              let url
+        else { return false }
+        let codePath = (url as URL).resolvingSymlinksInPath().path
+        return codePath == resolvedPath || resolvedPath.hasPrefix(codePath + "/")
     }
 
     // MARK: OSSystemExtensionRequestDelegate

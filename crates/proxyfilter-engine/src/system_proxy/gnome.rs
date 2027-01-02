@@ -229,6 +229,6 @@ pub fn snapshot_matches_target(target: &SystemProxyTarget, snapshot: &GnomeProxy
         && port_equal(&snapshot.socks_port, &port)
         && same_values(
             parse_gvariant_list(&snapshot.ignore_hosts),
-            bypass_hosts(bypass),
+            gnome_ignore_entries(bypass),
         )
 }

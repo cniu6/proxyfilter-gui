@@ -509,6 +509,8 @@ fn adapter_from_outputs(
     wifi: &str,
     saved: &[SavedProfile],
     profile_ssid: &dyn Fn(&str) -> Option<String>,
+    // No scan table exists to cross-check the active profile against.
+    unscanned: bool,
 ) -> AdapterSnapshot {
     let device = cols[0].clone();
     let state = device_state(&cols[2]);
@@ -564,7 +566,7 @@ fn adapter_from_outputs(
                     return None;
                 }
                 profile_ssid(&selected.uuid)
-                    .filter(|ssid| visible.iter().any(|row| row.ssid == *ssid))
+                    .filter(|ssid| unscanned || visible.iter().any(|row| row.ssid == *ssid))
             })
     } else {
         None
@@ -679,12 +681,9 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
                 UnavailableReason::AdapterNotReady,
             );
             let resolver = |uuid: &str| details.get(uuid)?.for_adapter(&device);
-            let mut adapter = adapter_from_outputs(&cols, "", &saved, &resolver);
-            if matches!(
-                reason,
-                UnavailableReason::PermissionDenied | UnavailableReason::AccessDenied
-            ) && !matches!(adapter.state, AdapterState::Unavailable(_))
-            {
+            let mut adapter =
+                adapter_from_outputs(&cols, "", &saved, &resolver, scan_forbidden(reason));
+            if scan_forbidden(reason) && !matches!(adapter.state, AdapterState::Unavailable(_)) {
                 adapter.scan_restricted = Some(reason);
                 adapters.push(bounded_adapter(adapter));
             } else {
@@ -703,7 +702,7 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
         let wifi_text = scan.text;
         let resolver = |uuid: &str| details.get(uuid)?.for_adapter(&device);
         adapters.push(bounded_adapter(adapter_from_outputs(
-            &cols, &wifi_text, &saved, &resolver,
+            &cols, &wifi_text, &saved, &resolver, false,
         )));
     }
     if adapters.is_empty() {
@@ -741,7 +740,7 @@ fn snapshot_from_outputs_with_ssids(
         }
         let scan = scans.get(idx).copied().unwrap_or("");
         adapters.push(bounded_adapter(adapter_from_outputs(
-            &cols, scan, &saved, &resolve,
+            &cols, scan, &saved, &resolve, false,
         )));
     }
     if adapters.is_empty() {
@@ -767,10 +766,19 @@ fn snapshot_from_outputs(
     snapshot_from_outputs_with_ssids(devices, profiles, scans, &pairs)
 }
 
+/// Polkit may refuse scanning while still allowing saved profiles to be used.
+fn scan_forbidden(reason: UnavailableReason) -> bool {
+    matches!(
+        reason,
+        UnavailableReason::PermissionDenied | UnavailableReason::AccessDenied
+    )
+}
+
 /// Validate a connect request against a fresh, adapter-scoped snapshot before
 /// activating a connection. Both the saved profile UUID and its SSID must be
 /// present in this adapter's scan, so a stale or persisted id can never
-/// connect an unknown or same-named network.
+/// connect an unknown or same-named network. Where scanning is forbidden, the
+/// profile and its adapter binding are all there is to check (as on Windows).
 fn connect_saved(adapter_id: &str, network_id: &str) -> ActionOutcome {
     if !safe_id(adapter_id) || !valid_uuid(network_id) {
         return ActionOutcome::Failed(UnavailableReason::ProfileMissing);
@@ -792,18 +800,22 @@ fn connect_saved(adapter_id: &str, network_id: &str) -> ActionOutcome {
         ]),
         deadline,
     );
-    let result = match scan {
-        Ok(result) => result,
+    let visible = match scan {
+        Ok(result) if result.success => Some(visible_networks(&result.text)),
+        Ok(result) => {
+            let reason = classify_nmcli_error(
+                result.exit_code,
+                &result.stderr,
+                UnavailableReason::InvalidOutput,
+            );
+            if !scan_forbidden(reason) {
+                return ActionOutcome::Failed(reason);
+            }
+            None
+        }
+        Err(reason) if scan_forbidden(reason) => None,
         Err(reason) => return ActionOutcome::Failed(reason),
     };
-    if !result.success {
-        return ActionOutcome::Failed(classify_nmcli_error(
-            result.exit_code,
-            &result.stderr,
-            UnavailableReason::InvalidOutput,
-        ));
-    }
-    let visible = visible_networks(&result.text);
     // A profile with this exact UUID must still exist and be a Wi-Fi profile.
     let profile = run_until(
         NMCLI,
@@ -841,7 +853,7 @@ fn connect_saved(adapter_id: &str, network_id: &str) -> ActionOutcome {
     let Some(ssid) = ssid else {
         return ActionOutcome::Failed(UnavailableReason::ProfileMissing);
     };
-    if !visible.iter().any(|n| n.ssid == ssid) {
+    if visible.is_some_and(|seen| !seen.iter().any(|n| n.ssid == ssid)) {
         return ActionOutcome::Failed(UnavailableReason::ProfileMissing);
     }
     match run_until(
@@ -859,9 +871,39 @@ fn connect_saved(adapter_id: &str, network_id: &str) -> ActionOutcome {
     }
 }
 
+fn is_wifi_device(device_status: &str, adapter_id: &str) -> bool {
+    parse_wifi_device_rows(device_status)
+        .iter()
+        .any(|cols| cols[0] == adapter_id)
+}
+
+/// `nmcli device disconnect` takes any device, so a wired or VPN name sent by
+/// mistake is refused here.
 fn disconnect(adapter_id: &str) -> ActionOutcome {
     if !safe_id(adapter_id) {
         return ActionOutcome::Failed(UnavailableReason::NoAdapter);
+    }
+    let status = run(
+        NMCLI,
+        &args(&[
+            "--terse",
+            "--fields",
+            "DEVICE,TYPE,STATE,CONNECTION",
+            "device",
+            "status",
+        ]),
+    );
+    match status {
+        Ok(result) if result.success && is_wifi_device(&result.text, adapter_id) => {}
+        Ok(result) if result.success => return ActionOutcome::Failed(UnavailableReason::NoAdapter),
+        Ok(result) => {
+            return ActionOutcome::Failed(classify_nmcli_error(
+                result.exit_code,
+                &result.stderr,
+                UnavailableReason::InvalidOutput,
+            ))
+        }
+        Err(reason) => return ActionOutcome::Failed(reason),
     }
     match run(NMCLI, &args(&["device", "disconnect", adapter_id])) {
         Ok(result) if result.success => ActionOutcome::Accepted,
@@ -1037,6 +1079,7 @@ mod tests {
             ":30:Home\n*:65: Home \n:90:Home\n",
             &saved,
             &|uuid| Some(if uuid == UUID_A { "Home" } else { " Home " }.to_owned()),
+            false,
         );
         assert_eq!(row.connected_ssid.as_deref(), Some(" Home "));
         assert_eq!(row.networks[0].signal, SignalQuality::new(90));
@@ -1236,5 +1279,26 @@ mod tests {
         assert_eq!(sizes, [super::PROFILE_BATCH, 3]);
         assert_eq!(details.len(), ids.len() - 1);
         assert!(!details.contains_key(bad));
+    }
+
+    #[test]
+    fn only_wifi_devices_may_be_disconnected() {
+        let status = "eth0:ethernet:connected:Wired\nwg0:wireguard:connected:wg0\n\
+                      wlan0:wifi:connected:Home\n";
+        assert!(super::is_wifi_device(status, "wlan0"));
+        for other in ["eth0", "wg0", "help", "missing"] {
+            assert!(!super::is_wifi_device(status, other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_forbidden_scan_still_names_the_connected_network() {
+        let saved = saved_wifi_profiles(&format!("{UUID_A}:802-11-wireless:Home-Profile\n"));
+        let row = super::split_terse("wlan0:wifi:connected:Home-Profile");
+        let ssid = |_: &str| Some("Home".to_owned());
+        let forbidden = super::adapter_from_outputs(&row, "", &saved, &ssid, true);
+        assert_eq!(forbidden.connected_ssid.as_deref(), Some("Home"));
+        let empty_scan = super::adapter_from_outputs(&row, "", &saved, &ssid, false);
+        assert_eq!(empty_scan.connected_ssid, None);
     }
 }

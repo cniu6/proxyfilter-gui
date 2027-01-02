@@ -451,7 +451,7 @@ fn owned_sockets_name_this_process_for_its_listener_and_udp_socket() {
     let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let me = std::process::id();
-    let sockets = super::owned_sockets();
+    let sockets = super::owned_sockets().expect("a readable socket table");
     assert!(sockets
         .iter()
         .any(|s| s.listening && s.pid == me && s.local == tcp.local_addr().unwrap()));

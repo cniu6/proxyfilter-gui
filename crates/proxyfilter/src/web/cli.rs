@@ -227,6 +227,7 @@ pub(crate) fn execute(data_dir: &Path, action: WebAction) -> Result<Value> {
         }
         WebAction::Entry(change) => {
             let mut settings = load(data_dir)?;
+            let show = matches!(change, Entry::Show);
             match change {
                 Entry::Show => {}
                 Entry::New => settings.entry.clear(),
@@ -235,8 +236,12 @@ pub(crate) fn execute(data_dir: &Path, action: WebAction) -> Result<Value> {
                         .map_err(|_| Problem::new(tr::invalid_entry, "PF1109"))?;
                 }
             }
-            settings::complete(&mut settings).context(Problem::new(tr::save_failed, "PF1110"))?;
-            save(data_dir, &settings)?;
+            let filled = settings::complete(&mut settings)
+                .context(Problem::new(tr::save_failed, "PF1110"))?;
+            // Showing must not replace a file the running panel also writes.
+            if filled || !show {
+                save(data_dir, &settings)?;
+            }
             json!({ "ok": true, "entry": settings.entry, "address": address(&settings)? })
         }
         WebAction::Password(source) => change_sign_in(data_dir, source)?,
@@ -245,8 +250,10 @@ pub(crate) fn execute(data_dir: &Path, action: WebAction) -> Result<Value> {
             if renew {
                 settings.token.clear();
             }
-            settings::complete(&mut settings).context(Problem::new(tr::save_failed, "PF1110"))?;
-            save(data_dir, &settings)?;
+            // A renewed token was just cleared, so it counts as filled.
+            if settings::complete(&mut settings).context(Problem::new(tr::save_failed, "PF1110"))? {
+                save(data_dir, &settings)?;
+            }
             json!({ "ok": true, "token": settings.token })
         }
         WebAction::Cards => {
@@ -356,5 +363,21 @@ mod tests {
         assert_eq!(off["enabled"], json!(false));
         assert_eq!(load(&dir).unwrap().token, token.as_str().unwrap());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn showing_the_entry_or_token_leaves_the_file_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("web.json");
+        let text = format!(
+            r#"{{"token":"{}","entry":"existing-entry01","_untouched":true}}"#,
+            "a".repeat(64)
+        );
+        std::fs::write(&path, &text).unwrap();
+        execute(dir.path(), WebAction::Entry(Entry::Show)).unwrap();
+        execute(dir.path(), WebAction::Token { renew: false }).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        execute(dir.path(), WebAction::Token { renew: true }).unwrap();
+        assert_ne!(std::fs::read_to_string(&path).unwrap(), text);
     }
 }
