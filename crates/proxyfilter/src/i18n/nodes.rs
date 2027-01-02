@@ -53,6 +53,7 @@ crate::i18n::catalog! {
     strat_failover;
     strat_lb;
     strat_random;
+    strategy_help;
     members;
     selected_members_empty;
     available_members;
@@ -61,6 +62,7 @@ crate::i18n::catalog! {
     fallback_hint;
     max_latency;
     tolerance_ms;
+    latency_help;
     save_group;
     group_saved;
     group_deleted;

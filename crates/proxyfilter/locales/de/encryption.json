@@ -23,7 +23,7 @@
   "unlock_open_dir_failed": "Der Datenordner konnte nicht automatisch geöffnet werden.",
   "section_title": "Dateiverschlüsselung",
   "row_title": "Verschlüsselung von Konfiguration und Profilen",
-  "row_summary": "Schützt config.toml und gespeicherte Profile mit Passphrase und authentifizierter Verschlüsselung. Im Headless- oder Dienstmodus PROXYFILTER_PASSPHRASE_FILE angeben.",
+  "row_summary": "Verschlüsselt Einstellungen und Profile mit einem Kennwort, sodass eine kopierte Datei keine Knotenpasswörter verrät. Vergessen heißt verloren. Dienst und Headless-Betrieb brauchen PROXYFILTER_PASSPHRASE_FILE.",
   "status_encrypted": "Verschlüsselt",
   "status_unencrypted": "Unverschlüsselt",
   "enable_button": "Verschlüsselung aktivieren",

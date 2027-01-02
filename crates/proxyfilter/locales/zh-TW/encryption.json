@@ -23,7 +23,7 @@
   "unlock_open_dir_failed": "無法自動開啟資料夾。",
   "section_title": "靜態加密",
   "row_title": "設定與檔案加密",
-  "row_summary": "使用密碼與驗證加密保護主設定及已儲存檔案。無視窗或服務模式請透過 PROXYFILTER_PASSPHRASE_FILE 提供密碼檔案。",
+  "row_summary": "用密碼加密設定和檔案，別人拿到檔案也看不到節點密碼。忘記密碼就找不回。開機服務和無視窗執行要用 PROXYFILTER_PASSPHRASE_FILE 指定密碼檔案。",
   "status_encrypted": "已加密",
   "status_unencrypted": "未加密",
   "enable_button": "啟用加密",

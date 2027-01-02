@@ -23,7 +23,7 @@
   "unlock_open_dir_failed": "Could not open the data folder automatically.",
   "section_title": "Encryption at Rest",
   "row_title": "Configuration & Profile Encryption",
-  "row_summary": "Protects config.toml and saved profiles with a passphrase and authenticated encryption. In headless or service mode, provide PROXYFILTER_PASSPHRASE_FILE.",
+  "row_summary": "Encrypts settings and profiles with a passphrase, so a copied file does not reveal node passwords. A lost passphrase cannot be recovered. Service and headless mode need PROXYFILTER_PASSPHRASE_FILE.",
   "status_encrypted": "Encrypted",
   "status_unencrypted": "Unencrypted",
   "enable_button": "Enable Encryption",

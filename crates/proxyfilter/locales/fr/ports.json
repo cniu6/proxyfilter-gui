@@ -13,6 +13,7 @@
   "route_follow": "Suivre les règles",
   "route_direct": "Direct fixe",
   "route_fixed": "Nœud, groupe ou chaîne fixe",
+  "route_help": "Suivre les règles : les règles décident.\nDirect fixe : sans règles, tout en direct.\nNœud, groupe ou chaîne fixe : sans règles, tout par cette sortie.",
   "edit": "Modifier",
   "copy": "Copier",
   "start": "Démarrer",

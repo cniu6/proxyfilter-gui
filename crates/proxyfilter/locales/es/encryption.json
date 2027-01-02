@@ -23,7 +23,7 @@
   "unlock_open_dir_failed": "No se pudo abrir la carpeta de datos automáticamente.",
   "section_title": "Cifrado en reposo",
   "row_title": "Cifrado de configuración y perfiles",
-  "row_summary": "Protege config.toml y los perfiles guardados con una frase de contraseña y cifrado autenticado. En modo sin ventana o de servicio, define PROXYFILTER_PASSPHRASE_FILE.",
+  "row_summary": "Cifra ajustes y perfiles con una frase de contraseña: un archivo copiado no revela las contraseñas de los nodos. Si la olvidas no se recupera. El servicio y el modo sin ventana necesitan PROXYFILTER_PASSPHRASE_FILE.",
   "status_encrypted": "Cifrado",
   "status_unencrypted": "Sin cifrar",
   "enable_button": "Activar cifrado",

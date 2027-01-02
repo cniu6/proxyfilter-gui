@@ -23,7 +23,7 @@
   "unlock_open_dir_failed": "Impossible d’ouvrir automatiquement le dossier de données.",
   "section_title": "Chiffrement des fichiers",
   "row_title": "Chiffrement de la configuration et des profils",
-  "row_summary": "Protège config.toml et les profils enregistrés par une phrase secrète et un chiffrement authentifié. En mode sans fenêtre ou service, fournissez PROXYFILTER_PASSPHRASE_FILE.",
+  "row_summary": "Chiffre réglages et profils avec une phrase secrète : un fichier copié ne révèle pas les mots de passe des nœuds. Oubliée, elle est irrécupérable. Service et mode sans fenêtre exigent PROXYFILTER_PASSPHRASE_FILE.",
   "status_encrypted": "Chiffré",
   "status_unencrypted": "Non chiffré",
   "enable_button": "Activer le chiffrement",

@@ -23,7 +23,7 @@
   "unlock_open_dir_failed": "Veri klasörü otomatik açılamadı.",
   "section_title": "Diskte şifreleme",
   "row_title": "Yapılandırma ve profil şifrelemesi",
-  "row_summary": "config.toml dosyasını ve kayıtlı profilleri parola ve kimliği doğrulanmış şifrelemeyle korur. Penceresiz veya hizmet modunda PROXYFILTER_PASSPHRASE_FILE sağlayın.",
+  "row_summary": "Ayarları ve profilleri parolayla şifreler; kopyalanan dosya düğüm parolalarını göstermez. Unutulan parola geri alınamaz. Hizmet ve penceresiz kip PROXYFILTER_PASSPHRASE_FILE ister.",
   "status_encrypted": "Şifreli",
   "status_unencrypted": "Şifresiz",
   "enable_button": "Şifrelemeyi aç",

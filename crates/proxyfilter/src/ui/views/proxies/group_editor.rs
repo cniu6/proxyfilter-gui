@@ -205,8 +205,10 @@ pub(super) fn render(
                 .child(draft.notes.render(tr::group_notes(), cx).min_w(px(160.))),
         )
         .child(
-            v_flex().gap_1().child(hint(tr::strategy(), cx)).child(
-                crate::ui::widgets::segmented::segmented_wrap(
+            v_flex()
+                .gap_1()
+                .child(hint(tr::strategy(), cx))
+                .child(crate::ui::widgets::segmented::segmented_wrap(
                     "grp-strategy",
                     &strategies
                         .into_iter()
@@ -219,8 +221,8 @@ pub(super) fn render(
                         }
                     },
                     cx,
-                ),
-            ),
+                ))
+                .child(hint(tr::strategy_help(), cx)),
         )
         .child(
             v_flex()
@@ -255,6 +257,7 @@ pub(super) fn render(
                         .min_w(px(140.)),
                 ),
         )
+        .child(hint(tr::latency_help(), cx))
         .child(setting_switch_row(
             "grp-fallback-direct",
             tr::fallback_direct(),
