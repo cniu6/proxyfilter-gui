@@ -245,6 +245,11 @@ impl Plan {
                 old_w.stop();
             }
         }
+        for entry in self.next.values() {
+            if let Some(worker) = &entry.worker {
+                worker.activate();
+            }
+        }
         lifecycle.forwards.0.store(Arc::new(self.next));
     }
 }

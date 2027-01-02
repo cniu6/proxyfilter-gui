@@ -14,7 +14,9 @@ use proxyfilter_core::{
 };
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::io::{split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{
+    split, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
+};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
@@ -22,8 +24,13 @@ impl Session {
     /// Whether a host name read from the client's first bytes could change
     /// what happens to a tunnel requested by address.
     fn wants_host(&self, command: Command, process: &ClientProcess, ip: IpAddr, port: u16) -> bool {
-        matches!(command, Command::SocksConnect | Command::HttpConnect)
-            && self.port.as_ref().is_none_or(|p| p.config.follow_rules)
+        matches!(
+            command,
+            Command::SocksConnect
+                | Command::Socks4Connect
+                | Command::HttpConnect
+                | Command::HttpPlain
+        ) && self.port.as_ref().is_none_or(|p| p.config.follow_rules)
             && sniff::policy_wants_host(
                 &self.dns,
                 &self.loop_guard,
@@ -65,21 +72,65 @@ impl Session {
                 crate::dns::FakeLookup::NotFake => {}
             }
         }
+        const MAX_SNIFF_BYTES: usize = 16 * 1024;
+        const SNIFF_MORE_WAIT: Duration = Duration::from_secs(2);
         let dst_ip = target.host.parse::<IpAddr>().ok();
         // A client that only hands over an address names the site in its first
-        // bytes. It sends them once the tunnel is confirmed, so confirm first
-        // when a domain rule may still decide; a refusal is then a reset.
+        // bytes. Plain HTTP already carries the request head in `initial_payload`;
+        // tunnelled commands send them once the tunnel is confirmed, so confirm
+        // first when a domain rule may still decide (a refusal is then a reset).
         let mut confirmed = false;
         let mut announced = None;
+        let mut sniffed_bytes = Vec::new();
         if dst_ip.is_some_and(|ip| self.wants_host(command, &process, ip, target.port)) {
-            announced = sniff::tcp_host(client.buffer()).host();
-            if client.buffer().is_empty() {
+            if command == Command::HttpPlain {
+                announced = sniff::tcp_host(&initial_payload).host();
+            } else if client.buffer().is_empty() {
                 let unspecified = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0);
                 command
                     .reply(client.get_mut(), Reply::Connected(unspecified))
                     .await?;
                 confirmed = true;
                 announced = sniff::peek_host(client.get_ref(), target.port).await;
+            } else {
+                match sniff::tcp_host(client.buffer()) {
+                    sniff::Found::Host(host) => announced = Some(host),
+                    sniff::Found::Nothing => {}
+                    sniff::Found::More => {
+                        let unspecified = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0);
+                        command
+                            .reply(client.get_mut(), Reply::Connected(unspecified))
+                            .await?;
+                        confirmed = true;
+                        sniffed_bytes.extend_from_slice(client.buffer());
+                        let buffered = client.buffer().len();
+                        client.consume(buffered);
+                        let deadline = tokio::time::Instant::now() + SNIFF_MORE_WAIT;
+                        let mut tmp = [0u8; 4096];
+                        while sniffed_bytes.len() < MAX_SNIFF_BYTES {
+                            let cap = tmp.len().min(MAX_SNIFF_BYTES - sniffed_bytes.len());
+                            let Ok(Ok(n)) = tokio::time::timeout_at(
+                                deadline,
+                                client.get_mut().read(&mut tmp[..cap]),
+                            )
+                            .await
+                            else {
+                                break;
+                            };
+                            if n == 0 {
+                                break;
+                            }
+                            sniffed_bytes.extend_from_slice(&tmp[..n]);
+                            match sniff::tcp_host(&sniffed_bytes) {
+                                sniff::Found::More => {}
+                                done => {
+                                    announced = done.host();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         let query = FlowQuery {
@@ -304,7 +355,8 @@ impl Session {
         }
         // Unwrap the 8 KiB handshake BufReader so steady-state relaying copies
         // directly from the kernel socket into the adaptive pump buffer.
-        let early_tunnel_bytes = client.buffer().to_vec();
+        let mut early_tunnel_bytes = sniffed_bytes;
+        early_tunnel_bytes.extend_from_slice(client.buffer());
         let client = client.into_inner();
         crate::udp_socket::configure_tcp_keepalive(&client);
         let mut name = sniff::NameProbe::new(&flow);
@@ -390,14 +442,14 @@ impl Session {
                     pre.extend_from_slice(&early_tunnel_bytes);
                     let chained = std::io::Cursor::new(pre).chain(client_in);
                     // Port 53 carries DNS messages, not a host name.
-                    tokio::try_join!(
+                    relay_with_drain_timeout(
                         pump(
                             chained,
                             upstream_out,
                             &flow,
                             true,
                             dns_arg,
-                            sniff::NameProbe::off()
+                            sniff::NameProbe::off(),
                         ),
                         pump(
                             upstream_in,
@@ -405,11 +457,12 @@ impl Session {
                             &flow,
                             false,
                             None,
-                            sniff::NameProbe::off()
+                            sniff::NameProbe::off(),
                         ),
                     )
+                    .await
                 } else {
-                    tokio::try_join!(
+                    relay_with_drain_timeout(
                         pump(client_in, upstream_out, &flow, true, dns_arg, name),
                         pump(
                             upstream_in,
@@ -417,9 +470,10 @@ impl Session {
                             &flow,
                             false,
                             None,
-                            sniff::NameProbe::off()
+                            sniff::NameProbe::off(),
                         ),
                     )
+                    .await
                 }
             } => res,
         };
@@ -429,7 +483,7 @@ impl Session {
             &process,
             &target,
             proxied_route,
-            transfer.map(drop),
+            transfer,
         )
     }
 }
@@ -482,6 +536,41 @@ fn finish(
     }
 }
 
+/// Maximum time to keep draining the opposite direction after one side half-closes.
+const HALF_CLOSE_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
+
+async fn relay_with_drain_timeout(
+    upload: impl std::future::Future<Output = Result<()>>,
+    download: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+    relay_with_timeout(upload, download, HALF_CLOSE_DRAIN_TIMEOUT).await
+}
+
+async fn relay_with_timeout(
+    upload: impl std::future::Future<Output = Result<()>>,
+    download: impl std::future::Future<Output = Result<()>>,
+    drain_timeout: Duration,
+) -> Result<()> {
+    tokio::pin!(upload);
+    tokio::pin!(download);
+    tokio::select! {
+        res = &mut upload => {
+            res?;
+            match timeout(drain_timeout, &mut download).await {
+                Ok(res) => res,
+                Err(_) => Ok(()),
+            }
+        }
+        res = &mut download => {
+            res?;
+            match timeout(drain_timeout, &mut upload).await {
+                Ok(res) => res,
+                Err(_) => Ok(()),
+            }
+        }
+    }
+}
+
 async fn write_early_payload(
     upstream: &mut (impl AsyncWrite + Unpin),
     payload: &[u8],
@@ -496,6 +585,7 @@ async fn write_early_payload(
         flow.add_bytes(n as u64, 0);
         pending = &pending[n..];
     }
+    upstream.flush().await?;
     Ok(())
 }
 
@@ -573,6 +663,9 @@ async fn pump(
         } else {
             flow.add_bytes(0, chunk_written);
         }
+        // Flush buffered transports (Shadowsocks AEAD / TLS) after each relayed
+        // chunk so request-response protocols never deadlock waiting for a reply.
+        output.flush().await?;
         // Zero-delay adaptive upsizing: idle/chatty streams stay at 16 KiB,
         // while saturated streams immediately double up to 128 KiB.
         if was_full && buf.len() < MAX_PUMP_BUF {
@@ -683,5 +776,280 @@ mod tests {
             let ((), drained) = tokio::try_join!(up, down).unwrap();
             assert_eq!(drained, b"tail-payload", "kind={kind:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn write_early_payload_and_pump_flush_buffered_writer_immediately() {
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct BufferedState {
+            staged: Vec<u8>,
+            flushed: Vec<u8>,
+            flush_count: usize,
+        }
+
+        struct BufferedFlushWriter(Arc<Mutex<BufferedState>>);
+
+        impl AsyncWrite for BufferedFlushWriter {
+            fn poll_write(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+                buf: &[u8],
+            ) -> Poll<io::Result<usize>> {
+                self.0.lock().unwrap().staged.extend_from_slice(buf);
+                Poll::Ready(Ok(buf.len()))
+            }
+
+            fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+                let mut state = self.0.lock().unwrap();
+                let staged = std::mem::take(&mut state.staged);
+                state.flushed.extend_from_slice(&staged);
+                state.flush_count += 1;
+                Poll::Ready(Ok(()))
+            }
+
+            fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let store = Arc::new(proxyfilter_core::TelemetryStore::new());
+        let record = ConnectionRecord {
+            id: 2,
+            timestamp_ms: 0,
+            pid: 0,
+            process_name: "test".into(),
+            process_path: String::new(),
+            protocol: TransportProtocol::Tcp,
+            is_ipv6: false,
+            src_addr: "127.0.0.1:2".into(),
+            dst_host: "127.0.0.1".into(),
+            dst_ip: None,
+            dst_port: 80,
+            rule_name: "test".into(),
+            rule_source: RuleSource::User,
+            action_label: "Direct".into(),
+            engine_used: proxyfilter_core::EngineMode::MixedInbound,
+            nic_name: String::new(),
+            up_bytes: 0,
+            down_bytes: 0,
+            rtt_ms: 0,
+            lifetime_ms: 0,
+            state: ConnectionState::Active,
+            failure: None,
+        };
+        let flow = store.begin_flow(record, 0, &RuleAction::Direct, true);
+
+        let state = Arc::new(Mutex::new(BufferedState::default()));
+        let mut early_writer = BufferedFlushWriter(Arc::clone(&state));
+        write_early_payload(&mut early_writer, b"early-head", &flow)
+            .await
+            .unwrap();
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.flushed, b"early-head");
+            assert!(guard.staged.is_empty());
+            assert_eq!(guard.flush_count, 1);
+        }
+
+        let (mut tx, rx) = tokio::io::duplex(256);
+        let pump_state = Arc::new(Mutex::new(BufferedState::default()));
+        let pump_writer = BufferedFlushWriter(Arc::clone(&pump_state));
+        let task = tokio::spawn(async move {
+            pump(rx, pump_writer, &flow, true, None, sniff::NameProbe::off()).await
+        });
+        tx.write_all(b"req-chunk").await.unwrap();
+        // Even while the client keeps the stream open (no EOF), `pump` must flush
+        // the chunk so the upstream receives it and can answer.
+        let mut waited = 0;
+        loop {
+            let flushed = pump_state.lock().unwrap().flushed.as_slice() == b"req-chunk";
+            if flushed {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            waited += 1;
+            assert!(waited < 100, "pump did not flush chunk before EOF");
+        }
+        assert!(pump_state.lock().unwrap().staged.is_empty());
+        drop(tx);
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn relay_with_timeout_bounds_stalled_half_close_and_drains_timely_reply() {
+        timeout(
+            Duration::from_secs(2),
+            relay_with_timeout(
+                async { Ok(()) },
+                std::future::pending::<Result<()>>(),
+                Duration::from_millis(40),
+            ),
+        )
+        .await
+        .expect("stalled opposite half must finish after drain timeout")
+        .unwrap();
+
+        let err = relay_with_timeout(
+            async { Ok(()) },
+            async {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                Err(anyhow::anyhow!("tail-error"))
+            },
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("tail-error"));
+    }
+
+    #[tokio::test]
+    async fn http_plain_socks4_and_pipelined_http_connect_sniff_domain_rules() {
+        use proxyfilter_core::RoutingRule;
+        use std::sync::Arc;
+        use tokio::net::TcpListener;
+        use tokio::sync::watch;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mixed_addr = listener.local_addr().unwrap();
+        let ctx = crate::transparent::tests::ctx(RuleAction::Direct);
+        let block_rule = RoutingRule {
+            id: "block-domain".into(),
+            name: "block-domain".into(),
+            enabled: true,
+            domains: vec!["*.blocked.test".into()],
+            action: RuleAction::Block,
+            ..Default::default()
+        };
+        ctx.rules
+            .hot_reload(vec![block_rule], vec![], RuleAction::Direct);
+        let (_stop, rx) = watch::channel(false);
+        tokio::spawn(super::super::serve_listener(listener, Arc::clone(&ctx), rx));
+
+        // 1. Plain HTTP proxy with IP URI + domain Host header must sniff Host.
+        let mut plain = TcpStream::connect(mixed_addr).await.unwrap();
+        plain
+            .write_all(b"GET http://198.51.100.7:80/ HTTP/1.1\r\nHost: plain.blocked.test\r\n\r\n")
+            .await
+            .unwrap();
+        let mut resp = Vec::new();
+        timeout(Duration::from_secs(3), plain.read_to_end(&mut resp))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            resp.starts_with(b"HTTP/1.1 403"),
+            "expected 403 for blocked HttpPlain Host, got {:?}",
+            String::from_utf8_lossy(&resp)
+        );
+
+        // 2. SOCKS4 IPv4 CONNECT must participate in domain sniffing.
+        let mut s4 = TcpStream::connect(mixed_addr).await.unwrap();
+        s4.write_all(&[4, 1, 0, 80, 198, 51, 100, 7, 0])
+            .await
+            .unwrap();
+        let mut s4_reply = [0u8; 8];
+        timeout(Duration::from_secs(3), s4.read_exact(&mut s4_reply))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&s4_reply[..2], &[0, 90]);
+        s4.write_all(b"GET / HTTP/1.1\r\nHost: s4.blocked.test\r\n\r\n")
+            .await
+            .unwrap();
+        let mut sink = [0u8; 16];
+        let _ = timeout(Duration::from_secs(3), s4.read(&mut sink)).await;
+        let mut waited = 0;
+        while !ctx
+            .telemetry
+            .snapshot(16)
+            .recent_connections
+            .iter()
+            .any(|c| c.dst_host == "s4.blocked.test" && c.state == ConnectionState::Blocked)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            waited += 1;
+            assert!(waited < 200, "SOCKS4 sniffed block was not recorded");
+        }
+
+        // 3. Pipelined HTTP CONNECT with partial HTTP request (`Found::More`) must
+        //    still reply 200, read the rest, and enforce the domain rule.
+        let mut pipe_block = TcpStream::connect(mixed_addr).await.unwrap();
+        pipe_block
+            .write_all(
+                b"CONNECT 198.51.100.7:80 HTTP/1.1\r\nHost: 198.51.100.7:80\r\n\r\n\
+                  GET / HTTP/1.1\r\n",
+            )
+            .await
+            .unwrap();
+        let mut ok_head = [0u8; 39];
+        timeout(Duration::from_secs(3), pipe_block.read_exact(&mut ok_head))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&ok_head, b"HTTP/1.1 200 Connection Established\r\n\r\n");
+        pipe_block
+            .write_all(b"Host: pipe.blocked.test\r\n\r\n")
+            .await
+            .unwrap();
+        let _ = timeout(Duration::from_secs(3), pipe_block.read(&mut sink)).await;
+        let mut waited = 0;
+        while !ctx
+            .telemetry
+            .snapshot(16)
+            .recent_connections
+            .iter()
+            .any(|c| c.dst_host == "pipe.blocked.test" && c.state == ConnectionState::Blocked)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            waited += 1;
+            assert!(
+                waited < 200,
+                "pipelined HTTP CONNECT sniffed block was not recorded"
+            );
+        }
+
+        // 4. Pipelined HTTP CONNECT (`Found::More`) to an allowed host must preserve
+        //    both the initially buffered prefix and follow-up bytes in order.
+        let expected = b"GET / HTTP/1.1\r\nHost: ok.allowed.test\r\n\r\n";
+        let echo = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let echo_port = echo.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut s, _)) = echo.accept().await {
+                let mut buf = vec![0u8; expected.len()];
+                if s.read_exact(&mut buf).await.is_ok() {
+                    let _ = s.write_all(&buf).await;
+                }
+            }
+        });
+        let mut pipe_ok = TcpStream::connect(mixed_addr).await.unwrap();
+        pipe_ok
+            .write_all(
+                format!(
+                    "CONNECT 127.0.0.1:{echo_port} HTTP/1.1\r\n\
+                     Host: 127.0.0.1:{echo_port}\r\n\r\n\
+                     GET / HTTP/1.1\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut ok_head2 = [0u8; 39];
+        timeout(Duration::from_secs(3), pipe_ok.read_exact(&mut ok_head2))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&ok_head2, b"HTTP/1.1 200 Connection Established\r\n\r\n");
+        pipe_ok
+            .write_all(b"Host: ok.allowed.test\r\n\r\n")
+            .await
+            .unwrap();
+        let mut echoed = vec![0u8; expected.len()];
+        timeout(Duration::from_secs(3), pipe_ok.read_exact(&mut echoed))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(echoed.as_slice(), expected.as_slice());
     }
 }

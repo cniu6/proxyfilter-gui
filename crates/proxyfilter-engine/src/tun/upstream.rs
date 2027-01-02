@@ -1234,34 +1234,47 @@ pub(crate) async fn run_udp(
     let start = Instant::now();
     let mut name = NameProbe::new(&req.flow);
     let dst = canonical(req.dst);
-    // A FakeIP destination carries its domain: direct flows go to the real
-    // address, proxied flows hand the domain to the SOCKS5/Shadowsocks relay.
-    // Replies keep the fake address the app sent to.
-    let fake_domain = req
-        .domain
-        .as_deref()
-        .filter(|_| req.named || crate::dns::current().is_some_and(|s| s.owns(dst.ip())));
+    // A FakeIP or domain-addressed destination carries its domain: direct flows
+    // go to the real address, proxied flows hand the domain to the relay.
+    // Replies keep the address the app sent to.
+    let fake_domain = req.domain.as_deref().filter(|_| {
+        dst.ip().is_unspecified()
+            || req.named
+            || crate::dns::current().is_some_and(|s| s.owns(dst.ip()))
+    });
     let mut upstream_dst = dst;
     if let (Some(domain), RuleAction::Direct | RuleAction::DirectNic(_)) =
         (fake_domain, &req.action)
     {
         let dns = req.ctx.dns_cfg.load_full();
         let app_is_v4 = src.is_ipv4();
+        let allow_cross_family = dst.ip().is_unspecified() && matches!(reply, UdpReply::Payload(_));
         let real = crate::dns::resolve_direct(domain, dst.port())
             .await
             .ok()
             .and_then(|all| {
-                all.into_iter()
+                let mut candidates: Vec<SocketAddr> = all
+                    .into_iter()
                     .map(canonical)
-                    .filter(|a| direct_fake_candidate_allowed(*a, app_is_v4, req.guard))
-                    .take(8)
-                    .find(|a| {
-                        let ip_str = a.ip().to_string();
-                        !req.ctx.loop_guard.targets_listener(&ip_str, a.port())
-                            && !(dns.bypass_lan_multicast
-                                && proxyfilter_core::is_multicast_or_link_local(a.ip()))
-                            && direct_ip_allowed_by_rules(&req, *a, TransportProtocol::Udp)
+                    .filter(|a| {
+                        let want_v4 = if allow_cross_family {
+                            a.is_ipv4()
+                        } else {
+                            app_is_v4
+                        };
+                        direct_fake_candidate_allowed(*a, want_v4, req.guard)
                     })
+                    .collect();
+                if allow_cross_family {
+                    candidates.sort_by_key(|a| a.is_ipv4() != app_is_v4);
+                }
+                candidates.into_iter().take(8).find(|a| {
+                    let ip_str = a.ip().to_string();
+                    !req.ctx.loop_guard.targets_listener(&ip_str, a.port())
+                        && !(dns.bypass_lan_multicast
+                            && proxyfilter_core::is_multicast_or_link_local(a.ip()))
+                        && direct_ip_allowed_by_rules(&req, *a, TransportProtocol::Udp)
+                })
             });
         let Some(real) = real else {
             req.flow.fail_with(proxyfilter_core::FailureReason::Resolve);
@@ -1301,11 +1314,7 @@ pub(crate) async fn run_udp(
         req.guard.physical_mtu(req.dst.is_ipv6()),
     );
     let target = proxied.then(|| {
-        if let Some(host) = req
-            .domain
-            .as_deref()
-            .filter(|_| dst.ip().is_unspecified() || fake_domain.is_some())
-        {
+        if let Some(host) = fake_domain {
             wire::Target {
                 host: host.trim_end_matches('.').to_ascii_lowercase(),
                 port: dst.port(),
@@ -1678,6 +1687,79 @@ mod guard_tests {
         // Mismatched IP families fail build_udp_packet and increment counter.
         assert!(reply.send(v6, v4, b"bad").await);
         assert_eq!(dropped_udp_reply_count(), before + 1);
+    }
+
+    #[tokio::test]
+    async fn direct_udp_resolves_domain_when_dst_ip_is_unspecified() {
+        let echo = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let echo_port = echo.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 64];
+            if let Ok((n, from)) = echo.recv_from(&mut buf).await {
+                let _ = echo.send_to(&buf[..n], from).await;
+            }
+        });
+        let ctx = make_test_context(RuleAction::Direct, DnsAndLeakConfig::default(), false);
+        let record = proxyfilter_core::ConnectionRecord {
+            id: 1,
+            timestamp_ms: 0,
+            pid: 0,
+            process_name: "test".into(),
+            process_path: String::new(),
+            protocol: TransportProtocol::Udp,
+            is_ipv6: false,
+            src_addr: "127.0.0.1:40000".into(),
+            dst_host: "localhost".into(),
+            dst_ip: None,
+            dst_port: echo_port,
+            rule_name: "default".into(),
+            rule_source: proxyfilter_core::RuleSource::Default,
+            action_label: "Direct".into(),
+            engine_used: proxyfilter_core::EngineMode::MixedInbound,
+            nic_name: String::new(),
+            up_bytes: 0,
+            down_bytes: 0,
+            rtt_ms: 0,
+            lifetime_ms: 0,
+            state: proxyfilter_core::ConnectionState::Active,
+            failure: None,
+        };
+        let flow = ctx
+            .telemetry
+            .begin_flow(record, 0, &RuleAction::Direct, true);
+        let req = UpstreamTarget {
+            ctx,
+            dst: SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), echo_port),
+            domain: Some("localhost".into()),
+            named: false,
+            pid: 0,
+            process_name: "test".into(),
+            process_path: String::new(),
+            action: RuleAction::Direct,
+            node: None,
+            nic: None,
+            nic_missing_policy: NicMissingPolicy::default(),
+            guard: OutboundGuard::None,
+            flow,
+        };
+        let (tx, rx) = mpsc::channel(4);
+        let (reply_tx, mut reply_rx) = mpsc::channel(4);
+        tx.send(b"hello-unspec".to_vec()).await.unwrap();
+        let src: SocketAddr = "127.0.0.1:40000".parse().unwrap();
+        let task = tokio::spawn(run_udp(
+            req,
+            src,
+            Duration::from_secs(2),
+            rx,
+            UdpReply::Payload(reply_tx),
+        ));
+        let got = tokio::time::timeout(Duration::from_secs(2), reply_rx.recv())
+            .await
+            .expect("UDP reply before timeout")
+            .expect("non-empty UDP reply");
+        assert_eq!(got, b"hello-unspec");
+        drop(tx);
+        task.await.unwrap();
     }
 }
 
