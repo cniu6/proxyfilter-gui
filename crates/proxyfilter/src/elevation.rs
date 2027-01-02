@@ -649,15 +649,28 @@ pub(crate) fn download_verified_drivers(
 ) -> Result<()> {
     #[cfg(windows)]
     {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
         use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
         let arch = proxyfilter_engine::driver_arch_dir();
         let target_dir = data_dir.join("drivers").join(arch);
         std::fs::create_dir_all(&target_dir).context("failed to create drivers directory")?;
 
+        let mut buf = [0u16; 260];
+        let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        if len == 0 || len >= buf.len() {
+            bail!("unable to locate Windows System32 directory");
+        }
+        let powershell = PathBuf::from(OsString::from_wide(&buf[..len]))
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+
         let script = build_driver_download_script();
-        let mut child = std::process::Command::new("powershell.exe")
+        let mut child = std::process::Command::new(powershell)
             .args([
                 "-NoProfile",
                 "-NonInteractive",

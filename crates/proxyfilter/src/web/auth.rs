@@ -133,8 +133,9 @@ struct Inner {
     /// Oldest first.
     sessions: Vec<Session>,
     failures: HashMap<IpAddr, (u32, Instant)>,
-    /// Every password try not yet proven right, oldest first.
-    tries: VecDeque<Instant>,
+    /// Every password try not yet proven right, oldest first: `(id, at)`.
+    tries: VecDeque<(u64, Instant)>,
+    next_try_id: u64,
     /// Tickets already spent, with their expiry.
     spent: HashMap<String, u64>,
 }
@@ -155,7 +156,7 @@ pub(super) fn source(peer: IpAddr) -> IpAddr {
 impl Inner {
     /// Count a password try, unless there have been too many. It is counted
     /// before the slow check, so that tries sent all at once are counted too.
-    fn count_try(&mut self, peer: IpAddr, now: Instant) -> Result<(), Refused> {
+    fn count_try(&mut self, peer: IpAddr, now: Instant) -> Result<u64, Refused> {
         let left = |since: Instant, window: Duration| {
             Refused::Wait(
                 (window - now.saturating_duration_since(since))
@@ -166,12 +167,12 @@ impl Inner {
         while self
             .tries
             .front()
-            .is_some_and(|at| now.saturating_duration_since(*at) >= ALL_WINDOW)
+            .is_some_and(|(_, at)| now.saturating_duration_since(*at) >= ALL_WINDOW)
         {
             self.tries.pop_front();
         }
         if self.tries.len() >= ALL_FAILURES_BEFORE_WAIT {
-            return Err(left(self.tries[0], ALL_WINDOW));
+            return Err(left(self.tries[0].1, ALL_WINDOW));
         }
         if let Some((count, last)) = self.failures.get(&peer).copied() {
             if now.saturating_duration_since(last) >= WAIT {
@@ -188,14 +189,18 @@ impl Inner {
             let entry = self.failures.entry(peer).or_insert((0, now));
             *entry = (entry.0 + 1, now);
         }
-        self.tries.push_back(now);
-        Ok(())
+        let id = self.next_try_id;
+        self.next_try_id = self.next_try_id.wrapping_add(1);
+        self.tries.push_back((id, now));
+        Ok(id)
     }
 
     /// The try was right after all.
-    fn forgive(&mut self, peer: IpAddr) {
+    fn forgive(&mut self, peer: IpAddr, id: u64) {
         self.failures.remove(&peer);
-        self.tries.pop_back();
+        if let Some(pos) = self.tries.iter().position(|(try_id, _)| *try_id == id) {
+            self.tries.remove(pos);
+        }
     }
 
     fn admit(&mut self, opened_here: bool) -> Result<String, Refused> {
@@ -284,10 +289,10 @@ impl Sessions {
         now: Instant,
     ) -> Result<String, Refused> {
         let peer = source(peer);
-        let hash = {
+        let (try_id, hash) = {
             let mut inner = self.inner.lock();
-            inner.count_try(peer, now)?;
-            inner.access.password.clone()
+            let try_id = inner.count_try(peer, now)?;
+            (try_id, inner.access.password.clone())
         };
         if hash.is_empty()
             || password.len() > crate::web::types::MAX_PASSWORD_BYTES
@@ -295,7 +300,7 @@ impl Sessions {
         {
             return Err(Refused::Wrong);
         }
-        self.inner.lock().forgive(peer);
+        self.inner.lock().forgive(peer, try_id);
         Ok(hash)
     }
 
