@@ -560,6 +560,8 @@ fn unsafe_mirrors_are_rejected_without_weakening_forward_proxy_loopback() {
         "https://user@gh-proxy.com/",
         "https://localhost/",
         "https://sub.localhost/",
+        "https://localhost./",
+        "https://router.local./",
         "https://127.0.0.1/",
         "https://127.0.0.1/prefix",
         "https://127.0.0.1:7890/, https://ghproxy.net/",

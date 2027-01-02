@@ -102,6 +102,8 @@ pub fn split_host_port(server: &str) -> Result<(String, u16)> {
 
 mod journal;
 mod ownership;
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+mod services;
 pub use journal::Recovery as SystemProxyRecovery;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
@@ -160,7 +162,7 @@ impl SystemProxyManager {
             return Ok(SystemProxyRecovery::Nothing);
         };
         let _guard = self.state.lock();
-        let outcome = journal::recover(path, platform_capture_snapshot, platform_restore);
+        let outcome = journal::recover(path, platform_capture_like, platform_restore);
         if let (false, Some(hook)) = (path.exists(), &self.on_hold) {
             hook(false);
         }
@@ -283,6 +285,28 @@ fn platform_capture_snapshot() -> Result<SystemProxySnapshot> {
     {
         anyhow::bail!("当前平台不支持系统代理备份")
     }
+}
+
+/// Read the settings from the backend the backup was taken from: a start
+/// without the desktop's environment must not judge another one.
+fn platform_capture_like(original: &SystemProxySnapshot) -> Result<SystemProxySnapshot> {
+    #[cfg(target_os = "linux")]
+    {
+        if original.linux_kde.is_some() {
+            return Ok(SystemProxySnapshot {
+                linux_kde: Some(unix::kde::capture(&unix::RealRunner)?),
+                ..Default::default()
+            });
+        }
+        if original.linux_gnome.is_some() {
+            return Ok(SystemProxySnapshot {
+                linux_gnome: Some(unix::gnome::capture(&unix::RealRunner)?),
+                ..Default::default()
+            });
+        }
+    }
+    let _ = original;
+    platform_capture_snapshot()
 }
 
 fn platform_apply(

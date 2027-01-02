@@ -22,8 +22,13 @@ impl Session {
     /// Whether a host name read from the client's first bytes could change
     /// what happens to a tunnel requested by address.
     fn wants_host(&self, command: Command, process: &ClientProcess, ip: IpAddr, port: u16) -> bool {
-        matches!(command, Command::SocksConnect | Command::HttpConnect)
-            && self.port.as_ref().is_none_or(|p| p.config.follow_rules)
+        matches!(
+            command,
+            Command::SocksConnect
+                | Command::Socks4Connect
+                | Command::HttpConnect
+                | Command::HttpPlain
+        ) && self.port.as_ref().is_none_or(|p| p.config.follow_rules)
             && sniff::policy_wants_host(
                 &self.dns,
                 &self.loop_guard,
@@ -72,8 +77,15 @@ impl Session {
         let mut confirmed = false;
         let mut announced = None;
         if dst_ip.is_some_and(|ip| self.wants_host(command, &process, ip, target.port)) {
-            announced = sniff::tcp_host(client.buffer()).host();
-            if client.buffer().is_empty() {
+            // A plain HTTP request is already here in full, `Host` included.
+            let plain = command == Command::HttpPlain;
+            announced = sniff::tcp_host(if plain {
+                &initial_payload[..]
+            } else {
+                client.buffer()
+            })
+            .host();
+            if !plain && client.buffer().is_empty() {
                 let unspecified = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0);
                 command
                     .reply(client.get_mut(), Reply::Connected(unspecified))
@@ -496,6 +508,7 @@ async fn write_early_payload(
         flow.add_bytes(n as u64, 0);
         pending = &pending[n..];
     }
+    upstream.flush().await?;
     Ok(())
 }
 
@@ -573,6 +586,9 @@ async fn pump(
         } else {
             flow.add_bytes(0, chunk_written);
         }
+        // An encrypting upstream may still hold the bytes, and the peer may
+        // wait for them before it says anything.
+        output.flush().await?;
         // Zero-delay adaptive upsizing: idle/chatty streams stay at 16 KiB,
         // while saturated streams immediately double up to 128 KiB.
         if was_full && buf.len() < MAX_PUMP_BUF {

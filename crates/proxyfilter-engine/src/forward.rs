@@ -2,7 +2,7 @@
 //! transparent stream pump, flow accounting, and cooperative abort signal.
 
 use crate::transparent;
-use crate::tun::upstream::{self, UdpReply, UpstreamTarget};
+use crate::tun::upstream::{self, Forwarded, UdpReply, UpstreamTarget};
 use crate::EngineContext;
 use anyhow::{ensure, Context, Result};
 use arc_swap::ArcSwap;
@@ -25,6 +25,8 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
 const MAX_UDP_CLIENTS: usize = 4096;
+/// The process name the rules see for a forward that follows them.
+pub(crate) const RULES_NAME: &str = "port-forward";
 /// How long a refused client stays refused before the rules are asked again, so
 /// a blocked stream is not listed and logged once per datagram.
 const REFUSED_FOR: Duration = Duration::from_secs(10);
@@ -308,7 +310,7 @@ fn decide_target(
     let (action, rule_name, rule_source, eval_ns, mut via_nic, nic_missing_policy) =
         if fwd.follow_rules {
             let out = snapshot.evaluate(&FlowQuery {
-                process_name: "port-forward",
+                process_name: RULES_NAME,
                 process_path: "",
                 dst_domain: domain.as_deref(),
                 dst_ip,
@@ -409,11 +411,19 @@ fn decide_target(
         );
         return None;
     }
+    // A domain target has no address yet, so it is dialed by name.
+    let named = domain.is_some();
+    let forwarded = Some(if fwd.follow_rules {
+        Forwarded::ByRules
+    } else {
+        Forwarded::Pinned
+    });
     Some(UpstreamTarget {
+        forwarded,
         ctx: Arc::clone(ctx),
         dst,
         domain,
-        named: false,
+        named,
         pid: 0,
         process_name: format!("forward:{}", fwd.name),
         process_path: String::new(),
@@ -744,6 +754,58 @@ mod tests {
         assert_eq!(umeter.totals().total_tcp, 0);
         assert_eq!(umeter.totals().up_bytes, 5);
         assert_eq!(umeter.totals().down_bytes, 5);
+    }
+
+    #[tokio::test]
+    async fn a_pinned_forward_to_a_name_ignores_the_rules() {
+        let echo_tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tcp_port = echo_tcp.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut s, _)) = echo_tcp.accept().await {
+                let mut buf = [0u8; 64];
+                if let Ok(n) = s.read(&mut buf).await {
+                    let _ = s.write_all(&buf[..n]).await;
+                }
+            }
+        });
+        let udp_port = udp_answering(b"named").await.port();
+        let mut ctx = test_ctx();
+        Arc::get_mut(&mut ctx).unwrap().rules = Arc::new(proxyfilter_core::RuleEngine::new(
+            Vec::new(),
+            Vec::new(),
+            RuleAction::Proxy("absent".into()),
+        ));
+        let named = |protocol, port, target_port| PortForward {
+            id: "f".into(),
+            name: "f".into(),
+            enabled: true,
+            listen_addr: format!("127.0.0.1:{port}"),
+            protocol,
+            target_host: "localhost".into(),
+            target_port,
+            follow_rules: false,
+            ..Default::default()
+        };
+
+        let port = free_port();
+        let fwd = named(PortForwardProtocol::Tcp, port, tcp_port);
+        let tcp = PortForwardWorker::start(fwd, Arc::clone(&ctx), Arc::default()).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        client.write_all(b"ping").await.unwrap();
+        let mut reply = [0u8; 4];
+        tokio::time::timeout(Duration::from_secs(5), client.read_exact(&mut reply))
+            .await
+            .expect("an answer over TCP")
+            .unwrap();
+        assert_eq!(&reply, b"ping");
+        tcp.stop();
+
+        let port = free_port();
+        let fwd = named(PortForwardProtocol::Udp, port, udp_port);
+        let udp = PortForwardWorker::start(fwd, ctx, Arc::default()).unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        assert_eq!(answer_to(&client, port).await, b"named");
+        udp.stop();
     }
 
     /// A loopback UDP server that answers every datagram with `tag`.

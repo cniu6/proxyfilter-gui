@@ -86,9 +86,8 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
 /// First match of `bin` on `PATH`, plus the sbin directories root shells use.
 pub fn find_in_path(bin: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .filter(|dir| dir.is_absolute())
-        .chain(["/usr/sbin", "/sbin", "/usr/bin"].map(PathBuf::from))
+    search_dirs(&path, is_root())
+        .into_iter()
         .map(|dir| dir.join(bin))
         .find(|p| {
             #[cfg(unix)]
@@ -100,6 +99,44 @@ pub fn find_in_path(bin: &str) -> Option<PathBuf> {
             #[cfg(not(unix))]
             p.is_file()
         })
+}
+
+const SYSTEM_DIRS: [&str; 4] = ["/usr/sbin", "/sbin", "/usr/bin", "/bin"];
+
+fn is_root() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: `geteuid` takes no arguments and cannot fail.
+        unsafe { libc::geteuid() == 0 }
+    }
+    #[cfg(not(unix))]
+    false
+}
+
+/// Folders to look in, in order. With root rights the system folders come
+/// first, so a folder that the signed-in user can write and that is still in
+/// `PATH` cannot supply the program. The rest of `PATH` still serves systems
+/// that keep their tools elsewhere.
+fn search_dirs(path: &std::ffi::OsStr, root: bool) -> Vec<PathBuf> {
+    let system = SYSTEM_DIRS.map(PathBuf::from);
+    let listed = std::env::split_paths(path).filter(|dir| dir.is_absolute());
+    if root {
+        system.into_iter().chain(listed).collect()
+    } else {
+        listed.chain(system).collect()
+    }
+}
+
+/// `PATH` for a command run with root rights: the system folders, then `path`.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn root_path(path: &std::ffi::OsStr) -> std::ffi::OsString {
+    let mut all = std::ffi::OsString::from(SYSTEM_DIRS.join(":"));
+    // A trailing empty entry would mean the current folder.
+    if !path.is_empty() {
+        all.push(":");
+        all.push(path);
+    }
+    all
 }
 
 /// `ip` from iproute2. BusyBox ships its own `ip`, which has none of the
@@ -192,5 +229,24 @@ mod tests {
         let tun = super::super::assess_engine(EngineMode::Tun, &env("linux", true));
         assert_eq!(tun.level, ReadinessLevel::MissingComponent);
         assert_eq!(tun.search_hint.as_deref(), Some("/dev/net/tun"));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn root_looks_in_system_folders_before_the_rest_of_path() {
+        let path = std::ffi::OsStr::new("/home/me/bin:relative:/usr/local/bin");
+        let first = |root| search_dirs(path, root).remove(0);
+        assert_eq!(first(true), PathBuf::from("/usr/sbin"));
+        assert_eq!(first(false), PathBuf::from("/home/me/bin"));
+        assert!(search_dirs(path, true).contains(&PathBuf::from("/usr/local/bin")));
+        assert!(search_dirs(path, true).iter().all(|dir| dir.is_absolute()));
+        assert_eq!(
+            root_path(std::ffi::OsStr::new("")),
+            "/usr/sbin:/sbin:/usr/bin:/bin"
+        );
     }
 }

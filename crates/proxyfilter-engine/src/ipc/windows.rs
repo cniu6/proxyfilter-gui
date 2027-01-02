@@ -624,7 +624,10 @@ pub(super) fn spawn_server(
                     st.queue.push_back((conn, slot));
                     if st.idle > 0 {
                         cvar.notify_one();
-                    } else if st.live < limits.max_workers {
+                    }
+                    // A woken worker is still counted as idle until it takes its
+                    // job, so compare the queue with the idle count.
+                    if st.queue.len() > st.idle && st.live < limits.max_workers {
                         st.live += 1;
                         need_worker = true;
                     }

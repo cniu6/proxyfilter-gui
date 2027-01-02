@@ -209,7 +209,8 @@ fn is_disallowed_mirror_host(url: &Url) -> bool {
             IpAddr::V6(v6) => is_private_or_local_ipv6(v6),
         };
     }
-    let lower = bare.to_ascii_lowercase();
+    // `localhost.` is the same name as `localhost`.
+    let lower = bare.trim_end_matches('.').to_ascii_lowercase();
     lower == "localhost"
         || lower.ends_with(".localhost")
         || lower.ends_with(".local")
@@ -684,7 +685,9 @@ pub(super) async fn download(
     })
     .await;
     match (outcome, slowest.into_inner()) {
-        (Err(Fault::Network), Some(candidate)) => {
+        // Any failure of the routes left over, such as a stale mirror, is a
+        // reason to go back. A full disk is not.
+        (Err(fault), Some(candidate)) if !matches!(fault, Fault::Storage) => {
             try_candidates(vec![candidate], true, |candidate, timeouts| {
                 let asset = asset.clone();
                 async move {

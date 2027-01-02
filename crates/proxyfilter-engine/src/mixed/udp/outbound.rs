@@ -196,7 +196,8 @@ impl ProxyTransport {
                 } else if let Some(idx) = self.match_flow_named_fallback(flows, &reply.target) {
                     // Domain-to-IP fallback must not bypass safety or explicit Block checks
                     // for an unsolicited reply that happens to share the same port.
-                    if !policy.permits_named_reply(session, &reply.target, self.upstream_ip) {
+                    let quic = flows[idx].fingerprint.is_quic;
+                    if !policy.permits_named_reply(session, &reply.target, self.upstream_ip, quic) {
                         return Ok(false);
                     }
                     Some(idx)
@@ -264,7 +265,8 @@ impl ProxyTransport {
                 let matched = if let Some(idx) = self.match_flow_exact(flows, &reply_target) {
                     Some(idx)
                 } else if let Some(idx) = self.match_flow_named_fallback(flows, &reply_target) {
-                    if !policy.permits_named_reply(session, &reply_target, self.upstream_ip) {
+                    let quic = flows[idx].fingerprint.is_quic;
+                    if !policy.permits_named_reply(session, &reply_target, self.upstream_ip, quic) {
                         return Ok(false);
                     }
                     Some(idx)

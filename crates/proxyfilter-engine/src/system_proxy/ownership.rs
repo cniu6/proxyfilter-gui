@@ -2,6 +2,86 @@
 use super::SystemProxySnapshot as Snapshot;
 use anyhow::{ensure, Result};
 
+/// What undoing our write takes, given what the system shows now.
+pub(super) enum Plan<T> {
+    /// The system already shows the backup.
+    Nothing,
+    /// Write these settings back.
+    Restore(T),
+    /// Someone else changed the settings since; leave them.
+    Foreign,
+    /// Our write was never read back, so nothing may be forced.
+    Unknown,
+}
+
+pub(super) fn plan(
+    original: &Snapshot,
+    written: Option<&Snapshot>,
+    current: &Snapshot,
+) -> Plan<Snapshot> {
+    #[cfg(target_os = "macos")]
+    if !original.macos_services.is_empty() {
+        let written = written.map(|s| s.macos_services.as_slice());
+        let plan =
+            super::services::plan(&original.macos_services, written, &current.macos_services);
+        return match plan {
+            Plan::Nothing => Plan::Nothing,
+            Plan::Restore(macos_services) => Plan::Restore(Snapshot {
+                macos_services,
+                ..Default::default()
+            }),
+            Plan::Foreign => Plan::Foreign,
+            Plan::Unknown => Plan::Unknown,
+        };
+    }
+    if current == original {
+        return Plan::Nothing;
+    }
+    match written {
+        None => Plan::Unknown,
+        Some(written) if written == current => Plan::Restore(original.clone()),
+        Some(_) => Plan::Foreign,
+    }
+}
+
+/// Whether someone else changed what we wrote.
+fn changed(written: &Snapshot, current: &Snapshot) -> bool {
+    #[cfg(target_os = "macos")]
+    if !written.macos_services.is_empty() {
+        return super::services::changed(&written.macos_services, &current.macos_services);
+    }
+    written != current
+}
+
+/// Keep the first backup, adding whatever it could not have covered.
+fn keep_backup(original: &mut Option<Snapshot>, before: Snapshot) {
+    match original {
+        Some(original) => {
+            #[cfg(target_os = "macos")]
+            super::services::adopt(&mut original.macos_services, &before.macos_services);
+            #[cfg(not(target_os = "macos"))]
+            let _ = (original, before);
+        }
+        None => *original = Some(before),
+    }
+}
+
+/// After a failed restore, claim only what that restore was writing.
+fn limit(partial: Snapshot, _restoring: &Snapshot) -> Snapshot {
+    #[cfg(target_os = "macos")]
+    let partial = {
+        let mut partial = partial;
+        partial.macos_services.retain(|s| {
+            _restoring
+                .macos_services
+                .iter()
+                .any(|r| r.service == s.service)
+        });
+        partial
+    };
+    partial
+}
+
 #[derive(Default)]
 pub(super) struct Ownership {
     original: Option<Snapshot>,
@@ -38,13 +118,13 @@ impl Ownership {
     ) -> Result<()> {
         ensure!(!self.recovery_pending, "系统代理尚未恢复，请先重试恢复");
         let before = read()?;
-        if self.written.as_ref().is_some_and(|s| s != &before) {
+        if self.written.as_ref().is_some_and(|s| changed(s, &before)) {
             *self = Self::default();
             anyhow::bail!("系统代理已在其他程序中更改");
         }
         match write(&before) {
             Ok(installed) => {
-                self.original.get_or_insert(before);
+                keep_backup(&mut self.original, before);
                 self.written = Some(installed);
                 Ok(())
             }
@@ -69,22 +149,20 @@ impl Ownership {
             return Ok(());
         };
         let current = read()?;
-        if current != *original {
+        match plan(original, self.written.as_ref(), &current) {
             // An unreadable partial write is not permission to force a restore.
-            let written = self
-                .written
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("无法确认系统代理归属，请核对系统设置"))?;
-            if current == *written {
-                if let Err(err) = restore(original) {
+            Plan::Unknown => anyhow::bail!("无法确认系统代理归属，请核对系统设置"),
+            Plan::Restore(target) => {
+                if let Err(err) = restore(&target) {
                     // A platform may have restored only a subset of the keys.
                     if let Ok(partial) = read() {
-                        self.written = Some(partial);
+                        self.written = Some(limit(partial, &target));
                     }
                     self.recovery_pending = true;
                     return Err(err);
                 }
             }
+            Plan::Nothing | Plan::Foreign => {}
         }
         *self = Self::default();
         Ok(())

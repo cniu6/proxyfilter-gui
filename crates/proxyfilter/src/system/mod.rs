@@ -343,13 +343,13 @@ mod tests {
         let entry = desktop_entry(&autostart_args(&exe, Some(&dir)));
         assert!(entry.starts_with("[Desktop Entry]\nType=Application\n"));
         assert!(entry.contains(
-            "Exec=\"/opt/Proxy Filter/proxyfilter\" --minimized --data-dir \"/home/me/50%% \\\"data\\\"\"\n"
+            "Exec=\"/opt/Proxy Filter/proxyfilter\" --minimized --data-dir \"/home/me/50%% \\\\\"data\\\\\"\"\n"
         ));
         assert_eq!(
             desktop_exec_arg("/usr/bin/proxyfilter"),
             "/usr/bin/proxyfilter"
         );
-        assert_eq!(desktop_exec_arg("$HOME"), "\"\\$HOME\"");
+        assert_eq!(desktop_exec_arg("$HOME"), "\"\\\\$HOME\"");
     }
 
     #[test]

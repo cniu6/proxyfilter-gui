@@ -107,12 +107,23 @@ pub(crate) fn bypass_hosts(bypass: &str) -> Vec<String> {
     hosts
 }
 
+/// The entries written to GNOME `ignore-hosts`, without the characters a
+/// GVariant literal would need escaped.
+#[cfg(target_os = "linux")]
+pub(crate) fn gnome_ignore_entries(bypass: &str) -> Vec<String> {
+    bypass_hosts(bypass)
+        .iter()
+        .map(|host| host.replace(['\\', '\''], ""))
+        .filter(|host| !host.is_empty())
+        .collect()
+}
+
 /// A GVariant string list for GNOME `ignore-hosts`.
 #[cfg(target_os = "linux")]
 pub(crate) fn gnome_ignore_hosts(bypass: &str) -> String {
-    let quoted: Vec<String> = bypass_hosts(bypass)
+    let quoted: Vec<String> = gnome_ignore_entries(bypass)
         .iter()
-        .map(|host| format!("'{}'", host.replace(['\\', '\''], "")))
+        .map(|host| format!("'{host}'"))
         .collect();
     format!("[{}]", quoted.join(", "))
 }
