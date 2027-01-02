@@ -77,6 +77,8 @@ pub(crate) struct BootstrapPayload {
     pub host_pid: u32,
     pub visual_tray: bool,
     pub recovered_fault: Option<GuiFault>,
+    #[serde(default)]
+    pub activation_token: Option<String>,
 }
 
 /// Initial configuration written to the `--ui-unlock` child's `stdin`.
@@ -85,6 +87,8 @@ pub(crate) struct UnlockBootstrap {
     pub endpoint: String,
     pub token: String,
     pub data_dir: PathBuf,
+    #[serde(default)]
+    pub host_pid: u32,
 }
 
 /// Passphrase attempt sent from `--ui-unlock` to the Host unlock listener.
@@ -175,5 +179,44 @@ mod tests {
             assert!(!ui.ends_with("proxyfilter.sock"));
             let _ = ipc_tag;
         }
+    }
+
+    #[test]
+    fn bootstrap_payloads_default_optional_fields_for_older_senders() {
+        let client: BootstrapPayload = serde_json::from_value(serde_json::json!({
+            "endpoint": "ep",
+            "token": "tok",
+            "data_dir": "data",
+            "auto_activate": null,
+            "host_pid": 42,
+            "visual_tray": true,
+            "recovered_fault": null,
+        }))
+        .unwrap();
+        assert_eq!(client.activation_token, None);
+
+        let with_token = BootstrapPayload {
+            activation_token: Some("act-123".into()),
+            ..client
+        };
+        let decoded: BootstrapPayload =
+            serde_json::from_slice(&serde_json::to_vec(&with_token).unwrap()).unwrap();
+        assert_eq!(decoded.activation_token.as_deref(), Some("act-123"));
+
+        let unlock: UnlockBootstrap = serde_json::from_value(serde_json::json!({
+            "endpoint": "ep",
+            "token": "tok",
+            "data_dir": "data",
+        }))
+        .unwrap();
+        assert_eq!(unlock.host_pid, 0);
+
+        let unlock_with_pid = UnlockBootstrap {
+            host_pid: 99,
+            ..unlock
+        };
+        let decoded_unlock: UnlockBootstrap =
+            serde_json::from_slice(&serde_json::to_vec(&unlock_with_pid).unwrap()).unwrap();
+        assert_eq!(decoded_unlock.host_pid, 99);
     }
 }

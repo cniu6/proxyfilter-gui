@@ -172,6 +172,71 @@ pub(crate) fn configure_parent_death(command: &mut Command) {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn configure_parent_death(_command: &mut Command) {}
 
+/// Watch the parent Host PID via `kqueue(EVFILT_PROC, NOTE_EXIT)` on macOS so
+/// the GUI child exits immediately even if `stdin` stays inherited elsewhere.
+#[cfg(target_os = "macos")]
+pub(crate) fn spawn_parent_exit_watcher(host_pid: u32) {
+    if host_pid == 0 {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("proxyfilter-kqueue-watch".into())
+        .spawn(move || {
+            // SAFETY: getppid has no failure mode or memory safety requirement.
+            if unsafe { libc::getppid() } as u32 != host_pid {
+                std::process::exit(0);
+            }
+            // SAFETY: creates a private kqueue descriptor owned by this thread.
+            let kq = unsafe { libc::kqueue() };
+            if kq < 0 {
+                return;
+            }
+            let change = libc::kevent {
+                ident: host_pid as libc::uintptr_t,
+                filter: libc::EVFILT_PROC,
+                flags: libc::EV_ADD | libc::EV_ONESHOT,
+                fflags: libc::NOTE_EXIT,
+                data: 0,
+                udata: std::ptr::null_mut(),
+            };
+            // SAFETY: registers a single valid kevent struct with no output buffer.
+            let reg =
+                unsafe { libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+            if reg < 0 {
+                let err = io::Error::last_os_error();
+                unsafe { libc::close(kq) };
+                if err.raw_os_error() == Some(libc::ESRCH) {
+                    std::process::exit(0);
+                }
+                return;
+            }
+            // Re-check after registration to close the fork/exit race window.
+            if unsafe { libc::getppid() } as u32 != host_pid {
+                unsafe { libc::close(kq) };
+                std::process::exit(0);
+            }
+            // SAFETY: `out` is fully initialized before passing to kevent.
+            let mut out = unsafe { std::mem::zeroed::<libc::kevent>() };
+            loop {
+                // SAFETY: blocks on the registered NOTE_EXIT event with null timeout.
+                let rc =
+                    unsafe { libc::kevent(kq, std::ptr::null(), 0, &mut out, 1, std::ptr::null()) };
+                if rc > 0 {
+                    unsafe { libc::close(kq) };
+                    std::process::exit(0);
+                }
+                if rc < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                unsafe { libc::close(kq) };
+                return;
+            }
+        });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn spawn_parent_exit_watcher(_host_pid: u32) {}
+
 /// True when Win32 reports that the GUI window stopped pumping messages.
 #[cfg(windows)]
 pub(crate) fn is_hwnd_hung(hwnd: isize) -> bool {

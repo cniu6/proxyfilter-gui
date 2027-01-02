@@ -15,6 +15,11 @@ impl TrayHandle {
         false
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn wait_initial_visual(&self, _timeout: std::time::Duration) -> bool {
+        self.visual()
+    }
+
     pub(crate) fn update_labels(&self, _: TrayLabels) {}
     pub(crate) fn update_status(&self, _: TrayStatus) {}
     pub(crate) fn set_tip(&self, _: Option<&str>) {}

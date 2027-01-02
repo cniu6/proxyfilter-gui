@@ -427,12 +427,17 @@ impl TrayHandle {
             .name("proxyfilter-sni-probe".into())
             .spawn(move || {
                 let present = status_notifier_host_present();
-                host_available.store(present, Ordering::Relaxed);
+                host_available.store(present, Ordering::Release);
                 host_checking.store(false, Ordering::Release);
             });
         if spawn.is_err() {
             self.host_checking.store(false, Ordering::Release);
         }
+    }
+
+    pub(crate) fn wait_initial_visual(&self, timeout: Duration) -> bool {
+        wait_flag_clear(&self.host_checking, timeout);
+        self.visual()
     }
 
     pub(crate) fn visual(&self) -> bool {
@@ -454,7 +459,7 @@ impl TrayHandle {
             self.refresh_host_async();
         }
         self.watcher_available.load(Ordering::Relaxed)
-            && self.host_available.load(Ordering::Relaxed)
+            && self.host_available.load(Ordering::Acquire)
             && self
                 .service
                 .as_ref()
@@ -482,7 +487,34 @@ impl TrayHandle {
         self.repaint_now();
     }
 
-    pub(crate) fn notify_balloon(&self, _title: &str, _body: &str) {}
+    pub(crate) fn notify_balloon(&self, title: &str, body: &str) {
+        let title = title.to_owned();
+        let body = body.to_owned();
+        let _ = thread::Builder::new()
+            .name("proxyfilter-notify".into())
+            .spawn(move || {
+                let Ok(connection) = zbus::blocking::Connection::session() else {
+                    return;
+                };
+                let hints = std::collections::HashMap::<&str, zbus::zvariant::Value<'_>>::new();
+                let _ = connection.call_method(
+                    Some("org.freedesktop.Notifications"),
+                    "/org/freedesktop/Notifications",
+                    Some("org.freedesktop.Notifications"),
+                    "Notify",
+                    &(
+                        "ProxyFilterGUI",
+                        0u32,
+                        "dialog-warning",
+                        title.as_str(),
+                        body.as_str(),
+                        Vec::<&str>::new(),
+                        hints,
+                        -1i32,
+                    ),
+                );
+            });
+    }
 
     fn refresh_appearance_async(&self) {
         let Some(service) = self.service.clone() else {
@@ -531,6 +563,19 @@ impl Drop for TrayHandle {
         if let Some(service) = &self.service {
             service.shutdown().wait();
         }
+    }
+}
+
+fn wait_flag_clear(flag: &AtomicBool, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while flag.load(Ordering::Acquire) {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining.is_zero() {
+            break;
+        }
+        thread::sleep(remaining.min(Duration::from_millis(20)));
     }
 }
 
@@ -647,5 +692,36 @@ mod tests {
         assert_eq!(super::parse_gtk_theme_darkness("Arc_Dark"), Some(true));
         assert_eq!(super::parse_gtk_theme_darkness("Adwaita"), Some(false));
         assert_eq!(super::parse_gtk_theme_darkness(""), None);
+    }
+
+    #[test]
+    fn wait_flag_clear_handles_immediate_async_and_timeout() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        // Already clear: returns immediately.
+        let clear = AtomicBool::new(false);
+        let started = Instant::now();
+        super::wait_flag_clear(&clear, Duration::from_millis(300));
+        assert!(started.elapsed() < Duration::from_millis(100));
+
+        // Cleared asynchronously before deadline.
+        let pending = Arc::new(AtomicBool::new(true));
+        let worker_flag = Arc::clone(&pending);
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            worker_flag.store(false, Ordering::Release);
+        });
+        super::wait_flag_clear(&pending, Duration::from_millis(500));
+        worker.join().unwrap();
+        assert!(!pending.load(Ordering::Acquire));
+
+        // Never cleared: stops at timeout instead of spinning forever.
+        let stuck = AtomicBool::new(true);
+        let started = Instant::now();
+        super::wait_flag_clear(&stuck, Duration::from_millis(60));
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        assert!(stuck.load(Ordering::Acquire));
     }
 }

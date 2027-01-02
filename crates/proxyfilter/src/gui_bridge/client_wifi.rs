@@ -1,6 +1,6 @@
-//! Unified Wi-Fi controller handle: runs directly in-process on local cores
-//! (macOS), or forwards to the Host's single `WifiController` over the private
-//! UI bridge so background reconnection never duplicates.
+//! Unified Wi-Fi controller handle: forwards to the Host's single
+//! `WifiController` over the private UI bridge in dual-process mode so
+//! background reconnection never duplicates, or runs in-process on local cores.
 use super::client::RemoteRpc;
 use crate::core::shared::{ConnectivityState, SaveError, WifiConfig, WifiStatus};
 use crate::core::wifi::WifiController as LocalWifiController;

@@ -714,6 +714,11 @@ impl TrayHandle {
         self.icon_added.load(Ordering::Acquire)
     }
 
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub(crate) fn wait_initial_visual(&self, _timeout: std::time::Duration) -> bool {
+        self.visual()
+    }
+
     pub(crate) fn update_labels(&self, labels: TrayLabels) {
         if let Ok(mut slot) = self.labels.lock() {
             *slot = labels;

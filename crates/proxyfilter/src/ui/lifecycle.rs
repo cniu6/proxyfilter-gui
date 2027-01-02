@@ -199,7 +199,7 @@ impl ProxyFilterApp {
                     }
                     for cmd in cmds {
                         let seq = cmd.seq();
-                        let is_quit = matches!(cmd, crate::gui_bridge::HostToGuiCmd::Quit { .. });
+                        let fallback = cmd.clone();
                         let ok = weak
                             .update_in(cx, |app, window, cx| {
                                 app.core.ack_control(seq);
@@ -226,10 +226,23 @@ impl ProxyFilterApp {
                         if !ok {
                             let _ = weak.update(cx, |app, cx| {
                                 app.core.ack_control(seq);
-                                if is_quit {
-                                    app.exiting = true;
-                                    app.save_ui_prefs();
-                                    cx.quit();
+                                match fallback {
+                                    crate::gui_bridge::HostToGuiCmd::Show { token, .. } => {
+                                        if app.hidden_in_tray && !app.exiting {
+                                            let entity = cx.entity();
+                                            cx.defer(move |cx| {
+                                                crate::ui::reopen_main_window(entity, token, cx)
+                                            });
+                                        }
+                                    }
+                                    crate::gui_bridge::HostToGuiCmd::Hide { .. } => {}
+                                    crate::gui_bridge::HostToGuiCmd::Quit { .. } => {
+                                        app.exiting = true;
+                                        cx.default_global::<super::MainWindowState>()
+                                            .set_hidden_in_tray(false);
+                                        app.save_ui_prefs();
+                                        cx.quit();
+                                    }
                                 }
                             });
                         }
@@ -397,10 +410,11 @@ impl ProxyFilterApp {
         let remote = self.core.is_remote();
         #[cfg(target_arch = "wasm32")]
         let remote = false;
-        // Wayland has no unminimize, so its window is always destroyed.
-        // Windows and X11 destroy it to give its memory back (remote keeps the
-        // window hidden when dirty drafts prevented HideToTray exit).
-        if !remote && (wayland || (self.trim_memory && !crate::core::os_is("macos"))) {
+        // Wayland has no unminimize, so its window is always destroyed (keeping
+        // the entity and drafts alive even in remote mode). Elsewhere, local
+        // mode destroys the window to give its memory back, while remote mode
+        // keeps the window hidden when dirty drafts or !trim_memory prevented exit.
+        if wayland || (!remote && self.trim_memory && !crate::core::os_is("macos")) {
             self.destroy_window(window, cx);
         } else if let Some(hwnd) = crate::system::hwnd_of(window) {
             #[cfg(target_os = "linux")]
@@ -477,6 +491,19 @@ impl ProxyFilterApp {
             cx.quit();
             true
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prepare_remote_exit(&mut self, cx: &mut Context<Self>) {
+        if self.exiting {
+            return;
+        }
+        self.exiting = true;
+        cx.default_global::<super::MainWindowState>()
+            .set_hidden_in_tray(false);
+        self.save_ui_prefs();
+        self.core
+            .report_exit_intent(crate::gui_bridge::GuiExitIntent::ExitApp);
     }
 
     pub(in crate::ui) fn exit_application(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,4 +1,4 @@
-//! Core + Tray host process on Windows and Linux.
+//! Core + Tray host process on Windows, Linux, and macOS.
 //!
 //! Owns `UnifiedCore`, `WifiController`, `TrayHandle`, the private owner-only
 //! UI bridge server, and the GUI child watchdog. A hang, crash, or GPU reset in
@@ -29,8 +29,60 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+const LOOP_TICK: Duration = Duration::from_millis(100);
+#[cfg(not(target_os = "macos"))]
 const LOOP_TICK: Duration = Duration::from_millis(200);
 const STATUS_TICK: Duration = Duration::from_secs(1);
+
+#[cfg(target_os = "macos")]
+struct MacHostApp {
+    app: objc2::rc::Retained<objc2_app_kit::NSApplication>,
+}
+
+#[cfg(target_os = "macos")]
+impl MacHostApp {
+    fn init() -> Option<Self> {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+        let mtm = MainThreadMarker::new()?;
+        let app = NSApplication::sharedApplication(mtm);
+        let _ = app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        app.finishLaunching();
+        Some(Self { app })
+    }
+
+    fn pump(&self, max_wait: Duration) {
+        use objc2_app_kit::NSEventMask;
+        use objc2_foundation::{NSDate, NSDefaultRunLoopMode};
+        objc2::rc::autoreleasepool(|_| {
+            // SAFETY: `NSDefaultRunLoopMode` is an immutable Foundation constant.
+            let mode = unsafe { NSDefaultRunLoopMode };
+            let deadline = NSDate::dateWithTimeIntervalSinceNow(max_wait.as_secs_f64());
+            let Some(first) = self.app.nextEventMatchingMask_untilDate_inMode_dequeue(
+                NSEventMask::Any,
+                Some(&deadline),
+                mode,
+                true,
+            ) else {
+                return;
+            };
+            self.app.sendEvent(&first);
+            let past = NSDate::distantPast();
+            for _ in 0..64 {
+                let Some(next) = self.app.nextEventMatchingMask_untilDate_inMode_dequeue(
+                    NSEventMask::Any,
+                    Some(&past),
+                    mode,
+                    true,
+                ) else {
+                    break;
+                };
+                self.app.sendEvent(&next);
+            }
+        });
+    }
+}
 
 struct SharedControl {
     token: String,
@@ -205,6 +257,7 @@ fn spawn_gui_child(
     control: &HostControl,
     data_dir: &Path,
     auto_activate: Option<ElevationTarget>,
+    activation_token: Option<&str>,
 ) -> Result<GuiChild> {
     let exe = std::env::current_exe()?;
     let mut cmd = Command::new(exe);
@@ -212,6 +265,14 @@ fn spawn_gui_child(
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    let activation_token = activation_token.filter(|t| !t.is_empty());
+    #[cfg(target_os = "linux")]
+    if let Some(token) = activation_token {
+        cmd.env("XDG_ACTIVATION_TOKEN", token);
+    } else {
+        cmd.env_remove("XDG_ACTIVATION_TOKEN");
+        cmd.env_remove("DESKTOP_STARTUP_ID");
+    }
     configure_parent_death(&mut cmd);
     let mut child = cmd.spawn()?;
     if let Some(job) = job {
@@ -233,6 +294,7 @@ fn spawn_gui_child(
         host_pid: std::process::id(),
         visual_tray,
         recovered_fault,
+        activation_token: activation_token.map(str::to_owned),
     };
     let mut line = serde_json::to_vec(&payload)?;
     line.push(b'\n');
@@ -297,7 +359,7 @@ fn report_gui_fault(
     }
 }
 
-/// Run the long-lived Core + Tray host process on Windows and Linux.
+/// Run the long-lived Core + Tray host process on Windows, Linux, and macOS.
 pub(crate) fn run_host(
     core: Arc<UnifiedCore>,
     minimized: bool,
@@ -311,6 +373,11 @@ pub(crate) fn run_host(
     // Activate persisted language before creating the tray so menu labels match immediately.
     i18n::activate(core.preferences().language);
     let mut last_locale = i18n::current();
+
+    // Initialize NSApplication with Accessory policy before creating NSStatusItem
+    // so the Host lives strictly in the menu bar without a duplicate Dock icon.
+    #[cfg(target_os = "macos")]
+    let mac_app = MacHostApp::init();
 
     let (tray_tx, tray_rx) = mpsc::channel();
     crate::tray::register_show_signal(tray_tx.clone());
@@ -391,7 +458,22 @@ pub(crate) fn run_host(
     let mut last_status = core.display_status();
     let mut last_tick = Instant::now();
 
-    if minimized && has_visual_tray() {
+    let initial_visual = if minimized {
+        tray.as_ref()
+            .is_some_and(|t| t.wait_initial_visual(Duration::from_millis(600)))
+    } else {
+        has_visual_tray()
+    };
+    control.set_visual_tray(initial_visual);
+
+    #[cfg(target_os = "linux")]
+    let mut initial_activation_token = std::env::var("XDG_ACTIVATION_TOKEN")
+        .ok()
+        .filter(|t| !t.is_empty());
+    #[cfg(not(target_os = "linux"))]
+    let mut initial_activation_token: Option<String> = None;
+
+    if minimized && initial_visual {
         crate::core::startup_scripts::spawn_boot_scripts(core.data_dir.clone(), false);
     } else {
         match spawn_gui_child(
@@ -400,6 +482,7 @@ pub(crate) fn run_host(
             &control,
             &core.data_dir,
             pending_auto_activate.take(),
+            initial_activation_token.take().as_deref(),
         ) {
             Ok(spawned) => child = Some(spawned),
             Err(err) => tracing::warn!(%err, "failed to launch initial GUI child"),
@@ -452,9 +535,14 @@ pub(crate) fn run_host(
                         }
                     }
                     if child.is_none() {
-                        if let Ok(spawned) =
-                            spawn_gui_child(job.as_ref(), &endpoint, &control, &core.data_dir, None)
-                        {
+                        if let Ok(spawned) = spawn_gui_child(
+                            job.as_ref(),
+                            &endpoint,
+                            &control,
+                            &core.data_dir,
+                            None,
+                            act_token.as_deref(),
+                        ) {
                             allow_foreground(spawned.pid());
                             child = Some(spawned);
                         }
@@ -480,9 +568,14 @@ pub(crate) fn run_host(
                     }
                     stop_child(child.take(), &control, Duration::from_millis(500));
                     let _ = control.finish_exit(visual);
-                    if let Ok(spawned) =
-                        spawn_gui_child(job.as_ref(), &endpoint, &control, &core.data_dir, None)
-                    {
+                    if let Ok(spawned) = spawn_gui_child(
+                        job.as_ref(),
+                        &endpoint,
+                        &control,
+                        &core.data_dir,
+                        None,
+                        None,
+                    ) {
                         allow_foreground(spawned.pid());
                         child = Some(spawned);
                     }
@@ -520,6 +613,7 @@ pub(crate) fn run_host(
                             &control,
                             &core.data_dir,
                             None,
+                            None,
                         ) {
                             Ok(spawned) => child = Some(spawned),
                             Err(_) => break,
@@ -549,8 +643,19 @@ pub(crate) fn run_host(
                     tray.update_labels(host_tray_labels());
                 }
             }
+            #[cfg(target_os = "macos")]
+            if let Some(tray) = &tray {
+                tray.repaint();
+            }
         }
 
+        #[cfg(target_os = "macos")]
+        if let Some(app) = &mac_app {
+            app.pump(LOOP_TICK);
+        } else {
+            std::thread::sleep(LOOP_TICK);
+        }
+        #[cfg(not(target_os = "macos"))]
         std::thread::sleep(LOOP_TICK);
     }
 
@@ -644,6 +749,7 @@ pub(crate) fn run_unlock_host(
             endpoint,
             token,
             data_dir: data_dir.to_path_buf(),
+            host_pid: std::process::id(),
         };
         if let Ok(mut line) = serde_json::to_vec(&bootstrap) {
             line.push(b'\n');

@@ -1,8 +1,8 @@
 //! Native remote client implementation of [`UiCore`].
 //!
-//! Used by `--ui-client` on Windows and Linux to talk to the long-lived
-//! Core + Tray host over the private owner-only bridge, while macOS wraps
-//! [`UnifiedCore`] directly inside `UiCore` so all UI modules share one type.
+//! Used by `--ui-client` on Windows, Linux, and macOS to talk to the long-lived
+//! Core + Tray host over the private owner-only bridge; `UiCore::Local` stays
+//! available for single-process fallback targets and tests.
 use super::client_rules::UiRules;
 use super::client_telemetry::{UiJournal, UiTelemetry};
 use super::client_wifi::{RemoteWifiController, UiWifiController};
@@ -10,7 +10,7 @@ use super::protocol::{
     BridgeRequest, ControlWaitReply, GuiExitIntent, GuiFault, GuiHeartbeat, HostToGuiCmd,
     UnlockBootstrap, UnlockReply, UnlockRequest,
 };
-use super::transport::{bridge_call, spawn_stdin_eof_watcher};
+use super::transport::{bridge_call, spawn_parent_exit_watcher, spawn_stdin_eof_watcher};
 use crate::core::rule_data::{RuleDataFault, RuleDataStatus};
 use crate::core::shared::{
     AppCommand, CommandState, DraftView, ExitCheck, HostFacts, Layer, LookupState, Mirror,
@@ -49,7 +49,10 @@ const MAX_MIRROR_LOGS: usize = 2000;
 
 /// Read-only committed profile shared across local and remote UI modes.
 #[derive(Clone)]
-#[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    any(windows, target_os = "linux", target_os = "macos"),
+    allow(dead_code)
+)]
 pub(crate) enum UiConfigView {
     Local(crate::core::ConfigView),
     Remote(Arc<RwLock<AppConfig>>),
@@ -588,14 +591,18 @@ impl RemoteCore {
     }
 }
 
-#[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    any(windows, target_os = "linux", target_os = "macos"),
+    allow(dead_code)
+)]
 enum UiCoreInner {
     Local(Arc<UnifiedCore>),
     Remote(Arc<RemoteCore>),
 }
 
-/// Unified desktop core handle: in-process [`UnifiedCore`] on macOS or remote
-/// Host-backed [`RemoteCore`] inside Windows/Linux `--ui-client`.
+/// Unified desktop core handle: remote Host-backed [`RemoteCore`] inside
+/// Windows/Linux/macOS `--ui-client`, or in-process [`UnifiedCore`] for fallback
+/// targets and unit tests.
 pub(crate) struct UiCore {
     pub data_dir: PathBuf,
     pub config: UiConfigView,
@@ -607,7 +614,10 @@ pub(crate) struct UiCore {
 }
 
 impl UiCore {
-    #[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        any(windows, target_os = "linux", target_os = "macos"),
+        allow(dead_code)
+    )]
     pub(crate) fn local(core: Arc<UnifiedCore>) -> Arc<Self> {
         let telemetry = Arc::new(UiTelemetry::local(Arc::clone(&core.telemetry)));
         let journal = UiJournal::Local(Arc::clone(core.journal()));
@@ -1694,6 +1704,7 @@ fn read_bootstrap_line<T: DeserializeOwned>() -> Result<(T, std::io::Stdin)> {
 pub(crate) fn start_gui_client() -> Result<()> {
     let (bootstrap, stdin) = read_bootstrap_line::<super::protocol::BootstrapPayload>()?;
     spawn_stdin_eof_watcher(stdin);
+    spawn_parent_exit_watcher(bootstrap.host_pid);
     if let Ok((prefs, _)) =
         proxyfilter_core::PersistenceStore::new(&bootstrap.data_dir).load_preferences_with_warning()
     {
@@ -1718,7 +1729,7 @@ pub(crate) fn start_gui_client() -> Result<()> {
         .auto_activate
         .as_deref()
         .and_then(crate::elevation::ElevationTarget::from_token);
-    crate::desktop_client(core, auto_activate)
+    crate::desktop_client(core, auto_activate, bootstrap.activation_token)
 }
 
 /// Entrypoint for `--ui-unlock`. Sends the user's passphrase directly to the
@@ -1726,6 +1737,7 @@ pub(crate) fn start_gui_client() -> Result<()> {
 pub(crate) fn start_unlock_client() -> Result<()> {
     let (bootstrap, stdin) = read_bootstrap_line::<UnlockBootstrap>()?;
     spawn_stdin_eof_watcher(stdin);
+    spawn_parent_exit_watcher(bootstrap.host_pid);
     if let Ok((prefs, _)) =
         proxyfilter_core::PersistenceStore::new(&bootstrap.data_dir).load_preferences_with_warning()
     {

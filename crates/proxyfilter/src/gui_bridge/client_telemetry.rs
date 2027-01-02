@@ -15,7 +15,10 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-#[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    any(windows, target_os = "linux", target_os = "macos"),
+    allow(dead_code)
+)]
 pub(crate) enum UiMemLogs {
     Local(Arc<MemoryLogRing>),
     Remote {
@@ -91,7 +94,10 @@ impl Default for RemoteHistoryCache {
     }
 }
 
-#[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    any(windows, target_os = "linux", target_os = "macos"),
+    allow(dead_code)
+)]
 pub(crate) enum UiConnHistory {
     Local(Arc<ConnectionHistoryRing>),
     Remote {
@@ -198,7 +204,10 @@ impl UiConnHistory {
     }
 }
 
-#[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    any(windows, target_os = "linux", target_os = "macos"),
+    allow(dead_code)
+)]
 pub(crate) enum UiTelemetry {
     Local(Arc<TelemetryStore>, UiMemLogs, UiConnHistory),
     Remote {
@@ -210,7 +219,10 @@ pub(crate) enum UiTelemetry {
 }
 
 impl UiTelemetry {
-    #[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        any(windows, target_os = "linux", target_os = "macos"),
+        allow(dead_code)
+    )]
     pub(crate) fn local(store: Arc<TelemetryStore>) -> Self {
         let logs = UiMemLogs::Local(Arc::clone(store.mem_logs()));
         let history = UiConnHistory::Local(Arc::clone(store.conn_history()));
@@ -280,7 +292,10 @@ impl UiTelemetry {
     }
 }
 
-#[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    any(windows, target_os = "linux", target_os = "macos"),
+    allow(dead_code)
+)]
 pub(crate) enum UiJournal {
     Local(Arc<crate::journal::Journal>),
     Remote {

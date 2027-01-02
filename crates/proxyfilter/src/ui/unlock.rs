@@ -80,7 +80,10 @@ impl UnlockView {
         }
     }
 
-    #[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        any(windows, target_os = "linux", target_os = "macos"),
+        allow(dead_code)
+    )]
     pub(crate) fn new(
         data_dir: PathBuf,
         prefs: prefs::UiPrefs,
