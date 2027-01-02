@@ -320,6 +320,8 @@ fn routing(
             |cfg, value| cfg.advanced_protection.udp_policy = value,
             cx,
         ))
+        .child(hint(tr::udp_help(), cx))
+        .child(sep())
         .child(dropdown(
             "quic-pol",
             tr::quic(),
@@ -333,7 +335,7 @@ fn routing(
             |cfg, value| cfg.dns_and_leak.quic_policy = value,
             cx,
         ))
-        .child(hint(tr::route_hint(), cx))
+        .child(hint(tr::quic_help(), cx))
         .child(sep())
         .child(choices(
             "udp-idle",
@@ -347,6 +349,7 @@ fn routing(
             |cfg, value| cfg.dns_and_leak.udp_session_timeout_secs = value,
             cx,
         ))
+        .child(hint(tr::idle_hint(), cx))
         .child(sep())
         .child(dropdown(
             "ipv6-pol",

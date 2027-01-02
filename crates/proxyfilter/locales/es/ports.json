@@ -13,6 +13,7 @@
   "route_follow": "Seguir reglas",
   "route_direct": "Directo fijo",
   "route_fixed": "Nodo, grupo o cadena fijos",
+  "route_help": "Seguir reglas: deciden tus reglas.\nDirecto fijo: sin reglas, todo directo.\nNodo, grupo o cadena fijos: sin reglas, todo por esa salida.",
   "edit": "Editar",
   "copy": "Copiar",
   "start": "Iniciar",

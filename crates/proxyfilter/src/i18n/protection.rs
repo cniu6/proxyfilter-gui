@@ -45,6 +45,7 @@ crate::i18n::catalog! {
     dns_scope;
     udp_title;
     udp_summary;
+    udp_help;
     udp;
     follow_rules;
     direct_only;
@@ -54,11 +55,12 @@ crate::i18n::catalog! {
     quic;
     quic_allow;
     drop_443;
-    route_hint;
+    quic_help;
     idle(secs);
     sixty;
     one_eighty;
     three_hundred;
+    idle_hint;
     ipv6;
     ipv6_detail;
     ipv6_policy_dual;

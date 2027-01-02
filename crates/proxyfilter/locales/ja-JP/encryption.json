@@ -23,7 +23,7 @@
   "unlock_open_dir_failed": "データフォルダを自動で開けませんでした。",
   "section_title": "保存時暗号化",
   "row_title": "設定とプロファイルの暗号化",
-  "row_summary": "パスフレーズと認証付き暗号で設定ファイルとプロファイルを保護します。ヘッドレスまたはサービスモードでは PROXYFILTER_PASSPHRASE_FILE を指定してください。",
+  "row_summary": "設定とプロファイルをパスフレーズで暗号化します。ファイルを持ち出されてもノードのパスワードは読めません。忘れると復元できません。サービスや画面なし実行では PROXYFILTER_PASSPHRASE_FILE を指定します。",
   "status_encrypted": "暗号化済み",
   "status_unencrypted": "未暗号化",
   "enable_button": "暗号化を有効化",
