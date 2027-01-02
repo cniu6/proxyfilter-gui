@@ -926,7 +926,28 @@ impl Route {
             }
         }
         if let Some(reason) = policy.dns_check(session, packet, node.is_some()) {
-            return blocked(guard_reason(reason), None);
+            let dst = SocketAddr::new(
+                target
+                    .ip()
+                    .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
+                target.port,
+            );
+            crate::failure::log_dns_guard(
+                session.published.ctx.telemetry.mem_logs(),
+                proc_name,
+                "UDP",
+                dst,
+                reason,
+            );
+            policy.block(
+                session,
+                target,
+                announced,
+                guard_reason(reason),
+                outcome.eval_ns,
+                &outcome.action,
+            );
+            return None;
         }
         if auto_bypass.is_none() {
             session.published.ctx.telemetry.mem_logs().push(

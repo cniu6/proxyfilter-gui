@@ -154,7 +154,7 @@ fn local_ipv4_broadcasts() -> Vec<Ipv4Addr> {
                         .s_addr
                 };
                 let ip = Ipv4Addr::from(addr.to_ne_bytes());
-                let netmask = u32::from_be(mask);
+                let netmask = u32::from_be_bytes(mask.to_ne_bytes());
                 let prefix = netmask.leading_ones() as u8;
                 if netmask.leading_ones() + netmask.trailing_zeros() == 32
                     && !ip.is_loopback()

@@ -747,7 +747,8 @@ fn compute_fingerprint(
     let missing_proxy = proxied && node.is_none();
     let not_unicast = dns.bypass_lan_multicast
         && !flow.dst.ip().is_unspecified()
-        && is_multicast_or_link_local(flow.dst.ip());
+        && (is_multicast_or_link_local(flow.dst.ip())
+            || crate::tun::broadcast::is_local_broadcast(flow.dst.ip()));
     let unsupported_udp =
         proxied && flow.dst.port() != 53 && !node.as_ref().is_some_and(UpstreamRoute::carries_udp);
     let policy_blocked = outcome.rule_source != RuleSource::LoopGuard
@@ -919,7 +920,8 @@ fn open_session(
     let preview_missing_proxy = preview_proxied && preview_node.is_none();
     let preview_not_unicast = dns.bypass_lan_multicast
         && !flow.dst.ip().is_unspecified()
-        && is_multicast_or_link_local(flow.dst.ip());
+        && (is_multicast_or_link_local(flow.dst.ip())
+            || crate::tun::broadcast::is_local_broadcast(flow.dst.ip()));
     let preview_unsupported_udp = preview_proxied
         && flow.dst.port() != 53
         && !preview_node

@@ -176,16 +176,23 @@ fn is_event_code(target: &str) -> bool {
 
 fn normalize_message(msg: &str) -> String {
     let no_route = strip_route_tags(msg);
-    if let Some(rest) = no_route.strip_prefix("TUN TCP dial failed -> ") {
+    if let Some(rest) = no_route.strip_prefix("TCP dial failed -> ") {
         if let Some((_, detail)) = rest.split_once(": ") {
-            return format!("TUN TCP dial failed: {}", detail.trim());
+            return format!("TCP dial failed: {}", detail.trim());
+        }
+    } else if let Some((prefix, rest)) = no_route.split_once(" TCP dial failed -> ") {
+        if let Some((_, detail)) = rest.split_once(": ") {
+            return format!("{prefix} TCP dial failed: {}", detail.trim());
         }
     }
-    if no_route.starts_with("TUN EIM UDP open failed -> ")
-        || no_route.starts_with("TUN UDP open failed -> ")
-    {
+    if no_route.starts_with("UDP open failed -> ") {
         if let Some(paren) = no_route.rfind('(') {
-            return format!("TUN UDP open failed {}", no_route[paren..].trim());
+            return format!("UDP open failed {}", no_route[paren..].trim());
+        }
+    } else if let Some((prefix, _)) = no_route.split_once(" UDP open failed -> ") {
+        if let Some(paren) = no_route.rfind('(') {
+            let label = prefix.replace(" EIM", "");
+            return format!("{label} UDP open failed {}", no_route[paren..].trim());
         }
     }
     if let Some(rest) = no_route.strip_prefix("TUN EIM rebuilding direct WAN socket after ") {
@@ -537,5 +544,28 @@ mod tests {
         );
         let code = entry(5, 5_000, MemLogLevel::Warn, "PF1208", "TCP 连接失败");
         assert_eq!(inspect(&code).signature, "PF1208: TCP 连接失败");
+        let nft = entry(
+            6,
+            6_000,
+            MemLogLevel::Error,
+            "curl",
+            "NFT TCP dial failed -> 1.1.1.1:443 [proxy]: connection refused",
+        );
+        let meta = inspect(&nft);
+        assert_eq!(meta.route, Some("proxy"));
+        assert_eq!(meta.signature, "NFT TCP dial failed: connection refused");
+        let mixed = entry(
+            7,
+            7_000,
+            MemLogLevel::Error,
+            "chrome.exe",
+            "TCP dial failed -> example.com:443 [nic]: deadline has elapsed",
+        );
+        let mixed_meta = inspect(&mixed);
+        assert_eq!(mixed_meta.route, Some("nic"));
+        assert_eq!(
+            mixed_meta.signature,
+            "TCP dial failed: deadline has elapsed"
+        );
     }
 }

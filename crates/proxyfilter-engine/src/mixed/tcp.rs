@@ -271,13 +271,23 @@ impl Session {
                     );
                     Reply::Denied
                 } else {
-                    flow.fail_with(crate::failure::classify(&error, proxied_route));
-                    self.telemetry.mem_logs().push(
-                        MemLogLevel::Error,
-                        MemLogCategory::Error,
+                    let route = crate::failure::route_tag(&outcome.action);
+                    let reason = crate::failure::classify(&error, proxied_route);
+                    flow.fail_with(reason);
+                    let dst_ip = target
+                        .host
+                        .parse::<std::net::IpAddr>()
+                        .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+                    let dst_addr = SocketAddr::new(dst_ip, target.port);
+                    crate::failure::log_dial_failure_with(
+                        self.telemetry.mem_logs(),
                         proc_name,
+                        dst_addr,
+                        route,
+                        proxied_route,
+                        reason,
                         format!(
-                            "TCP dial failed -> {}:{}: {error}",
+                            "TCP dial failed -> {}:{} [{route}]: {error}",
                             target.host, target.port
                         ),
                     );

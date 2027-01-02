@@ -129,7 +129,7 @@ pub(super) fn adapters() -> Result<Vec<NetworkInterfaceInfo>> {
                     let family = unsafe { (*ifa.ifa_addr).sa_family } as i32;
                     if family == libc::AF_INET {
                         let sin = unsafe { &*(ifa.ifa_addr.cast::<libc::sockaddr_in>()) };
-                        let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+                        let ip = Ipv4Addr::from(sin.sin_addr.s_addr.to_ne_bytes());
                         let s = ip.to_string();
                         if !entry.ipv4.contains(&s) {
                             entry.ipv4.push(s);

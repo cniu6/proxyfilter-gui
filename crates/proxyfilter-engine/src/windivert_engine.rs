@@ -1273,7 +1273,9 @@ mod win_worker {
                 if meta.dst.ip().is_loopback()
                     || meta.dst.ip().is_multicast()
                     || meta.dst.ip().is_unspecified()
-                    || (bypass_lan && proxyfilter_core::is_multicast_or_link_local(meta.dst.ip()))
+                    || (bypass_lan
+                        && (proxyfilter_core::is_multicast_or_link_local(meta.dst.ip())
+                            || crate::tun::broadcast::is_local_broadcast(meta.dst.ip())))
                 {
                     if !all_inplace {
                         push_out_maybe_split(&mut out, pkt, *addr, false, &next_frag_id);
