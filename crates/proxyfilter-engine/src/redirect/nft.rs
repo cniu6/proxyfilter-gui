@@ -259,10 +259,16 @@ impl Active for Running {
             guard,
             _own_sockets,
         } = *self;
-        if let Some(guard) = guard {
-            guard.disarm();
-        }
         let cleanup = rules.stop(cmd::run);
+        if cleanup.is_ok() {
+            if let Some(guard) = guard {
+                guard.disarm();
+            }
+        } else {
+            // Keep the cleanup watcher alive when rule removal fails so it can
+            // still undo leftover rules when this process exits.
+            std::mem::forget(guard);
+        }
         cleanup.and(runner.stop())
     }
 }
