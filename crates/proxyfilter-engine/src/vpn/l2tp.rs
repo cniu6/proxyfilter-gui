@@ -158,6 +158,11 @@ impl L2tp {
         self.state == State::Open
     }
 
+    /// Whether the server has answered the tunnel request.
+    pub(crate) fn answered(&self) -> bool {
+        self.peer_tunnel != 0
+    }
+
     pub(crate) fn take_output(&mut self) -> Vec<Vec<u8>> {
         std::mem::take(&mut self.out)
     }
