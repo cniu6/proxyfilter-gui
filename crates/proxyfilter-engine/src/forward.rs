@@ -33,6 +33,9 @@ const REFUSED_FOR: Duration = Duration::from_secs(10);
 const UDP_CHANNEL_CAPACITY: usize = 256;
 /// Wait after a socket error that is not the peer's fault, so it cannot spin.
 const ERROR_PAUSE: Duration = Duration::from_millis(50);
+/// How long UDP sessions may outlive a configuration change while their client
+/// sends nothing.
+const STALE_CHECK: Duration = Duration::from_secs(1);
 
 struct Shared {
     listen: SocketAddr,
@@ -49,6 +52,8 @@ pub struct PortForwardWorker {
     meter: Arc<PortMeter>,
     running: Arc<AtomicBool>,
     shutdown: watch::Sender<bool>,
+    /// Set by [`Self::activate`]; until then nothing is read from the sockets.
+    open: watch::Sender<bool>,
     thread: Mutex<Option<JoinHandle<()>>>,
     listen: SocketAddr,
     /// Second handles of the listening sockets, for a successor on the same
@@ -70,11 +75,15 @@ impl PortForwardWorker {
         ctx: Arc<EngineContext>,
         meter: Arc<PortMeter>,
     ) -> Result<Self> {
-        Self::start_after(forward, ctx, meter, None)
+        let worker = Self::start_after(forward, ctx, meter, None)?;
+        worker.activate();
+        Ok(worker)
     }
 
     /// Like [`Self::start`], taking over the sockets `previous` already holds on
-    /// the same address. `previous` keeps serving until it is stopped.
+    /// the same address. `previous` keeps serving until it is stopped, and the
+    /// new worker serves nothing until [`Self::activate`], so that a change
+    /// which is rolled back never carried a connection.
     pub fn start_after(
         forward: PortForward,
         ctx: Arc<EngineContext>,
@@ -121,6 +130,7 @@ impl PortForwardWorker {
         let context = Arc::new(ArcSwap::from(ctx));
         let running = Arc::new(AtomicBool::new(true));
         let (shutdown, rx) = watch::channel(false);
+        let (open, opened) = watch::channel(false);
         let shared = Arc::new(Shared {
             listen,
             clients,
@@ -139,7 +149,7 @@ impl PortForwardWorker {
                     running_t.store(false, Ordering::Release);
                     return;
                 };
-                rt.block_on(serve(shared, tcp, udp, rx));
+                rt.block_on(serve(shared, tcp, udp, rx, opened));
                 running_t.store(false, Ordering::Release);
             })?;
         Ok(Self {
@@ -148,10 +158,16 @@ impl PortForwardWorker {
             meter,
             running,
             shutdown,
+            open,
             thread: Mutex::new(Some(thread)),
             listen,
             sockets: Mutex::new(sockets),
         })
+    }
+
+    /// Start serving. Idempotent.
+    pub fn activate(&self) {
+        self.open.send_replace(true);
     }
 
     pub fn running(&self) -> bool {
@@ -227,7 +243,13 @@ async fn serve(
     tcp: Option<std::net::TcpListener>,
     udp: Option<std::net::UdpSocket>,
     mut stop: watch::Receiver<bool>,
+    mut opened: watch::Receiver<bool>,
 ) {
+    tokio::select! {
+        biased;
+        _ = stop.changed() => return,
+        _ = opened.wait_for(|open| *open) => {}
+    }
     let tcp_task = tcp
         .and_then(|std_l| TcpListener::from_std(std_l).ok())
         .map(|listener| {
@@ -484,10 +506,18 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
     let mut refused: HashMap<SocketAddr, Instant> = HashMap::new();
     let mut policy: Option<Policy> = None;
     let mut buf = vec![0u8; 65_535];
+    let mut stale = tokio::time::interval(STALE_CHECK);
+    stale.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         let (n, peer) = tokio::select! {
             biased;
             _ = stop.changed() => break,
+            // A server that keeps pushing needs no more datagrams from its
+            // client, so a change is also looked for while none arrive.
+            _ = stale.tick(), if !sessions.is_empty() => {
+                follow_policy(&shared, &mut policy, &mut sessions, &mut refused);
+                continue;
+            }
             recv = socket.recv_from(&mut buf) => match recv {
                 Ok(pair) => pair,
                 Err(err) if crate::udp_socket::is_transient_udp_error(&err) => {
@@ -520,19 +550,9 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
             shared.meter.record_rejected();
             continue;
         }
-        let fwd = shared.config.load_full();
-        let ctx = shared.context.load_full();
-        let version = ctx.rules.version();
         // A client that never pauses would otherwise keep the old target and
         // the old rule for as long as it sends.
-        if !policy
-            .as_ref()
-            .is_some_and(|(f, c, v)| Arc::ptr_eq(f, &fwd) && Arc::ptr_eq(c, &ctx) && *v == version)
-        {
-            sessions.clear();
-            refused.clear();
-            policy = Some((Arc::clone(&fwd), Arc::clone(&ctx), version));
-        }
+        let (fwd, ctx) = follow_policy(&shared, &mut policy, &mut sessions, &mut refused);
         let mut payload = buf[..n].to_vec();
         if let Some(tx) = sessions.get(&peer) {
             match tx.try_send(payload) {
@@ -549,9 +569,11 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
         {
             continue;
         }
-        if sessions.len() >= MAX_UDP_CLIENTS {
+        let limit = udp_client_limit(&ctx);
+        if sessions.len() >= limit {
             sessions.retain(|_, tx| !tx.is_closed());
-            if sessions.len() >= MAX_UDP_CLIENTS {
+            if sessions.len() >= limit {
+                crate::limits::note_limit_reached(&ctx, "port-forward", limit);
                 continue;
             }
         }
@@ -565,6 +587,33 @@ async fn serve_udp(shared: Arc<Shared>, socket: Arc<UdpSocket>, stop: &mut watch
             }
         }
     }
+}
+
+/// Close every session decided under an earlier configuration or rule set,
+/// and return what applies now.
+fn follow_policy(
+    shared: &Shared,
+    policy: &mut Option<Policy>,
+    sessions: &mut HashMap<SocketAddr, mpsc::Sender<Vec<u8>>>,
+    refused: &mut HashMap<SocketAddr, Instant>,
+) -> (Arc<PortForward>, Arc<EngineContext>) {
+    let fwd = shared.config.load_full();
+    let ctx = shared.context.load_full();
+    let version = ctx.rules.version();
+    if !policy
+        .as_ref()
+        .is_some_and(|(f, c, v)| Arc::ptr_eq(f, &fwd) && Arc::ptr_eq(c, &ctx) && *v == version)
+    {
+        sessions.clear();
+        refused.clear();
+        *policy = Some((Arc::clone(&fwd), Arc::clone(&ctx), version));
+    }
+    (fwd, ctx)
+}
+
+/// UDP clients held at once: the engines' limit, under this port's own.
+fn udp_client_limit(ctx: &EngineContext) -> usize {
+    MAX_UDP_CLIENTS.min(crate::limits::flow_limit(ctx).max(1))
 }
 
 fn record_refused(refused: &mut HashMap<SocketAddr, Instant>, peer: SocketAddr, now: Instant) {
@@ -925,6 +974,7 @@ mod tests {
         let second =
             PortForwardWorker::start_after(both, ctx, Arc::default(), Some(&first)).unwrap();
         first.stop();
+        second.activate();
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         assert_eq!(answer_to(&client, port).await, b"udp");
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_ok());
@@ -1052,5 +1102,80 @@ mod tests {
         assert!(!refused.contains_key(&expired_peer));
         assert!(refused.contains_key(&another));
         assert!(refused.contains_key(&newcomer));
+    }
+
+    #[tokio::test]
+    async fn a_successor_takes_nothing_until_it_is_activated() {
+        let (one, two) = (udp_answering(b"one").await, udp_answering(b"two").await);
+        let port = free_port();
+        let ctx = test_ctx();
+        let first =
+            PortForwardWorker::start(udp_forward(port, one), Arc::clone(&ctx), Arc::default())
+                .unwrap();
+        let second = PortForwardWorker::start_after(
+            udp_forward(port, two),
+            ctx,
+            Arc::default(),
+            Some(&first),
+        )
+        .unwrap();
+        for _ in 0..8 {
+            let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            assert_eq!(answer_to(&client, port).await, b"one");
+        }
+        first.stop();
+        second.activate();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        assert_eq!(answer_to(&client, port).await, b"two");
+        second.stop();
+    }
+
+    #[tokio::test]
+    async fn a_pushing_server_is_dropped_after_a_change_without_more_datagrams() {
+        let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let pushing = server.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 64];
+            if let Ok((_, from)) = server.recv_from(&mut buf).await {
+                for _ in 0..100 {
+                    let _ = server.send_to(b"tick", from).await;
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        });
+        let other = udp_answering(b"two").await;
+        let port = free_port();
+        let ctx = test_ctx();
+        let worker =
+            PortForwardWorker::start(udp_forward(port, pushing), Arc::clone(&ctx), Arc::default())
+                .unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        assert_eq!(answer_to(&client, port).await, b"tick");
+
+        worker.replace(udp_forward(port, other), ctx);
+        let changed = Instant::now();
+        let mut buf = [0u8; 16];
+        while tokio::time::timeout(Duration::from_millis(600), client.recv_from(&mut buf))
+            .await
+            .is_ok()
+        {
+            assert!(
+                changed.elapsed() < Duration::from_secs(4),
+                "the old server still reaches the client"
+            );
+        }
+        worker.stop();
+    }
+
+    #[test]
+    fn udp_clients_follow_the_configured_flow_limit() {
+        let ctx = test_ctx();
+        assert!(udp_client_limit(&ctx) <= MAX_UDP_CLIENTS);
+        ctx.protection
+            .store(Arc::new(proxyfilter_core::AdvancedProtectionConfig {
+                max_concurrent_flows: 256,
+                ..Default::default()
+            }));
+        assert!(udp_client_limit(&ctx) <= 256);
     }
 }

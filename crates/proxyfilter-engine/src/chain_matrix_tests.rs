@@ -664,6 +664,51 @@ async fn a_udp_port_forward_goes_up_a_chain_or_a_group_of_chains() {
     }
 }
 
+#[tokio::test]
+async fn a_udp_port_forward_to_a_name_goes_through_a_single_node() {
+    for protocol in [ProxyProtocol::Socks5, ProxyProtocol::Shadowsocks] {
+        let (node, count) = udp_hop(protocol).await;
+        let ctx = crate::transparent::tests::ctx(RuleAction::Direct);
+        ctx.rules.hot_reload_with_chains(
+            Tables {
+                rules: Vec::new(),
+                proxies: vec![node.clone()],
+                groups: Vec::new(),
+                chains: Vec::new(),
+            },
+            RuleAction::Direct,
+            DefaultRulePolicy::default(),
+        );
+        let to = udp_fixtures::echo().await;
+        let listen = free_port().await;
+        let forward = PortForward {
+            id: "f".into(),
+            name: "f".into(),
+            enabled: true,
+            listen_addr: listen.to_string(),
+            protocol: PortForwardProtocol::Udp,
+            target_host: "localhost".into(),
+            target_port: to.port(),
+            proxy_id: Some(node.id.clone()),
+            ..PortForward::default()
+        };
+        let worker = PortForwardWorker::start(forward, ctx, Default::default()).unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut buf = [0; 16];
+        // Twice: the second datagram travels on the open session.
+        for ping in [b"ping", b"pong"] {
+            client.send_to(ping, listen).await.unwrap();
+            let (n, _) = timeout(LIMIT, client.recv_from(&mut buf))
+                .await
+                .unwrap_or_else(|_| panic!("{protocol:?}: no echo"))
+                .unwrap();
+            assert_eq!(&buf[..n], ping);
+        }
+        assert_eq!(count.load(Ordering::SeqCst), 2, "{protocol:?}");
+        worker.stop();
+    }
+}
+
 /// A VPN node against a real server, named as in `vpn/server_tests.rs`.
 /// `PROXYFILTER_L2TP_BACK` is an address of this machine the VPN server can
 /// reach, and `PROXYFILTER_L2TP_BACK_NAME` a name only its resolver knows for it.
