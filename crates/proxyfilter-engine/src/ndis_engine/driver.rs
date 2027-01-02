@@ -15,6 +15,7 @@ use ndisapi::{
 };
 use parking_lot::Mutex;
 use proxyfilter_core::EngineMode;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use windows_54::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
@@ -116,7 +117,6 @@ pub(crate) struct NdisHandle {
     /// Dedicated overlapped send handle with a heap-allocated batch pool.
     sender: Mutex<(Ndisapi, Box<[IntermediateBuffer]>)>,
     stop: HANDLE,
-    adapter_change: HANDLE,
     stopped: AtomicBool,
     next: AtomicUsize,
 }
@@ -127,10 +127,14 @@ struct Reader {
     events: Vec<HANDLE>,
     buffers: Box<[IntermediateBuffer]>,
     scanned: Instant,
+    adapter_change: HANDLE,
+    /// Valid IP frames that did not fit in the previous `recv_batch` buffer.
+    pending: VecDeque<(Link, Vec<u8>)>,
 }
 
 impl Drop for Reader {
-    /// Always restore every tracked adapter even if `NdisHandle::open` fails
+    /// Always restore every tracked adapter and unregister `adapter_change`
+    /// before closing any event handle, even if `NdisHandle::open` fails
     /// partway through startup.
     fn drop(&mut self) {
         for adapter in self.adapters.drain(..) {
@@ -140,6 +144,12 @@ impl Drop for Reader {
             let _ = self.driver.flush_adapter_packet_queue(adapter.handle);
             // SAFETY: the driver no longer signals it.
             let _ = unsafe { CloseHandle(adapter.event) };
+        }
+        if self.adapter_change.0 != 0 {
+            let _ = self.driver.set_adapter_list_change_event(HANDLE::default());
+            // SAFETY: unregistered from the driver above and no thread waits on it.
+            let _ = unsafe { CloseHandle(self.adapter_change) };
+            self.adapter_change = HANDLE::default();
         }
     }
 }
@@ -236,16 +246,23 @@ impl Reader {
             let data = packet_buf.get_data();
             if let Some((parsed_link, ip_pkt)) = frame::split_link(adapter_handle.0 as usize, data)
             {
-                if let Some(dst) = out_buf.get_mut(*out_pos..*out_pos + ip_pkt.len()) {
-                    dst.copy_from_slice(ip_pkt);
-                    *out_pos += ip_pkt.len();
-                    out_addrs.push(parsed_link);
-                    count += 1;
-                    slot += 1;
-                    continue;
+                if self.pending.is_empty() {
+                    if let Some(dst) = out_buf.get_mut(*out_pos..*out_pos + ip_pkt.len()) {
+                        dst.copy_from_slice(ip_pkt);
+                        *out_pos += ip_pkt.len();
+                        out_addrs.push(parsed_link);
+                        count += 1;
+                        slot += 1;
+                        continue;
+                    }
                 }
+                // Buffer full for this valid IP frame: queue it for the next
+                // `recv_batch` instead of passing it straight through.
+                self.pending.push_back((parsed_link, ip_pkt.to_vec()));
+                slot += 1;
+                continue;
             }
-            // Non-IP (ARP and the like) or buffer full: record slot for immediate passthrough.
+            // Non-IP (ARP and the like): record slot for immediate passthrough.
             passthrough.push(slot);
             slot += 1;
         }
@@ -265,6 +282,8 @@ impl NdisHandle {
             events: Vec::with_capacity(MAX_ADAPTERS + 2),
             buffers: batch_buffers(),
             scanned: Instant::now(),
+            adapter_change: HANDLE::default(),
+            pending: VecDeque::new(),
         };
         let sender = open()?;
         let stop = event()?;
@@ -276,6 +295,7 @@ impl NdisHandle {
                 return Err(err);
             }
         };
+        reader.adapter_change = adapter_change;
         let _ = reader.driver.set_adapter_list_change_event(adapter_change);
         let mut last_err = None;
         for attempt in 0..OPEN_RESCAN_ATTEMPTS {
@@ -293,9 +313,8 @@ impl NdisHandle {
             }
         }
         if let Some(err) = last_err {
-            // `Reader::drop` cleans up any adapters registered before failure.
-            // SAFETY: local handles never shared.
-            let _ = unsafe { CloseHandle(adapter_change) };
+            // `Reader::drop` restores adapters, unregisters `adapter_change`, and closes it.
+            // SAFETY: local handle never shared.
             let _ = unsafe { CloseHandle(stop) };
             return Err(err).context("无法接管网卡");
         }
@@ -303,7 +322,6 @@ impl NdisHandle {
             reader: Mutex::new(reader),
             sender: Mutex::new((sender, batch_buffers())),
             stop,
-            adapter_change,
             stopped: AtomicBool::new(false),
             next: AtomicUsize::new(0),
         })
@@ -388,9 +406,33 @@ impl PacketIo for NdisHandle {
                     tracing::warn!(%err, "Cannot rescan adapters");
                 }
             }
+            addrs.clear();
+            let mut written = 0usize;
+            while let Some((_link, pkt)) = reader.pending.front() {
+                if written > 0 && out.len().saturating_sub(written) < pkt.len() {
+                    break;
+                }
+                let Some((link, pkt)) = reader.pending.pop_front() else {
+                    break;
+                };
+                if let Some(dst) = out.get_mut(written..written + pkt.len()) {
+                    dst.copy_from_slice(&pkt);
+                    written += pkt.len();
+                    addrs.push(link);
+                } else {
+                    tracing::warn!(
+                        pkt_len = pkt.len(),
+                        buf_len = out.len(),
+                        "WinpkFilter buffered IP packet exceeds receive buffer"
+                    );
+                }
+            }
+            if written > 0 {
+                return Ok(written);
+            }
             // Reset before reading: a frame that lands in between signals again.
             let stop = self.stop;
-            let adapter_change = self.adapter_change;
+            let adapter_change = reader.adapter_change;
             {
                 let Reader {
                     adapters, events, ..
@@ -404,8 +446,6 @@ impl PacketIo for NdisHandle {
                     events.push(adapter.event);
                 }
             }
-            addrs.clear();
-            let mut written = 0usize;
             let mut passed = false;
             let count = reader.adapters.len();
             let first = self.next.fetch_add(1, Ordering::Relaxed);
@@ -516,9 +556,9 @@ impl PacketIo for NdisHandle {
 
 impl Drop for NdisHandle {
     fn drop(&mut self) {
-        // `Reader::drop` handles restoring adapter modes and closing adapter events.
-        // SAFETY: no thread waits on these handles any more.
-        let _ = unsafe { CloseHandle(self.adapter_change) };
+        // `Reader::drop` handles restoring adapter modes, unregistering
+        // `adapter_change`, and closing adapter/change events.
+        // SAFETY: no thread waits on this handle any more.
         let _ = unsafe { CloseHandle(self.stop) };
     }
 }

@@ -744,7 +744,6 @@ Function .onInit
     !insertmacro Refuse "$(OLD_WINDOWS)"
   ${EndIf}
   Call ChoosePayload
-  !insertmacro MUI_LANGDLL_DISPLAY
   ; A confirmed update starts the wizard and then shuts down gracefully. Never kill the listener.
   ${GetParameters} $0
   ClearErrors
@@ -776,6 +775,14 @@ Function .onInit
   ${EndIf}
   ClearErrors
   ${GetOptions} $0 "/DATADIR=" $UpdateDataDir
+  ReadRegStr $2 "${MUI_LANGDLL_REGISTRY_ROOT}" "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}"
+  ${If} $IsUpdate == 1
+    ${If} $2 != ""
+      StrCpy $LANGUAGE $2
+    ${EndIf}
+  ${Else}
+    !insertmacro MUI_LANGDLL_DISPLAY
+  ${EndIf}
 
   ReadRegStr $1 HKCU "${APP_KEY}" "InstallDir"
   ${If} $1 != ""
@@ -1038,7 +1045,18 @@ Function RelaunchAfterUpdate
     StrCpy $0 "--auto-activate engine:start"
   ${EndIf}
   ${If} $UpdateDataDir != ""
-    StrCpy $0 '$0 --data-dir "$UpdateDataDir"'
+    ; Double trailing backslashes so they cannot escape the closing quote.
+    StrCpy $1 $UpdateDataDir
+    StrCpy $2 ""
+    ${Do}
+      StrCpy $3 $1 1 -1
+      ${If} $3 != "\"
+        ${ExitDo}
+      ${EndIf}
+      StrCpy $2 "$2\\"
+      StrCpy $1 $1 -1
+    ${Loop}
+    StrCpy $0 '$0 --data-dir "$1$2"'
   ${EndIf}
   ${If} $UpdateAdmin == 1
     ClearErrors

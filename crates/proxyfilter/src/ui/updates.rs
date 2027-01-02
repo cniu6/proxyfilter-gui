@@ -106,7 +106,7 @@ impl ProxyFilterApp {
 
     /// Download the same release again after a failure.
     fn retry_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.updates.can_retry() {
+        if self.viewing_updates() && self.updates.can_retry() {
             self.updates.phase = Phase::Available;
             self.download_update(window, cx);
         }
@@ -147,10 +147,15 @@ impl ProxyFilterApp {
             };
             let kept = match asset {
                 Some(asset) => {
-                    let job = weak.update(cx, |app, _| app.core.kept_release(asset));
+                    let job = weak.update(cx, |app, _| {
+                        if app.exiting || app.updates.request != request {
+                            return None;
+                        }
+                        Some(app.core.kept_release(asset))
+                    });
                     match job {
-                        Ok(job) => job.await.ok().flatten(),
-                        Err(_) => None,
+                        Ok(Some(job)) => job.await.ok().flatten(),
+                        _ => None,
                     }
                 }
                 None => None,
@@ -262,7 +267,7 @@ impl ProxyFilterApp {
                     let _ = weak.update(cx, |app, cx| {
                         // The progress dialog is still active; dismiss it first
                         // so the review dialog opens instead of stacking on top.
-                        if close_dialog {
+                        if close_dialog && request == app.updates.request && !app.exiting {
                             window.close_dialog(cx);
                         }
                         if open_review && request == app.updates.request && !app.exiting {
@@ -313,6 +318,7 @@ impl ProxyFilterApp {
             return;
         };
         let window_handle = window.window_handle();
+        let request = self.updates.request;
         // The browser page cannot start a replaced portable server again.
         let relaunch = kind == Kind::Installer || !cfg!(target_arch = "wasm32");
         let running = matches!(self.core.engine_status(), EngineStatus::Running);
@@ -322,8 +328,10 @@ impl ProxyFilterApp {
         cx.spawn(async move |weak, cx| {
             let result = task.await.unwrap_or(Err(Fault::Install));
             let mut should_exit = false;
-            let mut close_dialog = false;
             let _ = weak.update(cx, |app, cx| {
+                if app.exiting || app.updates.request != request {
+                    return;
+                }
                 match result {
                     // The installer, or the program just started, takes over.
                     Ok(()) => {
@@ -332,17 +340,14 @@ impl ProxyFilterApp {
                     }
                     Err(fault) => {
                         app.record_update_failed(fault);
-                        close_dialog = true;
                     }
                 }
                 cx.notify();
             });
-            if should_exit || close_dialog {
+            if should_exit {
                 let _ = window_handle.update(cx, |_, window, cx| {
                     let _ = weak.update(cx, |app, cx| {
-                        if close_dialog {
-                            window.close_dialog(cx);
-                        } else if should_exit {
+                        if !app.exiting && app.updates.request == request {
                             app.exit_application(window, cx);
                         }
                     });

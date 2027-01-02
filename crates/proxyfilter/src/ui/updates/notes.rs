@@ -93,13 +93,33 @@ fn choose(body: &str, want: Language) -> String {
 }
 
 /// Markdown links become their words, images their description, and HTML tags
-/// disappear.
+/// outside code spans disappear.
 fn inline(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
-    while let Some(at) = rest.find(['[', '<']) {
+    while let Some(at) = rest.find(['`', '[', '<']) {
         out.push_str(&rest[..at]);
         let tail = &rest[at..];
+        if tail.starts_with('`') {
+            let ticks = tail.bytes().take_while(|b| *b == b'`').count();
+            let after_open = &tail[ticks..];
+            let mut search = after_open;
+            let mut matched = None;
+            while let Some(pos) = search.find('`') {
+                let found = &search[pos..];
+                let run = found.bytes().take_while(|b| *b == b'`').count();
+                if run == ticks {
+                    let end = (after_open.len() - search.len()) + pos + run;
+                    matched = Some(end);
+                    break;
+                }
+                search = &found[run..];
+            }
+            let take = ticks + matched.unwrap_or(0);
+            out.push_str(&tail[..take]);
+            rest = &tail[take..];
+            continue;
+        }
         if let Some(inside) = tail.strip_prefix('<') {
             let tag = inside.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!');
             match inside.find('>').filter(|_| tag) {
@@ -144,6 +164,16 @@ fn heading_level(line: &str) -> Option<usize> {
     (level > 0 && line[level..].starts_with(' ')).then_some(level)
 }
 
+fn fence_marker(line: &str) -> Option<(char, usize)> {
+    let trimmed = line.trim_start();
+    let first = trimmed.chars().next()?;
+    if !matches!(first, '`' | '~') {
+        return None;
+    }
+    let count = trimmed.bytes().take_while(|b| *b == first as u8).count();
+    (count >= 3).then_some((first, count))
+}
+
 fn table_rule(line: &str) -> bool {
     line.starts_with('|') && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
 }
@@ -163,8 +193,23 @@ pub(super) fn readable(body: &str, chinese: bool) -> String {
         .collect();
     let mut kept: Vec<String> = Vec::with_capacity(lines.len());
     let mut index = 0;
+    let mut fence: Option<(char, usize)> = None;
     while index < lines.len() {
         let line = lines[index];
+        if let Some((ch, min)) = fence {
+            kept.push(line.trim_end().to_owned());
+            if fence_marker(line).is_some_and(|(c, n)| c == ch && n >= min) {
+                fence = None;
+            }
+            index += 1;
+            continue;
+        }
+        if let Some(marker) = fence_marker(line) {
+            fence = Some(marker);
+            kept.push(line.trim_end().to_owned());
+            index += 1;
+            continue;
+        }
         // A table whose rows were all download links is only its head.
         if line.starts_with('|')
             && lines.get(index + 1).is_some_and(|next| table_rule(next))
