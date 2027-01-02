@@ -3,9 +3,7 @@
 // The command line build stores these and shows none of them.
 #![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
-#[cfg(target_arch = "wasm32")]
-use serde::Deserialize;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
 pub(crate) const DEFAULT_PORT: u16 = 8815;
@@ -80,8 +78,7 @@ impl WebSettings {
 }
 
 /// The entry the user has to correct.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Invalid {
     Port(String),
     Address(String),
@@ -92,8 +89,7 @@ pub(crate) enum Invalid {
 }
 
 /// The console as it is now, for the settings page.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(Deserialize))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WebStatus {
     /// The secret entry path in use.
     pub entry: String,
@@ -122,8 +118,7 @@ impl WebStatus {
     }
 }
 
-#[derive(Debug, Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(Deserialize))]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum WebError {
     Invalid(Invalid),
     Save(String),

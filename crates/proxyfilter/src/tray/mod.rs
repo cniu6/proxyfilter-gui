@@ -51,6 +51,7 @@ pub(crate) fn tray_supported() -> bool {
 pub(crate) enum TrayEvent {
     Show(Option<String>),
     Hide,
+    RestartGui,
     Exit,
 }
 
@@ -67,6 +68,7 @@ pub(crate) struct TrayLabels {
     pub(crate) tip: &'static str,
     pub(crate) open: &'static str,
     pub(crate) hide: &'static str,
+    pub(crate) restart_gui: &'static str,
     pub(crate) exit: &'static str,
 }
 

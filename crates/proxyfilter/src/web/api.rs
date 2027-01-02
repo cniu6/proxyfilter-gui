@@ -126,7 +126,7 @@ impl Default for ElevationJobState {
 
 /// State the page needs that no window holds.
 #[derive(Default)]
-pub(super) struct PageState {
+pub(crate) struct PageState {
     /// Answer only `SHARED_FOLDER_METHODS`.
     restricted: bool,
     wifi: Mutex<Option<crate::core::wifi::WifiController>>,
@@ -157,9 +157,23 @@ struct Update {
 type Downloaded = std::result::Result<(Download, UpdateRoute), Fault>;
 
 impl PageState {
-    pub(super) fn new(restricted: bool) -> Self {
+    pub(crate) fn new(restricted: bool) -> Self {
         Self {
             restricted,
+            ..Self::default()
+        }
+    }
+
+    /// Share the Host's already-running [`WifiController`] so the local GUI
+    /// bridge and web console observe and mutate a single controller instance.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn with_wifi(
+        restricted: bool,
+        wifi: Option<crate::core::wifi::WifiController>,
+    ) -> Self {
+        Self {
+            restricted,
+            wifi: Mutex::new(wifi),
             ..Self::default()
         }
     }
@@ -234,7 +248,7 @@ fn err_json(error: &anyhow::Error) -> String {
     .unwrap_or_else(|_| r#"{"error":{"code":"PF0000","text":""}}"#.to_owned())
 }
 
-pub(super) fn answer(
+pub(crate) fn answer(
     core: &std::sync::Arc<UnifiedCore>,
     page: &PageState,
     method: &str,
@@ -252,7 +266,7 @@ pub(super) fn answer(
 
 /// Fast path that serializes hot read RPCs directly to JSON without building
 /// an intermediate `serde_json::Value` tree.
-pub(super) fn answer_json(
+pub(crate) fn answer_json(
     core: &std::sync::Arc<UnifiedCore>,
     page: &PageState,
     method: &str,
@@ -592,7 +606,14 @@ fn run(
         "select_system_proxy" => {
             (|| done(core.select_system_proxy(arg(params, 0)?, arg(params, 1)?, arg(params, 2)?)))()
         }
-        "save_preferences" => arg(params, 0).and_then(|prefs| done(core.save_preferences(prefs))),
+        "save_preferences" => arg::<proxyfilter_core::Preferences>(params, 0).and_then(|prefs| {
+            let lang = prefs.language;
+            core.save_preferences(prefs).and_then(|()| {
+                // Keep the host tray menu language aligned with saved preferences.
+                crate::i18n::activate(lang);
+                value(())
+            })
+        }),
         "clear_logs" => done(core.clear_logs()),
         "clear_memory_logs" => {
             core.telemetry.mem_logs().clear();
@@ -734,6 +755,77 @@ fn run(
         "close_connections" => {
             arg::<Vec<u64>>(params, 0).and_then(|ids| value(core.telemetry.close_connections(&ids)))
         }
+        "close_process_connections" => arg::<u32>(params, 0)
+            .and_then(|pid| value(core.telemetry.close_process_connections(pid))),
+        "conn_history_snapshot" => (|| {
+            let query: String = arg(params, 0)?;
+            let state: Option<proxyfilter_core::ConnectionState> = arg(params, 1)?;
+            let proto: Option<proxyfilter_core::TransportProtocol> = arg(params, 2)?;
+            let limit: usize = arg(params, 3)?;
+            value(
+                core.telemetry
+                    .conn_history()
+                    .snapshot(&query, state, proto, limit.min(2000)),
+            )
+        })(),
+        "conn_history_set_recording" => arg::<bool>(params, 0).and_then(|on| {
+            core.telemetry.conn_history().set_recording(on);
+            value(())
+        }),
+        "conn_history_set_ttl" => arg::<u64>(params, 0).and_then(|secs| {
+            core.telemetry.conn_history().set_ttl_secs(secs);
+            value(())
+        }),
+        "conn_history_clear" => {
+            core.telemetry.conn_history().clear();
+            value(())
+        }
+        "rule_data_status" => {
+            let to_ms = |t: Option<std::time::SystemTime>| {
+                t.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64)
+            };
+            let status = core.rule_data_status();
+            let urls: Vec<String> = core
+                .config
+                .read()
+                .rule_lists
+                .iter()
+                .map(|l| l.url.clone())
+                .collect();
+            let mut lists_ms = HashMap::new();
+            for url in urls {
+                if let Some(ms) = to_ms(core.rule_list_updated(&url)) {
+                    lists_ms.insert(url, ms);
+                }
+            }
+            value(crate::core::shared::RuleDataStatusWire {
+                geosite_ms: to_ms(status.geosite),
+                geoip_ms: to_ms(status.geoip),
+                lists_ms,
+            })
+        }
+        "forget_rule_list" => require_local(local).and_then(|()| {
+            core.forget_rule_list(&arg::<String>(params, 0)?);
+            value(())
+        }),
+        "download_geo_data" => require_local(local).and_then(|()| {
+            let proxy: String = arg(params, 0)?;
+            let task = core.download_geo_data(proxy);
+            let res = core
+                .wait(task)
+                .map_err(|_| crate::core::rule_data::RuleDataFault::Network);
+            value(res.and_then(|inner| inner))
+        }),
+        "download_rule_list" => require_local(local).and_then(|()| {
+            let url: String = arg(params, 0)?;
+            let proxy: String = arg(params, 1)?;
+            let task = core.download_rule_list(url, proxy);
+            let res = core
+                .wait(task)
+                .map_err(|_| crate::core::rule_data::RuleDataFault::Network);
+            value(res.and_then(|inner| inner))
+        }),
 
         // Questions about this computer.
         "connections" => proxyfilter_engine::list_system_connections().and_then(value),
@@ -1215,13 +1307,20 @@ fn update(
         }),
         "install_release" => require_local(local).and_then(|()| {
             let running: bool = arg(params, 0)?;
+            let allow_portable_relaunch: bool = arg::<Option<bool>>(params, 1)
+                .ok()
+                .flatten()
+                .unwrap_or(false);
             let download = page.update.lock().ready.take();
             let download = download.context("nothing to install")?;
             let installer =
                 page.update.lock().offered.as_ref().map(|a| a.kind) == Some(Kind::Installer);
-            // Only the setup program brings the page's server back by itself.
-            let installed =
-                core.wait(core.install_release(download, installer.then_some(running)))?;
+            // Browser sessions only relaunch after an installer; native desktop
+            // GUI clients may also relaunch a replaced portable binary.
+            let installed = core.wait(core.install_release(
+                download,
+                (installer || allow_portable_relaunch).then_some(running),
+            ))?;
             value(installed.map_err(Fault::wire))
         }),
         _ => return None,

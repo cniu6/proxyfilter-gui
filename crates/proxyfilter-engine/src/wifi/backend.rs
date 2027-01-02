@@ -7,14 +7,13 @@ use super::model::{ActionOutcome, AdapterSnapshot, UnavailableReason, WifiSnapsh
 use serde::Serialize;
 
 /// Capabilities declared by the compiled backend, for honest UI labelling.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct BackendCapabilities {
     pub list: bool,
     pub connect_saved: bool,
     pub disconnect: bool,
-    /// A fixed name; the web console's page keeps what the server sends.
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "crate::leaked"))]
+    /// A fixed name; the web console's page and remote GUI keep what the server sends.
+    #[serde(deserialize_with = "crate::leaked")]
     pub backend: crate::Word,
 }
 

@@ -19,7 +19,7 @@ const MAX_GEO: usize = 96 * 1024 * 1024;
 const MAX_LIST: usize = 8 * 1024 * 1024;
 const MAX_CHECKSUM: usize = 4096;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum RuleDataFault {
     /// The download proxy is not an HTTP or HTTPS address.
     Proxy,

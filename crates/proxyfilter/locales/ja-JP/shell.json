@@ -56,5 +56,12 @@
   "caption_maximize": "ウィンドウを最大化または復元",
   "caption_restore": "ウィンドウを復元",
   "caption_close": "ウィンドウを閉じる",
-  "navigation": "メインナビゲーション"
+  "navigation": "メインナビゲーション",
+  "tray_restart_gui": "画面を再起動",
+  "tray_gui_hung_tip": "ProxyFilterGUI · 画面が応答なし（コア稼働中）",
+  "tray_gui_crashed_title": "画面が予期せず終了しました",
+  "tray_gui_crashed_body": "プロキシコアはバックグラウンドで稼働中です。トレイアイコンをクリックすると再開できます。",
+  "tray_gui_hung_title": "画面が応答していません",
+  "tray_gui_hung_body": "プロキシコアはバックグラウンドで稼働中です。トレイアイコンまたは「画面を再起動」から復旧できます。",
+  "tray_gui_recovered_notice": "画面を再起動しました。その間もプロキシコアは中断なく稼働していました。"
 }

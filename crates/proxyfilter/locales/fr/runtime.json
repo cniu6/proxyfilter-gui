@@ -62,5 +62,7 @@
   "chain_unusable": "Un saut de cette chaîne est indisponible pour l’instant.",
   "chain_hop_failed": "Un proxy de la chaîne a refusé ou coupé la connexion.",
   "leftovers_cleared": "La dernière exécution ne s’est pas arrêtée proprement. Ses règles réseau résiduelles ont été retirées et le réseau fonctionne à nouveau.",
-  "system_proxy_recovered": "Le proxy système de la dernière exécution n’avait pas été annulé. Vos réglages de proxy précédents sont rétablis."
+  "system_proxy_recovered": "Le proxy système de la dernière exécution n’avait pas été annulé. Vos réglages de proxy précédents sont rétablis.",
+  "gui_crashed": "Le processus de fenêtre s’est arrêté de façon inattendue alors que le cœur proxy continuait de tourner.",
+  "gui_hung": "La fenêtre ne répondait plus et a été redémarrée depuis la barre d’état sans interrompre le cœur proxy."
 }

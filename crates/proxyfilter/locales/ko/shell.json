@@ -56,5 +56,12 @@
   "caption_maximize": "창 최대화 또는 복원",
   "caption_restore": "창 복원",
   "caption_close": "창 닫기",
-  "navigation": "기본 탐색"
+  "navigation": "기본 탐색",
+  "tray_restart_gui": "창 다시 시작",
+  "tray_gui_hung_tip": "ProxyFilterGUI · 창 응답 없음 (코어 실행 중)",
+  "tray_gui_crashed_title": "창이 예기치 않게 닫혔습니다",
+  "tray_gui_crashed_body": "프록시 코어는 백그라운드에서 계속 실행 중입니다. 트레이 아이콘을 클릭하여 다시 여세요.",
+  "tray_gui_hung_title": "창이 응답하지 않습니다",
+  "tray_gui_hung_body": "프록시 코어는 백그라운드에서 계속 실행 중입니다. 트레이 아이콘을 클릭하거나 창 다시 시작을 선택하세요.",
+  "tray_gui_recovered_notice": "창이 다시 시작되었으며 프록시 코어는 중단 없이 계속 실행되었습니다."
 }

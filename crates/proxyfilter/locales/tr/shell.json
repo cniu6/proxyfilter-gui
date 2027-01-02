@@ -56,5 +56,12 @@
   "caption_maximize": "Pencereyi kapla veya geri yükle",
   "caption_restore": "Pencereyi geri yükle",
   "caption_close": "Pencereyi kapat",
-  "navigation": "Ana gezinti"
+  "navigation": "Ana gezinti",
+  "tray_restart_gui": "Arayüzü yeniden başlat",
+  "tray_gui_hung_tip": "ProxyFilterGUI · Pencere yanıt vermiyor (çekirdek çalışıyor)",
+  "tray_gui_crashed_title": "Pencere beklenmedik şekilde kapandı",
+  "tray_gui_crashed_body": "Proxy çekirdeği arka planda çalışmaya devam ediyor. Yeniden açmak için tepsi simgesine tıklayın.",
+  "tray_gui_hung_title": "Pencere yanıt vermiyor",
+  "tray_gui_hung_body": "Proxy çekirdeği arka planda çalışmaya devam ediyor. Kurtarmak için tepsi simgesine tıklayın veya Arayüzü yeniden başlat seçeneğini seçin.",
+  "tray_gui_recovered_notice": "Proxy çekirdeği kesintisiz çalışırken pencere yeniden başlatıldı."
 }

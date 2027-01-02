@@ -4,7 +4,7 @@
 //! a network card. The process that owns the profile serves it.
 
 #[cfg(feature = "console")]
-mod api;
+pub(crate) mod api;
 mod assets;
 mod auth;
 pub(crate) mod cli;

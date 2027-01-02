@@ -2,7 +2,11 @@
 //! 行首六点握把拖动排序与 Ctrl+↑/↓ 调整优先级、已连接高亮徽标、信号与连接/断开按钮）。
 
 use super::render::{action_hint, location_actions, offers_privacy_settings, reason_text};
-use crate::core::wifi::{WifiController, WifiStatus};
+#[cfg(target_arch = "wasm32")]
+use crate::core::wifi::WifiController;
+use crate::core::wifi::WifiStatus;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::gui_bridge::client_wifi::UiWifiController as WifiController;
 use crate::i18n::wifi as tr;
 use crate::ui::components::{card, hint, horizontal_rule};
 use crate::ui::palette;

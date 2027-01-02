@@ -143,7 +143,21 @@ pub type Word = &'static str;
 
 /// The words come from a fixed set, so keeping each one read back is bounded.
 pub(crate) fn leaked<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Word, D::Error> {
-    <String as Deserialize>::deserialize(source).map(|text| &*text.leak())
+    use parking_lot::Mutex;
+    use std::collections::BTreeSet;
+    use std::sync::OnceLock;
+    static WORDS: OnceLock<Mutex<BTreeSet<&'static str>>> = OnceLock::new();
+    let text = <String as Deserialize>::deserialize(source)?;
+    let mut set = WORDS.get_or_init(Default::default).lock();
+    if let Some(&known) = set.get(text.as_str()) {
+        return Ok(known);
+    }
+    if set.len() >= 256 {
+        return Ok("");
+    }
+    let known: &'static str = Box::leak(text.into_boxed_str());
+    set.insert(known);
+    Ok(known)
 }
 
 /// Capabilities of this build for each registered routing engine.

@@ -61,7 +61,7 @@ pub(super) fn rows(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Ve
             tr::memory_summary(),
             app.trim_memory,
             cx.listener(|app, next: &bool, _, cx| {
-                app.set_trim_memory(*next);
+                app.set_trim_memory(*next, cx);
                 cx.notify();
             }),
             cx,

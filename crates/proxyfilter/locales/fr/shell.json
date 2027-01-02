@@ -56,5 +56,12 @@
   "caption_maximize": "Agrandir ou restaurer la fenêtre",
   "caption_restore": "Restaurer la fenêtre",
   "caption_close": "Fermer la fenêtre",
-  "navigation": "Navigation principale"
+  "navigation": "Navigation principale",
+  "tray_restart_gui": "Redémarrer l’interface",
+  "tray_gui_hung_tip": "ProxyFilterGUI · Fenêtre figée (cœur actif)",
+  "tray_gui_crashed_title": "La fenêtre s’est fermée de façon inattendue",
+  "tray_gui_crashed_body": "Le cœur proxy continue de fonctionner en arrière-plan. Cliquez sur l’icône de la barre d’état pour rouvrir.",
+  "tray_gui_hung_title": "La fenêtre ne répond plus",
+  "tray_gui_hung_body": "Le cœur proxy continue de fonctionner en arrière-plan. Cliquez sur l’icône ou choisissez Redémarrer l’interface.",
+  "tray_gui_recovered_notice": "La fenêtre a redémarré pendant que le cœur proxy continuait sans interruption."
 }

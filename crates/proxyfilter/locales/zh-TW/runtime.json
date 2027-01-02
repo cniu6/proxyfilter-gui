@@ -62,5 +62,7 @@
   "chain_unusable": "代理鏈中有一跳目前不可用",
   "chain_hop_failed": "代理鏈中的某個代理拒絕或中斷了連線",
   "leftovers_cleared": "上次沒有正常退出，留下的網路規則已清理，網路已恢復。",
-  "system_proxy_recovered": "上次設定的系統代理沒有還原，已恢復為原來的設定。"
+  "system_proxy_recovered": "上次設定的系統代理沒有還原，已恢復為原來的設定。",
+  "gui_crashed": "介面處理程序意外結束，代理核心仍在背景執行。",
+  "gui_hung": "介面無回應，已由系統匣重新啟動，代理核心期間未中斷。"
 }

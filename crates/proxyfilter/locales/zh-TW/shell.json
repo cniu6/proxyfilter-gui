@@ -56,5 +56,12 @@
   "caption_maximize": "最大化或還原視窗",
   "caption_restore": "還原視窗",
   "caption_close": "關閉視窗",
-  "navigation": "主導覽"
+  "navigation": "主導覽",
+  "tray_restart_gui": "重新啟動介面",
+  "tray_gui_hung_tip": "ProxyFilterGUI · 介面無回應（核心執行中）",
+  "tray_gui_crashed_title": "介面意外關閉",
+  "tray_gui_crashed_body": "代理核心仍在背景執行。點擊系統匣圖示可重新開啟介面。",
+  "tray_gui_hung_title": "介面無回應",
+  "tray_gui_hung_body": "代理核心仍在背景執行。點擊系統匣圖示或選擇「重新啟動介面」即可立即復原。",
+  "tray_gui_recovered_notice": "介面已重新啟動，代理核心期間維持執行未中斷。"
 }
