@@ -79,6 +79,7 @@ fn start_with(
     core.stop_on_session_end();
     #[cfg(unix)]
     core.stop_on_signal();
+    crate::i18n::activate(core.preferences().language);
 
     if let Some(target) = auto_activate {
         if proxyfilter_engine::is_process_elevated() {
@@ -109,17 +110,28 @@ fn start_with(
     let (link, _) = crate::web::cli::sign_in_link(data_dir)?;
 
     let server = crate::ipc::serve_headless(&core);
+    let tracker = Arc::new(ShellWindowTracker::default());
     // The icon next to the clock brings the window back and ends the program.
     #[cfg(windows)]
-    let tray = tray_icon(&core, data_dir);
+    let tray = tray_icon(&core, data_dir, Arc::clone(&tracker));
     #[cfg(windows)]
-    let has_tray = tray.as_ref().is_some_and(crate::tray::TrayHandle::visual);
+    let tray_weak = tray.as_ref().map(Arc::downgrade);
+    #[cfg(windows)]
+    let has_tray = tray.as_ref().is_some_and(|handle| handle.visual());
     #[cfg(not(windows))]
     let has_tray = false;
     if minimized {
         crate::core::startup_scripts::spawn_boot_scripts(data_dir.to_owned(), false);
     } else {
-        show_window(&core, data_dir, &link, has_tray)?;
+        show_window(
+            &core,
+            data_dir,
+            &link,
+            has_tray,
+            &tracker,
+            #[cfg(windows)]
+            tray_weak,
+        )?;
     }
     core.wait_for_quit();
     // The window of the browser that ships with the program goes with it.
@@ -132,38 +144,200 @@ fn start_with(
 }
 
 #[cfg(windows)]
-fn tray_icon(core: &Arc<UnifiedCore>, data_dir: &Path) -> Option<crate::tray::TrayHandle> {
-    use crate::tray::{TrayEvent, TrayHandle, TrayLabels};
-    let (events, received) = std::sync::mpsc::channel();
-    let labels = TrayLabels {
+fn shell_tray_labels() -> crate::tray::TrayLabels {
+    crate::tray::TrayLabels {
         tip: "ProxyFilterGUI",
         open: crate::i18n::shell::tray_open(),
         // The window belongs to the browser, which closes it itself.
         hide: "",
+        restart_gui: crate::i18n::shell::tray_restart_gui(),
         exit: crate::i18n::shell::tray_exit(),
-    };
-    let handle = TrayHandle::spawn(labels, crate::tray::instance_tag(data_dir), events)?;
+    }
+}
+
+#[cfg(windows)]
+fn tray_status_for(status: EngineStatus) -> crate::tray::TrayStatus {
+    match status {
+        EngineStatus::Running => crate::tray::TrayStatus::Running,
+        EngineStatus::Degraded => crate::tray::TrayStatus::Degraded,
+        EngineStatus::StubReady | EngineStatus::Stopped => crate::tray::TrayStatus::Idle,
+    }
+}
+
+struct TrackedBrowser {
+    pid: u32,
+    bundled: bool,
+    superseded: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct ShellWindowTracker {
+    active: parking_lot::Mutex<Option<TrackedBrowser>>,
+}
+
+impl ShellWindowTracker {
+    fn register(&self, pid: u32, bundled: bool) -> Arc<AtomicBool> {
+        let superseded = Arc::new(AtomicBool::new(false));
+        *self.active.lock() = Some(TrackedBrowser {
+            pid,
+            bundled,
+            superseded: Arc::clone(&superseded),
+        });
+        superseded
+    }
+
+    fn take_for_restart(&self) -> Option<TrackedBrowser> {
+        let entry = self.active.lock().take()?;
+        entry.superseded.store(true, Ordering::Release);
+        Some(entry)
+    }
+
+    fn terminate_active(&self) {
+        match self.take_for_restart() {
+            Some(entry) if entry.bundled => {
+                #[cfg(windows)]
+                crate::quit::end_bundled_browser();
+                #[cfg(not(windows))]
+                terminate_pid(entry.pid);
+            }
+            Some(entry) => terminate_pid(entry.pid),
+            None =>
+            {
+                #[cfg(windows)]
+                if bundled_browser().is_some() {
+                    crate::quit::end_bundled_browser();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn terminate_pid(pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    if pid == 0 {
+        return;
+    }
+    // SAFETY: handle is checked for null and closed exactly once.
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if !handle.is_null() {
+            let _ = TerminateProcess(handle, 0);
+            CloseHandle(handle);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn terminate_pid(pid: u32) {
+    if pid == 0 || pid > libc::pid_t::MAX as u32 {
+        return;
+    }
+    // SAFETY: sends SIGTERM only to the tracked child browser PID.
+    unsafe {
+        let _ = libc::kill(pid as libc::pid_t, libc::SIGTERM);
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
+fn terminate_pid(_pid: u32) {}
+
+#[cfg(windows)]
+fn tray_icon(
+    core: &Arc<UnifiedCore>,
+    data_dir: &Path,
+    tracker: Arc<ShellWindowTracker>,
+) -> Option<Arc<crate::tray::TrayHandle>> {
+    use crate::tray::{TrayEvent, TrayHandle};
+    use std::sync::mpsc::RecvTimeoutError;
+    let (events, received) = std::sync::mpsc::channel();
+    let handle = Arc::new(TrayHandle::spawn(
+        shell_tray_labels(),
+        crate::tray::instance_tag(data_dir),
+        events,
+    )?);
+    handle.update_status(tray_status_for(core.display_status()));
+    let tray_weak = Arc::downgrade(&handle);
+    let mut last_status = core.display_status();
+    let mut last_locale = crate::i18n::current();
     let core = Arc::downgrade(core);
     let data_dir = data_dir.to_owned();
     std::thread::Builder::new()
         .name("proxyfilter-tray-events".into())
-        .spawn(move || {
-            for event in received {
-                let Some(core) = core.upgrade() else {
-                    break;
-                };
-                match event {
-                    TrayEvent::Show(_) => {
-                        let shown = crate::web::cli::sign_in_link(&data_dir)
-                            .and_then(|(link, _)| show_window(&core, &data_dir, &link, true));
-                        if let Err(error) = shown {
-                            let problem = Problem::from_error(&error);
-                            show(&format!("{problem} · {}", problem.code()));
+        .spawn(move || loop {
+            match received.recv_timeout(Duration::from_secs(1)) {
+                Ok(event) => {
+                    let Some(core) = core.upgrade() else {
+                        break;
+                    };
+                    match event {
+                        TrayEvent::Show(_) => {
+                            if let Some(tray) = tray_weak.upgrade() {
+                                tray.set_tip(None);
+                            }
+                            let shown =
+                                crate::web::cli::sign_in_link(&data_dir).and_then(|(link, _)| {
+                                    show_window(
+                                        &core,
+                                        &data_dir,
+                                        &link,
+                                        true,
+                                        &tracker,
+                                        Some(tray_weak.clone()),
+                                    )
+                                });
+                            if let Err(error) = shown {
+                                let problem = Problem::from_error(&error);
+                                show(&format!("{problem} · {}", problem.code()));
+                            }
+                        }
+                        TrayEvent::RestartGui => {
+                            tracker.terminate_active();
+                            if let Some(tray) = tray_weak.upgrade() {
+                                tray.set_tip(None);
+                            }
+                            let shown =
+                                crate::web::cli::sign_in_link(&data_dir).and_then(|(link, _)| {
+                                    show_window(
+                                        &core,
+                                        &data_dir,
+                                        &link,
+                                        true,
+                                        &tracker,
+                                        Some(tray_weak.clone()),
+                                    )
+                                });
+                            if let Err(error) = shown {
+                                let problem = Problem::from_error(&error);
+                                show(&format!("{problem} · {}", problem.code()));
+                            }
+                        }
+                        TrayEvent::Hide => {}
+                        TrayEvent::Exit => {
+                            core.request_exit();
+                            break;
                         }
                     }
-                    TrayEvent::Hide => {}
-                    TrayEvent::Exit => core.request_exit(),
                 }
+                Err(RecvTimeoutError::Timeout) => {
+                    let Some(core) = core.upgrade() else {
+                        break;
+                    };
+                    if let Some(tray) = tray_weak.upgrade() {
+                        let status = core.display_status();
+                        if status != last_status {
+                            last_status = status;
+                            tray.update_status(tray_status_for(status));
+                        }
+                        let current_locale = crate::i18n::current();
+                        if current_locale != last_locale {
+                            last_locale = current_locale;
+                            tray.update_labels(shell_tray_labels());
+                        }
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
             }
         })
         .ok()?;
@@ -171,9 +345,28 @@ fn tray_icon(core: &Arc<UnifiedCore>, data_dir: &Path) -> Option<crate::tray::Tr
 }
 
 /// Open a window and follow it, or say what is missing to show one.
-fn show_window(core: &Arc<UnifiedCore>, data_dir: &Path, link: &str, tray: bool) -> Result<()> {
+fn show_window(
+    core: &Arc<UnifiedCore>,
+    data_dir: &Path,
+    link: &str,
+    tray: bool,
+    tracker: &Arc<ShellWindowTracker>,
+    #[cfg(windows)] tray_weak: Option<std::sync::Weak<crate::tray::TrayHandle>>,
+) -> Result<()> {
     match open(link, data_dir)? {
-        Opened::Window(window) => watch(window, core, data_dir.to_owned(), tray),
+        Opened::Window { child, bundled } => {
+            let superseded = tracker.register(child.id(), bundled);
+            watch(
+                child,
+                bundled,
+                superseded,
+                core,
+                data_dir.to_owned(),
+                tray,
+                #[cfg(windows)]
+                tray_weak,
+            );
+        }
         Opened::Elsewhere => {}
         // With an icon to come back to, keep running while a browser is installed.
         Opened::NoBrowser if tray => {
@@ -289,21 +482,44 @@ fn ask(_: Option<Problem>) -> Result<Option<Zeroizing<String>>> {
 
 /// Closing the window leaves the program running when the user keeps it on close
 /// and there is a way back: the tray icon, or traffic it is still carrying.
-fn watch(mut window: Child, core: &Arc<UnifiedCore>, data_dir: PathBuf, tray: bool) {
+fn watch(
+    mut window: Child,
+    bundled: bool,
+    superseded: Arc<AtomicBool>,
+    core: &Arc<UnifiedCore>,
+    data_dir: PathBuf,
+    has_tray: bool,
+    #[cfg(windows)] tray_weak: Option<std::sync::Weak<crate::tray::TrayHandle>>,
+) {
     let core = Arc::downgrade(core);
     let _ = std::thread::Builder::new()
         .name("proxyfilter-window-watch".into())
         .spawn(move || {
             let opened = Instant::now();
-            if window.wait().is_err() || opened.elapsed() < HANDOVER {
+            let status = match window.wait() {
+                Ok(status) => status,
+                Err(_) => return,
+            };
+            if superseded.load(Ordering::Acquire) || opened.elapsed() < HANDOVER {
                 return;
             }
             let Some(core) = core.upgrade() else {
                 return;
             };
+            if bundled && !status.success() && !core.exit_requested() && has_tray {
+                core.journal().report(crate::core::notices::GUI_CRASHED);
+                #[cfg(windows)]
+                if let Some(tray) = tray_weak.and_then(|weak| weak.upgrade()) {
+                    tray.notify_balloon(
+                        crate::i18n::shell::tray_gui_crashed_title(),
+                        crate::i18n::shell::tray_gui_crashed_body(),
+                    );
+                }
+                return;
+            }
             let carrying =
                 core.running_ports() > 0 || core.engine_status() != EngineStatus::Stopped;
-            if !((tray || carrying) && keeps_running(&data_dir)) {
+            if !((has_tray || carrying) && keeps_running(&data_dir)) {
                 core.request_exit();
             }
         });
@@ -321,7 +537,7 @@ fn keeps_running(data_dir: &Path) -> bool {
 
 enum Opened {
     /// A window of its own; the process ends with it.
-    Window(Child),
+    Window { child: Child, bundled: bool },
     /// The default browser was asked instead.
     Elsewhere,
     /// Only Internet Explorer is here, which cannot show the window.
@@ -371,6 +587,7 @@ const STEADY_64: &str = "--js-flags=--liftoff-only";
 /// Show `link` in a browser window of its own.
 fn open(link: &str, data_dir: &Path) -> Result<Opened> {
     let bundled = bundled_browser();
+    let is_bundled = bundled.is_some();
     let mut extra = Vec::new();
     // A newer browser's profile cannot be read by an older one, so the bundled
     // one and the installed one keep their own.
@@ -405,7 +622,10 @@ fn open(link: &str, data_dir: &Path) -> Result<Opened> {
         ])
         .spawn()
         .context(Problem::new(crate::i18n::cli::window_error, "PF1107"))?;
-    Ok(Opened::Window(child))
+    Ok(Opened::Window {
+        child,
+        bundled: is_bundled,
+    })
 }
 
 /// Whether web addresses open in Internet Explorer.
@@ -559,7 +779,8 @@ fn message(text: &str, error: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::keeps_running;
+    use super::{keeps_running, ShellWindowTracker};
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn closing_keeps_it_running_unless_the_user_said_not_to() {
@@ -571,5 +792,28 @@ mod tests {
         std::fs::write(dir.join("ui_prefs.toml"), "close_to_tray = \"yes\"\n").unwrap();
         assert!(keeps_running(&dir));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn restart_marks_tracked_window_superseded_without_affecting_replacement() {
+        let tracker = ShellWindowTracker::default();
+        let first = tracker.register(101, true);
+        assert!(!first.load(Ordering::Acquire));
+
+        let taken = tracker.take_for_restart().expect("tracked browser present");
+        assert_eq!(taken.pid, 101);
+        assert!(taken.bundled);
+        assert!(first.load(Ordering::Acquire));
+        assert!(tracker.take_for_restart().is_none());
+
+        let second = tracker.register(202, false);
+        assert!(!second.load(Ordering::Acquire));
+        assert!(first.load(Ordering::Acquire));
+        let taken_second = tracker
+            .take_for_restart()
+            .expect("replacement browser present");
+        assert_eq!(taken_second.pid, 202);
+        assert!(!taken_second.bundled);
+        assert!(second.load(Ordering::Acquire));
     }
 }

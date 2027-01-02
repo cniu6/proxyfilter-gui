@@ -41,6 +41,10 @@ pub(super) const STOP: Problem = Problem::new(tr::stop, "PF1023");
 pub(super) const UNSUPPORTED: Problem = Problem::new(tr::unsupported, "PF1026");
 pub(super) const LISTENER_STOPPED: Problem = Problem::new(tr::listener_stopped, "PF1029");
 pub(super) const SIGNAL: Problem = Problem::new(tr::signal_error, "PF1030");
+#[cfg(any(feature = "desktop", feature = "web-shell"))]
+pub(crate) const GUI_CRASHED: Problem = Problem::new(tr::gui_crashed, "PF1115");
+#[cfg(feature = "desktop")]
+pub(crate) const GUI_HUNG: Problem = Problem::new(tr::gui_hung, "PF1116");
 pub(super) const PROFILE_SYNC: Problem = Problem::new(tr::profile_sync, "PF1031");
 pub(super) const PROFILE_ACTIVE: Problem = Problem::new(tr::profile_active, "PF1032");
 pub(super) const PROFILE_BACKUP: Problem = Problem::new(tr::profile_backup, "PF1033");

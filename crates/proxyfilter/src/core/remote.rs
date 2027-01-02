@@ -28,6 +28,8 @@ impl UnifiedCore {
 
     /// Wakes `wait_for_exit`, as Ctrl+C would.
     pub(crate) fn request_exit(&self) {
+        self.exit_flag
+            .store(true, std::sync::atomic::Ordering::Release);
         self.exit.notify_one();
     }
 }

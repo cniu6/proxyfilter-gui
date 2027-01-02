@@ -15,10 +15,24 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// A word from a fixed set in the server, kept for as long as the page lives.
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", feature = "desktop"))]
 fn leaked<'de, D: serde::Deserializer<'de>>(source: D) -> Result<&'static str, D::Error> {
+    use parking_lot::Mutex;
     use serde::Deserialize as _;
-    String::deserialize(source).map(|text| &*text.leak())
+    use std::collections::BTreeSet;
+    use std::sync::OnceLock;
+    static WORDS: OnceLock<Mutex<BTreeSet<&'static str>>> = OnceLock::new();
+    let text = String::deserialize(source)?;
+    let mut set = WORDS.get_or_init(Default::default).lock();
+    if let Some(&known) = set.get(text.as_str()) {
+        return Ok(known);
+    }
+    if set.len() >= 256 {
+        return Ok("");
+    }
+    let known: &'static str = Box::leak(text.into_boxed_str());
+    set.insert(known);
+    Ok(known)
 }
 
 // --- commands ---
@@ -33,7 +47,10 @@ pub enum AppCommand {
 
 /// Nonblocking UI status, including accepted work still waiting for a blocking thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub enum CommandState {
     Idle,
     Applying,
@@ -60,7 +77,10 @@ impl AppCommand {
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(not(feature = "console"), allow(dead_code))]
 #[derive(serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct StrictStatus {
     pub supported: bool,
     pub on: bool,
@@ -72,7 +92,10 @@ pub(crate) struct StrictStatus {
 
 /// What the engine page shows next to the Test button.
 #[derive(Clone, Debug, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) enum ExitCheck {
     Running,
     Found {
@@ -88,7 +111,10 @@ pub(crate) enum ExitCheck {
 
 /// Where the current rules sent an exit check, as the connection list records it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct ExitRoute {
     pub source: proxyfilter_core::RuleSource,
     pub rule: String,
@@ -140,7 +166,10 @@ pub(crate) fn parse_host_port(raw: &str) -> Option<(String, u16)> {
 
 /// Addresses the system resolver returned, in its order and without repeats.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct Resolved {
     pub ips: Vec<IpAddr>,
     pub ms: u32,
@@ -148,7 +177,10 @@ pub(crate) struct Resolved {
 
 /// The address that accepted the connection and how long that took.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct Reached {
     pub ip: IpAddr,
     pub ms: u32,
@@ -158,7 +190,10 @@ pub(crate) struct Reached {
 #[derive(Default, Clone, Copy)]
 #[cfg_attr(not(feature = "console"), allow(dead_code))]
 #[derive(serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct PortStats {
     pub running: bool,
     pub active: u64,
@@ -182,7 +217,10 @@ pub(crate) struct PortStats {
 
 /// Latest direct TCP connectivity probe state shown to the user.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub enum ConnectivityState {
     #[default]
     Idle,
@@ -194,7 +232,10 @@ pub enum ConnectivityState {
 /// Runtime status reported to the view. Errors are stable reason codes, never
 /// raw OS strings, command output, profile names or paths.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub struct WifiStatus {
     pub enabled: bool,
     pub poll_secs: u16,
@@ -262,7 +303,10 @@ impl Default for WifiConfig {
 
 /// Stable save failures; the UI maps these to localized text, never to raw IO.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub enum SaveError {
     UnsafePath,
     Encode,
@@ -273,7 +317,10 @@ pub enum SaveError {
 
 /// A two-letter ISO 3166-1 alpha-2 code, used only to derive a display flag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct CountryCode([u8; 2]);
 
 impl CountryCode {
@@ -307,7 +354,10 @@ impl CountryCode {
 
 /// Attribution fields rendered by the view in the current language.
 #[derive(Clone, Debug, Default, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct Attribution {
     pub(crate) country_code: Option<CountryCode>,
     pub(crate) country: Option<String>,
@@ -316,13 +366,19 @@ pub(crate) struct Attribution {
     pub(crate) isp: Option<String>,
     pub(crate) asn: Option<String>,
     /// One of the fixed [`GEO_PROVIDERS`] names, not network input.
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "leaked"))]
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "desktop"),
+        serde(deserialize_with = "leaked")
+    )]
     pub(crate) provider: proxyfilter_engine::Word,
 }
 
 /// Where an address shown beside a node is, as far as is known right now.
 #[derive(Clone, Debug, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) enum Place {
     /// This computer itself.
     Loopback,
@@ -459,7 +515,10 @@ impl Carrier {
 
 /// A manual lookup that completed against a third-party service.
 #[derive(Clone, Debug, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct Lookup {
     pub(crate) ip: IpAddr,
     pub(crate) attribution: Attribution,
@@ -468,7 +527,10 @@ pub(crate) struct Lookup {
 /// Long-lived state of the manual lookup. Structured so a language switch
 /// re-renders without repeating the request.
 #[derive(Clone, Debug, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) enum LookupState {
     Idle,
     Running,
@@ -480,7 +542,10 @@ pub(crate) enum LookupState {
 
 /// The two independent public-address checks.
 #[derive(Clone, Debug, Default, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct OwnIps {
     pub(crate) v4: Option<IpAddr>,
     pub(crate) v6: Option<IpAddr>,
@@ -491,7 +556,10 @@ pub(crate) struct OwnIps {
 
 /// Echo results observed through the selected upstream, separate from its server IPs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct NodeIps {
     pub(crate) v4: Option<Ipv4Addr>,
     pub(crate) v6: Option<Ipv6Addr>,
@@ -501,7 +569,10 @@ pub(crate) struct NodeIps {
 
 /// What one layer of the chain editor's route shows.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) enum Layer {
     Untested,
     Testing,
@@ -512,7 +583,10 @@ pub(crate) enum Layer {
 /// What the chain editor shows of hops that need not be saved, as the web
 /// console's server sends it.
 #[derive(Clone, Debug, Default, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct DraftView {
     pub(crate) layers: Vec<Layer>,
     pub(crate) exit: NodeIps,
@@ -750,7 +824,10 @@ pub(crate) fn validate_config(cfg: &StartupScriptsConfig) -> Result<()> {
 // --- updates ---
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) enum Kind {
     Installer,
     Portable,
@@ -758,7 +835,10 @@ pub(crate) enum Kind {
 
 /// The only information the UI or the journal sees when a worker fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) enum Fault {
     Proxy,
     Network,
@@ -846,7 +926,10 @@ pub(crate) enum UpdateRoute {
 }
 
 #[derive(serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) enum Check {
     Unpublished,
     Current(String),
@@ -854,7 +937,10 @@ pub(crate) enum Check {
 }
 
 #[derive(serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct Release {
     pub(crate) version: String,
     pub(crate) notes: String,
@@ -862,7 +948,10 @@ pub(crate) struct Release {
 }
 
 #[derive(Clone, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct Asset {
     pub(crate) kind: Kind,
     pub(crate) size: u64,
@@ -954,10 +1043,22 @@ pub(crate) mod b64 {
     }
 }
 
+/// Serializable rule-data modification times (Unix epoch milliseconds).
+#[cfg(all(feature = "console", not(target_arch = "wasm32")))]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct RuleDataStatusWire {
+    pub geosite_ms: Option<u64>,
+    pub geoip_ms: Option<u64>,
+    pub lists_ms: HashMap<String, u64>,
+}
+
 /// DNS counter snapshot mirrored with each poll to avoid render-time RPCs.
 #[cfg(feature = "console")]
 #[derive(Debug, Clone, Copy, Default, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct DnsStatsWire {
     pub queries: u64,
     pub fake_answers: u64,
@@ -987,7 +1088,10 @@ pub(crate) struct MirrorOptions {
 /// boots in a single HTTP round-trip instead of a serial waterfall.
 #[cfg(feature = "console")]
 #[derive(serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct StartupMirror {
     pub engines: Vec<proxyfilter_engine::EngineDescriptor>,
     pub host_compat: proxyfilter_engine::HostCompat,
@@ -1001,7 +1105,10 @@ pub(crate) struct StartupMirror {
 /// Facts about the computer the program runs on.
 #[cfg(feature = "console")]
 #[derive(Debug, Clone, Default, serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct HostFacts {
     /// `windows`, `linux` or `macos`.
     pub os: String,
@@ -1038,7 +1145,10 @@ pub enum UdpProbeState {
 /// Everything the window reads while it draws, sent to the page in one piece.
 #[cfg(feature = "console")]
 #[derive(serde::Serialize)]
-#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "desktop"),
+    derive(serde::Deserialize)
+)]
 pub(crate) struct Mirror {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<HostFacts>,

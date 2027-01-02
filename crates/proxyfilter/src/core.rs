@@ -17,9 +17,9 @@ pub(crate) mod ip_info;
 mod lifecycle;
 #[cfg(feature = "console")]
 pub(crate) mod net_check;
-mod notices;
+pub(crate) mod notices;
 pub(crate) mod passphrase;
-mod policy;
+pub(crate) mod policy;
 pub(crate) mod ports;
 mod preferences;
 mod private_file;
@@ -192,6 +192,7 @@ pub struct UnifiedCore {
     sampler: tokio::task::JoinHandle<()>,
     /// Signalled by a remote shutdown request; `wait_for_exit` observes it.
     exit: tokio::sync::Notify,
+    exit_flag: AtomicBool,
     /// Undoes system changes if this process dies without stopping.
     exit_guard: Option<exit_guard::ExitGuard>,
     /// The browser console; closed unless the user turned it on.
@@ -445,6 +446,7 @@ impl UnifiedCore {
             sampler,
             exit_guard,
             exit: tokio::sync::Notify::new(),
+            exit_flag: AtomicBool::new(false),
             web: Default::default(),
             runtime: Some(runtime),
         });
@@ -506,6 +508,21 @@ impl UnifiedCore {
     #[cfg(feature = "console")]
     pub(crate) fn wait<T>(&self, task: impl std::future::Future<Output = T>) -> T {
         self.runtime().block_on(task)
+    }
+
+    /// Spawn a UI bridge wrapper future on the core runtime.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn spawn_ui<T: Send + 'static>(
+        &self,
+        task: impl std::future::Future<Output = T> + Send + 'static,
+    ) -> tokio::task::JoinHandle<T> {
+        self.runtime().spawn(task)
+    }
+
+    /// True once a shutdown request (e.g. IPC quit) has been signalled.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub(crate) fn exit_requested(&self) -> bool {
+        self.exit_flag.load(Ordering::Acquire)
     }
 
     /// In-process revision of the last published profile, independent of TCP observations.

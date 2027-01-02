@@ -4,7 +4,7 @@ use super::{glyph, TrayEvent, TrayLabels, TrayStatus};
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::{
@@ -15,8 +15,8 @@ use windows_sys::Win32::System::Registry::{
     REG_DWORD,
 };
 use windows_sys::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, AppendMenuW, ChangeWindowMessageFilterEx, CreateIcon,
@@ -25,8 +25,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenuEx, TranslateMessage, HICON,
     MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, SM_CXSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-    TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW,
+    TPM_RIGHTBUTTON, WM_APP, WM_CANCELMODE, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW,
 };
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
@@ -34,9 +34,11 @@ const TRAY_REFRESH: u32 = WM_APP + 2;
 const TRAY_CLOSE: u32 = WM_APP + 3;
 const TRAY_WAKE: u32 = WM_APP + 4;
 const TRAY_STATUS: u32 = WM_APP + 5;
+const TRAY_BALLOON: u32 = WM_APP + 7;
 const CMD_OPEN: usize = 1001;
 const CMD_HIDE: usize = 1002;
 const CMD_EXIT: usize = 1003;
+const CMD_RESTART_GUI: usize = 1004;
 use crate::quit::{TRAY_CLASS as CLASS_NAME, TRAY_QUIT};
 const APP_TITLE: &str = "ProxyFilterGUI";
 const TASKBAR_CREATED: &str = "TaskbarCreated";
@@ -47,12 +49,26 @@ const APPS_USE_LIGHT_THEME: &str = "AppsUseLightTheme";
 struct Context {
     events: mpsc::Sender<TrayEvent>,
     labels: Arc<Mutex<TrayLabels>>,
+    tip_override: Arc<Mutex<Option<String>>>,
+    balloon: Arc<Mutex<Option<(String, String)>>>,
     icon_added: Arc<AtomicBool>,
     status: TrayStatus,
     dark_bar: bool,
     icon: HICON,
     size: usize,
     taskbar_created: u32,
+}
+
+fn current_tip(ctx: &Context) -> String {
+    if let Ok(over) = ctx.tip_override.lock() {
+        if let Some(tip) = over.as_ref() {
+            return tip.clone();
+        }
+    }
+    ctx.labels
+        .lock()
+        .map(|l| l.tip.to_owned())
+        .unwrap_or_else(|_| APP_TITLE.to_owned())
 }
 
 fn parse_system_uses_light_theme(reg_type: u32, bytes: &[u8]) -> Option<bool> {
@@ -217,15 +233,32 @@ thread_local! {
 
 use crate::wide;
 
-fn fill_tip(buf: &mut [u16; 128], text: &str) {
+fn fill_utf16_z(buf: &mut [u16], text: &str) {
     buf.fill(0);
-    for (dst, ch) in buf.iter_mut().take(127).zip(text.encode_utf16()) {
+    let max_units = buf.len().saturating_sub(1);
+    for (dst, ch) in buf.iter_mut().take(max_units).zip(text.encode_utf16()) {
         *dst = ch;
     }
     // Never leave an unpaired UTF-16 high surrogate at the truncation boundary.
-    if (0xD800..=0xDBFF).contains(&buf[126]) {
-        buf[126] = 0;
+    if max_units > 0 && (0xD800..=0xDBFF).contains(&buf[max_units - 1]) {
+        buf[max_units - 1] = 0;
     }
+}
+
+fn fill_tip(buf: &mut [u16; 128], text: &str) {
+    fill_utf16_z(buf, text);
+}
+
+fn info_title_of(text: &str) -> [u16; 64] {
+    let mut buf = [0u16; 64];
+    fill_utf16_z(&mut buf, text);
+    buf
+}
+
+fn info_body_of(text: &str) -> [u16; 256] {
+    let mut buf = [0u16; 256];
+    fill_utf16_z(&mut buf, text);
+    buf
 }
 
 /// The tip as the structure holds it. On 32-bit Windows the structure is packed,
@@ -234,6 +267,23 @@ fn tip_of(text: &str) -> [u16; 128] {
     let mut tip = [0u16; 128];
     fill_tip(&mut tip, text);
     tip
+}
+
+unsafe fn push_balloon(hwnd: HWND, title: &str, body: &str, icon_added: &AtomicBool) {
+    if !icon_added.load(Ordering::Acquire) {
+        return;
+    }
+    let mut notify = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_WARNING,
+        ..Default::default()
+    };
+    notify.szInfoTitle = info_title_of(title);
+    notify.szInfo = info_body_of(body);
+    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &notify) };
 }
 
 unsafe fn push_notify_icon(hwnd: HWND, tip: &str, icon: HICON, icon_added: &AtomicBool) {
@@ -312,10 +362,14 @@ fn show_menu(hwnd: HWND, labels: &TrayLabels) {
         }
         let open = wide(labels.open);
         let hide = wide(labels.hide);
+        let restart_gui = wide(labels.restart_gui);
         let exit = wide(labels.exit);
         AppendMenuW(menu, MF_STRING, CMD_OPEN, open.as_ptr());
         if !labels.hide.is_empty() {
             AppendMenuW(menu, MF_STRING, CMD_HIDE, hide.as_ptr());
+        }
+        if !labels.restart_gui.is_empty() {
+            AppendMenuW(menu, MF_STRING, CMD_RESTART_GUI, restart_gui.as_ptr());
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(menu, MF_STRING, CMD_EXIT, exit.as_ptr());
@@ -369,12 +423,23 @@ unsafe extern "system" fn wnd_proc(
                 let mut guard = c.borrow_mut();
                 guard.as_mut().map(|ctx| {
                     sync_context_icon(ctx, ctx.status, dark_bar);
-                    let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
-                    (tip, ctx.icon, Arc::clone(&ctx.icon_added))
+                    (current_tip(ctx), ctx.icon, Arc::clone(&ctx.icon_added))
                 })
             });
             if let Some((tip, icon, icon_added)) = state {
-                unsafe { push_notify_icon(hwnd, tip, icon, &icon_added) };
+                unsafe { push_notify_icon(hwnd, &tip, icon, &icon_added) };
+            }
+            0
+        }
+        TRAY_BALLOON => {
+            let payload = CTX.with(|c| {
+                c.borrow().as_ref().and_then(|ctx| {
+                    let item = ctx.balloon.lock().ok()?.take()?;
+                    Some((item.0, item.1, Arc::clone(&ctx.icon_added)))
+                })
+            });
+            if let Some((title, body, icon_added)) = payload {
+                unsafe { push_balloon(hwnd, &title, &body, &icon_added) };
             }
             0
         }
@@ -400,11 +465,10 @@ unsafe extern "system" fn wnd_proc(
                 if !changed && ctx.icon_added.load(Ordering::Acquire) {
                     return None;
                 }
-                let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
-                Some((tip, ctx.icon, Arc::clone(&ctx.icon_added)))
+                Some((current_tip(ctx), ctx.icon, Arc::clone(&ctx.icon_added)))
             });
             if let Some((tip, icon, icon_added)) = updated {
-                unsafe { push_notify_icon(hwnd, tip, icon, &icon_added) };
+                unsafe { push_notify_icon(hwnd, &tip, icon, &icon_added) };
             }
             0
         }
@@ -418,11 +482,10 @@ unsafe extern "system" fn wnd_proc(
                     if !changed && ctx.icon_added.load(Ordering::Acquire) {
                         return None;
                     }
-                    let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
-                    Some((tip, ctx.icon, Arc::clone(&ctx.icon_added)))
+                    Some((current_tip(ctx), ctx.icon, Arc::clone(&ctx.icon_added)))
                 });
                 if let Some((tip, icon, icon_added)) = updated {
-                    unsafe { push_notify_icon(hwnd, tip, icon, &icon_added) };
+                    unsafe { push_notify_icon(hwnd, &tip, icon, &icon_added) };
                 }
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
@@ -453,6 +516,7 @@ unsafe extern "system" fn wnd_proc(
             let event = match wparam & 0xffff {
                 CMD_OPEN => Some(TrayEvent::Show(None)),
                 CMD_HIDE => Some(TrayEvent::Hide),
+                CMD_RESTART_GUI => Some(TrayEvent::RestartGui),
                 CMD_EXIT => Some(TrayEvent::Exit),
                 _ => None,
             };
@@ -484,13 +548,12 @@ unsafe extern "system" fn wnd_proc(
                         let dark_bar = system_taskbar_is_dark();
                         sync_context_icon(ctx, ctx.status, dark_bar);
                         ctx.icon_added.store(false, Ordering::Release);
-                        let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
-                        (tip, ctx.icon, Arc::clone(&ctx.icon_added))
+                        (current_tip(ctx), ctx.icon, Arc::clone(&ctx.icon_added))
                     })
                 })
             });
             if let Some((tip, icon, icon_added)) = restore {
-                unsafe { push_notify_icon(hwnd, tip, icon, &icon_added) };
+                unsafe { push_notify_icon(hwnd, &tip, icon, &icon_added) };
                 return 0;
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
@@ -501,8 +564,23 @@ unsafe extern "system" fn wnd_proc(
 pub(crate) struct TrayHandle {
     hwnd: isize,
     labels: Arc<Mutex<TrayLabels>>,
+    tip_override: Arc<Mutex<Option<String>>>,
+    balloon: Arc<Mutex<Option<(String, String)>>>,
     icon_added: Arc<AtomicBool>,
+    done: Arc<(Mutex<bool>, Condvar)>,
     thread: Option<JoinHandle<()>>,
+}
+
+struct DoneSignal(Arc<(Mutex<bool>, Condvar)>);
+
+impl Drop for DoneSignal {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.0;
+        if let Ok(mut done) = lock.lock() {
+            *done = true;
+            cvar.notify_all();
+        }
+    }
 }
 
 impl TrayHandle {
@@ -515,11 +593,18 @@ impl TrayHandle {
         let (ready_tx, ready_rx) = mpsc::sync_channel::<isize>(1);
         let shared_labels = Arc::new(Mutex::new(initial.clone()));
         let thread_labels = Arc::clone(&shared_labels);
+        let tip_override = Arc::new(Mutex::new(None));
+        let thread_tip_override = Arc::clone(&tip_override);
+        let balloon = Arc::new(Mutex::new(None));
+        let thread_balloon = Arc::clone(&balloon);
         let icon_added = Arc::new(AtomicBool::new(false));
         let thread_icon_added = Arc::clone(&icon_added);
+        let done = Arc::new((Mutex::new(false), Condvar::new()));
+        let thread_done = Arc::clone(&done);
         let thread = thread::Builder::new()
             .name("proxyfilter-tray".into())
             .spawn(move || {
+                let _signal = DoneSignal(thread_done);
                 let class = wide(CLASS_NAME);
                 let title = wide(&instance_title);
                 let wc = WNDCLASSW {
@@ -574,6 +659,8 @@ impl TrayHandle {
                         *c.borrow_mut() = Some(Context {
                             events: ev_tx,
                             labels: thread_labels,
+                            tip_override: thread_tip_override,
+                            balloon: thread_balloon,
                             icon_added: Arc::clone(&thread_icon_added),
                             status: TrayStatus::Idle,
                             dark_bar,
@@ -615,13 +702,21 @@ impl TrayHandle {
         Some(Self {
             hwnd,
             labels: shared_labels,
+            tip_override,
+            balloon,
             icon_added,
+            done,
             thread: Some(thread),
         })
     }
 
     pub(crate) fn visual(&self) -> bool {
         self.icon_added.load(Ordering::Acquire)
+    }
+
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub(crate) fn wait_initial_visual(&self, _timeout: std::time::Duration) -> bool {
+        self.visual()
     }
 
     pub(crate) fn update_labels(&self, labels: TrayLabels) {
@@ -642,6 +737,31 @@ impl TrayHandle {
         unsafe { PostMessageW(self.hwnd as HWND, TRAY_STATUS, code, 0) };
     }
 
+    /// Override the tray tooltip temporarily (e.g. when the GUI hangs), or pass
+    /// `None` to restore the default tooltip from `TrayLabels`.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub(crate) fn set_tip(&self, tip: Option<&str>) {
+        if let Ok(mut slot) = self.tip_override.lock() {
+            *slot = tip.map(str::to_owned);
+        }
+        if self.hwnd != 0 {
+            // SAFETY: asks the tray worker thread to refresh tooltip text.
+            unsafe { PostMessageW(self.hwnd as HWND, TRAY_REFRESH, 0, 0) };
+        }
+    }
+
+    /// Show a non-blocking warning notification balloon from the tray thread.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub(crate) fn notify_balloon(&self, title: &str, body: &str) {
+        if let Ok(mut slot) = self.balloon.lock() {
+            *slot = Some((title.to_owned(), body.to_owned()));
+        }
+        if self.hwnd != 0 {
+            // SAFETY: triggers balloon notification on the tray thread.
+            unsafe { PostMessageW(self.hwnd as HWND, TRAY_BALLOON, 0, 0) };
+        }
+    }
+
     /// Re-sample `SystemUsesLightTheme` and redraw the tray glyph if the
     /// taskbar tone flipped (even when the engine status stayed the same).
     pub(crate) fn repaint(&self) {
@@ -652,16 +772,63 @@ impl TrayHandle {
     }
 }
 
-impl Drop for TrayHandle {
-    fn drop(&mut self) {
-        let posted = self.hwnd != 0
-            // SAFETY: asks tray thread to remove icon, destroy window and exit loop.
-            && unsafe { PostMessageW(self.hwnd as HWND, TRAY_CLOSE, 0, 0) } != 0;
-        if posted {
-            if let Some(thread) = self.thread.take() {
-                let _ = thread.join();
+fn finish_worker_thread(
+    done: &(Mutex<bool>, Condvar),
+    thread: &mut Option<JoinHandle<()>>,
+    timeout: std::time::Duration,
+) -> bool {
+    let finished = {
+        let (lock, cvar) = done;
+        let deadline = std::time::Instant::now() + timeout;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        while !*guard {
+            let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                break;
+            };
+            if left.is_zero() {
+                break;
+            }
+            let (next, timed_out) = match cvar.wait_timeout(guard, left) {
+                Ok(pair) => pair,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard = next;
+            if timed_out.timed_out() {
+                break;
             }
         }
+        *guard
+    };
+    if finished {
+        if let Some(worker) = thread.take() {
+            let _ = worker.join();
+        }
+    }
+    finished
+}
+
+impl Drop for TrayHandle {
+    fn drop(&mut self) {
+        if self.hwnd == 0 {
+            return;
+        }
+        // Dismiss any open modal TrackPopupMenuEx before asking the thread to
+        // close, then wait at most 2s so a stalled shell never deadlocks exit.
+        let posted = unsafe {
+            PostMessageW(self.hwnd as HWND, WM_CANCELMODE, 0, 0);
+            PostMessageW(self.hwnd as HWND, TRAY_CLOSE, 0, 0) != 0
+        };
+        if !posted {
+            return;
+        }
+        finish_worker_thread(
+            &self.done,
+            &mut self.thread,
+            std::time::Duration::from_secs(2),
+        );
     }
 }
 
@@ -739,5 +906,73 @@ mod tests {
         let len = buf.iter().position(|&u| u == 0).unwrap_or(buf.len());
         let decoded = String::from_utf16(&buf[..len]).expect("szTip must remain valid UTF-16");
         assert_eq!(decoded, "a".repeat(126));
+    }
+
+    #[test]
+    fn info_title_and_body_truncate_cleanly_at_surrogate_boundaries() {
+        let title_text = format!("{}🌐", "t".repeat(62));
+        let title = super::info_title_of(&title_text);
+        assert_eq!(title[63], 0);
+        let tlen = title.iter().position(|&u| u == 0).unwrap_or(title.len());
+        assert_eq!(
+            String::from_utf16(&title[..tlen]).expect("szInfoTitle must be valid UTF-16"),
+            "t".repeat(62)
+        );
+
+        let body_text = format!("{}🌐", "b".repeat(254));
+        let body = super::info_body_of(&body_text);
+        assert_eq!(body[255], 0);
+        let blen = body.iter().position(|&u| u == 0).unwrap_or(body.len());
+        assert_eq!(
+            String::from_utf16(&body[..blen]).expect("szInfo must be valid UTF-16"),
+            "b".repeat(254)
+        );
+    }
+
+    #[test]
+    fn finish_worker_thread_joins_promptly_and_bounds_stalled_worker() {
+        // (a) Worker sets DoneSignal promptly -> returns true and joins.
+        let done = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let worker_done = std::sync::Arc::clone(&done);
+        let mut worker = Some(std::thread::spawn(move || {
+            let _signal = super::DoneSignal(worker_done);
+        }));
+        let started = std::time::Instant::now();
+        assert!(super::finish_worker_thread(
+            &done,
+            &mut worker,
+            std::time::Duration::from_secs(2),
+        ));
+        assert!(worker.is_none());
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+
+        // (b) Stalled worker never sets DoneSignal -> returns false promptly after timeout.
+        let stalled_done =
+            std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let release =
+            std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let release_worker = std::sync::Arc::clone(&release);
+        let mut stalled = Some(std::thread::spawn(move || {
+            let (lock, cvar) = &*release_worker;
+            let mut guard = lock.lock().unwrap();
+            while !*guard {
+                guard = cvar.wait(guard).unwrap();
+            }
+        }));
+        let stall_start = std::time::Instant::now();
+        assert!(!super::finish_worker_thread(
+            &stalled_done,
+            &mut stalled,
+            std::time::Duration::from_millis(100),
+        ));
+        assert!(stalled.is_some());
+        assert!(stall_start.elapsed() < std::time::Duration::from_millis(500));
+        // Clean up the test worker thread.
+        {
+            let (lock, cvar) = &*release;
+            *lock.lock().unwrap() = true;
+            cvar.notify_all();
+        }
+        stalled.take().unwrap().join().unwrap();
     }
 }

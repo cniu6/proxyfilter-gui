@@ -13,7 +13,7 @@ use objc2_app_kit::{
     NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSData, NSObject, NSString};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +23,7 @@ use std::thread::JoinHandle;
 const CMD_SHOW: isize = 1001;
 const CMD_HIDE: isize = 1002;
 const CMD_EXIT: isize = 1003;
+const CMD_RESTART_GUI: isize = 1004;
 /// Menu-bar icons read crispest a few points below the bar thickness.
 const ICON_POINTS: usize = 18;
 
@@ -46,6 +47,7 @@ define_class!(
             let event = match sender.tag() {
                 CMD_SHOW => TrayEvent::Show(None),
                 CMD_HIDE => TrayEvent::Hide,
+                CMD_RESTART_GUI => TrayEvent::RestartGui,
                 CMD_EXIT => TrayEvent::Exit,
                 _ => return,
             };
@@ -79,15 +81,19 @@ fn png_bytes(rgba: Vec<u8>, size: usize) -> Option<Vec<u8>> {
         .map(|_| buf.into_inner())
 }
 
-fn status_icon(status: TrayStatus, mtm: MainThreadMarker) -> Option<Retained<NSImage>> {
-    // The menu bar inverts with the system appearance; pick the tile tone
-    // that keeps contrast instead of trusting the app theme.
-    let _ = mtm;
+fn resolve_tip<'a>(default_tip: &'a str, tip_override: Option<&'a str>) -> &'a str {
+    tip_override.unwrap_or(default_tip)
+}
+
+fn system_bar_is_dark() -> bool {
     // `AppleInterfaceStyle` is nil-safe, unlike `effectiveAppearance().name()`
     // on dynamic appearances.
-    let dark_bar = objc2_foundation::NSUserDefaults::standardUserDefaults()
+    objc2_foundation::NSUserDefaults::standardUserDefaults()
         .stringForKey(&NSString::from_str("AppleInterfaceStyle"))
-        .is_some_and(|style| style.to_string() == "Dark");
+        .is_some_and(|style| style.to_string() == "Dark")
+}
+
+fn status_icon(status: TrayStatus, dark_bar: bool) -> Option<Retained<NSImage>> {
     // Render at 3x so the menu bar stays crisp on Retina displays.
     let rgba = glyph::render_tone(ICON_POINTS * 3, status, dark_bar);
     let png = png_bytes(rgba, ICON_POINTS * 3)?;
@@ -221,8 +227,12 @@ pub(crate) struct TrayHandle {
     _target: Retained<TrayTarget>,
     open_item: Retained<NSMenuItem>,
     hide_item: Retained<NSMenuItem>,
+    restart_gui_item: Retained<NSMenuItem>,
     exit_item: Retained<NSMenuItem>,
+    default_tip: RefCell<String>,
+    tip_override: RefCell<Option<String>>,
     status: Cell<TrayStatus>,
+    dark_bar: Cell<bool>,
     mtm: MainThreadMarker,
     // Optional: tray still works when the wake socket cannot bind.
     _wake: Option<WakeListener>,
@@ -234,8 +244,8 @@ impl TrayHandle {
         instance_title: String,
         events: mpsc::Sender<TrayEvent>,
     ) -> Option<Self> {
-        // `ProxyFilterApp::new` runs inside GPUI's `open_window` callback, which
-        // AppKit guarantees is the main thread; refuse the tray anywhere else.
+        // Runs on the AppKit main thread in either the Accessory Host or a
+        // single-window GPUI app; refuse the tray anywhere else.
         let mtm = MainThreadMarker::new()?;
         let ev_tx = events;
         let target = TrayTarget::new(ev_tx.clone());
@@ -243,16 +253,21 @@ impl TrayHandle {
         let menu = NSMenu::new(mtm);
         let open_item = action_item(initial.open, CMD_SHOW, &target, mtm);
         let hide_item = action_item(initial.hide, CMD_HIDE, &target, mtm);
+        hide_item.setHidden(initial.hide.is_empty());
+        let restart_gui_item = action_item(initial.restart_gui, CMD_RESTART_GUI, &target, mtm);
+        restart_gui_item.setHidden(initial.restart_gui.is_empty());
         let exit_item = action_item(initial.exit, CMD_EXIT, &target, mtm);
         menu.addItem(&open_item);
         menu.addItem(&hide_item);
+        menu.addItem(&restart_gui_item);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         menu.addItem(&exit_item);
 
+        let dark_bar = system_bar_is_dark();
         let bar = NSStatusBar::systemStatusBar();
         let item = bar.statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = item.button(mtm) {
-            if let Some(icon) = status_icon(TrayStatus::Idle, mtm) {
+            if let Some(icon) = status_icon(TrayStatus::Idle, dark_bar) {
                 button.setImage(Some(&icon));
             }
             button.setToolTip(Some(&NSString::from_str(initial.tip)));
@@ -268,8 +283,12 @@ impl TrayHandle {
             _target: target,
             open_item,
             hide_item,
+            restart_gui_item,
             exit_item,
+            default_tip: RefCell::new(initial.tip.to_owned()),
+            tip_override: RefCell::new(None),
             status: Cell::new(TrayStatus::Idle),
+            dark_bar: Cell::new(dark_bar),
             mtm,
             _wake: wake,
         })
@@ -279,13 +298,38 @@ impl TrayHandle {
         true
     }
 
+    pub(crate) fn wait_initial_visual(&self, _timeout: std::time::Duration) -> bool {
+        self.visual()
+    }
+
+    fn apply_tooltip(&self) {
+        let default_tip = self.default_tip.borrow();
+        let tip_override = self.tip_override.borrow();
+        let text = resolve_tip(default_tip.as_str(), tip_override.as_deref());
+        if let Some(button) = self.item.button(self.mtm) {
+            button.setToolTip(Some(&NSString::from_str(text)));
+        }
+    }
+
+    fn redraw_icon(&self) {
+        if let Some(button) = self.item.button(self.mtm) {
+            if let Some(icon) = status_icon(self.status.get(), self.dark_bar.get()) {
+                button.setImage(Some(&icon));
+            }
+        }
+    }
+
     pub(crate) fn update_labels(&self, labels: TrayLabels) {
         self.open_item.setTitle(&NSString::from_str(labels.open));
         self.hide_item.setTitle(&NSString::from_str(labels.hide));
+        self.hide_item.setHidden(labels.hide.is_empty());
+        self.restart_gui_item
+            .setTitle(&NSString::from_str(labels.restart_gui));
+        self.restart_gui_item
+            .setHidden(labels.restart_gui.is_empty());
         self.exit_item.setTitle(&NSString::from_str(labels.exit));
-        if let Some(button) = self.item.button(self.mtm) {
-            button.setToolTip(Some(&NSString::from_str(labels.tip)));
-        }
+        *self.default_tip.borrow_mut() = labels.tip.to_owned();
+        self.apply_tooltip();
     }
 
     pub(crate) fn update_status(&self, status: TrayStatus) {
@@ -293,16 +337,47 @@ impl TrayHandle {
             return;
         }
         self.status.set(status);
-        self.repaint();
+        self.dark_bar.set(system_bar_is_dark());
+        self.redraw_icon();
     }
 
-    /// Re-render the glyph at the current status; the menu bar tone tracks
-    /// the system appearance even when the engine status does not move.
+    pub(crate) fn set_tip(&self, tip: Option<&str>) {
+        *self.tip_override.borrow_mut() = tip.map(str::to_owned);
+        self.apply_tooltip();
+    }
+
+    pub(crate) fn notify_balloon(&self, title: &str, body: &str) {
+        let title = title.to_owned();
+        let body = body.to_owned();
+        let _ = std::thread::Builder::new()
+            .name("proxyfilter-notify".into())
+            .spawn(move || {
+                // Pass title and body strictly via argv so arbitrary text can
+                // never escape into AppleScript source.
+                let _ = std::process::Command::new("/usr/bin/osascript")
+                    .args([
+                        "-e",
+                        "on run argv",
+                        "-e",
+                        "display notification (item 2 of argv) with title (item 1 of argv)",
+                        "-e",
+                        "end run",
+                        "--",
+                    ])
+                    .arg(&title)
+                    .arg(&body)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            });
+    }
+
+    /// Re-render the glyph only when the system menu-bar appearance flips.
     pub(crate) fn repaint(&self) {
-        if let Some(button) = self.item.button(self.mtm) {
-            if let Some(icon) = status_icon(self.status.get(), self.mtm) {
-                button.setImage(Some(&icon));
-            }
+        let dark = system_bar_is_dark();
+        if self.dark_bar.replace(dark) != dark {
+            self.redraw_icon();
         }
     }
 }
@@ -347,5 +422,14 @@ mod tests {
         let text = path.to_string_lossy();
         assert!(text.len() < 100, "sockaddr_un limit");
         assert!(!text.contains(dir.path().to_str().unwrap()));
+    }
+
+    #[test]
+    fn tip_override_takes_precedence_and_falls_back_to_default() {
+        assert_eq!(super::resolve_tip("ProxyFilterGUI", None), "ProxyFilterGUI");
+        assert_eq!(
+            super::resolve_tip("ProxyFilterGUI", Some("GUI unresponsive")),
+            "GUI unresponsive"
+        );
     }
 }

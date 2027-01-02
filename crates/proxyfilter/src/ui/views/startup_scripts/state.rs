@@ -4,8 +4,6 @@ use crate::core::startup_scripts::{
     StartupScript, StartupScriptsConfig, DEFAULT_TIMEOUT_SECS, MAX_DELAY_SECS, MAX_SCRIPTS,
     MAX_SCRIPT_CONTENT_BYTES, MAX_TIMEOUT_SECS, MIN_TIMEOUT_SECS,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use crate::core::startup_scripts::{run_script_blocking, save_config};
 use crate::i18n::startup_scripts as tr;
 use crate::ui::{fields::Field, ProxyFilterApp};
 use gpui_kit::component::input::EditorState;
@@ -199,6 +197,10 @@ impl State {
             .is_some_and(|r| r.running && r.script_id == script_id)
     }
 
+    pub(in crate::ui) fn has_draft(&self) -> bool {
+        self.draft.is_some()
+    }
+
     pub(super) fn any_test_running(&self) -> bool {
         self.test_run.as_ref().is_some_and(|r| r.running)
     }
@@ -256,14 +258,19 @@ impl ProxyFilterApp {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let dir = self.core.data_dir.clone();
+            let core = std::sync::Arc::clone(&self.core);
             let task = cx.background_executor().spawn(async move {
-                let loaded = startup_scripts::load_config(&dir).map_err(|err| err.to_string());
+                let loaded = core.scripts_load().map_err(|err| err.to_string());
+                let results = core.scripts_results();
                 let boot_on = crate::service::is_boot_service_enabled();
                 let pending = boot_on && crate::service::pending_changes(&dir);
-                (loaded, boot_on, pending)
+                (loaded, results, boot_on, pending)
             });
             cx.spawn(async move |weak, cx| {
-                let (loaded, boot_on, pending) = task.await;
+                let (loaded, results, boot_on, pending) = task.await;
+                for result in results {
+                    startup_scripts::record_result(result);
+                }
                 let _ = weak.update(cx, |app, cx| {
                     if app.startup_scripts.load_epoch == epoch {
                         app.startup_scripts.loading = false;
@@ -389,8 +396,9 @@ impl ProxyFilterApp {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let data_dir = self.core.data_dir.clone();
+            let core = std::sync::Arc::clone(&self.core);
             let task = cx.background_executor().spawn(async move {
-                let res = save_config(&data_dir, &next);
+                let res = core.scripts_save(&next);
                 let boot_on = crate::service::is_boot_service_enabled();
                 let pending = boot_on && crate::service::pending_changes(&data_dir);
                 (res, boot_on, pending)
@@ -639,18 +647,31 @@ impl ProxyFilterApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let core = std::sync::Arc::clone(&self.core);
             let task = cx
                 .background_executor()
-                .spawn(async move { run_script_blocking(&script) });
+                .spawn(async move { core.scripts_run(&script) });
             cx.spawn(async move |weak, cx| {
                 let result = task.await;
                 let _ = weak.update(cx, |app, cx| {
-                    startup_scripts::record_result(result.clone());
+                    if let Ok(result) = &result {
+                        startup_scripts::record_result(result.clone());
+                    }
+                    let mut err_msg = None;
                     if let Some(run) = &mut app.startup_scripts.test_run {
                         if run.epoch == epoch && run.script_id == script_id {
                             run.running = false;
-                            run.result = Some(result);
+                            match result {
+                                Ok(res) => run.result = Some(res),
+                                Err(err) => {
+                                    err_msg = Some(err.to_string());
+                                    run.result = None;
+                                }
+                            }
                         }
+                    }
+                    if let Some(msg) = err_msg {
+                        app.error(msg);
                     }
                     cx.notify();
                 });

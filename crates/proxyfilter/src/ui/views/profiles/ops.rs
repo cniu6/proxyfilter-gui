@@ -2,11 +2,11 @@
 //! the profiles page. Every successful write invalidates the shared cache
 //! and refetches immediately instead of waiting for the next throttled tick.
 use super::model::{self, FormKind, ProfileForm};
-use crate::core::UnifiedCore;
 use crate::i18n::profiles as tr;
 use crate::i18n::profiles::form::issue_text;
 use crate::i18n::profiles::ops::{switch_blocker_text, switched_text};
 use crate::ui::ProxyFilterApp;
+use crate::ui::UiCore;
 use gpui_kit::*;
 use proxyfilter_core::AppConfig;
 
@@ -36,7 +36,7 @@ fn spawn_profile_op<T: Send + 'static>(
     app: &mut ProxyFilterApp,
     _window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
-    work: impl FnOnce(&UnifiedCore) -> anyhow::Result<T> + Send + 'static,
+    work: impl FnOnce(&UiCore) -> anyhow::Result<T> + Send + 'static,
     on_ok: impl FnOnce(&mut ProxyFilterApp, T, &mut Context<ProxyFilterApp>) + 'static,
 ) {
     let frame = app.frame();

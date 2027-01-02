@@ -1,6 +1,6 @@
 //! Unix domain socket transport (Linux, macOS, BSD).
 
-use super::{busy_response, serve_connection, ClientError, Endpoint, Handler, Limits, WorkerSlot};
+use super::{busy_response, serve_connection, ClientError, Dispatch, Endpoint, Limits, WorkerSlot};
 use proxyfilter_core::ipc::{self as proto, ProtocolError};
 use std::fs;
 use std::io::{self, Read, Write};
@@ -280,7 +280,7 @@ fn bind(path: &Path, socket_mode: u32) -> io::Result<UnixListener> {
 pub(super) fn spawn_server(
     endpoint: &Endpoint,
     stop: Arc<AtomicBool>,
-    handler: Handler,
+    handler: Dispatch,
     limits: Limits,
     owner: Option<Owner>,
 ) -> io::Result<JoinHandle<()>> {
@@ -329,7 +329,7 @@ pub(super) fn spawn_server(
 
 fn accept(
     stream: UnixStream,
-    handler: &Handler,
+    handler: &Dispatch,
     limits: Limits,
     workers: &Arc<AtomicUsize>,
     busy_workers: &Arc<AtomicUsize>,
@@ -354,7 +354,7 @@ fn accept(
         }
         return;
     };
-    let handler = Arc::clone(handler);
+    let handler = handler.clone();
     let spawned = std::thread::Builder::new()
         .name("proxyfilter-ipc-conn".into())
         .spawn(move || {
@@ -505,7 +505,7 @@ pub(super) fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<Conn, Cl
 #[cfg(test)]
 mod tests {
     use super::super::tests::test_endpoint;
-    use super::super::{call, is_reachable, IpcServer};
+    use super::super::{call, is_reachable, Handler, IpcServer};
     use super::*;
     use proxyfilter_core::ipc::{Reply, Request, Response};
 

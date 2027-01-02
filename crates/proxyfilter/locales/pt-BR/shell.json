@@ -56,5 +56,12 @@
   "caption_maximize": "Maximizar ou restaurar janela",
   "caption_restore": "Restaurar janela",
   "caption_close": "Fechar janela",
-  "navigation": "Navegação principal"
+  "navigation": "Navegação principal",
+  "tray_restart_gui": "Reiniciar interface",
+  "tray_gui_hung_tip": "ProxyFilterGUI · Janela sem resposta (núcleo ativo)",
+  "tray_gui_crashed_title": "A janela foi fechada inesperadamente",
+  "tray_gui_crashed_body": "O núcleo proxy continua em execução em segundo plano. Clique no ícone da bandeja para reabrir.",
+  "tray_gui_hung_title": "A janela não está respondendo",
+  "tray_gui_hung_body": "O núcleo proxy continua em execução em segundo plano. Clique no ícone ou escolha Reiniciar interface.",
+  "tray_gui_recovered_notice": "A janela foi reiniciada enquanto o núcleo proxy continuou em execução sem interrupção."
 }

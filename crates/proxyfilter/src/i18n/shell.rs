@@ -52,7 +52,14 @@ crate::i18n::catalog! {
     unpin_on_top;
     tray_open;
     tray_hide;
+    tray_restart_gui;
     tray_exit;
+    tray_gui_hung_tip;
+    tray_gui_crashed_title;
+    tray_gui_crashed_body;
+    tray_gui_hung_title;
+    tray_gui_hung_body;
+    tray_gui_recovered_notice;
     open_language_settings;
     open_about(version);
     caption_minimize;
