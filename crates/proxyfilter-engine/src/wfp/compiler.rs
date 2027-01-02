@@ -176,8 +176,14 @@ fn concrete_app_path(pattern: &str) -> Option<String> {
         return None;
     }
     // `FwpmGetAppIdFromFileName0` requires a full filesystem path, not a bare filename.
-    let path = Path::new(trimmed);
-    if path.is_absolute() {
+    // Check Windows drive/UNC syntax explicitly so cross-platform tests agree on Linux.
+    let bytes = trimmed.as_bytes();
+    let is_drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    let is_unc = trimmed.starts_with(r"\\");
+    if is_drive || is_unc || Path::new(trimmed).is_absolute() {
         Some(trimmed.to_owned())
     } else {
         None
