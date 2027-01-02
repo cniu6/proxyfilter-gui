@@ -369,16 +369,6 @@ async fn open_relay(
                 .await
                 .map_err(|_| UdpProbeOutcome::Failed)?;
             configure_tcp_keepalive(&ctl);
-            let sock = open_udp_socket_for_hop(
-                hop,
-                ctl.local_addr()
-                    .map(|a| a.ip().to_canonical())
-                    .unwrap_or_else(|_| any_ip_for(hop)),
-                node.bind_nic_id.as_deref(),
-                guard,
-            )
-            .await
-            .map_err(|_| UdpProbeOutcome::Failed)?;
             let assoc_host = socks5_udp_associate_zero(hop);
             let assoc = timeout(
                 CONNECT_TIMEOUT,
@@ -408,6 +398,17 @@ async fn open_relay(
             {
                 return Err(UdpProbeOutcome::Failed);
             }
+            // The relay may be of the other address family than the server.
+            let bind_ip = ctl
+                .local_addr()
+                .ok()
+                .map(|a| a.ip().to_canonical())
+                .filter(|ip| ip.is_ipv4() == relay_addr.ip().to_canonical().is_ipv4())
+                .unwrap_or_else(|| any_ip_for(relay_addr));
+            let sock =
+                open_udp_socket_for_hop(relay_addr, bind_ip, node.bind_nic_id.as_deref(), guard)
+                    .await
+                    .map_err(|_| UdpProbeOutcome::Failed)?;
             if let Ok(local_udp) = sock.local_addr() {
                 if SocketAddr::new(local_udp.ip().to_canonical(), local_udp.port()) == relay_addr {
                     return Err(UdpProbeOutcome::Failed);
