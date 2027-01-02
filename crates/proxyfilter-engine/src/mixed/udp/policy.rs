@@ -246,7 +246,9 @@ impl Policy {
         ip.is_unspecified()
             || ip.is_multicast()
             || ip == Ipv4Addr::BROADCAST
-            || (self.dns.bypass_lan_multicast && is_multicast_or_link_local(ip))
+            || (self.dns.bypass_lan_multicast
+                && (is_multicast_or_link_local(ip)
+                    || crate::tun::broadcast::is_local_broadcast(ip)))
     }
 
     /// A `geoip:` rule needs the address behind a name before matching.
@@ -793,13 +795,20 @@ impl Policy {
     }
 }
 
+/// Outcome of selecting a route for a new Mixed UDP destination.
+pub(super) enum RouteDecision {
+    Selected(Box<Route>),
+    DnsRefused,
+    Blocked,
+}
+
 impl Route {
     pub fn select(
         session: &Session,
         policy: &Policy,
         packet: &Datagram<'_>,
         announced: Option<&str>,
-    ) -> Option<Self> {
+    ) -> RouteDecision {
         let target = &packet.target;
         let ip = target.ip();
         let decide = |domain: Option<&str>, count: bool| {
@@ -870,7 +879,7 @@ impl Route {
                 outcome.eval_ns,
                 &outcome.action,
             );
-            None
+            RouteDecision::Blocked
         };
         if let Some(reason) = session.loop_check(&target.host, target.port) {
             return blocked(guard_reason(reason), None);
@@ -947,7 +956,7 @@ impl Route {
                 outcome.eval_ns,
                 &outcome.action,
             );
-            return None;
+            return RouteDecision::DnsRefused;
         }
         if auto_bypass.is_none() {
             session.published.ctx.telemetry.mem_logs().push(
@@ -1004,7 +1013,7 @@ impl Route {
             named: named.clone(),
             is_quic,
         };
-        Some(Self {
+        RouteDecision::Selected(Box::new(Self {
             outcome,
             node,
             record,
@@ -1012,6 +1021,6 @@ impl Route {
             announced: announced.map(str::to_owned),
             fingerprint,
             transport_key,
-        })
+        }))
     }
 }

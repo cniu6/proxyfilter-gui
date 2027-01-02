@@ -15,7 +15,7 @@ use crate::udp_socket::{
 use anyhow::{ensure, Result};
 use arc_swap::ArcSwap;
 use outbound::{next_event, Flow, ProxyTransport, ReplyEvent};
-use policy::{FlowFingerprint, Policy, ProxyTransportKey, Route};
+use policy::{FlowFingerprint, Policy, ProxyTransportKey, Route, RouteDecision};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -496,8 +496,16 @@ impl Session {
                 return;
             }
             policy.learn_address(self, &frame.target).await;
-            Route::select(self, policy, &frame, announced)
-                .map(|route| (frame.target.clone(), frame.payload.len(), route))
+            match Route::select(self, policy, &frame, announced) {
+                RouteDecision::Selected(route) => {
+                    Some((frame.target.clone(), frame.payload.len(), *route))
+                }
+                RouteDecision::DnsRefused => {
+                    self.reply_dns_refused(socket, &frame).await;
+                    None
+                }
+                RouteDecision::Blocked => None,
+            }
         }) else {
             return;
         };

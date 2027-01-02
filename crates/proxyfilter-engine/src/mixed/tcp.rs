@@ -466,25 +466,43 @@ fn finish(
             };
             if err.is::<Blocked>() {
                 flow.block();
-                telemetry.mem_logs().push(
-                    MemLogLevel::Warn,
-                    MemLogCategory::Bypass,
-                    proc_name,
-                    format!(
-                        "TCP stream blocked -> {}:{}: {err}",
-                        target.host, target.port
-                    ),
-                );
+                if target.port == 53 {
+                    let dst_ip = target
+                        .host
+                        .parse::<std::net::IpAddr>()
+                        .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+                    crate::failure::log_dns_guard(
+                        telemetry.mem_logs(),
+                        proc_name,
+                        "TCP",
+                        SocketAddr::new(dst_ip, target.port),
+                        &err.to_string(),
+                    );
+                } else {
+                    telemetry.mem_logs().push(
+                        MemLogLevel::Warn,
+                        MemLogCategory::Bypass,
+                        proc_name,
+                        format!(
+                            "TCP stream blocked -> {}:{}: {err}",
+                            target.host, target.port
+                        ),
+                    );
+                }
             } else {
-                flow.end_relay(crate::failure::classify(&err, proxied_route));
-                telemetry.mem_logs().push(
+                let reason = crate::failure::classify(&err, proxied_route);
+                flow.end_relay(reason);
+                let key = format!("relay:{proc_name}:{reason:?}");
+                telemetry.mem_logs().push_sampled_within(
                     MemLogLevel::Error,
                     MemLogCategory::Error,
+                    key,
                     proc_name,
                     format!(
                         "TCP relay closed with error -> {}:{}: {err}",
                         target.host, target.port
                     ),
+                    crate::failure::BURST_LOG_WINDOW_MS,
                 );
             }
             Err(err)

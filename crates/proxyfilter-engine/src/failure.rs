@@ -27,6 +27,7 @@ pub(crate) fn route_tag(action: &RuleAction) -> &'static str {
 /// neighbours all day), so those are sampled per app over 10 minutes. Non-LAN
 /// and proxied failures are sampled over 30 seconds per `(app, route, reason)`
 /// so outages remain visible without flooding the in-memory ring buffer.
+#[cfg(test)]
 pub(crate) fn log_dial_failure(
     logs: &MemoryLogRing,
     app: &str,
