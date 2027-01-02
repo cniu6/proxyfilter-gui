@@ -1427,6 +1427,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "des"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "916a94e407b54f9034d71dd748234cd1e516ced6284009906ae246f177eafe5a"
+dependencies = [
+ "cipher 0.5.3",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4298,6 +4307,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "md4"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd76fb0fd6b2e4be62a73f8e0858ca97f81babcb1af322dcaca196f735f17f80"
+dependencies = [
+ "digest 0.11.3",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5548,7 +5566,7 @@ dependencies = [
 
 [[package]]
 name = "proxyfilter"
-version = "0.0.2"
+version = "0.0.4"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -5599,7 +5617,7 @@ dependencies = [
 
 [[package]]
 name = "proxyfilter-core"
-version = "0.0.2"
+version = "0.0.4"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -5609,6 +5627,7 @@ dependencies = [
  "hkdf",
  "ipnet",
  "parking_lot",
+ "regex",
  "roxmltree",
  "serde",
  "serde_ignored",
@@ -5624,17 +5643,22 @@ dependencies = [
 
 [[package]]
 name = "proxyfilter-engine"
-version = "0.0.2"
+version = "0.0.4"
 dependencies = [
+ "aes",
  "anyhow",
  "arc-swap",
+ "cbc",
+ "des",
  "http-body-util",
  "hyper",
  "hyper-util",
  "ipnet",
  "libc",
  "md-5",
+ "md4",
  "ndisapi",
+ "num-bigint",
  "parking_lot",
  "proxyfilter-core",
  "rcgen",
@@ -5657,7 +5681,7 @@ dependencies = [
 
 [[package]]
 name = "proxyfilter-web"
-version = "0.0.2"
+version = "0.0.4"
 dependencies = [
  "anyhow",
  "arc-swap",

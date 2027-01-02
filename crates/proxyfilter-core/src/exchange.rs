@@ -21,6 +21,7 @@ use crate::config::{decode_json, decode_toml, AppConfig, MAX_PROFILE_BYTES};
 use crate::issue::Issue;
 use crate::model::{ProxyNode, ProxyProtocol, RoutingRule, RuleAction, TransportProtocol};
 use crate::profiles::RoutingProfile;
+use crate::rulesets::SetTerm;
 use anyhow::{anyhow, ensure, Result};
 use ipnet::IpNet;
 use std::cmp::Reverse;
@@ -243,7 +244,11 @@ fn ordered(cfg: &AppConfig) -> Result<Vec<&RoutingRule>> {
                 r.via_nic.is_none()
                     && r.udp_action.is_none()
                     && !r.match_any_host
-                    && r.cidrs.iter().all(|c| c.trim().parse::<IpNet>().is_ok())
+                    && r.cidrs.iter().all(|c| {
+                        // Clash has GEOIP; PPX refuses it when it writes the rule.
+                        c.trim().parse::<IpNet>().is_ok()
+                            || matches!(SetTerm::parse(c), Some(Some(SetTerm::GeoIp(_))))
+                    })
             }),
         Issue::ExtendedExport
     );
@@ -262,6 +267,7 @@ fn node(
     supports_udp: bool,
 ) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id,
         name,
         host,

@@ -1,9 +1,11 @@
 use super::{FlowQuery, RoutingRule, TransportProtocol};
 use crate::issue::Issue;
+use crate::rulesets::{self, DestSet, SetTerm};
 use anyhow::{ensure, Context, Result};
 use ipnet::{IpNet, Ipv4Subnets, Ipv6Subnets};
 use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PortRange {
@@ -148,6 +150,14 @@ impl Domain {
             }),
         }
     }
+}
+
+/// The address a set is asked about: the connection's own, or else the one
+/// looked up for its name. Written `cidrs` only ever see the connection's.
+fn set_address(query: &FlowQuery<'_>, norm: &Normalized<'_>) -> Option<IpAddr> {
+    query
+        .dst_ip
+        .or_else(|| norm.domain.as_deref().and_then(rulesets::resolved::address))
 }
 
 pub(super) fn normalized_path(value: &str) -> String {
@@ -301,15 +311,37 @@ fn address_nets(entry: &str) -> Result<Vec<IpNet>> {
     Err(invalid_address())
 }
 
-/// Whether one target entry is a valid domain pattern on its own.
+/// A set term written among the domains: `geosite:` or `list:`.
+fn domain_set(text: &str) -> Option<Option<SetTerm<'_>>> {
+    SetTerm::parse(text).map(|term| term.filter(|t| !matches!(t, SetTerm::GeoIp(_))))
+}
+
+/// A set term written among the addresses: `geoip:`.
+fn address_set(text: &str) -> Option<Option<SetTerm<'_>>> {
+    SetTerm::parse(text).map(|term| term.filter(|t| matches!(t, SetTerm::GeoIp(_))))
+}
+
+/// A set without data stays a condition, one that nothing meets.
+fn read_set(term: Option<SetTerm<'_>>, issue: Issue) -> Result<Arc<DestSet>> {
+    Ok(rulesets::lookup(term.context(issue)?).unwrap_or_default())
+}
+
+/// Whether one target entry is a valid domain pattern or set on its own.
 pub(crate) fn valid_domain_term(text: &str) -> bool {
-    Domain::parse(text).is_ok()
+    match domain_set(text) {
+        Some(term) => term.is_some(),
+        None => Domain::parse(text).is_ok(),
+    }
 }
 
 /// Whether one target entry is a valid address, prefix, range or wildcard,
 /// returning how many CIDR prefixes it expands into.
 pub(crate) fn address_net_count(text: &str) -> Option<usize> {
-    address_nets(text).ok().map(|v| v.len())
+    match address_set(text) {
+        // A set is looked up, not expanded into the rule's prefixes.
+        Some(term) => term.map(|_| 0),
+        None => address_nets(text).ok().map(|v| v.len()),
+    }
 }
 
 /// The prefixes a rule's address conditions cover, with ranges and wildcards
@@ -423,6 +455,10 @@ pub(super) struct Filters {
     domains: Box<[Domain]>,
     networks: Box<[IpNet]>,
     ports: Box<[PortRange]>,
+    /// `geosite:` and `list:` terms; a list may also hold addresses.
+    domain_sets: Box<[Arc<DestSet>]>,
+    /// `geoip:` terms.
+    address_sets: Box<[Arc<DestSet>]>,
     pub has_glob: bool,
     any_host: bool,
 }
@@ -447,13 +483,21 @@ impl Filters {
             .iter()
             .map(|p| port_range(p))
             .collect::<Result<_>>()?;
-        let domains: Vec<Domain> = rule
-            .domains
-            .iter()
-            .map(|d| Domain::parse(d))
-            .collect::<Result<_>>()?;
+        let mut domains = Vec::with_capacity(rule.domains.len());
+        let mut domain_sets = Vec::new();
+        for entry in &rule.domains {
+            match domain_set(entry) {
+                Some(term) => domain_sets.push(read_set(term, Issue::Domain)?),
+                None => domains.push(Domain::parse(entry)?),
+            }
+        }
         let mut networks = Vec::new();
+        let mut address_sets = Vec::new();
         for entry in &rule.cidrs {
+            if let Some(term) = address_set(entry) {
+                address_sets.push(read_set(term, Issue::Network)?);
+                continue;
+            }
             let expanded = address_nets(entry)?;
             ensure!(
                 networks.len() + expanded.len() <= MAX_RULE_NETS,
@@ -466,6 +510,8 @@ impl Filters {
             domains: domains.into_boxed_slice(),
             networks: networks.into_boxed_slice(),
             ports: ports.into_boxed_slice(),
+            domain_sets: domain_sets.into_boxed_slice(),
+            address_sets: address_sets.into_boxed_slice(),
             has_glob,
             any_host: rule.match_any_host,
         })
@@ -481,9 +527,79 @@ impl Filters {
         &self.networks
     }
 
+    /// Whether the rule names destinations by domain.
+    pub fn has_domains(&self) -> bool {
+        !self.domains.is_empty() || !self.domain_sets.is_empty()
+    }
+
+    /// Whether the rule names destinations by address.
+    fn has_addresses(&self) -> bool {
+        !self.networks.is_empty() || !self.address_sets.is_empty()
+    }
+
+    /// Whether the destination is looked up in sets, which no index covers.
+    pub fn has_sets(&self) -> bool {
+        !self.domain_sets.is_empty() || !self.address_sets.is_empty()
+    }
+
     /// Whether a domain *or* an address match is enough.
     pub fn either_host(&self) -> bool {
-        self.any_host && !self.domains.is_empty() && !self.networks.is_empty()
+        self.any_host && self.has_domains() && self.has_addresses()
+    }
+
+    fn domain_matches(&self, query: &FlowQuery<'_>, norm: &Normalized<'_>) -> bool {
+        let by_name = norm.domain.as_deref().is_some_and(|host| {
+            self.domains.iter().any(|m| m.matches(host))
+                || self.domain_sets.iter().any(|s| s.matches_host(host))
+        });
+        // The addresses a subscribed list holds count like its names.
+        by_name
+            || (self.domain_sets.iter().any(|s| s.has_addresses())
+                && set_address(query, norm)
+                    .is_some_and(|ip| self.domain_sets.iter().any(|s| s.matches_ip(ip))))
+    }
+
+    fn address_matches(&self, query: &FlowQuery<'_>, norm: &Normalized<'_>) -> bool {
+        query
+            .dst_ip
+            .is_some_and(|ip| net_matches_ip(&self.networks, ip))
+            || (!self.address_sets.is_empty()
+                && set_address(query, norm)
+                    .is_some_and(|ip| self.address_sets.iter().any(|s| s.matches_ip(ip))))
+    }
+
+    /// Whether a set holds addresses, which a connection by name only meets
+    /// once the name has been looked up.
+    pub fn looks_up_names(&self) -> bool {
+        !self.address_sets.is_empty() || self.domain_sets.iter().any(|s| s.has_addresses())
+    }
+
+    /// Everything but the destination address holds, so the address decides.
+    pub fn matches_but_address(
+        &self,
+        rule: &RoutingRule,
+        query: &FlowQuery<'_>,
+        norm: &Normalized<'_>,
+    ) -> bool {
+        if !self.meets_transport(rule.protocol, query) {
+            return false;
+        }
+        if !rule.processes.is_empty() {
+            let known: Vec<String> = rule
+                .processes
+                .iter()
+                .map(|p| normalized_path(p.trim()))
+                .collect();
+            if !process_match(known.iter().map(String::as_str), norm) {
+                return false;
+            }
+        }
+        // With both kinds of host condition required, the name must match too,
+        // unless the address is what a list among the domains is waiting for.
+        self.any_host
+            || !self.has_domains()
+            || self.domain_sets.iter().any(|s| s.has_addresses())
+            || self.domain_matches(query, norm)
     }
 
     pub fn matches(
@@ -499,23 +615,15 @@ impl Filters {
         if self.has_glob && !process_match(self.processes.iter().map(|p| &**p), norm) {
             return false;
         }
-        let domain_match = || {
-            norm.domain
-                .as_deref()
-                .is_some_and(|host| self.domains.iter().any(|m| m.matches(host)))
-        };
-        let ip_match = || {
-            query
-                .dst_ip
-                .is_some_and(|ip| net_matches_ip(&self.networks, ip))
-        };
-        if self.any_host && !self.domains.is_empty() && !self.networks.is_empty() {
+        let domain_match = || self.domain_matches(query, norm);
+        let ip_match = || self.address_matches(query, norm);
+        if self.either_host() {
             return domain_match() || ip_match();
         }
-        if !self.domains.is_empty() && !domain_match() {
+        if self.has_domains() && !domain_match() {
             return false;
         }
-        self.networks.is_empty() || ip_match()
+        !self.has_addresses() || ip_match()
     }
 
     /// Whether every condition except the domain holds. `rule` supplies the
@@ -540,11 +648,7 @@ impl Filters {
             }
         }
         // With both kinds of host condition required, the address must match too.
-        self.any_host
-            || self.networks.is_empty()
-            || query
-                .dst_ip
-                .is_some_and(|ip| net_matches_ip(&self.networks, ip))
+        self.any_host || !self.has_addresses() || self.address_matches(query, norm)
     }
 
     fn meets_transport(&self, proto: TransportProtocol, query: &FlowQuery<'_>) -> bool {

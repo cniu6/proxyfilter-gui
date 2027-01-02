@@ -32,6 +32,7 @@
   "all_confirm_tun_ipv6": "A captura IPv6 no TUN está ativada.",
   "all_confirm_listen": "Escuta em {listen}, mais {ports} portas de proxy.",
   "all_confirm_nonloopback": "Aviso: {count} ouvinte(s) escutam fora do loopback.",
+  "all_confirm_forwards": "Encaminhamentos de porta: {count} ativos, {exposed} escutando fora do loopback.",
   "all_confirm_on": "ativada",
   "all_confirm_off": "desativada",
   "all_confirm_auth": "Autenticação da porta principal: {state}.",

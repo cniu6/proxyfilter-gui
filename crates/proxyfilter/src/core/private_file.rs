@@ -168,10 +168,13 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     // An older export must be ours to change; lock it down before replacing it.
     if existing.is_some() {
-        restrict_file_owner_only(&private_options().open(path)?)?;
+        let old = private_options().open(path)?;
+        reject_symlink_handle(&old)?;
+        restrict_file_owner_only(&old)?;
     }
     let (staged, mut file) = create_beside(path)?;
-    let written = restrict_file_owner_only(&file)
+    let written = reject_symlink_handle(&file)
+        .and_then(|()| restrict_file_owner_only(&file))
         .and_then(|()| file.write_all(bytes))
         .and_then(|()| {
             keep_owner(&file, existing.as_ref());
@@ -192,15 +195,59 @@ fn private_options() -> std::fs::OpenOptions {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
         const GENERIC_WRITE_WITH_DAC: u32 = 0x4000_0000 | 0x0004_0000;
-        options.access_mode(GENERIC_WRITE_WITH_DAC);
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options
+            .access_mode(GENERIC_WRITE_WITH_DAC)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     options
+}
+
+/// Reject an open handle if it refers to a symlink (Unix) or reparse point (Windows).
+fn reject_symlink_handle(file: &File) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let meta = file.metadata()?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "refusing to write private export through a symbolic link",
+            ));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
+        };
+        let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
+        // SAFETY: `file` is a valid open handle and `info` is writable.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, info.as_mut_ptr()) }
+            == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: initialized by `GetFileInformationByHandle` on success.
+        let info = unsafe { info.assume_init() };
+        if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "refusing to write private export through a reparse point",
+            ));
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    let _ = file;
+    Ok(())
 }
 
 /// A new, empty file next to `path`, so that renaming it over `path` is atomic.
@@ -230,7 +277,16 @@ fn keep_owner(file: &File, previous: Option<&std::fs::Metadata>) {
     #[cfg(unix)]
     if let Some(previous) = previous {
         use std::os::unix::fs::{fchown, MetadataExt};
-        let _ = fchown(file, Some(previous.uid()), Some(previous.gid()));
+        let uid = previous.uid();
+        let gid = previous.gid();
+        if let Err(error) = fchown(file, Some(uid), Some(gid)) {
+            tracing::warn!(
+                %error,
+                uid,
+                gid,
+                "could not preserve original owner on private file"
+            );
+        }
     }
     #[cfg(not(unix))]
     let _ = (file, previous);

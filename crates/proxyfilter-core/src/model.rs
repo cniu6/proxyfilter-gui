@@ -82,6 +82,11 @@ pub enum ProxyProtocol {
     Http,
     Https,
     Shadowsocks,
+    /// An L2TPv2 server with PPP sign-in, dialled by the app itself.
+    L2tp,
+    /// A PPTP server: PPP with MS-CHAP-V2 and MPPE over GRE, dialled by the
+    /// app itself.
+    Pptp,
 }
 
 impl ProxyProtocol {
@@ -93,12 +98,23 @@ impl ProxyProtocol {
             Self::Http => "HTTP CONNECT",
             Self::Https => "HTTPS (TLS)",
             Self::Shadowsocks => "Shadowsocks",
+            Self::L2tp => "L2TP VPN",
+            Self::Pptp => "PPTP VPN",
         }
     }
 
     /// Protocol capability. A usable route also requires node and engine support.
     pub fn supports_udp(&self) -> bool {
-        matches!(self, Self::Socks5 | Self::Shadowsocks)
+        matches!(
+            self,
+            Self::Socks5 | Self::Shadowsocks | Self::L2tp | Self::Pptp
+        )
+    }
+
+    /// A VPN server rather than a proxy: one signed-in link carries every
+    /// connection, and the app opens it from this machine.
+    pub fn is_vpn(&self) -> bool {
+        matches!(self, Self::L2tp | Self::Pptp)
     }
 
     /// Upstream TCP protocols the engines can speak. Every variant is a TCP
@@ -107,13 +123,22 @@ impl ProxyProtocol {
     pub fn supports_mixed_tcp(&self) -> bool {
         matches!(
             self,
-            Self::Http | Self::Https | Self::Socks5 | Self::Socks4a | Self::Shadowsocks
+            Self::Http
+                | Self::Https
+                | Self::Socks5
+                | Self::Socks4a
+                | Self::Shadowsocks
+                | Self::L2tp
+                | Self::Pptp
         )
     }
 
     /// Upstream UDP protocols supported by the engines' UDP relays.
     pub fn supports_mixed_udp(&self) -> bool {
-        matches!(self, Self::Socks5 | Self::Shadowsocks)
+        matches!(
+            self,
+            Self::Socks5 | Self::Shadowsocks | Self::L2tp | Self::Pptp
+        )
     }
 
     /// Whether the protocol can carry a username (SOCKS4a user id, SOCKS5
@@ -121,7 +146,7 @@ impl ProxyProtocol {
     pub fn supports_username(&self) -> bool {
         matches!(
             self,
-            Self::Socks5 | Self::Socks4a | Self::Http | Self::Https
+            Self::Socks5 | Self::Socks4a | Self::Http | Self::Https | Self::L2tp | Self::Pptp
         )
     }
 
@@ -130,7 +155,7 @@ impl ProxyProtocol {
     pub fn supports_password(&self) -> bool {
         matches!(
             self,
-            Self::Socks5 | Self::Http | Self::Https | Self::Shadowsocks
+            Self::Socks5 | Self::Http | Self::Https | Self::Shadowsocks | Self::L2tp | Self::Pptp
         )
     }
 
@@ -277,6 +302,10 @@ pub struct ProxyNode {
     /// unverified proxy can read every credential and request.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tls_skip_verify: bool,
+    /// IPsec pre-shared key of an L2TP server that asks for one. Only valid
+    /// with `L2tp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipsec_psk: Option<String>,
     pub supports_udp: bool,
     pub bind_nic_id: Option<String>,
     /// Resolvers of this node's own (`ip[:port]` or `https://…`), used for its
@@ -317,6 +346,15 @@ impl ProxyNode {
         let pass = self.password.as_deref();
         if user.is_some_and(|u| !valid_secret(u)) || pass.is_some_and(|p| !valid_secret(p)) {
             return Some(Issue::Credentials);
+        }
+        // A VPN server signs its users in, so both halves are needed.
+        if self.protocol.is_vpn() && (user.is_none() || pass.is_none()) {
+            return Some(Issue::Credentials);
+        }
+        if let Some(psk) = &self.ipsec_psk {
+            if self.protocol != ProxyProtocol::L2tp || !valid_secret(psk) {
+                return Some(Issue::Credentials);
+            }
         }
         if self.protocol == ProxyProtocol::Shadowsocks {
             // The password is the pre-shared key; there is no user name.

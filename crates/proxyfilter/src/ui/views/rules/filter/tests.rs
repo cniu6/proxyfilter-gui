@@ -241,6 +241,7 @@ fn target_tag_enabled_filters_and_resolved_search_work_together() {
 
     let mut cfg = AppConfig {
         proxies: vec![ProxyNode {
+            ipsec_psk: None,
             id: "n-hk".into(),
             name: "香港专线".into(),
             protocol: ProxyProtocol::Socks5,

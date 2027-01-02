@@ -216,10 +216,29 @@ fn pill_label(row: &RuleRow) -> String {
 
 /// Everything the action cell says, to size its column.
 pub(super) fn action_text(row: &RuleRow) -> String {
-    match via_text(row) {
-        Some(via) => format!("{}  {via}", pill_label(row)),
-        None => pill_label(row),
+    let mut text = pill_label(row);
+    for note in [row.action.udp_label.clone(), via_text(row)]
+        .into_iter()
+        .flatten()
+    {
+        text.push_str("  ");
+        text.push_str(&note);
     }
+    text
+}
+
+/// A rule that blocks UDP says so with a tag; other UDP overrides stay notes.
+fn udp_blocked(row: &RuleRow) -> bool {
+    row.action.udp_kind == Some(super::super::super::rows::ActionKind::Block)
+}
+
+fn udp_note(row: &RuleRow, cx: &App) -> Option<Div> {
+    let label = row.action.udp_label.clone()?;
+    Some(if udp_blocked(row) {
+        tag_pill(label, TagTone::Warning, cx)
+    } else {
+        dt::muted(label, cx)
+    })
 }
 
 /// "via adapter" after the pill, only for a proxy hop bound to an adapter.
@@ -258,87 +277,45 @@ fn interactive_action(
         .gap_1()
         .overflow_hidden()
         .child(keep_readable(pill))
-        .when_some(row.action.udp_label.clone(), |c, udp| {
-            c.child(dt::muted(udp, cx))
-        })
+        .children(udp_note(row, cx))
         .when_some(via_text(row), |c, via| c.child(dt::muted(via, cx)))
-        .children(action_extra_badges(app, row, cx))
+        .children(adapter_badges(app, row, cx))
 }
 
-fn action_extra_badges(app: &ProxyFilterApp, row: &RuleRow, cx: &App) -> Option<AnyElement> {
-    if row.action.kind == super::super::super::rows::ActionKind::DirectNic {
-        let nic_info = row.action.nic_id.as_deref().and_then(|id| {
-            let member = proxyfilter_core::nic_members(id).into_iter().next()?;
-            app.adapters().iter().find(|n| n.id == member)
-        });
-        let mut extra = h_flex().min_w_0().items_center().gap_1().flex_shrink_0();
-        let mut any = false;
-        if let Some(info) = nic_info {
-            if !info.is_up {
-                extra = extra.child(tag_pill(
-                    crate::i18n::rules::nic_offline(),
-                    TagTone::Warning,
-                    cx,
-                ));
-                any = true;
-            } else if let Some(ip) = info.ipv4.first() {
-                extra = extra.child(dt::muted(ip.clone(), cx).flex_shrink_0());
-                any = true;
-            }
-        }
-        if row.action.nic_missing_policy == proxyfilter_core::NicMissingPolicy::Block {
+/// Adapter state beside a direct-via-adapter rule. A proxy rule adds nothing:
+/// node latency and UDP test results live on the Proxies page.
+fn adapter_badges(app: &ProxyFilterApp, row: &RuleRow, cx: &App) -> Option<AnyElement> {
+    if row.action.kind != super::super::super::rows::ActionKind::DirectNic {
+        return None;
+    }
+    let nic_info = row.action.nic_id.as_deref().and_then(|id| {
+        let member = proxyfilter_core::nic_members(id).into_iter().next()?;
+        app.adapters().iter().find(|n| n.id == member)
+    });
+    let mut extra = h_flex().min_w_0().items_center().gap_1().flex_shrink_0();
+    let mut any = false;
+    if let Some(info) = nic_info {
+        if !info.is_up {
             extra = extra.child(tag_pill(
-                crate::i18n::rules::nic_block_on_missing(),
+                crate::i18n::rules::nic_offline(),
                 TagTone::Warning,
                 cx,
             ));
             any = true;
-        }
-        return any.then(|| extra.into_any_element());
-    }
-    if let Some(pid) = row.action.proxy_id.as_deref() {
-        let mut extra = h_flex().min_w_0().items_center().gap_1().flex_shrink_0();
-        let mut any = false;
-        let (latency, udp_target_id) = {
-            let cfg = app.core.config.read();
-            if let Some(node) = cfg.proxies.iter().find(|n| n.id == pid) {
-                (
-                    node.healthy.then_some(node.latency_ms).flatten(),
-                    Some(node.id.clone()),
-                )
-            } else if let Some(group) = cfg.proxy_groups.iter().find(|g| g.id == pid) {
-                let res = proxyfilter_core::preview_group_resolution_with_chains(
-                    &group.id,
-                    TransportProtocol::Tcp,
-                    &cfg.proxies,
-                    &cfg.proxy_groups,
-                    &cfg.proxy_chains,
-                );
-                (
-                    res.healthy.then_some(res.latency_ms).flatten(),
-                    res.resolved_node_id,
-                )
-            } else if let Some(chain) = cfg.proxy_chains.iter().find(|c| c.id == pid) {
-                (chain.healthy.then_some(chain.latency_ms).flatten(), None)
-            } else {
-                (None, None)
-            }
-        };
-        if let Some(ms) = latency {
-            extra = extra.child(dt::muted(crate::i18n::nodes::measured(ms), cx).flex_shrink_0());
+        } else if let Some(ip) = info.ipv4.first() {
+            extra = extra.child(dt::muted(ip.clone(), cx).flex_shrink_0());
             any = true;
         }
-        if let Some(udp) = udp_target_id
-            .as_deref()
-            .and_then(|id| app.core.udp_probe_state(id))
-        {
-            let (label, _, tone) = crate::ui::views::proxies::describe_udp_probe(udp);
-            extra = extra.child(tag_pill(label, tone, cx));
-            any = true;
-        }
-        return any.then(|| extra.into_any_element());
     }
-    None
+    if row.action.nic_missing_policy == proxyfilter_core::NicMissingPolicy::Block {
+        extra = extra.child(tag_pill(
+            crate::i18n::rules::nic_block_on_missing(),
+            TagTone::Warning,
+            cx,
+        ));
+        any = true;
+    }
+    any.then(|| extra.into_any_element())
 }
 
 /// The TCP pill keeps its text; a long UDP note beside it is what gets cut.
@@ -357,9 +334,7 @@ fn action(row: &RuleRow, cx: &App) -> Div {
             pill_label(row),
             cx,
         )))
-        .when_some(row.action.udp_label.clone(), |c, udp| {
-            c.child(dt::muted(udp, cx))
-        })
+        .children(udp_note(row, cx))
         .when_some(via_text(row), |c, via| c.child(dt::muted(via, cx)))
 }
 
@@ -382,7 +357,7 @@ fn row_actions(row: &RuleRow, ctx: Ctx, cx: &Context<ProxyFilterApp>) -> Div {
 #[cfg(test)]
 mod tests {
     use super::super::super::super::rows::build_rows;
-    use super::{pill_label, via_text};
+    use super::{action_text, pill_label, udp_blocked, via_text};
     use proxyfilter_core::{RoutingRule, RuleAction};
     use std::collections::HashMap;
 
@@ -425,5 +400,24 @@ mod tests {
         let row = &rows(RuleAction::Proxy("n".into()), Some("nic-1"), &nics)[0];
         assert_eq!(pill_label(row), row.action.label);
         assert_eq!(via_text(row), Some(crate::i18n::rules::list::via("veth-b")));
+    }
+
+    #[test]
+    fn a_rule_that_blocks_udp_is_marked_and_the_column_makes_room() {
+        let mut row = rows(RuleAction::Direct, None, &HashMap::new()).remove(0);
+        assert!(!udp_blocked(&row));
+        assert_eq!(action_text(&row), pill_label(&row));
+
+        let rule = RoutingRule {
+            id: "r".into(),
+            name: "r".into(),
+            action: RuleAction::Direct,
+            udp_action: Some(RuleAction::Block),
+            ..Default::default()
+        };
+        row = build_rows(&[rule], &[0], &[], &HashMap::new(), &HashMap::new()).remove(0);
+        assert!(udp_blocked(&row));
+        let udp = row.action.udp_label.clone().expect("a UDP override");
+        assert!(action_text(&row).ends_with(&udp));
     }
 }

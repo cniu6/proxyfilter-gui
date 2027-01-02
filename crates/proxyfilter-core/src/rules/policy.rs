@@ -205,7 +205,12 @@ pub(super) fn validate_actions(
         }
     }
     check_group_cycles(groups, &group_idx)?;
-    super::chains::validate_chains(chains, &nodes, groups)?;
+    let vpn = proxies
+        .iter()
+        .filter(|p| p.protocol.is_vpn())
+        .map(|p| p.id.as_str())
+        .collect();
+    super::chains::validate_chains(chains, &nodes, groups, &vpn)?;
 
     validate_action(default_action, &nodes, &targets).context(Position::Default)?;
     let mut ids = HashSet::with_capacity(rules.len());

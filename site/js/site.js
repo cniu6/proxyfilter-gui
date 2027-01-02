@@ -213,8 +213,8 @@
   });
 
   /* ───── 下载与构建命令 ───── */
-  const RELEASE_TAG = 'v0.02';
-  const ASSET_VER = '0.02';
+  const RELEASE_TAG = 'v0.04';
+  const ASSET_VER = '0.04';
   const RELEASE_URL = `https://github.com/cniu6/proxyfilter-gui/releases/tag/${RELEASE_TAG}`;
   const DL_BASE = `https://github.com/cniu6/proxyfilter-gui/releases/download/${RELEASE_TAG}`;
   const MIRRORS = [
@@ -223,6 +223,7 @@
     ['gh-proxy-org', 'gh-proxy.org', (url) => `https://gh-proxy.org/${url}`],
     ['ghproxy-net', 'ghproxy.net', (url) => `https://ghproxy.net/${url}`],
     ['ghfast-top', 'ghfast.top', (url) => `https://ghfast.top/${url}`],
+    ['gitclone', 'gitclone.com', (url) => `https://gitclone.com/${url.replace(/^https:\/\//, '')}`, true],
   ];
   // 表格和 README 里的下载表一一对应：[系统, 一般下载这个, 其他格式]。
   // 文件清单要和 site/tools/download-tables.py 一致。
@@ -256,7 +257,8 @@
   }
   function renderBuild() {
     const activeMirror = MIRRORS.find((m) => m[0] === mirror) || MIRRORS[0];
-    const dl = (file) => activeMirror[2](`${DL_BASE}/${file}`);
+    const cloneOnly = Boolean(activeMirror[3]);
+    const dl = (file) => (cloneOnly ? `${DL_BASE}/${file}` : activeMirror[2](`${DL_BASE}/${file}`));
     const cloneUrl = activeMirror[2]('https://github.com/cniu6/proxyfilter-gui.git');
     const cloneCmd = `git clone ${cloneUrl}\ncd proxyfilter-gui\ncargo build --locked --release -p proxyfilter`;
     const link = (f) => `<a href="${esc(dl(f.name))}" target="_blank" rel="noopener">${esc(f.label ?? L('单文件程序', 'single binary'))}</a>`;
@@ -265,7 +267,7 @@
       .join('');
     const table = `<div class="table-scroll dl-table"><table><thead><tr><th scope="col">${L('系统', 'Operating system')}</th><th scope="col">${L('一般下载这个', 'Most people take this')}</th><th scope="col">${L('其他格式（免安装等）', 'Other formats (portable and more)')}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
     const mirrorBar = MIRRORS.map(([id, label]) => `<button type="button" data-mirror="${id}" aria-pressed="${id === activeMirror[0]}">${esc(label)}</button>`).join('');
-    const downloadHead = `<p><b>${L('下载 0.02 正式版：', 'Download version 0.02:')}</b> <a class="more" href="${RELEASE_URL}" target="_blank" rel="noopener">GitHub Releases</a> · <a class="more" href="${DL_BASE}/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a></p><p class="note">${L('镜像：', 'Mirror:')}</p><div class="seg" id="mirror-seg" role="group" aria-label="Mirror" style="margin:6px 0 8px;flex-wrap:wrap">${mirrorBar}</div>${table}${mirror === 'github' ? '' : `<p class="note">${L('使用镜像下载后，请务必对照 GitHub 的 SHA256SUMS.txt 核对校验值。', 'Verify mirror downloads against SHA256SUMS.txt from GitHub.')}</p>`}<p><b>${L('或从源码构建：', 'Or build from source:')}</b></p>`;
+    const downloadHead = `<p><b>${L('下载 0.04 正式版：', 'Download version 0.04:')}</b> <a class="more" href="${RELEASE_URL}" target="_blank" rel="noopener">GitHub Releases</a> · <a class="more" href="${DL_BASE}/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a></p><p class="note">${L('镜像：', 'Mirror:')}</p><div class="seg" id="mirror-seg" role="group" aria-label="Mirror" style="margin:6px 0 8px;flex-wrap:wrap">${mirrorBar}</div>${table}${mirror === 'github' ? '' : `<p class="note">${L('使用镜像下载后，请务必对照 GitHub 的 SHA256SUMS.txt 核对校验值。', 'Verify mirror downloads against SHA256SUMS.txt from GitHub.')}</p>`}<p><b>${L('或从源码构建：', 'Or build from source:')}</b></p>`;
     let body = downloadHead;
     if (build === 'windows') {
       body += block('cmd-main', `${cloneCmd}\n.\\target\\release\\proxyfilter.exe`) + `<p>${L('要用 TUN 或 WinDivert，改用打包脚本，它会下载并校验驱动（普通 cargo build 不带驱动）：', 'For TUN or WinDivert use the packaging script; it downloads and verifies the drivers, which a plain cargo build does not include:')}</p>` + block('cmd-extra', 'powershell -File installer/build.ps1 -Arch x64 -PortableOnly');
@@ -588,7 +590,7 @@
   });
 
   /* ───── 滚动、悬停动效（样式见 base.css） ───── */
-  const sections = $$('.nav a[href^="#"]').map((a) => [a, $(a.getAttribute('href'))]);
+  const sections = $$('.nav a[href^="#"]').map((a) => [a, $(a.getAttribute('href'))]).filter(([, s]) => s);
   let ticking = false;
   function onScroll() {
     ticking = false;

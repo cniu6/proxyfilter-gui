@@ -455,6 +455,7 @@ impl Session {
                 );
                 return;
             }
+            policy.learn_address(self, &frame.target).await;
             Route::select(self, policy, &frame, announced)
                 .map(|route| (frame.target.clone(), frame.payload.len(), route))
         }) else {

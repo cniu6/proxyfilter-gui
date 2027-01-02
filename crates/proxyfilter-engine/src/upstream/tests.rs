@@ -34,6 +34,7 @@ fn distinct_test_key(other: &str) -> String {
 
 fn node(addr: SocketAddr, protocol: ProxyProtocol) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: "n".into(),
         name: "n".into(),
         protocol,

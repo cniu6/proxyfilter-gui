@@ -15,7 +15,7 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 | 综合状态（JSON） | `.\proxyfilter.exe status` | `./proxyfilter status` |
 | 阅读指南 | `Get-Content -Encoding UTF8 .\agent-readme.md` | `cat ./agent-readme.md` |
 
-`-V` / `--version` 和 `-h` / `--help` 不启动监听、不加锁、不创建数据目录。当前版本输出 `ProxyFilterGUI 0.02`。帮助与参数错误默认用系统语言。显式指定一次 `--data-dir <目录>` 时可以读取其中的语言偏好。Windows 图形版发布包在运行 CLI 子命令或旧版命令行参数时会自动附加父控制台输出。
+`-V` / `--version` 和 `-h` / `--help` 不启动监听、不加锁、不创建数据目录。当前版本输出 `ProxyFilterGUI 0.04`。帮助与参数错误默认用系统语言。显式指定一次 `--data-dir <目录>` 时可以读取其中的语言偏好。Windows 图形版发布包在运行 CLI 子命令或旧版命令行参数时会自动附加父控制台输出。
 
 所有子命令默认向 stdout 输出单行紧凑 JSON；失败时向 stderr 输出结构化 JSON 错误并返回非零退出码：
 
@@ -71,6 +71,7 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 | | `web password [--file PATH \| --clear]` | 设置其他设备登录用的密码（至少 8 个字符，只存 Argon2id 哈希）。不带参数时在终端两次输入，或从标准输入读一行；**密码不接受命令行参数**。`--clear` 删除密码。忘记密码时直接重新设置。 |
 | `encryption` | `encryption status` | 返回 `{"ok":true,"encrypted":bool,"passphrase_file_configured":bool}`，绝不读取或打印口令文件内容。 |
 | `autostart` | `autostart [status]` / `autostart on` / `autostart off` | 与设置页“开机自动启动”同一个开关：当前账户的登录项加上登录前运行的开机服务。管理服务需要管理员/root：Windows 会弹 UAC；Linux/macOS 只改登录项，返回 `needs_admin` 和要执行的 `admin_command`。配置加密时只写登录项并返回 `sign_in_only`。以 `sudo` 运行时不写登录项。 |
+| `rule-data` | `rule-data [status]` / `rule-data update [--proxy http://HOST:PORT]` | `geosite:`、`geoip:`、`list:` 规则用的数据。`update` 下载 GeoSite、GeoIP（v2fly，核对 SHA-256）和配置里的全部订阅列表，运行中的实例随即重载。订阅写在 `config.toml` 的 `[[rule_lists]]`（`name`、`url`）。 |
 | `prompt` | `prompt [--lang <TAG>]` | 返回指定语言（或当前语言）的一键 Agent 提示词 JSON（与桌面端「设置 → CLI / Agent 模式」一致）。 |
 
 ### 网页接口（HTTP）
@@ -105,7 +106,7 @@ curl -s -b jar -H 'X-ProxyFilter: 1' "$BASE/api/call" -d '{"method":"read_profil
 
 `proxyfilter status`：
 ```json
-{"ok":true,"running":false,"source":"disk","version":"0.02","data_dir":"/path/to/data","encrypted":false,"locked":false,"engine":"Tun","listen_addr":"127.0.0.1:8765","active_profile":null,"rules_count":0,"proxies_count":0,"ports_count":0}
+{"ok":true,"running":false,"source":"disk","version":"0.04","data_dir":"/path/to/data","encrypted":false,"locked":false,"engine":"Tun","listen_addr":"127.0.0.1:8765","active_profile":null,"rules_count":0,"proxies_count":0,"ports_count":0}
 ```
 
 `proxyfilter encryption status`：

@@ -21,6 +21,7 @@ fn no_lookups() -> EmptyLookups {
 
 fn node(id: &str, healthy: bool, latency: Option<u32>) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: format!("Node {id}"),
         protocol: ProxyProtocol::Socks5,

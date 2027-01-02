@@ -19,6 +19,8 @@
 | 规则页、配置弹窗、选择程序弹窗（窗口定位、子程序、文件夹）、连接/网卡选择器与规则表格 | [规则页与配置档案](RULES_PAGE.md) |
 | 多个代理入口、客户端白名单、监听与出口网卡、系统代理 | [独立代理端口](PROXY_PORTS.md) |
 | 代理链（节点嵌套）：链模型、逐跳握手、测速、界面与导入导出取舍 | [代理链方案](PROXY_CHAIN.md) |
+| VPN 节点（L2TP、PPTP）：协议范围、链里的限制、验证范围 | [VPN 节点](VPN_NODES.md) |
+| GeoSite、GeoIP 和订阅列表：写法、下载、校验与限制 | [规则数据集合](RULE_SETS.md) |
 | 批量刷新、分组、排序、删除及复制 | [节点操作](NODE_BATCH.md) · [规则与连接](TABLE_BATCH.md) |
 | 小工具标签、域名解析与端口检测 | [小工具](QUICK_TOOLS.md) |
 | 哪个程序占用了端口 | [端口占用](PORT_LOOKUP.md) |
@@ -38,7 +40,7 @@
 | 目标用户、交付范围与责任划分 | [需求与分工](REQUIREMENTS.md) |
 | 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
 | Linux、macOS 的便携档案、更新文件和安装包 | [Unix 桌面打包](UNIX_PACKAGING.md) |
-| 各版本发布页的说明（中文默认，英文折叠），发版时自动用作发布页正文 | [0.02](releases/v0.02.md) · [0.01](releases/v0.01.md) |
+| 各版本发布页的说明（中文默认，英文折叠），发版时自动用作发布页正文 | [0.04](releases/v0.04.md) · [0.03](releases/v0.03.md) · [0.02](releases/v0.02.md) · [0.01](releases/v0.01.md) |
 | L1–L8 全层引擎技术调研、Win7–11/Linux/macOS 兼容矩阵与驱动边界 | [引擎调研与跨系统兼容](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md) |
 
 ## 测试和验收

@@ -7,6 +7,7 @@ use proxyfilter_core::{
 
 fn secret_node(id: &str, host: &str, user: &str, pw: &str) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.to_owned(),
         name: format!("node-{id}"),
         protocol: ProxyProtocol::Socks5,

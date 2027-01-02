@@ -153,6 +153,8 @@ impl UnifiedCore {
         {
             first_error.get_or_insert(error);
         }
+        // VPN servers are told, not left to notice.
+        proxyfilter_engine::hang_up_vpns(std::time::Duration::from_secs(2));
         current.closing = true;
         current.want_running = false;
         state.probes.cancel_all();
@@ -230,6 +232,12 @@ impl Lifecycle {
             target
         };
         let unchanged = super::Probes::restore_observations(&old, &mut cfg);
+        // Picks up changed subscriptions and files another process downloaded;
+        // unchanged files change nothing.
+        proxyfilter_core::rulesets::install(proxyfilter_core::rulesets::RuleDataFiles::in_dir(
+            self.persistence.data_dir(),
+            &cfg.rule_lists,
+        ));
         let candidate = self.rule_engine.candidate(&cfg);
         let ports = self.plan_ports(&cfg, &candidate)?;
         let forwards = match self.plan_forwards(&cfg, &candidate) {
@@ -396,6 +404,10 @@ impl Lifecycle {
         *self.active_engine.write() = next;
         *committed = cfg;
         *self.engine_error.write() = None;
+        self.rule_data_missing.store(
+            proxyfilter_core::rulesets::any_missing(&committed.rules),
+            Ordering::Relaxed,
+        );
         // Readers pair this revision with the profile under the same write guard.
         self.revision.fetch_add(1, Ordering::Release);
         drop(committed);
@@ -490,7 +502,12 @@ impl Lifecycle {
         let stopped = stop(&**self.active_engine.read()).and_then(|()| self.companions.stop(None));
         // What still runs, such as independent ports, is let through again.
         self.sync_strict();
-        stopped?;
+        if let Err(error) = stopped {
+            *self.engine_error.write() = Some(Problem::from_error(&error));
+            return Err(error);
+        }
+        // VPN sign-ins end with the engine; one still in use ends with its flows.
+        proxyfilter_engine::disconnect_vpns();
         session.want_running = false;
         *self.engine_error.write() = None;
         Ok(())

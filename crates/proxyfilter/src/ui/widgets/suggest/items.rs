@@ -389,6 +389,12 @@ fn common_port_order(protocol: Option<ProxyProtocol>) -> [u16; 14] {
         Some(ProxyProtocol::Shadowsocks) => [
             8388, 443, 7890, 10808, 8080, 8000, 80, 1080, 7897, 8443, 8888, 10809, 7891, 3128,
         ],
+        Some(ProxyProtocol::L2tp) => [
+            1701, 443, 7890, 10808, 8080, 8000, 80, 1080, 7897, 8443, 8888, 10809, 7891, 3128,
+        ],
+        Some(ProxyProtocol::Pptp) => [
+            1723, 443, 7890, 10808, 8080, 8000, 80, 1080, 7897, 8443, 8888, 10809, 7891, 3128,
+        ],
         None | Some(ProxyProtocol::Socks5 | ProxyProtocol::Socks4a) => [
             7890, 10808, 1080, 8080, 8000, 443, 80, 7891, 7897, 10809, 8888, 3128, 8388, 8443,
         ],
@@ -410,6 +416,8 @@ fn port_description(port: u16) -> &'static str {
         7897 => common::suggest_port_clash_alt(),
         8888 => common::suggest_port_debug_proxy(),
         8388 => common::suggest_port_ss(),
+        1701 => common::suggest_port_l2tp(),
+        1723 => common::suggest_port_pptp(),
         _ => "",
     }
 }

@@ -331,6 +331,7 @@ async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available(
         drop(reserved_listener);
 
         let http_node = ProxyNode {
+            ipsec_psk: None,
             id: "v6-http".into(),
             name: "v6-http".into(),
             protocol: ProxyProtocol::Http,
@@ -348,6 +349,7 @@ async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available(
             healthy: true,
         };
         let socks_node = ProxyNode {
+            ipsec_psk: None,
             id: "v6-socks".into(),
             name: "v6-socks".into(),
             protocol: ProxyProtocol::Socks5,
@@ -393,6 +395,7 @@ async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available(
         ctx.rules.hot_reload(
             vec![],
             vec![ProxyNode {
+                ipsec_psk: None,
                 id: "v6-socks".into(),
                 name: "v6-socks".into(),
                 protocol: ProxyProtocol::Socks5,

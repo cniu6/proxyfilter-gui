@@ -422,6 +422,8 @@ pub struct ProxyFilterApp {
     notices: Option<views::settings::NoticesDialog>,
     updates: updates::Updates,
     update_proxy: Field,
+    #[cfg(not(target_arch = "wasm32"))]
+    rule_data: views::settings::RuleDataForm,
     mem_log_search: Field,
     _mem_log_search_sub: Subscription,
     mem_log_category: Option<MemLogCategory>,
@@ -844,6 +846,8 @@ impl ProxyFilterApp {
             license_open: false,
             notices: None,
             updates: updates::Updates::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            rule_data: views::settings::RuleDataForm::new(window, cx),
             update_proxy: Field::new_no_space(
                 "",
                 crate::i18n::update::proxy_placeholder,
@@ -1211,6 +1215,8 @@ impl ProxyFilterApp {
         self.port_lookup.refresh(window, cx);
         self.quick_tools.refresh(window, cx);
         self.startup_scripts.refresh(window, cx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.rule_data.refresh(window, cx);
         self.update_proxy.refresh(window, cx);
         self.profile_name.refresh(window, cx);
         self.mem_log_search.refresh(window, cx);

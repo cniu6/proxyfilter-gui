@@ -81,6 +81,7 @@ fn serve(
 
 fn node(id: &str, addr: SocketAddr) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: id.into(),
         protocol: ProxyProtocol::Socks5,

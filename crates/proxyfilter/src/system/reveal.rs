@@ -12,7 +12,10 @@ pub(crate) fn reveal_file(path: &Path) -> io::Result<()> {
         use std::os::windows::process::CommandExt;
         // Explorer parses its own command line: the quotes belong after the
         // comma. A Windows path cannot contain a quote.
-        std::process::Command::new("explorer")
+        if path.as_os_str().as_encoded_bytes().contains(&b'"') {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        std::process::Command::new(super::windows_explorer_path())
             .raw_arg(format!("/select,\"{}\"", path.display()))
             .spawn()
             .map(|_| ())
@@ -23,7 +26,7 @@ pub(crate) fn reveal_file(path: &Path) -> io::Result<()> {
             .arg("-R")
             .arg(path)
             .spawn()
-            .map(|_| ())
+            .map(super::reap_child)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {

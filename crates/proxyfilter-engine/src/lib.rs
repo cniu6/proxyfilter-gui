@@ -14,7 +14,7 @@ pub mod forward;
 pub mod ipc;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod kernel_routes;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod kill_guard;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod latency;
@@ -59,6 +59,10 @@ pub(crate) mod udp_socket;
 mod unix_command;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod upstream;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod vpn;
+#[cfg(not(target_arch = "wasm32"))]
+pub use vpn::{disconnect_all as disconnect_vpns, hang_up_all as hang_up_vpns};
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(not(target_arch = "wasm32"))]

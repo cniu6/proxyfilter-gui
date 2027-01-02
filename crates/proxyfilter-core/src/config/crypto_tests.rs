@@ -19,6 +19,7 @@ fn fast_params() -> Argon2Params {
 fn sample_config(host: &str) -> AppConfig {
     let mut cfg = AppConfig::default();
     cfg.proxies.push(ProxyNode {
+        ipsec_psk: None,
         id: "n1".into(),
         name: "Exit-One".into(),
         protocol: ProxyProtocol::Socks5,
@@ -523,6 +524,29 @@ fn unlock_falls_back_to_valid_encrypted_backup_on_invalid_header() {
     let fresh = PersistenceStore::new(dir.path());
     fresh.unlock("pw-hdr").unwrap();
     assert!(fresh.session_key().is_set());
+}
+
+#[test]
+fn a_plaintext_primary_under_a_key_is_never_loaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    store.save_config(&sample_config("198.51.100.6")).unwrap();
+    store
+        .enable_encryption_with_params("pw-plain", fast_params())
+        .unwrap();
+    let primary = dir.path().join("config.toml");
+    let backup = dir.path().join("config.toml.bak");
+    let good = fs::read(&primary).unwrap();
+    fs::write(&primary, b"schema_version = 6\n").unwrap();
+
+    // Without an encrypted backup there is nothing to trust.
+    let _ = fs::remove_file(&backup);
+    assert!(store.load_config_with_warning().is_err());
+
+    fs::write(&backup, &good).unwrap();
+    let (cfg, warning) = store.load_config_with_warning().unwrap();
+    assert_eq!(cfg.proxies[0].host, "198.51.100.6");
+    assert!(warning.is_some());
 }
 
 #[test]

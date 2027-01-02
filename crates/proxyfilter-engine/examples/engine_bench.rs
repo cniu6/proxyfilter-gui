@@ -126,6 +126,7 @@ async fn ping_rtt<S: AsyncRead + AsyncWrite + Unpin>(
 
 fn bare_node(addr: SocketAddr, protocol: ProxyProtocol) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: "bench".into(),
         name: "bench".into(),
         protocol,

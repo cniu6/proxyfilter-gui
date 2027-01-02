@@ -73,6 +73,7 @@ async fn proxy() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
 
 fn target(proxy: SocketAddr, id: &str, dst: SocketAddr, udp: bool) -> UpstreamTarget {
     let node = ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: id.into(),
         protocol: ProxyProtocol::Socks5,

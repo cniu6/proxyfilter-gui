@@ -219,5 +219,35 @@ pub async fn bind_udp_interface_or_fallback(
     }
 }
 
+/// Pin a socket that is already bound to the interface `id`, unless the
+/// policy lets it go the default way when the interface is gone.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn pin_interface(
+    target: SocketAddr,
+    id: &str,
+    policy: NicMissingPolicy,
+    socket: &UdpSocket,
+) -> Result<()> {
+    #[cfg(any(windows, unix))]
+    {
+        let pinned = match select(target, id).await {
+            Ok(binding) => binding.pin(socket),
+            Err(err) => Err(err),
+        };
+        match pinned {
+            Err(err) if !matches!(policy, NicMissingPolicy::Block) => {
+                tracing::debug!(%err, "Cannot pin the socket to the interface");
+                Ok(())
+            }
+            other => other,
+        }
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = (target, id, policy, socket);
+        Err(unavailable().into())
+    }
+}
+
 #[cfg(test)]
 mod tests;

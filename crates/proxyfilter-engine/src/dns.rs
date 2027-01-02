@@ -23,7 +23,7 @@ use crate::tun::device::OutboundGuard;
 use anyhow::{Context, Result};
 use arc_swap::ArcSwapOption;
 use parking_lot::RwLock;
-use proxyfilter_core::DnsServerConfig;
+use proxyfilter_core::{CompiledRuleSnapshot, DnsServerConfig, FlowQuery};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,6 +78,67 @@ pub fn set_global(cfg: &DnsServerConfig) {
             .map(|service| Arc::new(service.following_guard()))
     });
     GLOBAL.store(service.and_then(Result::ok));
+    proxyfilter_core::rulesets::resolved::forget_all();
+}
+
+/// How long a connection or a DNS question waits for the address a rule needs.
+const ADDRESS_WAIT: Duration = Duration::from_secs(2);
+
+/// System lookups running at once. One that timed out keeps its blocking thread
+/// until the system gives up, so the permit stays with the thread.
+static SYSTEM_LOOKUPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
+
+/// Look `name` up for the `geoip:` rules when they could change what happens
+/// to `query`. Call before matching a connection that only carries a name.
+pub(crate) async fn learn_for(rules: &CompiledRuleSnapshot, query: &FlowQuery<'_>) {
+    let Some(name) = query.dst_domain.filter(|_| rules.wants_address(query)) else {
+        return;
+    };
+    // The resolvers set in the app, or the system's when neither is on, as for
+    // a direct connection by name.
+    match current().or_else(|| GLOBAL.load_full()) {
+        Some(service) => learn_address(&service, name).await,
+        None => {
+            // Queue rather than skip: a page load asks for many names at once.
+            // A name that never got its turn was not looked up, so nothing is
+            // remembered about it.
+            let turn = tokio::time::timeout(ADDRESS_WAIT, SYSTEM_LOOKUPS.acquire()).await;
+            if let Ok(Ok(permit)) = turn {
+                keep(name, system_addresses(name.to_owned(), permit)).await;
+            }
+        }
+    }
+}
+
+async fn system_addresses(
+    name: String,
+    permit: tokio::sync::SemaphorePermit<'static>,
+) -> Vec<IpAddr> {
+    let found = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        std::net::ToSocketAddrs::to_socket_addrs(&(name.as_str(), 0))
+            .map(|all| all.map(|at| at.ip()).filter(node::usable).collect())
+            .unwrap_or_default()
+    });
+    found.await.unwrap_or_default()
+}
+
+/// Ask `service` for `name` and keep the answer, or that there was none.
+async fn learn_address(service: &DnsService, name: &str) {
+    let lookup = async { service.resolve_real(name).await.unwrap_or_default() };
+    keep(name, lookup).await;
+}
+
+/// Wait for `lookup` a short while and remember what it found for `name`.
+async fn keep(name: &str, lookup: impl std::future::Future<Output = Vec<IpAddr>>) {
+    // Local names and literal addresses are left alone.
+    if name.parse::<IpAddr>().is_ok() || !service::public_name(name) {
+        return;
+    }
+    let addresses = tokio::time::timeout(ADDRESS_WAIT, lookup)
+        .await
+        .unwrap_or_default();
+    proxyfilter_core::rulesets::resolved::remember(name, &addresses);
 }
 
 /// The running resolver, if the active engine started one.
@@ -134,6 +195,7 @@ impl DnsRuntime {
             Self::start_unpublished(cfg, ipv6, guard, listen, Duration::from_secs(4))?;
         CURRENT.store(Some(Arc::clone(&runtime.service)));
         runtime.published = true;
+        proxyfilter_core::rulesets::resolved::forget_all();
         Ok(runtime)
     }
 
@@ -216,5 +278,44 @@ mod tests {
         assert_eq!(outbound_guard(), g2);
         drop(s2);
         assert_eq!(outbound_guard(), OutboundGuard::None);
+    }
+
+    /// With neither the built-in nor the global DNS on, the system is asked.
+    #[tokio::test]
+    async fn a_name_is_looked_up_without_any_resolver_of_the_app() {
+        use proxyfilter_core::rulesets::{install, resolved, RuleDataFiles};
+        use proxyfilter_core::{RoutingRule, RuleAction, TransportProtocol};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("listed.txt");
+        std::fs::write(&path, "203.0.113.0/24\n").unwrap();
+        let mut files = RuleDataFiles::default();
+        files.lists = vec![("listed".into(), path)];
+        install(files);
+        let rule = RoutingRule {
+            id: "listed".into(),
+            enabled: true,
+            domains: vec!["list:listed".into()],
+            action: RuleAction::Block,
+            ..Default::default()
+        };
+        let rules = CompiledRuleSnapshot::compile(1, vec![rule], Vec::new(), RuleAction::Direct);
+        // `.invalid` never resolves, so only the attempt shows.
+        for name in ["asked.invalid", "printer.local"] {
+            learn_for(
+                &rules,
+                &FlowQuery {
+                    process_name: "curl",
+                    process_path: "",
+                    dst_domain: Some(name),
+                    dst_ip: None,
+                    dst_port: 443,
+                    protocol: TransportProtocol::Tcp,
+                },
+            )
+            .await;
+        }
+        assert!(resolved::settled("asked.invalid"));
+        assert!(!resolved::settled("printer.local"));
+        install(RuleDataFiles::default());
     }
 }

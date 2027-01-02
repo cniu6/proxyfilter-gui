@@ -8,14 +8,14 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.2"
+version = "0.0.4"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/cniu6/proxyfilter-gui"
 
 # Public label for the 0.0.x series. Cargo requires a three-part SemVer.
 [workspace.metadata.proxyfilter]
-display-version = "0.02"
+display-version = "0.04"
 
 [workspace.dependencies]
 anyhow = "1.0"
@@ -28,7 +28,7 @@ tracing = "0.1"
 arc-swap = "1.7"
 parking_lot = "0.12"
 ipnet = { version = "2.10", features = ["serde"] }
-smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-udp"] }
+smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-udp", "proto-ipv4-fragmentation", "fragmentation-buffer-size-65536", "reassembly-buffer-size-65536", "reassembly-buffer-count-4"] }
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }

@@ -96,6 +96,9 @@ impl Dial<'_> {
                 let hop = Endpoint::new(chain::bare_host(&entry.host), entry.port)?;
                 self.check_proxy(&hop.host, hop.port)?;
                 let nic = self.via_nic.or(entry.bind_nic_id.as_deref());
+                if entry.protocol.is_vpn() {
+                    return self.through_vpn(route).await;
+                }
                 // The exit's own DNS, if it has one, is asked through the route.
                 let hop_ref = &hop;
                 let resolved = crate::dns::resolve_through(
@@ -117,6 +120,28 @@ impl Dial<'_> {
                 Ok(stream)
             }
         }
+    }
+
+    /// The flow through a route that starts at a VPN node.
+    async fn through_vpn(&self, route: &UpstreamRoute) -> Result<UpstreamStream> {
+        let target = self.target;
+        let link = crate::vpn::Egress {
+            loop_guard: self.guard,
+            outbound: self.guard.socket_guard(false),
+            nic: self.via_nic,
+            nic_missing_policy: self.nic_missing_policy,
+        }
+        .open(route, |server| {
+            self.check_proxy(&server.ip().to_string(), server.port())
+        })
+        .await?;
+        let resolved = crate::dns::resolve_through(&route.exit, &target.host, |host, port| {
+            let link = &link;
+            async move { link.connect_route(route, &host, port).await }
+        })
+        .await?;
+        let host = resolved.map_or_else(|| target.host.clone(), |ip| ip.to_string());
+        link.connect_route(route, &host, target.port).await
     }
 
     fn check_proxy(&self, host: &str, port: u16) -> Result<()> {

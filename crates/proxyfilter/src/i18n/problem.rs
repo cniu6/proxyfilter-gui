@@ -150,10 +150,14 @@ crate::i18n::catalog! {
     clash_disabled;
     clash_combination;
     clash_transport;
+    rule_list_name;
+    rule_list_url;
+    rule_data_missing;
     chain_id;
     chain_name;
     chain_length;
     chain_hop;
     chain_duplicate_hop;
     chain_nested_group;
+    chain_vpn_hop;
 }

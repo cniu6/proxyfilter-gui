@@ -22,6 +22,7 @@ fn queued(cache: &IpCache) -> usize {
 
 fn node(host: &str) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: "n".into(),
         name: "n".into(),
         protocol: ProxyProtocol::Socks5,

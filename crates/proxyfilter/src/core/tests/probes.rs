@@ -4,6 +4,7 @@ use std::time::Duration;
 
 fn proxy(addr: SocketAddr) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: "local".to_owned(),
         name: "Local test".to_owned(),
         protocol: ProxyProtocol::Socks5,

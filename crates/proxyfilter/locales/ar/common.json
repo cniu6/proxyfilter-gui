@@ -50,6 +50,8 @@
   "suggest_port_clash_alt": "منفذ Clash شائع",
   "suggest_port_debug_proxy": "منفذ وكيل / تصحيح",
   "suggest_port_ss": "منفذ Shadowsocks الافتراضي",
+  "suggest_port_l2tp": "L2TP VPN",
+  "suggest_port_pptp": "PPTP VPN",
   "suggest_next_free": "عنوان متاح مقترح",
   "suggest_local_nic": "محوّل محلي · {name}",
   "suggest_common_listens": "عناوين استماع شائعة",

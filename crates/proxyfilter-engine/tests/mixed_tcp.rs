@@ -50,6 +50,7 @@ async fn local() -> TcpListener {
 fn node(proxy: &TcpListener, protocol: ProxyProtocol) -> ProxyNode {
     let addr = proxy.local_addr().unwrap();
     ProxyNode {
+        ipsec_psk: None,
         id: "fixture".into(),
         name: "fixture".into(),
         protocol,

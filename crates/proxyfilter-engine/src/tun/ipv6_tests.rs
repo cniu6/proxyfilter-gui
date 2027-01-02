@@ -415,6 +415,7 @@ async fn pmtud_ipv6_udp_probe_emits_icmpv6_packet_too_big() {
     let socks_tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let socks_addr = socks_tcp.local_addr().unwrap();
     let node = proxyfilter_core::ProxyNode {
+        ipsec_psk: None,
         id: "socks-v6-pmtud".into(),
         name: "socks-v6-pmtud".into(),
         protocol: proxyfilter_core::ProxyProtocol::Socks5,

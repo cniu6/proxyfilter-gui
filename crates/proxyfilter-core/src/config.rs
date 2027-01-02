@@ -120,6 +120,10 @@ pub struct AppConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_chains: Vec<ProxyChain>,
     pub rules: Vec<RoutingRule>,
+    /// Subscribed rule lists that rules name as `list:name`. Machine settings,
+    /// kept when the profile changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rule_lists: Vec<crate::rulesets::RuleList>,
     /// Saved profile this configuration belongs to, if any. Local machine
     /// state: it is stripped from shared exports and never travels with them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,6 +157,7 @@ impl Default for AppConfig {
             proxy_groups: Vec::new(),
             proxy_chains: Vec::new(),
             rules: Vec::new(),
+            rule_lists: Vec::new(),
             active_profile: None,
         }
     }

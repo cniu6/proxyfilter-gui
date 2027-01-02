@@ -24,6 +24,10 @@ pub(super) struct RuleIndex {
     global: HostIndex,
     /// Ranks of rules with a domain condition, in priority order.
     by_domain: Vec<usize>,
+    /// Ranks of rules whose sets hold addresses, in priority order.
+    by_address_set: Vec<usize>,
+    /// The rule set data the filters were read from.
+    generation: u64,
 }
 
 impl RuleIndex {
@@ -34,6 +38,11 @@ impl RuleIndex {
             file_str(&mut self.by_process_name, pattern, rank);
         }
     }
+    /// Whether the rule set data has not changed since this was compiled.
+    pub fn current(&self) -> bool {
+        self.generation == crate::rulesets::generation()
+    }
+
     /// Compare the actual source fields (not just a hash). Actions, protocol and node
     /// health are read from the new snapshot, never from the cached index.
     pub fn reusable(old: &[RoutingRule], new: &[RoutingRule]) -> bool {
@@ -54,6 +63,7 @@ impl RuleIndex {
         let order = super::order::evaluation_order(rules);
         let mut index = Self {
             ranked: Vec::with_capacity(rules.len()),
+            generation: crate::rulesets::generation(),
             ..Self::default()
         };
         for source in order {
@@ -63,8 +73,11 @@ impl RuleIndex {
                 continue;
             }
             let rank = index.ranked.len();
-            if !filters.domain_patterns().is_empty() {
+            if filters.has_domains() {
                 index.by_domain.push(rank);
+            }
+            if filters.looks_up_names() {
+                index.by_address_set.push(rank);
             }
             if filters.processes.is_empty() {
                 index.global.insert(rank, &filters);
@@ -108,6 +121,7 @@ impl RuleIndex {
         index.short_path_globs.shrink_to_fit();
         index.global.shrink();
         index.by_domain.shrink_to_fit();
+        index.by_address_set.shrink_to_fit();
         Ok(index)
     }
 
@@ -139,6 +153,35 @@ impl RuleIndex {
             }
         }
         false
+    }
+
+    pub fn uses_address_sets(&self) -> bool {
+        !self.by_address_set.is_empty()
+    }
+
+    /// Whether some rule with address sets would be tried before the winner and
+    /// meets every other condition, so the name's address could change the
+    /// decision. Rules below priority `floor` never decide.
+    pub fn address_matters(
+        &self,
+        rules: &[RoutingRule],
+        query: &FlowQuery<'_>,
+        floor: Option<i32>,
+    ) -> bool {
+        if self.by_address_set.is_empty() {
+            return false;
+        }
+        let norm = Normalized::new(query);
+        let best = self.winner_rank(rules, query);
+        self.by_address_set
+            .iter()
+            .take_while(|&&rank| rank < best)
+            .map(|&rank| &self.ranked[rank])
+            .take_while(|item| floor.is_none_or(|p| p <= rules[item.source].priority))
+            .any(|item| {
+                item.filters
+                    .matches_but_address(&rules[item.source], query, &norm)
+            })
     }
 
     pub fn winner<'a>(

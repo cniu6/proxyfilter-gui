@@ -14,6 +14,7 @@ fn with_node(id: &str) -> AppConfig {
         auto_start_listener: false,
         mixed_listen_addr: free_addr().to_string(),
         proxies: vec![ProxyNode {
+            ipsec_psk: None,
             id: id.to_owned(),
             name: id.to_owned(),
             protocol: ProxyProtocol::Socks5,

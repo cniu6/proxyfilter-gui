@@ -28,6 +28,8 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
 use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
 
 const RPC_C_AUTHN_DEFAULT: u32 = 0xFFFF_FFFF;
+/// BFE error returned when deleting a filter ID that no longer exists.
+const FWP_E_FILTER_NOT_FOUND: u32 = 0x8032_0003;
 
 /// Dedicated dynamic WFP sublayer GUID owned by ProxyFilterGUI.
 const SUBLAYER_GUID: GUID = GUID::from_u128(0x6c1f_fb8d_9377_47aa_ac32_9201_ca39_5275);
@@ -46,9 +48,7 @@ unsafe impl Send for SendHandle {}
 /// Sublayer for the relay permit; the heaviest, so it decides before Windows Firewall.
 const RELAY_SUBLAYER_GUID: GUID = GUID::from_u128(0x2a0d_91c4_5be7_4f1e_9d36_c8b1_7e04_a65f);
 
-/// Generate a distinct dynamic sublayer GUID per relay session so overlapping
-/// engines (e.g., WinDivert, NDIS, TUN System Stack) never collide on BFE.
-fn unique_relay_sublayer_guid() -> GUID {
+fn unique_sublayer_guid(base: GUID) -> GUID {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
     static SEQ: AtomicU64 = AtomicU64::new(1);
@@ -58,10 +58,15 @@ fn unique_relay_sublayer_guid() -> GUID {
         .unwrap_or_default()
         .as_nanos() as u64;
     let pid = u64::from(std::process::id());
-    let base = RELAY_SUBLAYER_GUID.to_u128();
     let mix_hi = (pid.rotate_left(17)) ^ seq.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     let mix_lo = nanos ^ (seq.rotate_left(31));
-    GUID::from_u128(base ^ ((u128::from(mix_hi) << 64) | u128::from(mix_lo)))
+    GUID::from_u128(base.to_u128() ^ ((u128::from(mix_hi) << 64) | u128::from(mix_lo)))
+}
+
+/// Generate a distinct dynamic sublayer GUID per relay session so overlapping
+/// engines (e.g., WinDivert, NDIS, TUN System Stack) never collide on BFE.
+fn unique_relay_sublayer_guid() -> GUID {
+    unique_sublayer_guid(RELAY_SUBLAYER_GUID)
 }
 
 /// An "equals" condition; the caller sets the value that goes with `kind`.
@@ -135,7 +140,7 @@ pub(crate) struct WfpSession {
 impl WfpSession {
     /// Open a dynamic BFE session and register ProxyFilterGUI's dedicated sublayer.
     pub fn open() -> Result<Self> {
-        Self::open_sublayer(SUBLAYER_GUID, 0x8000)
+        Self::open_sublayer(unique_sublayer_guid(SUBLAYER_GUID), 0x8000)
     }
 
     /// Let connections in to `port` of this program while the session lives,
@@ -425,7 +430,13 @@ impl WfpSession {
 
         // Delete prior dynamic filters in this session first.
         for &id in &self.filter_ids {
-            let _ = unsafe { FwpmFilterDeleteById0(self.handle.0, id) };
+            let del_rc = unsafe { FwpmFilterDeleteById0(self.handle.0, id) };
+            if del_rc != ERROR_SUCCESS.0 && del_rc != FWP_E_FILTER_NOT_FOUND {
+                unsafe {
+                    let _ = FwpmTransactionAbort0(self.handle.0);
+                }
+                anyhow::bail!("删除旧 WFP 筛选器 (id {id}) 失败 (code 0x{del_rc:08X})");
+            }
         }
 
         let mut installed = Vec::with_capacity(specs.len());

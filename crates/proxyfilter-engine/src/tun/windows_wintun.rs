@@ -523,6 +523,16 @@ impl RouteGuard {
                 "配置 Wintun 网卡 IPv6 地址失败 (code {})",
                 ip_err.0
             );
+            // "Already exists" also means another adapter holds the address.
+            // Verify it belongs to this adapter before installing v6 split routes.
+            if ip_err == ERROR_OBJECT_ALREADY_EXISTS {
+                let mut held = ip_row;
+                ensure!(
+                    unsafe { GetUnicastIpAddressEntry(&mut held) } == ERROR_SUCCESS,
+                    "TUN IPv6 地址 {} 已被另一张网卡占用，请先停掉占用它的程序",
+                    cfg.ipv6_addr
+                );
+            }
             // Do not delete a ULA address that was already on a reused adapter.
             if windows_should_remove_v6_address(ip_err == ERROR_SUCCESS) {
                 guard.addresses.push(ip_row);
@@ -733,14 +743,38 @@ impl RouteGuard {
             }
             let new_row = build_bypass_row(ip, egress);
             let rc = unsafe { CreateIpForwardEntry2(&new_row) };
-            if rc == ERROR_SUCCESS || rc == ERROR_OBJECT_ALREADY_EXISTS {
-                next.push((ip, new_row));
+            if rc == ERROR_SUCCESS {
+                let del_rc = unsafe { DeleteIpForwardEntry2(&old_row) };
+                if del_rc == ERROR_SUCCESS || del_rc == ERROR_NOT_FOUND {
+                    next.push((ip, new_row));
+                    changed = true;
+                } else {
+                    all_ok = false;
+                    tracing::warn!(
+                        code = del_rc.0,
+                        "old bypass route cleanup failed; rolling back new route and keeping previous record"
+                    );
+                    let rollback_rc = unsafe { DeleteIpForwardEntry2(&new_row) };
+                    if rollback_rc != ERROR_SUCCESS && rollback_rc != ERROR_NOT_FOUND {
+                        tracing::warn!(
+                            code = rollback_rc.0,
+                            "new bypass route rollback failed after old route cleanup failure"
+                        );
+                    }
+                    next.push((ip, old_row));
+                }
+            } else if rc == ERROR_OBJECT_ALREADY_EXISTS {
+                let canonical = ip.to_canonical();
+                if !self.existing_bypass_ips.contains(&canonical) {
+                    self.existing_bypass_ips.push(canonical);
+                }
                 changed = true;
                 let del_rc = unsafe { DeleteIpForwardEntry2(&old_row) };
                 if del_rc != ERROR_SUCCESS && del_rc != ERROR_NOT_FOUND {
+                    all_ok = false;
                     tracing::warn!(
                         code = del_rc.0,
-                        "old bypass route cleanup failed; keeping record"
+                        "old bypass route cleanup failed after target already existed; keeping previous record"
                     );
                     next.push((ip, old_row));
                 }
@@ -1095,7 +1129,8 @@ impl WintunDevice {
             }
         }
         let egress = EgressRegistration::register(index, luid, initial_v4, initial_v6);
-        let last_egress = EgressKey::from_egress(initial_v4, initial_v6);
+        let last_egress =
+            EgressKey::from_egress(initial_v4, if cfg.ipv6_enabled { initial_v6 } else { None });
         let read_event = unsafe { (api.get_read_wait_event)(session) };
 
         Ok(Self {
@@ -1150,13 +1185,14 @@ impl TunDevice for WintunDevice {
 
         let live = windows_egress::refresh_if_needed();
         if let Some(snap) = live {
-            let next_key = EgressKey::from_egress(snap.v4, snap.v6);
+            let v6_egress = if self.ipv6_enabled { snap.v6 } else { None };
+            let next_key = EgressKey::from_egress(snap.v4, v6_egress);
             let old_key = *self.last_egress.lock();
             if old_key != next_key {
                 let mut retarget_ok = true;
                 if old_key.route_changed_from(next_key) {
                     if let Some(routes) = self.routes.lock().as_mut() {
-                        retarget_ok = routes.retarget_bypass(Some(snap.v4), snap.v6);
+                        retarget_ok = routes.retarget_bypass(Some(snap.v4), v6_egress);
                     }
                 }
                 if retarget_ok {
@@ -1223,14 +1259,29 @@ impl TunDevice for WintunDevice {
     }
 
     fn try_recv_with(&self, f: &mut dyn FnMut(&[u8])) -> Result<bool> {
+        struct PacketGuard {
+            release: WintunReleaseReceivePacketFn,
+            session: *mut c_void,
+            ptr: *const u8,
+        }
+        impl Drop for PacketGuard {
+            fn drop(&mut self) {
+                unsafe { (self.release)(self.session, self.ptr) };
+            }
+        }
+
         let mut size = 0u32;
         let ptr = unsafe { (self.api.receive_packet)(self.session, &mut size) };
         if ptr.is_null() {
             return Ok(false);
         }
+        let _guard = PacketGuard {
+            release: self.api.release_receive_packet,
+            session: self.session,
+            ptr,
+        };
         let slice = unsafe { std::slice::from_raw_parts(ptr, size as usize) };
         f(slice);
-        unsafe { (self.api.release_receive_packet)(self.session, ptr) };
         Ok(true)
     }
 

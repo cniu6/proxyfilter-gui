@@ -151,7 +151,8 @@ impl HostIndex {
     pub fn insert(&mut self, rank: usize, filters: &Filters) {
         let domains = filters.domain_patterns();
         let nets = filters.networks();
-        if domains.is_empty() && nets.is_empty() {
+        // Sets are not filed by key: every flow asks them.
+        if (domains.is_empty() && nets.is_empty()) || filters.has_sets() {
             push(&mut self.always, rank);
             return;
         }

@@ -21,10 +21,13 @@ pub(super) enum ProxyRelay {
     Socks5(TcpStream),
     Shadowsocks(shadowsocks::UdpSession),
     Chain(Box<UdpChain>),
+    /// Inside a VPN link; replies are framed like a SOCKS5 relay's.
+    Vpn(Box<crate::vpn::VpnRelay>),
 }
 
 pub(super) struct OpenedProxy {
-    pub socket: UdpSocket,
+    /// `None` for a relay inside a VPN link.
+    pub socket: Option<UdpSocket>,
     pub relay: ProxyRelay,
     pub upstream_ip: IpAddr,
     pub relay_addr: SocketAddr,
@@ -95,6 +98,16 @@ pub(super) async fn open_proxy(
 ) -> Result<OpenedProxy> {
     // The only server dialed from here.
     let node = route.entry();
+    if node.protocol.is_vpn() {
+        ensure!(route.carries_udp(), "UDP requires a usable selected route");
+        let link = vpn_link(session, policy, target, route, via_nic, nic_missing_policy).await?;
+        return Ok(OpenedProxy {
+            socket: None,
+            relay: ProxyRelay::Vpn(Box::new(link.relay()?)),
+            upstream_ip: link.server.ip(),
+            relay_addr: link.server,
+        });
+    }
     let host = node
         .host
         .strip_prefix('[')
@@ -127,7 +140,7 @@ pub(super) async fn open_proxy(
                 via_socks(session, target, node, upstream, via_nic, nic_missing_policy)
                     .await
                     .map(|(socket, control, relay_addr)| OpenedProxy {
-                        socket,
+                        socket: Some(socket),
                         relay: ProxyRelay::Socks5(control),
                         upstream_ip: upstream.ip(),
                         relay_addr,
@@ -137,7 +150,7 @@ pub(super) async fn open_proxy(
                 via_shadowsocks(session, node, upstream, via_nic, nic_missing_policy)
                     .await
                     .map(|(socket, ss)| OpenedProxy {
-                        socket,
+                        socket: Some(socket),
                         relay: ProxyRelay::Shadowsocks(ss),
                         upstream_ip: upstream.ip(),
                         relay_addr: upstream,
@@ -192,6 +205,31 @@ async fn resolve_all(
     Ok(candidates)
 }
 
+/// The session of a route that starts at a VPN node.
+async fn vpn_link(
+    session: &Session,
+    policy: &Policy,
+    target: &Target,
+    route: &UpstreamRoute,
+    via_nic: Option<&str>,
+    nic_missing_policy: NicMissingPolicy,
+) -> Result<crate::vpn::Link> {
+    let loop_guard = &session.published.ctx.loop_guard;
+    crate::vpn::Egress {
+        loop_guard,
+        outbound: loop_guard.socket_guard(false),
+        nic: via_nic,
+        nic_missing_policy,
+    }
+    .open(route, |server| {
+        if policy.blocks_ipv6(target, server.ip()) {
+            return Err(Blocked("UDP destination rejected after resolution").into());
+        }
+        check_proxy_target(session, target, server)
+    })
+    .await
+}
+
 /// The address the exit node's own DNS gives for `target`, asked through the
 /// route over TCP. None when the node leaves names to itself.
 pub(super) async fn through_node(
@@ -203,6 +241,14 @@ pub(super) async fn through_node(
     nic_missing_policy: NicMissingPolicy,
 ) -> Result<Option<IpAddr>> {
     let node = route.entry();
+    if node.protocol.is_vpn() {
+        let link = vpn_link(session, policy, target, route, via_nic, nic_missing_policy).await?;
+        return crate::dns::resolve_through(&route.exit, &target.host, |host, port| {
+            let link = &link;
+            async move { link.connect_route(route, &host, port).await }
+        })
+        .await;
+    }
     let host = node
         .host
         .strip_prefix('[')
@@ -407,7 +453,7 @@ async fn via_chain(
     ensure!(socket.local_addr()? != relay, "SOCKS5 UDP socket loop");
     guard.record_server(entry, upstream.ip());
     Ok(OpenedProxy {
-        socket,
+        socket: Some(socket),
         relay: ProxyRelay::Chain(Box::new(chain)),
         upstream_ip: upstream.ip(),
         relay_addr: relay,

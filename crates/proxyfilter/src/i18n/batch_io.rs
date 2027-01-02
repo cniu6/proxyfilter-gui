@@ -34,6 +34,7 @@ crate::i18n::catalog! {
     all_confirm_tun_ipv6;
     all_confirm_listen(listen, ports);
     all_confirm_nonloopback(count);
+    all_confirm_forwards(count, exposed);
     all_confirm_on;
     all_confirm_off;
     all_confirm_auth(state);

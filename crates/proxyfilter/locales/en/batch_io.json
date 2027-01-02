@@ -32,6 +32,7 @@
   "all_confirm_tun_ipv6": "TUN IPv6 capture is enabled.",
   "all_confirm_listen": "Listens on {listen}, plus {ports} proxy ports.",
   "all_confirm_nonloopback": "Warning: {count} listener(s) bind beyond loopback.",
+  "all_confirm_forwards": "Port forwards: {count} enabled, {exposed} listening beyond loopback.",
   "all_confirm_on": "enabled",
   "all_confirm_off": "disabled",
   "all_confirm_auth": "Main listener authentication: {state}.",

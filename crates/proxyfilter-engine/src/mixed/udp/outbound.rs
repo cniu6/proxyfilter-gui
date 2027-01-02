@@ -15,7 +15,7 @@ use std::future::poll_fn;
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
-use std::task::Poll;
+use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::net::UdpSocket;
 use tokio::time::{timeout, Instant};
@@ -25,7 +25,8 @@ pub(super) struct ProxyTransport {
     pub key: ProxyTransportKey,
     pub upstream_ip: IpAddr,
     pub relay_addr: SocketAddr,
-    socket: UdpSocket,
+    /// `None` for a relay inside a VPN link.
+    socket: Option<UdpSocket>,
     relay: connect::ProxyRelay,
 }
 
@@ -53,15 +54,17 @@ impl ProxyTransport {
             route.outcome.nic_missing_policy,
         )
         .await?;
-        session
-            .published
-            .ctx
-            .loop_guard
-            .register_outbound_socket(OutboundFiveTuple {
-                proto: TransportProtocol::Udp,
-                local: opened.socket.local_addr()?,
-                remote: opened.socket.peer_addr()?,
-            });
+        if let Some(socket) = &opened.socket {
+            session
+                .published
+                .ctx
+                .loop_guard
+                .register_outbound_socket(OutboundFiveTuple {
+                    proto: TransportProtocol::Udp,
+                    local: socket.local_addr()?,
+                    remote: socket.peer_addr()?,
+                });
+        }
         Ok(Self {
             id,
             key,
@@ -70,6 +73,19 @@ impl ProxyTransport {
             socket: opened.socket,
             relay: opened.relay,
         })
+    }
+
+    /// The next datagram from the relay, as `respond` reads it.
+    fn poll_reply(&self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<std::io::Result<usize>> {
+        if let connect::ProxyRelay::Vpn(relay) = &self.relay {
+            return relay.poll_recv_framed(cx, buf);
+        }
+        let Some(socket) = &self.socket else {
+            return Poll::Ready(Err(ErrorKind::NotConnected.into()));
+        };
+        let mut reply = ReadBuf::new(buf);
+        std::task::ready!(socket.poll_recv(cx, &mut reply))?;
+        Poll::Ready(Ok(reply.filled().len()))
     }
 
     /// Re-verify per-target IPv6 leak and upstream loop constraints when a new
@@ -83,6 +99,15 @@ impl ProxyTransport {
     }
 
     pub async fn send(&self, flow: &Flow, raw: &[u8], payload: &[u8]) -> Result<()> {
+        if let connect::ProxyRelay::Vpn(relay) = &self.relay {
+            let target = flow.upstream();
+            relay.send_to(&target.host, target.port, payload).await?;
+            flow.record_sent(payload);
+            return Ok(());
+        }
+        let Some(socket) = &self.socket else {
+            anyhow::bail!("UDP relay has no socket");
+        };
         let rebuilt;
         let sealed;
         let bytes = match &self.relay {
@@ -112,9 +137,10 @@ impl ProxyTransport {
                 sealed = chain.seal(&target.host, target.port, payload)?;
                 &sealed
             }
+            connect::ProxyRelay::Vpn(_) => anyhow::bail!("VPN datagrams were already sent"),
         };
         loop {
-            self.socket.writable().await?;
+            socket.writable().await?;
             // The client branch may have won the receive race against a
             // simultaneous control EOF. Recheck before every write attempt,
             // including the first send after the ASSOCIATE handshake.
@@ -130,7 +156,7 @@ impl ProxyTransport {
                     anyhow::bail!("SOCKS5 UDP control no longer valid");
                 }
             }
-            match self.socket.try_send(bytes) {
+            match socket.try_send(bytes) {
                 Err(e) if e.kind() == ErrorKind::WouldBlock => continue,
                 Err(e) if is_transient_udp_error(&e) => {
                     tracing::debug!(error = %e, "ignoring transient proxied UDP send error");
@@ -160,7 +186,7 @@ impl ProxyTransport {
     ) -> Result<bool> {
         let owned;
         match &self.relay {
-            connect::ProxyRelay::Socks5(_) => {
+            connect::ProxyRelay::Socks5(_) | connect::ProxyRelay::Vpn(_) => {
                 let Some(reply) = Datagram::parse_raw(raw) else {
                     return Ok(false);
                 };
@@ -228,7 +254,7 @@ impl ProxyTransport {
                 let opened = match &self.relay {
                     connect::ProxyRelay::Shadowsocks(ss) => ss.open(raw),
                     connect::ProxyRelay::Chain(chain) => chain.open(raw),
-                    connect::ProxyRelay::Socks5(_) => None,
+                    connect::ProxyRelay::Socks5(_) | connect::ProxyRelay::Vpn(_) => None,
                 };
                 let Some(((host, port), payload)) = opened else {
                     return Ok(false);
@@ -655,11 +681,10 @@ pub(super) async fn next_event(
                     });
                 }
             }
-            let mut reply = ReadBuf::new(buf);
-            if let Poll::Ready(read) = transport.socket.poll_recv(cx, &mut reply) {
+            if let Poll::Ready(read) = transport.poll_reply(cx, buf) {
                 return Poll::Ready(ReplyEvent::Transport {
                     id: transport.id,
-                    read: read.map(|_| Some(reply.filled().len())),
+                    read: read.map(Some),
                 });
             }
         }

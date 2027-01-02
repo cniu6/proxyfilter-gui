@@ -12,6 +12,7 @@ fn gen() -> impl Fn(&str) -> String {
 
 fn sample_node(id: &str, name: &str) -> ProxyNode {
     ProxyNode {
+        ipsec_psk: None,
         id: id.into(),
         name: name.into(),
         protocol: ProxyProtocol::Socks5,

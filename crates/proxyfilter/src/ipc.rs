@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 const UNREACHABLE: Problem = Problem::new(tr::unreachable, codes::UNREACHABLE);
 const TIMEOUT: Problem = Problem::new(tr::timeout, codes::TIMEOUT);
 const PROTOCOL: Problem = Problem::new(tr::protocol, codes::PROTOCOL);
+const OVERSIZE: Problem = Problem::new(tr::protocol, codes::OVERSIZE);
 const VERSION: Problem = Problem::new(tr::version, codes::VERSION);
 const PEER_REJECTED: Problem = Problem::new(tr::peer_rejected, codes::PEER_REJECTED);
 const FAILED: Problem = Problem::new(tr::failed, codes::COMMAND_FAILED);
@@ -269,6 +270,7 @@ impl Failure {
             Self::Transport(ClientError::Protocol(ProtocolError::VersionMismatch { .. })) => {
                 VERSION
             }
+            Self::Transport(ClientError::Protocol(ProtocolError::Oversize { .. })) => OVERSIZE,
             Self::Transport(ClientError::Protocol(_)) => PROTOCOL,
             Self::Remote { kind, .. } => match kind {
                 ErrorKind::Busy => BUSY,

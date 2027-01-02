@@ -14,6 +14,7 @@ pub mod profiles;
 pub mod protection;
 mod redact;
 pub mod rules;
+pub mod rulesets;
 pub mod telemetry;
 pub mod tun_tuning;
 

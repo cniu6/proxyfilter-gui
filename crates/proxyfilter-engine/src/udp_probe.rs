@@ -1,5 +1,5 @@
-//! Real UDP relay & NAT mapping (EIM / Full-Cone) probe for SOCKS5 and
-//! Shadowsocks upstream nodes.
+//! Real UDP relay & NAT mapping (EIM / Full-Cone) probe for SOCKS5,
+//! Shadowsocks and VPN nodes.
 //!
 //! Uses RFC 5389 STUN Binding Requests sent through the node's own UDP relay
 //! socket to verify actual bidirectional UDP forwarding and compare the mapped
@@ -54,6 +54,8 @@ enum ProbeRelay {
         sock: UdpSocket,
         session: shadowsocks::UdpSession,
     },
+    /// A socket on the VPN address, signed in to the node.
+    Vpn(crate::vpn::VpnRelay),
 }
 
 impl ProbeRelay {
@@ -73,6 +75,10 @@ impl ProbeRelay {
                 sock.send(&sealed).await?;
                 Ok(())
             }
+            Self::Vpn(relay) => {
+                let host = target.ip().to_canonical().to_string();
+                relay.send_to(&host, target.port(), payload).await
+            }
         }
     }
 
@@ -88,6 +94,12 @@ impl ProbeRelay {
                 let n = sock.recv(buf).await?;
                 if let Some((_addr, payload)) = session.open(&buf[..n]) {
                     return Ok(payload);
+                }
+            },
+            Self::Vpn(relay) => loop {
+                let n = std::future::poll_fn(|cx| relay.poll_recv_framed(cx, buf)).await?;
+                if let Some(dgram) = wire::Datagram::parse_raw(&buf[..n]) {
+                    return Ok(dgram.payload.to_vec());
                 }
             },
         }
@@ -306,6 +318,17 @@ pub async fn probe_node_udp_with_targets(
     if !node.supports_udp || !node.protocol.supports_mixed_udp() {
         return UdpProbeOutcome::Unsupported;
     }
+    if node.protocol.is_vpn() {
+        let route = proxyfilter_core::UpstreamRoute::direct(node.clone());
+        let relay = match crate::mixed::node_tunnel::vpn_link(&route, guard).await {
+            Ok(link) => link.relay(),
+            Err(_) => return UdpProbeOutcome::Failed,
+        };
+        let Ok(relay) = relay else {
+            return UdpProbeOutcome::Failed;
+        };
+        return run_stun_probe(&ProbeRelay::Vpn(relay), stun_targets, dns_fallback).await;
+    }
     let host = proxyfilter_core::bare_ip_host(&node.host);
     let targets = match timeout(RESOLVE_TIMEOUT, resolve_node(node, host, node.port)).await {
         Ok(Ok(list)) if !list.is_empty() => list,
@@ -346,16 +369,6 @@ async fn open_relay(
                 .await
                 .map_err(|_| UdpProbeOutcome::Failed)?;
             configure_tcp_keepalive(&ctl);
-            let sock = open_udp_socket_for_hop(
-                hop,
-                ctl.local_addr()
-                    .map(|a| a.ip().to_canonical())
-                    .unwrap_or_else(|_| any_ip_for(hop)),
-                node.bind_nic_id.as_deref(),
-                guard,
-            )
-            .await
-            .map_err(|_| UdpProbeOutcome::Failed)?;
             let assoc_host = socks5_udp_associate_zero(hop);
             let assoc = timeout(
                 CONNECT_TIMEOUT,
@@ -385,6 +398,17 @@ async fn open_relay(
             {
                 return Err(UdpProbeOutcome::Failed);
             }
+            // The relay may be of the other address family than the server.
+            let bind_ip = ctl
+                .local_addr()
+                .ok()
+                .map(|a| a.ip().to_canonical())
+                .filter(|ip| ip.is_ipv4() == relay_addr.ip().to_canonical().is_ipv4())
+                .unwrap_or_else(|| any_ip_for(relay_addr));
+            let sock =
+                open_udp_socket_for_hop(relay_addr, bind_ip, node.bind_nic_id.as_deref(), guard)
+                    .await
+                    .map_err(|_| UdpProbeOutcome::Failed)?;
             if let Ok(local_udp) = sock.local_addr() {
                 if SocketAddr::new(local_udp.ip().to_canonical(), local_udp.port()) == relay_addr {
                     return Err(UdpProbeOutcome::Failed);
@@ -671,6 +695,7 @@ mod tests {
             password: None,
             cipher: None,
             tls_skip_verify: false,
+            ipsec_psk: None,
             supports_udp,
             bind_nic_id: None,
             dns: Vec::new(),
@@ -797,6 +822,7 @@ mod tests {
             password: Some("test-pass".into()),
             cipher: Some(ShadowsocksCipher::Aes128Gcm),
             tls_skip_verify: false,
+            ipsec_psk: None,
             supports_udp: true,
             bind_nic_id: None,
             dns: Vec::new(),

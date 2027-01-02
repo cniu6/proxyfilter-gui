@@ -200,3 +200,23 @@ fn imported_bracketed_ipv6_servers_arrive_bare() {
     let cfg = import_config_from_str(yaml, YAML).unwrap();
     assert_eq!(cfg.proxies[0].host, "2001:db8::1");
 }
+
+#[test]
+fn clash_geo_rules_keep_their_meaning_both_ways() {
+    let cfg = import_config_from_str(
+        "rules: ['GEOSITE,geolocation-!cn,REJECT','GEOIP,LAN,DIRECT,no-resolve','MATCH,DIRECT']",
+        YAML,
+    )
+    .unwrap();
+    assert_eq!(cfg.rules[0].domains, ["geosite:geolocation-!cn"]);
+    assert_eq!(cfg.rules[1].cidrs, ["geoip:private"]);
+    let out = export_config_string(&cfg, YAML).unwrap();
+    assert!(out.contains("GEOSITE,geolocation-!cn,REJECT"), "{out}");
+    assert!(out.contains("GEOIP,private,DIRECT,no-resolve"), "{out}");
+    // Without `no-resolve` Clash would look names up; rules here do not.
+    assert!(import_config_from_str("rules: ['GEOIP,CN,DIRECT','MATCH,DIRECT']", YAML).is_err());
+
+    let mut listed = cfg;
+    listed.rules[0].domains = vec!["list:mine".into()];
+    assert!(export_config_string(&listed, YAML).is_err());
+}

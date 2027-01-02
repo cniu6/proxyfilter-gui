@@ -55,6 +55,7 @@ pub(super) fn node_endpoint_sig(node: &ProxyNode) -> u64 {
     node.port.hash(&mut h);
     node.username.hash(&mut h);
     node.password.hash(&mut h);
+    node.ipsec_psk.hash(&mut h);
     node.cipher.hash(&mut h);
     node.supports_udp.hash(&mut h);
     node.bind_nic_id.hash(&mut h);
@@ -246,6 +247,29 @@ impl Policy {
             || ip.is_multicast()
             || ip == Ipv4Addr::BROADCAST
             || (self.dns.bypass_lan_multicast && is_multicast_or_link_local(ip))
+    }
+
+    /// A `geoip:` rule needs the address behind a name before matching.
+    pub async fn learn_address(&self, session: &Session, target: &Target) {
+        // A port with its own fixed route does not ask the rules.
+        let fixed = session
+            .published
+            .ctx
+            .port
+            .as_ref()
+            .is_some_and(|p| !p.config.follow_rules);
+        if fixed || target.ip().is_some() {
+            return;
+        }
+        let query = FlowQuery {
+            process_name: &session.process.name,
+            process_path: &session.process.path,
+            dst_domain: Some(&target.host),
+            dst_ip: None,
+            dst_port: target.port,
+            protocol: TransportProtocol::Udp,
+        };
+        crate::dns::learn_for(&self.rules, &query).await;
     }
 
     pub fn permits_resolved(
@@ -871,7 +895,7 @@ impl Route {
                     return blocked(
                         (
                             RuleSource::UdpUnsupportedProxy,
-                            "UDP 仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 节点",
+                            "UDP 仅支持已启用 UDP 的 SOCKS5、Shadowsocks 或 L2TP 节点",
                         ),
                         None,
                     );

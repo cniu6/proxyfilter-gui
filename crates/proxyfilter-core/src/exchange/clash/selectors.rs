@@ -1,5 +1,6 @@
 use super::RoutingRule;
 use crate::issue::Issue;
+use crate::rulesets::{valid_name, SetTerm};
 use crate::TransportProtocol;
 use anyhow::{bail, ensure, Context, Result};
 use ipnet::IpNet;
@@ -39,6 +40,34 @@ fn cidr_kind(spec: &str) -> Result<&'static str> {
 }
 
 pub(super) fn read(r: &mut RoutingRule, kind: &str, value: &str, options: &[&str]) -> Result<()> {
+    // Set codes may hold `!`, as in `geolocation-!cn`.
+    match kind {
+        "GEOSITE" => {
+            ensure!(options.is_empty(), Issue::ClashOptions);
+            let term = format!("geosite:{value}");
+            ensure!(
+                matches!(SetTerm::parse(&term), Some(Some(_))),
+                Issue::ClashRule
+            );
+            r.domains.push(term);
+            return Ok(());
+        }
+        "GEOIP" => {
+            // As for IP-CIDR: a rule here never resolves a name to test it.
+            ensure!(
+                options == ["no-resolve"] && valid_name(value),
+                Issue::ClashCidr
+            );
+            let code = if value.eq_ignore_ascii_case("lan") {
+                "private"
+            } else {
+                value
+            };
+            r.cidrs.push(format!("geoip:{code}"));
+            return Ok(());
+        }
+        _ => {}
+    }
     plain(value)?;
     if matches!(kind, "IP-CIDR" | "IP-CIDR6") {
         ensure!(
@@ -68,10 +97,12 @@ pub(super) fn read(r: &mut RoutingRule, kind: &str, value: &str, options: &[&str
             r.ports.push(value.to_owned());
         }
         "NETWORK" => {
-            r.protocol = match value {
-                "TCP" | "tcp" => TransportProtocol::Tcp,
-                "UDP" | "udp" => TransportProtocol::Udp,
-                _ => bail!(Issue::ClashNetwork),
+            r.protocol = if value.eq_ignore_ascii_case("tcp") {
+                TransportProtocol::Tcp
+            } else if value.eq_ignore_ascii_case("udp") {
+                TransportProtocol::Udp
+            } else {
+                bail!(Issue::ClashNetwork);
             }
         }
         _ => bail!(Issue::ClashRule),
@@ -100,6 +131,16 @@ pub(super) fn write(out: &mut Vec<String>, r: &RoutingRule, target: &str) -> Res
     }
     for domain in &r.domains {
         let domain = domain.trim();
+        match SetTerm::parse(domain) {
+            Some(Some(SetTerm::GeoSite { .. })) => {
+                let (_, code) = domain.split_once(':').context(Issue::ClashRule)?;
+                out.push(format!("GEOSITE,{code},{target}"));
+                continue;
+            }
+            // A subscribed list lives on this computer only.
+            Some(_) => bail!(Issue::ClashRule),
+            None => {}
+        }
         let domain = domain.strip_suffix('.').unwrap_or(domain);
         let (kind, value) = if let Some(s) = domain
             .strip_prefix("*.")
@@ -115,6 +156,10 @@ pub(super) fn write(out: &mut Vec<String>, r: &RoutingRule, target: &str) -> Res
         out.push(format!("{kind},{value},{target}"));
     }
     for cidr in &r.cidrs {
+        if let Some(Some(SetTerm::GeoIp(code))) = SetTerm::parse(cidr) {
+            out.push(format!("GEOIP,{code},{target},no-resolve"));
+            continue;
+        }
         out.push(format!("{},{cidr},{target},no-resolve", cidr_kind(cidr)?));
     }
     for port in &r.ports {
