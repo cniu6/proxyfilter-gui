@@ -84,6 +84,10 @@ pub fn set_global(cfg: &DnsServerConfig) {
 /// How long a connection or a DNS question waits for the address a rule needs.
 const ADDRESS_WAIT: Duration = Duration::from_secs(2);
 
+/// Cap concurrent system `lookup_host` calls so a burst of cold domains cannot
+/// starve Tokio's blocking pool (timed-out `getaddrinfo` threads keep running).
+static SYSTEM_LOOKUP_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+
 /// Look `name` up for the `geoip:` rules when they could change what happens
 /// to `query`. Call before matching a connection that only carries a name.
 pub(crate) async fn learn_for(rules: &CompiledRuleSnapshot, query: &FlowQuery<'_>) {
@@ -96,11 +100,13 @@ pub(crate) async fn learn_for(rules: &CompiledRuleSnapshot, query: &FlowQuery<'_
         Some(service) => learn_address(&service, name).await,
         None => {
             let system = async {
-                let found = tokio::net::lookup_host((name, 0)).await;
-                found.map_or_else(
-                    |_| Vec::new(),
-                    |all| all.map(|at| at.ip()).filter(node::usable).collect(),
-                )
+                let Ok(_permit) = SYSTEM_LOOKUP_LIMIT.try_acquire() else {
+                    return None;
+                };
+                match tokio::net::lookup_host((name, 0)).await {
+                    Ok(all) => Some(all.map(|at| at.ip()).filter(node::usable).collect()),
+                    Err(_) => None,
+                }
             };
             keep(name, system).await;
         }
@@ -109,20 +115,20 @@ pub(crate) async fn learn_for(rules: &CompiledRuleSnapshot, query: &FlowQuery<'_
 
 /// Ask `service` for `name` and keep the answer, or that there was none.
 async fn learn_address(service: &DnsService, name: &str) {
-    let lookup = async { service.resolve_real(name).await.unwrap_or_default() };
+    let lookup = async { service.resolve_real(name).await.ok() };
     keep(name, lookup).await;
 }
 
-/// Wait for `lookup` a short while and remember what it found for `name`.
-async fn keep(name: &str, lookup: impl std::future::Future<Output = Vec<IpAddr>>) {
+/// Wait for `lookup` a short while and remember definitive answers for `name`.
+/// Timeouts and transient lookup errors are not negative-cached.
+async fn keep(name: &str, lookup: impl std::future::Future<Output = Option<Vec<IpAddr>>>) {
     // Local names and literal addresses are left alone.
     if name.parse::<IpAddr>().is_ok() || !service::public_name(name) {
         return;
     }
-    let addresses = tokio::time::timeout(ADDRESS_WAIT, lookup)
-        .await
-        .unwrap_or_default();
-    proxyfilter_core::rulesets::resolved::remember(name, &addresses);
+    if let Ok(Some(addresses)) = tokio::time::timeout(ADDRESS_WAIT, lookup).await {
+        proxyfilter_core::rulesets::resolved::remember(name, &addresses);
+    }
 }
 
 /// The running resolver, if the active engine started one.
