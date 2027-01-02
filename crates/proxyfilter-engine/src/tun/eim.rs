@@ -1367,15 +1367,18 @@ async fn run_eim_transport(
     let (mut peer, mut ctl) = match open_eim_socket(&cfg).await {
         Ok(opened) => opened,
         Err(err) => {
+            let route = crate::failure::route_tag(&cfg.action);
             let reason = crate::failure::classify(&err, proxied);
             let tag = udp_open_tag(&err, proxied);
-            crate::failure::log_dial_failure(
+            crate::failure::log_dial_failure_with(
                 cfg.ctx.telemetry.mem_logs(),
                 log_label,
                 cfg.initial_dst,
+                route,
                 proxied,
+                reason,
                 format!(
-                    "TUN EIM UDP open failed -> {} ({reason:?}, {tag})",
+                    "TUN EIM UDP open failed -> {} [{route}] ({reason:?}, {tag})",
                     cfg.initial_dst
                 ),
             );
@@ -1583,12 +1586,16 @@ async fn run_eim_transport(
                             .loop_guard
                             .check_dns_query(&pkt.payload, proxied, &protection)
                     {
-                        cfg.ctx.telemetry.mem_logs().push(
-                            MemLogLevel::Warn,
-                            MemLogCategory::Bypass,
-                            "dns-guard",
-                            format!("Blocked UDP DNS query ({log_label}) -> {orig_dst}: {reason:?}"),
+                        crate::failure::log_dns_guard(
+                            cfg.ctx.telemetry.mem_logs(),
+                            log_label,
+                            "UDP",
+                            orig_dst,
+                            reason,
                         );
+                        if let Some(refused) = crate::dns::wire::build_refused(&pkt.payload) {
+                            let _ = cfg.reply.send_udp(orig_dst, cfg.app_src, &refused).await;
+                        }
                         continue;
                     }
                 }
@@ -1700,10 +1707,11 @@ async fn run_eim_transport(
                                     Ok(n)
                                 }
                                 Err(err)
-                                    if should_rebuild_direct_wan(
-                                        &err,
-                                        &mut direct.wan_unreach_streak,
-                                    ) =>
+                                    if !super::broadcast::is_local_broadcast(upstream_dst.ip())
+                                        && should_rebuild_direct_wan(
+                                            &err,
+                                            &mut direct.wan_unreach_streak,
+                                        ) =>
                                 {
                                     cfg.ctx.telemetry.mem_logs().push_sampled(
                                         MemLogLevel::Warn,

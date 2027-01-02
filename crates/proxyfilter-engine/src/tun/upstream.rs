@@ -232,14 +232,12 @@ pub(super) async fn run_tcp(
                         } else {
                             &req.process_name
                         };
-                        req.ctx.telemetry.mem_logs().push(
-                            proxyfilter_core::MemLogLevel::Warn,
-                            proxyfilter_core::MemLogCategory::Bypass,
-                            "dns-guard",
-                            format!(
-                                "Blocked TCP DNS query ({proc_label}) -> {}: {reason:?}",
-                                req.dst
-                            ),
+                        crate::failure::log_dns_guard(
+                            req.ctx.telemetry.mem_logs(),
+                            proc_label,
+                            "TCP",
+                            req.dst,
+                            reason,
                         );
                         break;
                     }
@@ -1082,12 +1080,16 @@ async fn run_dns_over_tcp(
             } else {
                 &req.process_name
             };
-            req.ctx.telemetry.mem_logs().push(
-                proxyfilter_core::MemLogLevel::Warn,
-                proxyfilter_core::MemLogCategory::Bypass,
-                "dns-guard",
-                format!("Blocked UDP DNS query ({proc_label}) -> {dst}: {reason:?}"),
+            crate::failure::log_dns_guard(
+                req.ctx.telemetry.mem_logs(),
+                proc_label,
+                "UDP",
+                dst,
+                reason,
             );
+            if let Some(refused) = crate::dns::wire::build_refused(&query) {
+                let _ = reply.send(req.dst, src, &refused).await;
+            }
             continue;
         }
         let ask = async {
@@ -1278,14 +1280,20 @@ pub(crate) async fn run_udp(
         Ok(opened) => opened,
         Err(err) => {
             let proxied = matches!(req.action, RuleAction::Proxy(_));
+            let route = crate::failure::route_tag(&req.action);
             let reason = crate::failure::classify(&err, proxied);
             let tag = udp_open_tag(&err, proxied);
-            crate::failure::log_dial_failure(
+            crate::failure::log_dial_failure_with(
                 req.ctx.telemetry.mem_logs(),
                 log_label,
                 req.dst,
+                route,
                 proxied,
-                format!("TUN UDP open failed -> {} ({reason:?}, {tag})", req.dst),
+                reason,
+                format!(
+                    "TUN UDP open failed -> {} [{route}] ({reason:?}, {tag})",
+                    req.dst
+                ),
             );
             req.flow.fail_with(reason);
             return;
@@ -1386,12 +1394,16 @@ pub(crate) async fn run_udp(
                             .loop_guard
                             .check_dns_query(&data, proxied, &protection)
                     {
-                        req.ctx.telemetry.mem_logs().push(
-                            MemLogLevel::Warn,
-                            MemLogCategory::Bypass,
-                            "dns-guard",
-                            format!("Blocked UDP DNS query ({log_label}) -> {dst}: {reason:?}"),
+                        crate::failure::log_dns_guard(
+                            req.ctx.telemetry.mem_logs(),
+                            log_label,
+                            "UDP",
+                            dst,
+                            reason,
                         );
+                        if let Some(refused) = crate::dns::wire::build_refused(&data) {
+                            let _ = reply.send(req.dst, src, &refused).await;
+                        }
                         continue;
                     }
                 }

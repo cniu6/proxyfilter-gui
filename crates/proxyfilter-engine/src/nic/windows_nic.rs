@@ -85,6 +85,7 @@ impl Adapter {
         if index == 0 {
             return Err(NicFamilyMismatch("指定网卡不支持目标地址族").into());
         }
+        let has_any_usable_addr = super::has_non_link_local_addr(&self.info.ipv4, &self.info.ipv6);
         let local = addresses
             .iter()
             .filter_map(|s| s.parse::<IpAddr>().ok())
@@ -100,7 +101,7 @@ impl Adapter {
                         _ => false,
                     }
             })
-            .ok_or(NicFamilyMismatch("指定网卡无匹配的首选源地址"))?;
+            .ok_or_else(|| super::missing_source_error(has_any_usable_addr))?;
         let mut source = SocketAddr::new(local, 0);
         if let SocketAddr::V6(v6) = &mut source {
             if v6.ip().is_unicast_link_local() {

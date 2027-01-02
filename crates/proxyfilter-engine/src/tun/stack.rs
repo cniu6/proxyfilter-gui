@@ -836,6 +836,8 @@ pub(super) fn reap_udp_sessions(
 /// Complete user-space TCP/UDP TUN packet processor backed by `smoltcp 0.14`.
 pub struct TunStack {
     started: Instant,
+    ipv4_addr: Ipv4Addr,
+    ipv4_prefix: u8,
     /// Explicit opt-in: without it the stack must ignore IPv6 packets even
     /// though smoltcp is technically dual-stack, so an old configuration
     /// never silently expands its interception scope.
@@ -909,6 +911,8 @@ impl TunStack {
         let (owners_tx, owners_rx) = std::sync::mpsc::channel();
         Self {
             started,
+            ipv4_addr: cfg.ipv4_addr,
+            ipv4_prefix: cfg.ipv4_prefix,
             ipv6_enabled: cfg.ipv6_enabled,
             phy,
             iface,
@@ -1154,8 +1158,12 @@ impl TunStack {
         if dst_ip.is_ipv6() && !self.ipv6_enabled {
             return;
         }
-        // Never intercept multicast/broadcast/unspecified noise.
-        if dst_ip.is_multicast() || dst_ip.is_unspecified() {
+        // Never intercept multicast/broadcast/unspecified noise or the
+        // tunnel subnet's own directed broadcast address.
+        if dst_ip.is_multicast()
+            || dst_ip.is_unspecified()
+            || super::broadcast::is_tun_broadcast(dst_ip, self.ipv4_addr, self.ipv4_prefix)
+        {
             return;
         }
         match parsed.proto {
@@ -1187,7 +1195,10 @@ impl TunStack {
         }
         if is_syn && !self.tcp_sessions.contains_key(&key) {
             let dns = ctx.dns_cfg.load_full();
-            if dns.bypass_lan_multicast && is_multicast_or_link_local(dst.ip()) {
+            if dns.bypass_lan_multicast
+                && (is_multicast_or_link_local(dst.ip())
+                    || super::broadcast::is_local_broadcast(dst.ip()))
+            {
                 return;
             }
             let limit = crate::limits::tun_tcp_limit(ctx);
@@ -1582,7 +1593,10 @@ impl TunStack {
             return;
         }
 
-        if dns_cfg.bypass_lan_multicast && is_multicast_or_link_local(dst.ip()) {
+        if dns_cfg.bypass_lan_multicast
+            && (is_multicast_or_link_local(dst.ip())
+                || super::broadcast::is_local_broadcast(dst.ip()))
+        {
             return;
         }
         if !self.inline_owner_lookup {
