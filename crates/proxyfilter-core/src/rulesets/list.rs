@@ -24,8 +24,19 @@ pub(super) fn parse(text: &str) -> Parsed {
         }
         // A YAML list item, quoted or not, possibly with a trailing comment.
         let line = line.strip_prefix("- ").unwrap_or(line).trim();
-        let line = line.split(" #").next().unwrap_or(line).trim();
-        let line = line.trim_matches(|c| c == '\'' || c == '"');
+        let unquoted = line.trim_matches(|c| c == '\'' || c == '"');
+        let is_regex = unquoted
+            .split_once(',')
+            .is_some_and(|(kind, _)| kind.trim().eq_ignore_ascii_case("DOMAIN-REGEX"));
+        let line = if is_regex {
+            unquoted
+        } else {
+            line.split(" #")
+                .next()
+                .unwrap_or(line)
+                .trim()
+                .trim_matches(|c| c == '\'' || c == '"')
+        };
         if !entry(&mut out, line) {
             skipped += 1;
         }
@@ -77,9 +88,23 @@ fn entry(out: &mut Builder, line: &str) -> bool {
                 out.keyword(value);
                 true
             }
-            "DOMAIN-REGEX" if !value.is_empty() => {
-                // The expression itself may hold commas.
-                out.regex(rest.trim());
+            "DOMAIN-REGEX" if !rest.trim().is_empty() => {
+                // The expression itself may hold commas, so only strip known trailing options.
+                let mut pattern = rest.trim();
+                while let Some((head, tail)) = pattern.rsplit_once(',') {
+                    if matches!(
+                        tail.trim().to_ascii_lowercase().as_str(),
+                        "no-resolve" | "direct" | "proxy" | "reject"
+                    ) {
+                        pattern = head.trim();
+                    } else {
+                        break;
+                    }
+                }
+                if pattern.is_empty() {
+                    return false;
+                }
+                out.regex(pattern);
                 true
             }
             "IP-CIDR" | "IP-CIDR6" => net(out, value),
@@ -87,8 +112,15 @@ fn entry(out: &mut Builder, line: &str) -> bool {
         };
     }
     if let Some((kind, value)) = line.split_once(':') {
-        // The domain-list text form.
-        match kind {
+        // The domain-list text form (`kind:value[@attr]`).
+        let kind = kind.trim().to_ascii_lowercase();
+        let value = value.split(" @").next().unwrap_or(value).trim();
+        let value = if kind == "regexp" {
+            value
+        } else {
+            value.split('@').next().unwrap_or(value).trim()
+        };
+        match kind.as_str() {
             "full" => return domain(value).map(|v| out.full(v)).is_some(),
             "domain" => return domain(value).map(|v| out.suffix(v)).is_some(),
             "keyword" if !value.is_empty() => {

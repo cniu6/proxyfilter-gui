@@ -57,6 +57,11 @@ impl EspSa {
     }
 
     pub(in crate::vpn) fn seal(&mut self, datagram: &[u8]) -> Result<Vec<u8>> {
+        let udp_len = datagram
+            .len()
+            .checked_add(8)
+            .and_then(|len| u16::try_from(len).ok())
+            .ok_or_else(|| anyhow::anyhow!("IPsec datagram is too large"))?;
         // A sequence number must not repeat under one key.
         self.sent = self
             .sent
@@ -66,7 +71,7 @@ impl EspSa {
         let mut plain = Vec::with_capacity(8 + datagram.len() + block + 2);
         plain.extend_from_slice(&CLIENT_PORT.to_be_bytes());
         plain.extend_from_slice(&self.server_port.to_be_bytes());
-        plain.extend_from_slice(&(8 + datagram.len() as u16).to_be_bytes());
+        plain.extend_from_slice(&udp_len.to_be_bytes());
         // No checksum: the addresses it would cover change on the way.
         plain.extend_from_slice(&[0, 0]);
         plain.extend_from_slice(datagram);

@@ -175,6 +175,10 @@ fn attributes(mut data: &[u8]) -> Vec<(u16, u32)> {
             let Some(long) = data.get(4..end) else {
                 break;
             };
+            if long.len() > 4 {
+                data = &data[end..];
+                continue;
+            }
             let number = long.iter().fold(0u32, |n, &b| (n << 8) | u32::from(b));
             out.push((kind, number));
             data = &data[end..];
@@ -262,8 +266,8 @@ fn phase1_transforms() -> Vec<(u8, Vec<u8>)> {
 }
 
 fn phase2_transforms() -> Vec<(u8, Vec<u8>)> {
-    // Always ESP AES-CBC (12): key length and check (2 HMAC-SHA1, 5 HMAC-SHA-256).
-    [(256, 2), (128, 2), (256, 5)]
+    // Always ESP AES-CBC (12): key length and check (5 HMAC-SHA-256, 2 HMAC-SHA1).
+    [(256, 5), (256, 2), (128, 2)]
         .into_iter()
         .map(|(bits, check)| {
             let mut out = Vec::new();
@@ -380,8 +384,15 @@ impl IkeSa {
         let expected = self
             .hash
             .hmac(&self.skeyid_a, &[&head.id.to_be_bytes(), &after]);
-        check.body == expected && rest.iter().any(|p| p.kind == DELETE)
+        constant_time_eq(check.body, &expected) && rest.iter().any(|p| p.kind == DELETE)
     }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
 }
 
 /// An error notification sent in the clear, in words.
@@ -423,6 +434,7 @@ impl Wire<'_> {
     async fn exchange(
         &self,
         packet: &[u8],
+        cookies: &[u8],
         wanted: impl Fn(&Header<'_>) -> bool,
         silence: &'static str,
     ) -> Result<Vec<u8>> {
@@ -434,7 +446,9 @@ impl Wire<'_> {
                 tokio::time::timeout_at(deadline, self.socket.recv_from(&mut buf)).await
             {
                 let (n, from) = received?;
-                if from.ip().to_canonical() != self.server.ip().to_canonical() {
+                if from.ip().to_canonical() != self.server.ip().to_canonical()
+                    || from.port() != self.server.port()
+                {
                     continue;
                 }
                 let mut data = &buf[..n];
@@ -447,8 +461,10 @@ impl Wire<'_> {
                 let Some(head) = header(data) else {
                     continue;
                 };
-                if let Some(why) = refusal(&head) {
-                    bail!("IPsec：{why}");
+                if head.cookies.starts_with(cookies) {
+                    if let Some(why) = refusal(&head) {
+                        bail!("IPsec：{why}");
+                    }
                 }
                 if wanted(&head) {
                     return Ok(data.to_vec());
@@ -507,6 +523,7 @@ pub(in crate::vpn) async fn establish(
     let answer = wire
         .exchange(
             &message(&cookies, first, MAIN_MODE, 0, 0, &body),
+            &ours,
             |h| h.cookies[..8] == ours && h.exchange == MAIN_MODE,
             "IPsec 服务器没有回应（UDP 500）",
         )
@@ -547,6 +564,7 @@ pub(in crate::vpn) async fn establish(
     let answer = wire
         .exchange(
             &message(&cookies, first, MAIN_MODE, 0, 0, &body),
+            &cookies,
             |h| h.cookies == cookies && h.exchange == MAIN_MODE && h.first == KE,
             "IPsec 密钥交换超时",
         )
@@ -594,6 +612,7 @@ pub(in crate::vpn) async fn establish(
     let answer = wire
         .exchange(
             &packet,
+            &cookies,
             |h| h.cookies == cookies && h.exchange == MAIN_MODE && h.flags & ENCRYPTED != 0,
             "IPsec 身份验证没有回应，请检查预共享密钥",
         )
@@ -614,7 +633,7 @@ pub(in crate::vpn) async fn establish(
             their_identity,
         ],
     );
-    ensure!(find(&found, HASH)? == expected, wrong_key);
+    ensure!(constant_time_eq(find(&found, HASH)?, &expected), wrong_key);
     sa.last_block = last_block;
 
     // Quick Mode: the ESP association.
@@ -652,7 +671,13 @@ pub(in crate::vpn) async fn establish(
     let answer = wire
         .exchange(
             &packet,
-            |h| h.cookies == cookies && h.exchange == QUICK_MODE && h.id == id,
+            &cookies,
+            |h| {
+                h.cookies == cookies
+                    && h.exchange == QUICK_MODE
+                    && h.id == id
+                    && h.flags & ENCRYPTED != 0
+            },
             "IPsec 隧道协商没有回应",
         )
         .await?;
@@ -665,7 +690,10 @@ pub(in crate::vpn) async fn establish(
         .context("IPsec Quick Mode lacks its hash")?;
     let after: Vec<u8> = rest.iter().flat_map(|p| p.whole.to_vec()).collect();
     let expected = hash.hmac(&sa.skeyid_a, &[&id.to_be_bytes(), &my_nonce, &after]);
-    ensure!(their_check.body == expected, "IPsec Quick Mode hash");
+    ensure!(
+        constant_time_eq(their_check.body, &expected),
+        "IPsec Quick Mode hash"
+    );
     let Chosen {
         spi,
         transform,

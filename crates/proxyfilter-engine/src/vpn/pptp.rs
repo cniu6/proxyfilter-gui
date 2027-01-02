@@ -105,6 +105,9 @@ pub(super) fn decapsulate(packet: &[u8]) -> Option<(u16, Option<u32>, &[u8])> {
     if header[1] & 0x80 != 0 {
         at += 4;
     }
+    if at.checked_add(len)? != packet.len() {
+        return None;
+    }
     Some((call, sequence, packet.get(at..at + len)?))
 }
 
@@ -272,8 +275,11 @@ impl Pptp {
         }
         let mut start = 0;
         if self.ip_header {
+            if n < 20 {
+                return Taken::Nothing;
+            }
             start = usize::from(buf[0] & 0x0f) * 4;
-            if n < 20 || buf[0] >> 4 != 4 || start < 20 || buf[9] != GRE as u8 {
+            if buf[0] >> 4 != 4 || start < 20 || buf[9] != GRE as u8 {
                 return Taken::Nothing;
             }
         }
@@ -283,7 +289,7 @@ impl Pptp {
         let Some((call, sequence, frame)) = decapsulate(packet) else {
             return Taken::Nothing;
         };
-        if call != self.local_call {
+        if call != self.local_call || frame.is_empty() {
             return Taken::Nothing;
         }
         if let Some(sequence) = sequence {
@@ -296,10 +302,7 @@ impl Pptp {
             self.received = Some(sequence);
             self.acknowledge = true;
         }
-        if frame.is_empty() {
-            return Taken::Nothing;
-        }
-        let (at, len) = (n - packet.len() + (packet.len() - frame.len()), frame.len());
+        let (at, len) = (n - frame.len(), frame.len());
         buf.copy_within(at..at + len, 0);
         Taken::Frame(len)
     }

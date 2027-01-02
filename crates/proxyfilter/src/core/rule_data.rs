@@ -43,15 +43,55 @@ fn modified(path: PathBuf) -> Option<SystemTime> {
     std::fs::metadata(path).ok()?.modified().ok()
 }
 
+fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(v4) => {
+            let oct = v4.octets();
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || (oct[0] == 100 && (64..=127).contains(&oct[1]))
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+        }
+    }
+}
+
+fn allowed_url(url: &Url, github_only: bool) -> bool {
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if let Some(domain) = url.domain() {
+        return !domain.is_empty()
+            && (!github_only
+                || domain == "github.com"
+                || domain.ends_with(".githubusercontent.com"));
+    }
+    if github_only {
+        return false;
+    }
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    bare.parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| !is_disallowed_ip(ip))
+}
+
 fn client(proxy: &str, github_only: bool) -> Result<Client, RuleDataFault> {
     let redirects = redirect::Policy::custom(move |attempt| {
-        let url = attempt.url();
-        let allowed = url.scheme() == "https"
-            && (!github_only
-                || url.host_str().is_some_and(|host| {
-                    host == "github.com" || host.ends_with(".githubusercontent.com")
-                }));
-        if allowed && attempt.previous().len() <= 5 {
+        if allowed_url(attempt.url(), github_only) && attempt.previous().len() < 5 {
             attempt.follow()
         } else {
             attempt.error("redirect not allowed")
@@ -126,14 +166,52 @@ async fn fetch_list(client: &Client, url: &str) -> Result<(Vec<u8>, usize, usize
     Ok((body, entries, skipped))
 }
 
+fn rule_sets_dir(data_dir: &Path) -> Result<PathBuf, RuleDataFault> {
+    let dir = data_dir.join(rulesets::DIRECTORY);
+    match std::fs::symlink_metadata(&dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(RuleDataFault::Storage);
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(&dir).map_err(|_| RuleDataFault::Storage)?;
+            let meta = std::fs::symlink_metadata(&dir).map_err(|_| RuleDataFault::Storage)?;
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(RuleDataFault::Storage);
+            }
+        }
+        Err(_) => return Err(RuleDataFault::Storage),
+    }
+    Ok(dir)
+}
+
+fn stage_file(dir: &Path, body: &[u8]) -> Result<tempfile::NamedTempFile, RuleDataFault> {
+    use std::io::Write;
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|_| RuleDataFault::Storage)?;
+    file.write_all(body).map_err(|_| RuleDataFault::Storage)?;
+    file.as_file()
+        .sync_all()
+        .map_err(|_| RuleDataFault::Storage)?;
+    Ok(file)
+}
+
 /// Download both geo files into `data_dir`; neither is replaced unless both
 /// arrived whole.
 pub(super) async fn save_geo(data_dir: &Path, proxy: &str) -> Result<(), RuleDataFault> {
     let client = client(proxy, true)?;
     let site = fetch_geo(&client, GEOSITE_URL).await?;
     let ips = fetch_geo(&client, GEOIP_URL).await?;
-    store(data_dir, rulesets::GEOSITE_FILE, &site)?;
-    store(data_dir, rulesets::GEOIP_FILE, &ips)
+    let dir = rule_sets_dir(data_dir)?;
+    let site_tmp = stage_file(&dir, &site)?;
+    let ips_tmp = stage_file(&dir, &ips)?;
+    site_tmp
+        .persist(dir.join(rulesets::GEOSITE_FILE))
+        .map_err(|_| RuleDataFault::Storage)?;
+    ips_tmp
+        .persist(dir.join(rulesets::GEOIP_FILE))
+        .map_err(|_| RuleDataFault::Storage)?;
+    Ok(())
 }
 
 /// Download one list into `data_dir`; `(usable entries, skipped lines)`.
@@ -142,19 +220,20 @@ pub(super) async fn save_list(
     url: &str,
     proxy: &str,
 ) -> Result<(usize, usize), RuleDataFault> {
+    let parsed = Url::parse(url).map_err(|_| RuleDataFault::Rejected)?;
+    if !allowed_url(&parsed, false) {
+        return Err(RuleDataFault::Rejected);
+    }
     let client = client(proxy, false)?;
-    let (body, entries, skipped) = fetch_list(&client, url).await?;
+    let (body, entries, skipped) = fetch_list(&client, parsed.as_str()).await?;
     store(data_dir, &rulesets::list_file(url), &body)?;
     Ok((entries, skipped))
 }
 
 /// Replace `name` in the data folder, whole or not at all.
 fn store(data_dir: &Path, name: &str, body: &[u8]) -> Result<(), RuleDataFault> {
-    use std::io::Write;
-    let dir = data_dir.join(rulesets::DIRECTORY);
-    std::fs::create_dir_all(&dir).map_err(|_| RuleDataFault::Storage)?;
-    let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(|_| RuleDataFault::Storage)?;
-    file.write_all(body).map_err(|_| RuleDataFault::Storage)?;
+    let dir = rule_sets_dir(data_dir)?;
+    let file = stage_file(&dir, body)?;
     file.persist(dir.join(name))
         .map_err(|_| RuleDataFault::Storage)?;
     Ok(())
@@ -180,10 +259,17 @@ impl UnifiedCore {
 
     /// Delete the download of a list that is no longer subscribed.
     pub(crate) fn forget_rule_list(&self, url: &str) {
-        let path = self
-            .data_dir
-            .join(rulesets::DIRECTORY)
-            .join(rulesets::list_file(url));
+        let target = rulesets::list_file(url);
+        let shared = self
+            .config
+            .read()
+            .rule_lists
+            .iter()
+            .any(|list| list.url == url || rulesets::list_file(&list.url) == target);
+        if shared {
+            return;
+        }
+        let path = self.data_dir.join(rulesets::DIRECTORY).join(target);
         if let Err(error) = std::fs::remove_file(path) {
             tracing::debug!(%error, "rule list file not removed");
         }

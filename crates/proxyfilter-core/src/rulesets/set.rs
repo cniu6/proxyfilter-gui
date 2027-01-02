@@ -25,12 +25,14 @@ pub(super) struct Builder {
 
 impl Builder {
     pub fn full(&mut self, name: &str) {
+        let name = name.strip_suffix('.').unwrap_or(name);
         self.set.entries += 1;
         self.set.full.insert(name.to_lowercase().into());
     }
 
     /// The name and its subdomains.
     pub fn suffix(&mut self, name: &str) {
+        let name = name.strip_suffix('.').unwrap_or(name);
         self.set.entries += 1;
         self.set.suffix.insert(name.to_lowercase().into());
     }

@@ -158,6 +158,11 @@ impl L2tp {
         self.state == State::Open
     }
 
+    /// Whether a valid control reply from the server has been accepted.
+    pub(crate) fn is_confirmed(&self) -> bool {
+        self.peer_tunnel != 0
+    }
+
     pub(crate) fn take_output(&mut self) -> Vec<Vec<u8>> {
         std::mem::take(&mut self.out)
     }
@@ -282,14 +287,16 @@ impl L2tp {
             return (self.state == State::Open && session == self.local_session).then_some(payload);
         }
         let (ns, nr) = sequence?;
-        while self
-            .unacked
-            .front()
-            .is_some_and(|(sent, _)| before(*sent, nr))
-        {
-            self.unacked.pop_front();
-            self.retries = 0;
-            self.sent = now;
+        if !before(self.ns, nr) {
+            while self
+                .unacked
+                .front()
+                .is_some_and(|(sent, _)| before(*sent, nr))
+            {
+                self.unacked.pop_front();
+                self.retries = 0;
+                self.sent = now;
+            }
         }
         // An empty message only acknowledges.
         if payload.is_empty() {

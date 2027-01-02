@@ -41,6 +41,7 @@ impl Session {
         };
         let socket = self.udp_bind()?;
         let mut reply = vec![0; 2048];
+        let mut last_err = None;
         for server in servers.iter().cycle().take(servers.len() * 2) {
             let server = SocketAddr::from((*server, 53));
             socket.send_to(&query, server)?;
@@ -52,10 +53,15 @@ impl Session {
                     }
                 }
             };
-            let Ok(n) = tokio::time::timeout(TRY, answer).await else {
-                continue;
+            let n = match tokio::time::timeout(TRY, answer).await {
+                Ok(Ok(n)) => n,
+                Ok(Err(err)) => {
+                    last_err = Some(err);
+                    continue;
+                }
+                Err(_) => continue,
             };
-            let found = wire::parse_response_addrs(&reply[..n?])
+            let found = wire::parse_response_addrs(&reply[..n])
                 .ok()
                 .and_then(|answers| {
                     answers.addrs.into_iter().find_map(|ip| match ip {
@@ -63,15 +69,17 @@ impl Session {
                         IpAddr::V6(_) => None,
                     })
                 });
-            let ip = found.ok_or_else(|| {
-                io::Error::new(io::ErrorKind::NotFound, format!("经 VPN 解析不到 {host}"))
-            })?;
-            self.remember(host, ip);
-            return Ok(ip);
+            if let Some(ip) = found {
+                self.remember(host, ip);
+                return Ok(ip);
+            }
+            last_err = Some(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("经 VPN 解析不到 {host}"),
+            ));
         }
-        Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            format!("经 VPN 解析 {host} 超时"),
-        ))
+        Err(last_err.unwrap_or_else(|| {
+            io::Error::new(io::ErrorKind::TimedOut, format!("经 VPN 解析 {host} 超时"))
+        }))
     }
 }
