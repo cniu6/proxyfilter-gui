@@ -13,6 +13,7 @@ use proxyfilter_core::{
     MemLogCategory, MemLogLevel, RuleAction, RuleSource, TransportProtocol,
 };
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{
     split, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
@@ -437,12 +438,14 @@ impl Session {
                 return Ok(());
             }
             res = async {
+                let up_activity = AtomicU64::new(0);
+                let down_activity = AtomicU64::new(0);
                 if check_dns && (!initial_payload.is_empty() || !early_tunnel_bytes.is_empty()) {
                     let mut pre = initial_payload;
                     pre.extend_from_slice(&early_tunnel_bytes);
                     let chained = std::io::Cursor::new(pre).chain(client_in);
                     // Port 53 carries DNS messages, not a host name.
-                    relay_with_drain_timeout(
+                    relay_with_idle_drain_timeout(
                         pump(
                             chained,
                             upstream_out,
@@ -450,6 +453,7 @@ impl Session {
                             true,
                             dns_arg,
                             sniff::NameProbe::off(),
+                            Some(&up_activity),
                         ),
                         pump(
                             upstream_in,
@@ -458,12 +462,23 @@ impl Session {
                             false,
                             None,
                             sniff::NameProbe::off(),
+                            Some(&down_activity),
                         ),
+                        &up_activity,
+                        &down_activity,
                     )
                     .await
                 } else {
-                    relay_with_drain_timeout(
-                        pump(client_in, upstream_out, &flow, true, dns_arg, name),
+                    relay_with_idle_drain_timeout(
+                        pump(
+                            client_in,
+                            upstream_out,
+                            &flow,
+                            true,
+                            dns_arg,
+                            name,
+                            Some(&up_activity),
+                        ),
                         pump(
                             upstream_in,
                             client_out,
@@ -471,7 +486,10 @@ impl Session {
                             false,
                             None,
                             sniff::NameProbe::off(),
+                            Some(&down_activity),
                         ),
+                        &up_activity,
+                        &down_activity,
                     )
                     .await
                 }
@@ -536,37 +554,65 @@ fn finish(
     }
 }
 
-/// Maximum time to keep draining the opposite direction after one side half-closes.
-const HALF_CLOSE_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
+/// Maximum idle time (with zero bytes relayed) to wait for the opposite
+/// direction after one side half-closes. Active downloads keep resetting the
+/// window so long transfers after a client half-close are never cut off.
+const HALF_CLOSE_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
-async fn relay_with_drain_timeout(
+async fn relay_with_idle_drain_timeout(
     upload: impl std::future::Future<Output = Result<()>>,
     download: impl std::future::Future<Output = Result<()>>,
+    up_activity: &AtomicU64,
+    down_activity: &AtomicU64,
 ) -> Result<()> {
-    relay_with_timeout(upload, download, HALF_CLOSE_DRAIN_TIMEOUT).await
+    relay_with_idle_timeout(
+        upload,
+        download,
+        up_activity,
+        down_activity,
+        HALF_CLOSE_IDLE_TIMEOUT,
+    )
+    .await
 }
 
-async fn relay_with_timeout(
+async fn drain_while_active(
+    other: impl std::future::Future<Output = Result<()>>,
+    activity: &AtomicU64,
+    idle_timeout: Duration,
+) -> Result<()> {
+    tokio::pin!(other);
+    let mut last = activity.load(Ordering::Relaxed);
+    loop {
+        match timeout(idle_timeout, &mut other).await {
+            Ok(res) => return res,
+            Err(_) => {
+                let now = activity.load(Ordering::Relaxed);
+                if now == last {
+                    return Ok(());
+                }
+                last = now;
+            }
+        }
+    }
+}
+
+async fn relay_with_idle_timeout(
     upload: impl std::future::Future<Output = Result<()>>,
     download: impl std::future::Future<Output = Result<()>>,
-    drain_timeout: Duration,
+    up_activity: &AtomicU64,
+    down_activity: &AtomicU64,
+    idle_timeout: Duration,
 ) -> Result<()> {
     tokio::pin!(upload);
     tokio::pin!(download);
     tokio::select! {
         res = &mut upload => {
             res?;
-            match timeout(drain_timeout, &mut download).await {
-                Ok(res) => res,
-                Err(_) => Ok(()),
-            }
+            drain_while_active(download, down_activity, idle_timeout).await
         }
         res = &mut download => {
             res?;
-            match timeout(drain_timeout, &mut upload).await {
-                Ok(res) => res,
-                Err(_) => Ok(()),
-            }
+            drain_while_active(upload, up_activity, idle_timeout).await
         }
     }
 }
@@ -599,6 +645,7 @@ async fn pump(
     upload: bool,
     dns: Option<(&LoopGuard, &AdvancedProtectionConfig, bool)>,
     mut name: sniff::NameProbe,
+    activity: Option<&AtomicU64>,
 ) -> Result<()> {
     let mut buf = vec![0; MIN_PUMP_BUF];
     loop {
@@ -662,6 +709,9 @@ async fn pump(
             flow.add_bytes(chunk_written, 0);
         } else {
             flow.add_bytes(0, chunk_written);
+        }
+        if let Some(counter) = activity {
+            counter.fetch_add(1, Ordering::Relaxed);
         }
         // Flush buffered transports (Shadowsocks AEAD / TLS) after each relayed
         // chunk so request-response protocols never deadlock waiting for a reply.
@@ -758,6 +808,7 @@ mod tests {
                 true,
                 None,
                 sniff::NameProbe::off(),
+                None,
             );
             let down = async {
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -769,6 +820,7 @@ mod tests {
                     false,
                     None,
                     sniff::NameProbe::off(),
+                    None,
                 )
                 .await?;
                 Ok::<_, anyhow::Error>(out)
@@ -857,7 +909,16 @@ mod tests {
         let pump_state = Arc::new(Mutex::new(BufferedState::default()));
         let pump_writer = BufferedFlushWriter(Arc::clone(&pump_state));
         let task = tokio::spawn(async move {
-            pump(rx, pump_writer, &flow, true, None, sniff::NameProbe::off()).await
+            pump(
+                rx,
+                pump_writer,
+                &flow,
+                true,
+                None,
+                sniff::NameProbe::off(),
+                None,
+            )
+            .await
         });
         tx.write_all(b"req-chunk").await.unwrap();
         // Even while the client keeps the stream open (no EOF), `pump` must flush
@@ -878,25 +939,53 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_with_timeout_bounds_stalled_half_close_and_drains_timely_reply() {
+    async fn relay_with_idle_timeout_bounds_stalled_half_close_and_keeps_active_downloads_alive() {
+        let up_act = AtomicU64::new(0);
+        let down_act = AtomicU64::new(0);
         timeout(
             Duration::from_secs(2),
-            relay_with_timeout(
+            relay_with_idle_timeout(
                 async { Ok(()) },
                 std::future::pending::<Result<()>>(),
+                &up_act,
+                &down_act,
                 Duration::from_millis(40),
             ),
         )
         .await
-        .expect("stalled opposite half must finish after drain timeout")
+        .expect("stalled opposite half must finish after idle timeout")
         .unwrap();
 
-        let err = relay_with_timeout(
+        // Active download that keeps transferring past the per-window idle timeout must finish.
+        let up_act2 = AtomicU64::new(0);
+        let down_act2 = AtomicU64::new(0);
+        let completed = AtomicU64::new(0);
+        relay_with_idle_timeout(
+            async { Ok(()) },
+            async {
+                for _ in 0..5 {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                    down_act2.fetch_add(1, Ordering::Relaxed);
+                }
+                completed.store(1, Ordering::Relaxed);
+                Ok(())
+            },
+            &up_act2,
+            &down_act2,
+            Duration::from_millis(60),
+        )
+        .await
+        .unwrap();
+        assert_eq!(completed.load(Ordering::Relaxed), 1);
+
+        let err = relay_with_idle_timeout(
             async { Ok(()) },
             async {
                 tokio::time::sleep(Duration::from_millis(10)).await;
                 Err(anyhow::anyhow!("tail-error"))
             },
+            &up_act,
+            &down_act,
             Duration::from_secs(1),
         )
         .await
